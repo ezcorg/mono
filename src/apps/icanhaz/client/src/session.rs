@@ -3,7 +3,7 @@
 //! layer the mux client runs it in.
 //!
 //! A socket to a daemon is anonymous when it opens. An application (a native
-//! program the daemon knows by name and public key, such as witmproxy) makes
+//! program the daemon knows by name and public key, such as a filtering proxy) makes
 //! it its own with two ordinary calls on that socket:
 //!
 //! 1. `applications.hello(name, nonce-a)`: the daemon answers with its

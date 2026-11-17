@@ -777,7 +777,7 @@ impl Annotator {
 
         // Store what the rules and the batches decided before any
         // confirmation runs (host review 12, H3). A caller with a deadline
-        // (witmproxy's background `complete` has sixty seconds) drops a call
+        // (an application's background call may allow sixty seconds) drops a call
         // whose confirmations are slow, and that ends this handler where it
         // stands: the batches were paid for, and answers stored only after
         // the solo round would be lost with it and paid again next load.

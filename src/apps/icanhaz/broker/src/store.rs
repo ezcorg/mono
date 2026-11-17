@@ -4,7 +4,7 @@
 //!
 //! Two generic tables serve every capability, so no capability owns a table:
 //! [`Store::configuration`] / [`Store::set_configuration`] hold declared
-//! configuration (typed by a `forms` schema, the analogue of witmproxy's
+//! configuration (typed by a `forms` schema, the analogue of an application plugin's
 //! plugin configuration), and [`Store::state_get`] / [`Store::state_set`] /
 //! [`Store::state_add`] are a per-owner key/value store, the host-side
 //! analogue of a plugin's local-storage. Pairings and hosts still live in
@@ -80,7 +80,7 @@ impl Store {
     pub async fn owners(&self, prefix: &str) -> Result<Vec<String>> {
         // An exact, case-sensitive prefix match. `LIKE` would need an
         // `ESCAPE` clause for `%` and `_` (a plugin id such as
-        // `witmproxy/@ezco/no_shorts/` has one) and folds ASCII case.
+        // `proxy/@ezco/no_shorts/` has one) and folds ASCII case.
         let rows = sqlx::query(
             "SELECT DISTINCT owner FROM configuration WHERE substr(owner, 1, length(?1)) = ?1 ORDER BY owner",
         )
@@ -483,25 +483,17 @@ mod tests {
         assert_eq!(store.owners("inference/").await?, vec!["inference/local"]);
         // A prefix is matched literally: `_` is not a wildcard and case counts.
         store
-            .set_configuration(
-                "witmproxy/no_shorts/x",
-                "k",
-                &serde_json::json!({"str": "a"}),
-            )
+            .set_configuration("proxy/no_shorts/x", "k", &serde_json::json!({"str": "a"}))
             .await?;
         store
-            .set_configuration(
-                "witmproxy/noXshorts/y",
-                "k",
-                &serde_json::json!({"str": "b"}),
-            )
+            .set_configuration("proxy/noXshorts/y", "k", &serde_json::json!({"str": "b"}))
             .await?;
         store
             .set_configuration("Inference/upper", "k", &serde_json::json!({"str": "c"}))
             .await?;
         assert_eq!(
-            store.owners("witmproxy/no_shorts/").await?,
-            vec!["witmproxy/no_shorts/x"]
+            store.owners("proxy/no_shorts/").await?,
+            vec!["proxy/no_shorts/x"]
         );
         assert_eq!(store.owners("inference/").await?, vec!["inference/local"]);
 

@@ -379,7 +379,7 @@ where
     let broker_invs = broker::serve(&resets, broker_p)
         .await
         .context("failed to serve broker")?;
-    // Native applications (witmproxy) register, prove a key per connection
+    // Native applications register, prove a key per connection
     // and hold their grants here, on every transport: the handshake refuses
     // a page or a peer itself, so it needs no transport of its own.
     let app_invs = applications::serve(&resets, apps_p.clone())
@@ -640,11 +640,8 @@ fn a_socket_with_an_origin_is_never_an_application() {
     let sessions = AppSessions::new();
     let conn = crate::next_connection();
     assert_eq!(socket_app(None, &sessions, conn), None);
-    sessions.bind(conn, "witmproxy".to_string());
-    assert_eq!(
-        socket_app(None, &sessions, conn).as_deref(),
-        Some("witmproxy")
-    );
+    sessions.bind(conn, "proxy".to_string());
+    assert_eq!(socket_app(None, &sessions, conn).as_deref(), Some("proxy"));
     assert_eq!(
         socket_app(Some("https://evil.example"), &sessions, conn),
         None
@@ -994,7 +991,7 @@ pub fn bind_unix(path: &std::path::Path) -> anyhow::Result<tokio::net::UnixListe
     // socket ends at. With the socket's own name, the process id and a
     // nanosecond stamp in the directory's name it was 44 bytes longer, so
     // a socket path over about 64 bytes could not be bound at all (a home
-    // directory of twenty characters under `witm run --user
+    // directory of twenty characters under an application's per-user
     // --plugins-icanhaz child`). Now it is the socket's directory and
     // twelve bytes: no longer than the final path for a socket name of
     // eleven bytes or more (`icanhazd.sock` is thirteen), so what a client
@@ -1547,7 +1544,7 @@ mod locality_tests {
             "prove"
         ));
         let app = ReqCtx {
-            app: Some("witmproxy".into()),
+            app: Some("proxy".into()),
             ..remote.clone()
         };
         assert!(anonymous_may_call(

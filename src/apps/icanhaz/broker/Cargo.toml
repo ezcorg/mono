@@ -4,14 +4,14 @@ version = "0.0.0"
 license = "AGPL-3.0-only"
 edition = "2021"
 publish = false
-description = "icanhaz's consent broker as a library: the grant store (minted instances over ezcap membranes), certificates and sturdy references, consent surfaces, the durable store and declared configuration. The daemon (icanhaz-host) and witmproxy both embed it."
+description = "icanhaz's consent broker as a library: the grant store (minted instances over ezcap membranes), certificates and sturdy references, consent surfaces, the durable store and declared configuration. The daemon (icanhaz-host) embeds it, and an application may too."
 
 [lib]
 path = "src/lib.rs"
 
 [features]
 # `applications::serve_tcp_session`, a loopback serve for an embedding host's
-# tests (witmproxy's); never for serving anyone.
+# tests (an application's); never for serving anyone.
 test-helpers = []
 
 [dependencies]

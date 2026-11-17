@@ -476,12 +476,12 @@ async fn foreign_consent_returns_the_conjoined_scope_and_issues_nothing() {
             };
             match &req.want {
                 Want::Foreign { kind, summary } => {
-                    assert_eq!(kind, "witmproxy:plugin/capabilities.local-storage-client");
+                    assert_eq!(kind, "proxy:plugin/capabilities.local-storage-client");
                     assert_eq!(summary, "local storage for @ezco/noshorts");
                 }
                 other => panic!("expected a foreign want, got {other:?}"),
             }
-            assert_eq!(req.requester, "witmproxy");
+            assert_eq!(req.requester, "proxy");
             assert!(pending.resolve(
                 &req.id,
                 Some(Approval {
@@ -498,12 +498,12 @@ async fn foreign_consent_returns_the_conjoined_scope_and_issues_nothing() {
         .consent(
             ReqCtx::default(),
             CapabilityWire {
-                kind: "witmproxy:plugin/capabilities.local-storage-client".to_string(),
+                kind: "proxy:plugin/capabilities.local-storage-client".to_string(),
                 scope: scope(r#"call.args.key.startsWith("seen/")"#),
             },
             "local storage for @ezco/noshorts".to_string(),
             "remember seen posts".to_string(),
-            "witmproxy".to_string(),
+            "proxy".to_string(),
         )
         .await
         .expect("wrpc ok")
@@ -521,7 +521,7 @@ async fn foreign_consent_returns_the_conjoined_scope_and_issues_nothing() {
     // The auto-approving and auto-denying stand-ins behave as for native kinds.
     let auto = BrokerProvider::new(store.clone(), Consent::AutoApprove, Pairings::shared());
     let cap = CapabilityWire {
-        kind: "witmproxy:plugin/capabilities.logger".to_string(),
+        kind: "proxy:plugin/capabilities.logger".to_string(),
         scope: scope("true"),
     };
     assert!(auto

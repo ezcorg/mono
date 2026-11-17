@@ -37,11 +37,11 @@ fn provided(app: &str, digest: &str, kind: &str) -> CapabilityKind {
     })
 }
 
-/// A store with the kv kind declared by `witmproxy` under digest `d1`.
+/// A store with the kv kind declared by `proxy` under digest `d1`.
 fn declared_store() -> GrantStore {
     let store = GrantStore::default();
     store
-        .add_environment(&provided_env_key("witmproxy", "d1", KV), kv_env())
+        .add_environment(&provided_env_key("proxy", "d1", KV), kv_env())
         .expect("environment added");
     store
 }
@@ -58,7 +58,7 @@ fn issue_app(
         scope,
         summary,
         GrantStore::<CapabilityKind>::FOREVER,
-        Holder::application("witmproxy", subject),
+        Holder::application("proxy", subject),
         Vec::new(),
     )
 }
@@ -81,19 +81,19 @@ fn get(key: &str) -> AdmitCall {
 #[test]
 fn holders_compare_application_subject_and_principal_kind_exactly() {
     let mut store = declared_store();
-    let kind = provided("witmproxy", "d1", KV);
+    let kind = provided("proxy", "d1", KV);
     let token = issue_app(&mut store, kind, EzScope::unrestricted(), Some("b:c")).unwrap();
 
-    assert!(store.held_by(&token, &Holder::application("witmproxy", Some("b:c"))));
+    assert!(store.held_by(&token, &Holder::application("proxy", Some("b:c"))));
     // The application itself, another subject, another application.
-    assert!(!store.held_by(&token, &Holder::application("witmproxy", None)));
-    assert!(!store.held_by(&token, &Holder::application("witmproxy", Some("b"))));
+    assert!(!store.held_by(&token, &Holder::application("proxy", None)));
+    assert!(!store.held_by(&token, &Holder::application("proxy", Some("b"))));
     assert!(!store.held_by(&token, &Holder::application("other", Some("b:c"))));
     // A principal whose id reads the same but that is no application's: the
-    // principal id `witmproxy:b:c` is for people, not for checks.
+    // principal id `proxy:b:c` is for people, not for checks.
     let lookalike = Holder::principal(Principal {
         kind: PrincipalKind::InstalledApp,
-        id: "witmproxy:b:c".to_string(),
+        id: "proxy:b:c".to_string(),
         display_name: None,
     });
     assert!(!store.held_by(&token, &lookalike));
@@ -101,9 +101,9 @@ fn holders_compare_application_subject_and_principal_kind_exactly() {
     let peer = Holder {
         principal: Principal {
             kind: PrincipalKind::Peer,
-            ..Holder::application("witmproxy", Some("b:c")).principal
+            ..Holder::application("proxy", Some("b:c")).principal
         },
-        app: Some("witmproxy".to_string()),
+        app: Some("proxy".to_string()),
         subject: Some("b:c".to_string()),
     };
     assert!(!store.held_by(&token, &peer));
@@ -116,14 +116,14 @@ async fn granted_lists_only_the_callers_own_holder() {
     let grants = Arc::new(Mutex::new(declared_store()));
     let for_subject = issue_app(
         &mut grants.lock().unwrap(),
-        provided("witmproxy", "d1", KV),
+        provided("proxy", "d1", KV),
         EzScope::unrestricted(),
         Some("@ezco/noshorts"),
     )
     .unwrap();
     let provider = BrokerProvider::new(grants.clone(), Consent::AutoApprove, Pairings::shared());
     let app = crate::ReqCtx {
-        app: Some("witmproxy".to_string()),
+        app: Some("proxy".to_string()),
         ..Default::default()
     };
     // The application's session lists what it holds for itself, not what it
@@ -210,12 +210,12 @@ fn a_restricted_grant_with_no_instance_is_denied() {
 #[test]
 fn opaque_grants_take_closed_clauses_and_are_never_admitted_here() {
     let mut store = GrantStore::default();
-    let event = "witmproxy:plugin/events.request";
-    let key = provided_env_key("witmproxy", "d1", event);
+    let event = "proxy:plugin/events.request";
+    let key = provided_env_key("proxy", "d1", event);
     // Not declared opaque (and no environment): refused.
     assert!(issue_app(
         &mut store,
-        provided("witmproxy", "d1", event),
+        provided("proxy", "d1", event),
         EzScope {
             when: r#"request.host == "youtube.com""#.into(),
             allow: "true".into()
@@ -228,7 +228,7 @@ fn opaque_grants_take_closed_clauses_and_are_never_admitted_here() {
     for escape in ["true) || (true", "(true", ""] {
         let refused = issue_app(
             &mut store,
-            provided("witmproxy", "d1", event),
+            provided("proxy", "d1", event),
             EzScope {
                 when: escape.into(),
                 allow: "true".into(),
@@ -242,7 +242,7 @@ fn opaque_grants_take_closed_clauses_and_are_never_admitted_here() {
     }
     let token = issue_app(
         &mut store,
-        provided("witmproxy", "d1", event),
+        provided("proxy", "d1", event),
         EzScope {
             when: r#"request.host == "youtube.com""#.into(),
             allow: "true".into(),
@@ -289,7 +289,7 @@ fn rescope_keeps_the_token_and_counters_and_binds_descendants() {
     let mut store = declared_store();
     let token = issue_app(
         &mut store,
-        provided("witmproxy", "d1", KV),
+        provided("proxy", "d1", KV),
         EzScope::allow("state.calls < 4"),
         Some("@ezco/noshorts"),
     )
@@ -341,7 +341,7 @@ fn narrowing_an_application_grant_does_not_reset_its_budget() {
     let mut store = declared_store();
     let token = issue_app(
         &mut store,
-        provided("witmproxy", "d1", KV),
+        provided("proxy", "d1", KV),
         EzScope::allow("state.calls < 1"),
         None,
     )
@@ -400,7 +400,7 @@ fn application_grants_need_not_lapse() {
     let mut store = declared_store();
     let token = issue_app(
         &mut store,
-        provided("witmproxy", "d1", KV),
+        provided("proxy", "d1", KV),
         EzScope::unrestricted(),
         None,
     )
@@ -412,7 +412,7 @@ fn application_grants_need_not_lapse() {
         .find(|g| g.id == token)
         .expect("listed");
     assert!(view.forever);
-    assert_eq!(view.app.as_deref(), Some("witmproxy"));
+    assert_eq!(view.app.as_deref(), Some("proxy"));
     assert_eq!(view.kind, KV);
 }
 
@@ -422,15 +422,15 @@ fn application_grants_need_not_lapse() {
 
 #[test]
 fn a_provided_kind_round_trips_through_its_json_form() {
-    let kind = provided("witmproxy", "d1", KV);
+    let kind = provided("proxy", "d1", KV);
     assert_eq!(kind.tag(), "provided");
-    assert_eq!(kind.env_key(), format!("witmproxy#d1#{KV}"));
+    assert_eq!(kind.env_key(), format!("proxy#d1#{KV}"));
     assert_eq!(kind.path(), KV);
     let back = kind_from_json(&kind_to_json(&kind)).expect("parses");
     assert_eq!(kind_to_json(&back), kind_to_json(&kind));
     let bare = CapabilityKind::Provided(ProvidedRequest {
         kind: KV.into(),
-        app: "witmproxy".into(),
+        app: "proxy".into(),
         pinned: None,
         declaration: None,
     });
@@ -452,14 +452,14 @@ async fn revoke_then_restart_does_not_bring_a_grant_back() {
         let mut g = before.lock().unwrap();
         let kept = issue_app(
             &mut g,
-            provided("witmproxy", "d1", KV),
+            provided("proxy", "d1", KV),
             EzScope::allow(r#"call.args.key.startsWith("seen/")"#),
             Some("a"),
         )
         .unwrap();
         let gone = issue_app(
             &mut g,
-            provided("witmproxy", "d1", KV),
+            provided("proxy", "d1", KV),
             EzScope::unrestricted(),
             Some("b"),
         )
@@ -477,7 +477,7 @@ async fn revoke_then_restart_does_not_bring_a_grant_back() {
     GrantStore::restore(&after, &db).await;
     let g = after.lock().unwrap();
     assert!(g.held_grant(&gone).is_none());
-    assert_eq!(g.tokens_held("witmproxy", None), vec![kept.clone()]);
+    assert_eq!(g.tokens_held("proxy", None), vec![kept.clone()]);
     let held = g.held_grant(&kept).expect("restored");
     assert_eq!(held.subject.as_deref(), Some("a"));
     assert_eq!(held.expires_in(), None);
@@ -495,7 +495,7 @@ async fn a_rescope_persists() {
     GrantStore::restore(&before, &db).await;
     let token = issue_app(
         &mut before.lock().unwrap(),
-        provided("witmproxy", "d1", KV),
+        provided("proxy", "d1", KV),
         EzScope::unrestricted(),
         None,
     )
@@ -520,30 +520,30 @@ async fn restore_drops_what_it_could_not_admit() {
     let db = open_db(&dir).await;
     let before = Arc::new(Mutex::new(declared_store()));
     before.lock().unwrap().add_opaque(&provided_env_key(
-        "witmproxy",
+        "proxy",
         "d1",
-        "witmproxy:plugin/events.request",
+        "proxy:plugin/events.request",
     ));
     GrantStore::restore(&before, &db).await;
     let (restricted, unrestricted, opaque) = {
         let mut g = before.lock().unwrap();
         let restricted = issue_app(
             &mut g,
-            provided("witmproxy", "d1", KV),
+            provided("proxy", "d1", KV),
             EzScope::allow(r#"call.args.key == "x""#),
             None,
         )
         .unwrap();
         let unrestricted = issue_app(
             &mut g,
-            provided("witmproxy", "d1", KV),
+            provided("proxy", "d1", KV),
             EzScope::unrestricted(),
             None,
         )
         .unwrap();
         let opaque = issue_app(
             &mut g,
-            provided("witmproxy", "d1", "witmproxy:plugin/events.request"),
+            provided("proxy", "d1", "proxy:plugin/events.request"),
             EzScope {
                 when: "request.host == \"a\"".into(),
                 allow: "true".into(),
@@ -621,7 +621,7 @@ fn the_feed_logs_issue_rescope_and_revoke_for_application_grants_only() {
 
     let token = issue_app(
         &mut store,
-        provided("witmproxy", "d1", KV),
+        provided("proxy", "d1", KV),
         EzScope::unrestricted(),
         Some("p"),
     )
@@ -631,7 +631,7 @@ fn the_feed_logs_issue_rescope_and_revoke_for_application_grants_only() {
         .rescope(&token, &Narrowing::allow(r#"call.args.key == "x""#))
         .unwrap();
     store.revoke(&token);
-    let read = store.changes_after("witmproxy", &start);
+    let read = store.changes_after("proxy", &start);
     assert!(!read.lost);
     let seen: Vec<(String, bool)> = read
         .changes
@@ -660,7 +660,7 @@ fn the_feed_logs_issue_rescope_and_revoke_for_application_grants_only() {
     // Resuming from the cursor yields nothing new; another application's
     // log is empty.
     assert!(store
-        .changes_after("witmproxy", &read.cursor)
+        .changes_after("proxy", &read.cursor)
         .changes
         .is_empty());
     assert!(store.changes_after("other", &start).changes.is_empty());
@@ -674,17 +674,17 @@ fn the_feed_reports_lost_for_a_foreign_epoch_a_future_revision_or_a_dropped_one(
         epoch: "another-process".into(),
         revision: 0,
     };
-    assert!(store.changes_after("witmproxy", &foreign).lost);
+    assert!(store.changes_after("proxy", &foreign).lost);
     let ahead = Cursor {
         epoch: start.epoch.clone(),
         revision: start.revision + 5,
     };
-    assert!(store.changes_after("witmproxy", &ahead).lost);
+    assert!(store.changes_after("proxy", &ahead).lost);
 
     // Another application's churn, however much, cannot push this one off.
     let mine = issue_app(
         &mut store,
-        provided("witmproxy", "d1", KV),
+        provided("proxy", "d1", KV),
         EzScope::unrestricted(),
         None,
     )
@@ -706,7 +706,7 @@ fn the_feed_reports_lost_for_a_foreign_epoch_a_future_revision_or_a_dropped_one(
             .unwrap();
         store.revoke(&t);
     }
-    let read = store.changes_after("witmproxy", &start);
+    let read = store.changes_after("proxy", &start);
     assert!(!read.lost);
     assert_eq!(read.changes.len(), 1);
     assert_eq!(read.changes[0].token, mine);
@@ -715,16 +715,16 @@ fn the_feed_reports_lost_for_a_foreign_epoch_a_future_revision_or_a_dropped_one(
     for _ in 0..FEED_RING {
         let t = issue_app(
             &mut store,
-            provided("witmproxy", "d1", KV),
+            provided("proxy", "d1", KV),
             EzScope::unrestricted(),
             None,
         )
         .unwrap();
         store.revoke(&t);
     }
-    assert!(store.changes_after("witmproxy", &start).lost);
+    assert!(store.changes_after("proxy", &start).lost);
     let recent = store.cursor();
-    assert!(!store.changes_after("witmproxy", &recent).lost);
+    assert!(!store.changes_after("proxy", &recent).lost);
 }
 
 #[tokio::test]
@@ -737,7 +737,7 @@ async fn a_lineage_still_shares_its_budget_after_a_restart() {
         let mut g = before.lock().unwrap();
         let parent = issue_app(
             &mut g,
-            provided("witmproxy", "d1", KV),
+            provided("proxy", "d1", KV),
             EzScope::allow("state.calls < 3"),
             Some("p"),
         )
@@ -785,7 +785,7 @@ pub(crate) const TRAILING: &str = r#"call.args.key == "k" //"#;
 #[test]
 fn a_comment_is_refused_at_issue_narrow_rescope_and_certify() {
     let mut store = declared_store();
-    let kv = provided("witmproxy", "d1", KV);
+    let kv = provided("proxy", "d1", KV);
     // Issue (what `request`, `request-scoped` and `request-for` reach).
     for allow in [widening(APPROVED), HIDDEN_BUDGET.into(), TRAILING.into()] {
         let issued = issue_app(
@@ -855,8 +855,8 @@ fn a_comment_is_refused_at_issue_narrow_rescope_and_certify() {
 #[test]
 fn a_comment_is_refused_on_an_opaque_grant() {
     let mut store = GrantStore::default();
-    let event = "witmproxy:plugin/events.request";
-    store.add_opaque(&provided_env_key("witmproxy", "d1", event));
+    let event = "proxy:plugin/events.request";
+    store.add_opaque(&provided_env_key("proxy", "d1", event));
     let approved = r#"request.host == "youtube.com""#;
     for when in [
         widening(approved),
@@ -865,7 +865,7 @@ fn a_comment_is_refused_on_an_opaque_grant() {
     ] {
         let refused = issue_app(
             &mut store,
-            provided("witmproxy", "d1", event),
+            provided("proxy", "d1", event),
             EzScope {
                 when: when.clone(),
                 allow: "true".into(),
@@ -876,7 +876,7 @@ fn a_comment_is_refused_on_an_opaque_grant() {
     }
     let token = issue_app(
         &mut store,
-        provided("witmproxy", "d1", event),
+        provided("proxy", "d1", event),
         EzScope {
             when: approved.into(),
             allow: "true".into(),
@@ -901,12 +901,12 @@ fn a_comment_is_refused_on_an_opaque_grant() {
 
 /// Host review, item 1 (amended): every store-level entry point a scope can
 /// come through, in one table, each handed a clause with a comment. Each
-/// must refuse it (the wire paths, the tray's and witmproxy's are tried in
+/// must refuse it (the wire paths, the tray's and proxy's are tried in
 /// their own tests: `applications_tests`, `broker::tests::a_comment_does_
-/// not_ride_a_pairing`, witmproxy's `plugins::grants` tests).
+/// not_ride_a_pairing`, proxy's `plugins::grants` tests).
 #[tokio::test]
 async fn no_entry_point_skips_the_canonical_scope() {
-    let kv = provided("witmproxy", "d1", KV);
+    let kv = provided("proxy", "d1", KV);
     let comment = HIDDEN_BUDGET;
     let comment_scope = EzScope {
         when: "true".into(),
@@ -919,11 +919,10 @@ async fn no_entry_point_skips_the_canonical_scope() {
     // Each entry returns whether the comment got through.
     let entries: &[Entry] = &[
         ("issue_for", |s, _, scope, _| {
-            issue_app(s, provided("witmproxy", "d1", KV), scope.clone(), None).is_ok()
+            issue_app(s, provided("proxy", "d1", KV), scope.clone(), None).is_ok()
         }),
         ("check_scope", |s, _, scope, _| {
-            s.check_scope(&provided("witmproxy", "d1", KV), scope)
-                .is_ok()
+            s.check_scope(&provided("proxy", "d1", KV), scope).is_ok()
         }),
         ("rescope", |s, token, _, clause| {
             s.rescope(token, &Narrowing::allow(clause)).is_ok()
@@ -963,7 +962,7 @@ async fn no_entry_point_skips_the_canonical_scope() {
                 s.redeem(
                     &linked.encode(),
                     &ezcap::Presented::default(),
-                    Holder::application("witmproxy", None),
+                    Holder::application("proxy", None),
                 )
                 .is_ok()
             },
@@ -977,7 +976,7 @@ async fn no_entry_point_skips_the_canonical_scope() {
                 .remember(
                     None,
                     "https://a.example",
-                    &provided("witmproxy", "d1", KV),
+                    &provided("proxy", "d1", KV),
                     // The control's scope: a pairing covers only the very
                     // text it approved (second host review, B1).
                     &EzScope::allow(APPROVED)
@@ -987,7 +986,7 @@ async fn no_entry_point_skips_the_canonical_scope() {
             pairings.check(
                 &secret,
                 "https://a.example",
-                &provided("witmproxy", "d1", KV),
+                &provided("proxy", "d1", KV),
                 &EzScope {
                     when: "true".into(),
                     allow: widening(APPROVED),
@@ -995,7 +994,7 @@ async fn no_entry_point_skips_the_canonical_scope() {
             ) || pairings.check(
                 &secret,
                 "https://a.example",
-                &provided("witmproxy", "d1", KV),
+                &provided("proxy", "d1", KV),
                 scope,
             )
         }),
@@ -1029,10 +1028,10 @@ async fn no_entry_point_skips_the_canonical_scope() {
         parent: None,
         summary: String::new(),
         expires_unix: unix_now() + 600,
-        principal: ("installed-app".into(), "witmproxy".into(), None),
+        principal: ("installed-app".into(), "proxy".into(), None),
         sturdy: vec![],
         via: vec![],
-        app: Some("witmproxy".into()),
+        app: Some("proxy".into()),
         subject: None,
         revision: 0,
         counters: HashMap::new(),
@@ -1163,7 +1162,7 @@ fn a_lineage_is_at_most_eight_narrowings_deep() {
     let mut store = declared_store();
     let root = issue_app(
         &mut store,
-        provided("witmproxy", "d1", KV),
+        provided("proxy", "d1", KV),
         EzScope::unrestricted(),
         None,
     )
@@ -1192,7 +1191,7 @@ fn a_lineage_is_at_most_eight_narrowings_deep() {
     let redeemed = store.redeem(
         &cert.encode(),
         &ezcap::Presented::default(),
-        Holder::application("witmproxy", None),
+        Holder::application("proxy", None),
     );
     assert!(
         matches!(&redeemed, Err(Denied::Unsupported(why)) if why.contains("deep")),
@@ -1234,7 +1233,7 @@ fn one_principal_holds_at_most_4096_live_grants() {
             jailed: true,
         })
     };
-    let holder = || Holder::application("witmproxy", Some("@ezco/noshorts"));
+    let holder = || Holder::application("proxy", Some("@ezco/noshorts"));
     let mut tokens = Vec::new();
     for _ in 0..MAX_GRANTS_PER_PRINCIPAL {
         tokens.push(
@@ -1271,7 +1270,7 @@ fn one_principal_holds_at_most_4096_live_grants() {
             EzScope::unrestricted(),
             String::new(),
             Duration::from_secs(60),
-            Holder::application("witmproxy", Some("@ezco/other")),
+            Holder::application("proxy", Some("@ezco/other")),
             Vec::new(),
         )
         .is_ok());
@@ -1290,7 +1289,7 @@ fn one_principal_holds_at_most_4096_live_grants() {
 }
 
 // ------------------------------------------------------------------------------
-// What a holder's mirror needs (witmproxy's grant store is one)
+// What a holder's mirror needs (proxy's grant store is one)
 // ------------------------------------------------------------------------------
 
 /// A holder that admits calls from a copy of what the daemon holds adopts a
@@ -1299,7 +1298,7 @@ fn one_principal_holds_at_most_4096_live_grants() {
 #[test]
 fn a_mirror_adopts_under_a_given_token_and_moves_to_an_absolute_scope() {
     let mut store = declared_store();
-    let kind = provided("witmproxy", "d1", KV);
+    let kind = provided("proxy", "d1", KV);
     store
         .adopt(
             "daemon-token",
@@ -1307,7 +1306,7 @@ fn a_mirror_adopts_under_a_given_token_and_moves_to_an_absolute_scope() {
             EzScope::allow("state.calls < 3"),
             String::new(),
             GrantStore::<CapabilityKind>::FOREVER,
-            Holder::application("witmproxy", Some("@ezco/noshorts")).principal,
+            Holder::application("proxy", Some("@ezco/noshorts")).principal,
         )
         .expect("adopted");
     // A token already live is never replaced.
@@ -1318,7 +1317,7 @@ fn a_mirror_adopts_under_a_given_token_and_moves_to_an_absolute_scope() {
             EzScope::unrestricted(),
             String::new(),
             GrantStore::<CapabilityKind>::FOREVER,
-            Holder::application("witmproxy", None).principal,
+            Holder::application("proxy", None).principal,
         )
         .is_err());
     assert!(store.admit("daemon-token", get("other/a")).is_ok());
@@ -1349,7 +1348,7 @@ fn a_mirror_adopts_under_a_given_token_and_moves_to_an_absolute_scope() {
         .is_err());
 }
 
-/// Host review (witmproxy half) F11. As found, the writer recorded an
+/// Host review (proxy half) F11. As found, the writer recorded an
 /// outcome for every write and only a claim pruned them, so writes nobody
 /// claims (`persist_counters` on every inference usage frame) grew the
 /// list without bound. Outcomes are recorded only while a mark is open.
@@ -1361,7 +1360,7 @@ async fn unclaimed_write_outcomes_do_not_accumulate() {
     GrantStore::restore(&store, &db).await;
     let token = issue_app(
         &mut store.lock().unwrap(),
-        provided("witmproxy", "d1", KV),
+        provided("proxy", "d1", KV),
         EzScope::unrestricted(),
         None,
     )
@@ -1408,7 +1407,7 @@ async fn unclaimed_write_outcomes_do_not_accumulate() {
     written.await.expect("landed");
 }
 
-/// Host review (witmproxy half) F12. Every anonymous local caller is the
+/// Host review (proxy half) F12. Every anonymous local caller is the
 /// one principal `local`, so one process could fill that principal's whole
 /// quota and leave every other local program refused. Each connection of an
 /// anonymous caller now holds at most `MAX_ANONYMOUS_GRANTS_PER_CONNECTION`

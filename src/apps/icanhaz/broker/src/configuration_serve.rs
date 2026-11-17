@@ -272,7 +272,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
         let mut declared = declared_from_wire(declared);
         // An application declares under its own name only, so nothing it
         // declares can sit on another's prefix or the daemon's (`annotate/`,
-        // `inference/`): `witmproxy:@ezco/noshorts` under `witmproxy/…/`.
+        // `inference/`): `proxy:@ezco/noshorts` under `proxy/…/`.
         if !declared.capability.starts_with(&format!("{app}:"))
             || !declared.owner_prefix.starts_with(&format!("{app}/"))
         {
@@ -755,7 +755,7 @@ mod tests {
             (
                 "an application, on a built-in declaration",
                 crate::ReqCtx {
-                    app: Some("witmproxy".into()),
+                    app: Some("proxy".into()),
                     conn: Some(crate::next_connection()),
                     ..Default::default()
                 },
@@ -830,9 +830,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let provider = ConfigurationProvider::new(registry_in(&dir).await);
         let ok = |r: &Result<(), String>| r.is_ok();
-        let mine = declared("witmproxy:@ezco/noshorts", "witmproxy/@ezco/noshorts/");
+        let mine = declared("proxy:@ezco/noshorts", "proxy/@ezco/noshorts/");
         assert!(ok(&provider
-            .declare(app("witmproxy"), mine.clone())
+            .declare(app("proxy"), mine.clone())
             .await
             .unwrap()));
         // An unbound local process, a peer and a page declare nothing.
@@ -847,13 +847,13 @@ mod tests {
             .is_err());
         // Nothing under another's name, or over the daemon's own rows.
         for (capability, prefix) in [
-            ("other:@ezco/noshorts", "witmproxy/@ezco/noshorts/"),
-            ("witmproxy:@ezco/noshorts", "other/x/"),
-            ("witmproxy:x", "annotate/"),
-            ("annotate", "witmproxy/annotate/"),
+            ("other:@ezco/noshorts", "proxy/@ezco/noshorts/"),
+            ("proxy:@ezco/noshorts", "other/x/"),
+            ("proxy:x", "annotate/"),
+            ("annotate", "proxy/annotate/"),
         ] {
             let res = provider
-                .declare(app("witmproxy"), declared(capability, prefix))
+                .declare(app("proxy"), declared(capability, prefix))
                 .await
                 .unwrap();
             assert!(res.is_err(), "{capability} under {prefix}");
@@ -862,7 +862,7 @@ mod tests {
         assert!(provider
             .declare(
                 app("other"),
-                declared("witmproxy:@ezco/noshorts", "witmproxy/@ezco/noshorts/")
+                declared("proxy:@ezco/noshorts", "proxy/@ezco/noshorts/")
             )
             .await
             .unwrap()
@@ -870,8 +870,8 @@ mod tests {
 
         let set = provider
             .configure(
-                app("witmproxy"),
-                "witmproxy:@ezco/noshorts".into(),
+                app("proxy"),
+                "proxy:@ezco/noshorts".into(),
                 String::new(),
                 vec![str_input("css", "on")],
             )
@@ -879,20 +879,20 @@ mod tests {
             .unwrap();
         assert!(set.is_ok(), "{set:?}");
         let read = provider
-            .configured(app("witmproxy"), "witmproxy/@ezco/noshorts/".into())
+            .configured(app("proxy"), "proxy/@ezco/noshorts/".into())
             .await
             .unwrap();
         assert_eq!(read.expect("its own").instances.len(), 1);
         for who in [app("other"), local] {
             assert!(provider
-                .configured(who.clone(), "witmproxy/@ezco/noshorts/".into())
+                .configured(who.clone(), "proxy/@ezco/noshorts/".into())
                 .await
                 .unwrap()
                 .is_err());
             assert!(provider
                 .configure(
                     who.clone(),
-                    "witmproxy:@ezco/noshorts".into(),
+                    "proxy:@ezco/noshorts".into(),
                     String::new(),
                     vec![str_input("css", "off")]
                 )
@@ -900,16 +900,12 @@ mod tests {
                 .unwrap()
                 .is_err());
             assert!(provider
-                .unconfigure(
-                    who.clone(),
-                    "witmproxy:@ezco/noshorts".into(),
-                    String::new()
-                )
+                .unconfigure(who.clone(), "proxy:@ezco/noshorts".into(), String::new())
                 .await
                 .unwrap()
                 .is_err());
             assert!(provider
-                .undeclare(who, "witmproxy:@ezco/noshorts".into())
+                .undeclare(who, "proxy:@ezco/noshorts".into())
                 .await
                 .unwrap()
                 .is_err());
@@ -918,10 +914,10 @@ mod tests {
         // refused: a page is never an application.
         let page = crate::ReqCtx {
             origin: Some("https://evil.example".to_string()),
-            ..app("witmproxy")
+            ..app("proxy")
         };
         assert!(provider
-            .configured(page, "witmproxy/@ezco/noshorts/".into())
+            .configured(page, "proxy/@ezco/noshorts/".into())
             .await
             .unwrap()
             .is_err());
@@ -932,10 +928,10 @@ mod tests {
         let remote = crate::ReqCtx {
             peer: Some(peer),
             remote: true,
-            ..app("witmproxy")
+            ..app("proxy")
         };
         assert!(provider
-            .configured(remote, "witmproxy/@ezco/noshorts/".into())
+            .configured(remote, "proxy/@ezco/noshorts/".into())
             .await
             .unwrap()
             .is_ok());
@@ -945,7 +941,7 @@ mod tests {
             ..Default::default()
         };
         assert!(provider
-            .configured(unproved, "witmproxy/@ezco/noshorts/".into())
+            .configured(unproved, "proxy/@ezco/noshorts/".into())
             .await
             .unwrap()
             .is_err());
@@ -961,10 +957,8 @@ mod tests {
     async fn a_legacy_declaration_is_dropped_not_adopted() {
         let dir = tempfile::tempdir().unwrap();
         let registry = registry_in(&dir).await;
-        let mut legacy = declared_from_wire(declared(
-            "witmproxy:@ezco/noshorts",
-            "witmproxy/@ezco/noshorts/",
-        ));
+        let mut legacy =
+            declared_from_wire(declared("proxy:@ezco/noshorts", "proxy/@ezco/noshorts/"));
         legacy.application = None;
         registry
             .declare(&legacy)
@@ -972,7 +966,7 @@ mod tests {
             .expect("a row from before the gate");
         registry
             .configure(
-                "witmproxy:@ezco/noshorts",
+                "proxy:@ezco/noshorts",
                 "",
                 &[UserInput {
                     name: "css".into(),
@@ -984,14 +978,14 @@ mod tests {
         let provider = ConfigurationProvider::new(Arc::clone(&registry));
         provider
             .declare(
-                app("witmproxy"),
-                declared("witmproxy:@ezco/noshorts", "witmproxy/@ezco/noshorts/"),
+                app("proxy"),
+                declared("proxy:@ezco/noshorts", "proxy/@ezco/noshorts/"),
             )
             .await
             .unwrap()
             .expect("the application declares its own name");
         let read = provider
-            .configured(app("witmproxy"), "witmproxy/@ezco/noshorts/".into())
+            .configured(app("proxy"), "proxy/@ezco/noshorts/".into())
             .await
             .unwrap()
             .expect("its own now");
@@ -1000,10 +994,10 @@ mod tests {
             "the legacy values were adopted: {read:?}"
         );
         let d = registry
-            .find("witmproxy:@ezco/noshorts")
+            .find("proxy:@ezco/noshorts")
             .await
             .expect("declared");
-        assert_eq!(d.application.as_deref(), Some("witmproxy"));
+        assert_eq!(d.application.as_deref(), Some("proxy"));
     }
 
     fn grant(store: &Arc<std::sync::Mutex<GrantStore>>, capability: &str, write: bool) -> String {

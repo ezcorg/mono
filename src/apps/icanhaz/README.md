@@ -92,7 +92,7 @@ browser / editor / agent ──wRPC──▶ router ──▶ [wrapper …] ─�
   redeemed at the issuing broker (locally, or over **iroh** from another
   machine) it becomes a grant of the recipient's own, and calls on it are
   forwarded to the broker that holds the source.
-- **Applications.** A native program (witmproxy) registers a name and an
+- **Applications.** A native program (an application) registers a name and an
   Ed25519 public key over `icanhaz:nocap/applications` (consent shows the
   key's fingerprint), then on each connection answers a signed challenge and
   checks the daemon's signature against the key it pinned. That binds the
@@ -103,7 +103,7 @@ browser / editor / agent ──wRPC──▶ router ──▶ [wrapper …] ─�
   tray lists, narrows in place and revokes them, and they survive a restart.
   A page or a peer never binds a session. A subject is an identifier,
   `[A-Za-z0-9@/_.:+-]{1,128}` (what a plugin id is), never free text.
-  witmproxy holds its plugins' grants here this way in every mode with a
+  An application holds its plugins' grants here this way in every mode with a
   daemon (see its README).
 
 ## Repository layout
@@ -114,7 +114,7 @@ src/apps/icanhaz/
                   capability interfaces, host.wit (raw layer), nocap.wit (types,
                   resources.drop); deps/ committed, refreshed by `wkg wit fetch`
   broker/         icanhaz-broker: grant store, scopes, certificates, consent,
-                  pairings, durable state (also linked by witmproxy)
+                  pairings, durable state (also linked by applications)
   client/         icanhaz-client: what a native application links to reach a
                   daemon (multiplexed WebSocket, in-memory, TCP), call
                   deadlines, the generated broker and configuration stubs
@@ -178,7 +178,7 @@ known without registering (not persisted; public keys, so not a secret).
 Inference backends are reached over HTTPS trusting the bundled Mozilla roots
 and, beside them, the machine's own store, or the PEM file `SSL_CERT_FILE`
 names (`SSL_CERT_DIR` for directories) when set: a TLS-inspecting proxy the
-machine trusts (witmproxy is one) works. `HTTPS_PROXY`, `HTTP_PROXY`,
+machine trusts (a filtering proxy, say) works. `HTTPS_PROXY`, `HTTP_PROXY`,
 `ALL_PROXY` and `NO_PROXY` are honoured. The trust applies to every HTTP
 client in the daemon, registry pulls (`oci://…`) included: cargo unifies the
 `reqwest` feature across the crates that use it. The Anthropic backend never
@@ -306,7 +306,7 @@ Calls on one component share its store, which runs on one task: many in
 flight overlap their transport, not their execution. A process with no
 `tracing` subscriber pays for every span's fields (`tracing`'s `log`
 feature records them for the `log` crate), and wRPC's frame writer records
-its buffer in hex: install one, as `icanhazd`, the tray and witmproxy do.
+its buffer in hex: install one, as `icanhazd` and the tray do, and an application should.
 Without it the 64 KiB call is ~1,100 a second.
 
 ## Tests
@@ -346,18 +346,18 @@ rights; an operator-only call over it says to use the socket.
 ### Grants and applications from the command line
 
 What the tray's Grants tab and applications list do, for a daemon with no
-tray (a headless `icanhazd`, or the child witmproxy starts: name its
+tray (a headless `icanhazd`, or the child an application starts: name its
 socket with `--daemon unix:<its data directory>/icanhazd.sock`). The
 operator's only: from loopback TCP, an application session or an iroh
 peer every one of these is refused (`icanhaz:nocap/operator`).
 
 ```sh
-icanhaz grants list [--holder witmproxy] [--subject <plugin>] [--json]
+icanhaz grants list [--holder <application>] [--subject <plugin>] [--json]
 icanhaz grants show <grant>
 icanhaz grants narrow <grant> '<clause>' [--check]   # --check: show the result, change nothing
 icanhaz grants revoke <grant>                        # and what was narrowed from it
 icanhaz applications list [--json]
-icanhaz applications remote witmproxy on|off         # may it bind from another machine (iroh); refused on a child witm owns, where it is given in the daemon's configuration
+icanhaz applications remote <application> on|off     # may it bind from another machine (iroh); refused on a child an application owns, where it is given in the daemon's configuration
 ```
 
 A grant is named by its **handle**, 16 hex digits (a unique prefix of four
@@ -371,7 +371,7 @@ Capping the YouTube plugin's labelling budget, then reading what it spent:
 
 ```console
 $ icanhaz grants list --subject ezco/ytfilter@3f9a0c1e7b2d4a6f8e1c5b9d0a7f3e2c
-witmproxy (application)
+proxy (application)
   ezco/ytfilter@3f9a0c1e7b2d4a6f8e1c5b9d0a7f3e2c
     6e7d4827accf0646  inference  [inference (any configured model)]
         allow: day tokens so far is below 200000
@@ -394,7 +394,7 @@ narrowed; now: …
 The clause is conjoined with the scope the grant has (to `allow`; to
 `when` for a grant its application scopes, an event grant), so the result
 is never wider whatever the clause says; the grant keeps its token and its
-spend, and witmproxy's copy follows on its change feed. A clause that does
+spend, and the application's copy follows on its change feed. A clause that does
 not parse, is too large, or names nothing the grant's calls bind is refused
 with the daemon's sentence.
 
@@ -448,7 +448,7 @@ they connect. What answers:
 
 - an **application session** (the `applications` handshake on a socket, or
   the in-process transport), for the declarations *that application* made:
-  it declares under its own name (`witmproxy:…`, owner prefix `witmproxy/…`),
+  it declares under its own name (`<application>:…`, owner prefix `<application>/…`),
   and only it reads them back (secrets included: it is their consumer) or
   changes them;
 - the holder of a **`configuration` grant** for one of the daemon's own

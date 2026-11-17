@@ -115,7 +115,7 @@ pub fn declared() -> Declared {
 // The second client: `icanhaz annotate`
 // ==============================================================================
 
-// The command line is a client like witmproxy will be: it asks the broker
+// The command line is a client like any application: it asks the broker
 // for an inference grant and an annotate grant that is lent it (consent
 // decides both), opens a session on the annotate grant, and prints one JSON
 // line per outcome. It holds the grants for one run and revokes them after.

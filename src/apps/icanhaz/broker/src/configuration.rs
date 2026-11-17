@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Declared configuration: what a capability asks the user to fill in, typed by
-//! an `ezco:ezcap/forms` schema (the analogue of a witmproxy plugin's
+//! an `ezco:ezcap/forms` schema (the analogue of an application plugin's
 //! configuration), and the generic operations the consent app uses to list,
 //! add, edit and remove configured instances.
 //!
@@ -170,7 +170,7 @@ pub struct UserInput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Declared {
     /// The capability's registry id (`inference`), or another host's name
-    /// for its part (`witmproxy:@ezco/noshorts`).
+    /// for its part (`proxy:@ezco/noshorts`).
     pub capability: String,
     /// What an instance is, for the form's heading (`backend`).
     pub instance_noun: String,
@@ -752,32 +752,29 @@ mod tests {
         // The host's own declaration cannot be shadowed.
         assert!(registry.declare(&schema()).await.is_err());
         let plugin = Declared {
-            capability: "witmproxy:@ezco/noshorts".into(),
+            capability: "proxy:@ezco/noshorts".into(),
             instance_noun: "configuration".into(),
-            owner_prefix: "witmproxy/@ezco/noshorts/".into(),
+            owner_prefix: "proxy/@ezco/noshorts/".into(),
             single: true,
             fields: vec![
                 Field::new("limit", InputType::Number, "how many"),
                 Field::new("token", InputType::Secret, "auth").optional(),
             ],
             description: Some("Hides shorts".into()),
-            application: Some("witmproxy".into()),
+            application: Some("proxy".into()),
         };
         registry.declare(&plugin).await.unwrap();
         let listed = registry.declared().await;
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[1], plugin);
-        let before = registry
-            .configured("witmproxy/@ezco/noshorts/")
-            .await
-            .unwrap();
+        let before = registry.configured("proxy/@ezco/noshorts/").await.unwrap();
         assert_eq!(before.revision, 0);
         assert!(before.instances.is_empty());
 
         // The tray writes (a single declaration ignores the instance name).
         registry
             .configure(
-                "witmproxy:@ezco/noshorts",
+                "proxy:@ezco/noshorts",
                 "whatever",
                 &[
                     input("limit", Value::Number(3.0)),
@@ -786,10 +783,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let after = registry
-            .configured("witmproxy/@ezco/noshorts/")
-            .await
-            .unwrap();
+        let after = registry.configured("proxy/@ezco/noshorts/").await.unwrap();
         assert_eq!(after.revision, 1);
         assert_eq!(after.instances.len(), 1);
         assert_eq!(after.instances[0].0, SINGLE);
@@ -805,15 +799,9 @@ mod tests {
             .iter()
             .any(|v| v.name == "token" && v.value.is_none() && v.set));
 
-        assert!(registry
-            .undeclare("witmproxy:@ezco/noshorts")
-            .await
-            .unwrap());
+        assert!(registry.undeclare("proxy:@ezco/noshorts").await.unwrap());
         assert_eq!(registry.declared().await.len(), 1);
-        assert!(registry
-            .configured("witmproxy/@ezco/noshorts/")
-            .await
-            .is_err());
+        assert!(registry.configured("proxy/@ezco/noshorts/").await.is_err());
     }
 
     #[tokio::test]

@@ -2748,7 +2748,7 @@ fn holding_confirmations(
 }
 
 /// Host review 12, H3: what the rules and the batch decided is stored
-/// before the confirmations run. A caller with a deadline (witmproxy's
+/// before the confirmations run. A caller with a deadline (proxy's
 /// background `complete` has sixty seconds) drops a call whose
 /// confirmations are slow, and that aborts the handler; the batch was paid
 /// for, and its answers that need no confirmation must not be lost with

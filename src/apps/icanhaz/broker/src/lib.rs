@@ -5,13 +5,13 @@
 //! a consent decision, and is issued a grant: a minted instance over an
 //! `ezco:ezcap` membrane, narrowable, revocable, certifiable. Everything a
 //! host needs to *be* a broker lives here; serving capabilities over
-//! transports is the daemon's job (`icanhaz-host`), and witmproxy embeds this
+//! transports is the daemon's job (`icanhaz-host`), and an application may embed this
 //! crate so its plugin capabilities are grants too.
 //!
 //!   - [`broker`]: the grant store, consent, pairings, hosts, certificates,
 //!     the wRPC broker handler and client stubs.
 //!   - [`applications`]: `icanhaz:nocap/applications`, native programs
-//!     (witmproxy) that register a key, prove it per connection, declare
+//!     (applications) that register a key, prove it per connection, declare
 //!     the kinds they provide, and hold their grants here.
 //!   - [`approve`]: the consent surface (notification + loopback approval page).
 //!   - [`store`]: the durable store (encrypted SQLite): declared configuration
@@ -316,8 +316,8 @@ mod app_sessions_tests {
         let sessions = AppSessions::new();
         let (a, b) = (next_connection(), next_connection());
         assert_eq!(sessions.app_of(a), None);
-        sessions.bind(a, "witmproxy".to_string());
-        assert_eq!(sessions.app_of(a).as_deref(), Some("witmproxy"));
+        sessions.bind(a, "proxy".to_string());
+        assert_eq!(sessions.app_of(a).as_deref(), Some("proxy"));
         // Another connection is not touched by the binding.
         assert_eq!(sessions.app_of(b), None);
         // Clones share the table: the transport and the handshake handler
@@ -343,10 +343,10 @@ mod app_sessions_tests {
             std::sync::Arc::new(move |conn| heard.lock().unwrap().push(conn))
         });
         let (a, b, c) = (next_connection(), next_connection(), next_connection());
-        sessions.bind(a, "witmproxy".to_string());
-        sessions.bind(b, "witmproxy".to_string());
+        sessions.bind(a, "proxy".to_string());
+        sessions.bind(b, "proxy".to_string());
         sessions.bind(c, "notes".to_string());
-        sessions.forget_app("witmproxy");
+        sessions.forget_app("proxy");
         assert_eq!(sessions.app_of(a), None);
         assert_eq!(sessions.app_of(b), None);
         assert_eq!(sessions.app_of(c).as_deref(), Some("notes"));

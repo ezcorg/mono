@@ -74,7 +74,7 @@ impl Links {
 // The route
 // ==============================================================================
 //
-// A caller invokes `witmproxy:host/plugin-storage@0.1.0#get` at the daemon
+// A caller invokes `proxy:host/plugin-storage@0.1.0#get` at the daemon
 // as it would any capability, its grant token first. The daemon serves that
 // function itself: one dispatcher per served function per transport,
 // registered the first time any application declares the interface (wRPC

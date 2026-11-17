@@ -59,7 +59,7 @@ ezdb = { path = "../../../rust/ezdb" }
 # Inference providers over HTTP (OpenAI-compatible, Anthropic). Trusts the
 # bundled webpki roots (`rustls-tls`) and, beside them, the machine's own
 # store or the PEM file `SSL_CERT_FILE` names (`rustls-tls-native-roots`), so
-# a user behind a TLS-inspecting proxy (witmproxy itself) reaches their
+# a user behind a TLS-inspecting proxy (a filtering proxy, say) reaches their
 # backend. Proxies come from `HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` (reqwest's
 # default). See `providers::http_client`.
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "rustls-tls-native-roots"] }

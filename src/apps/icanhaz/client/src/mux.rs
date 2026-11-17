@@ -255,7 +255,7 @@ pub fn is_loopback(url: &str) -> anyhow::Result<bool> {
 /// Split `ws://host[:port][/path]` into what to dial (`host:port`).
 fn authority_of(url: &str) -> anyhow::Result<String> {
     // TODO: `wss://` (TLS, with the daemon's identity pinned) for a daemon
-    // reached beyond loopback, which witmproxy refuses until then; today such a
+    // reached beyond loopback, which an application should refuse until then; today such a
     // daemon sits behind a tailnet or a TLS terminator that speaks `ws://`.
     let rest = url
         .strip_prefix("ws://")

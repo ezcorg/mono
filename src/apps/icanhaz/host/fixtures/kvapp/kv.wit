@@ -1,6 +1,6 @@
 // The test application of `provided_tests.rs` and `tests/provided_daemon.rs`:
 // a small key-value store the application `kvapp` serves through the daemon,
-// one store per pin (as witmproxy's plugin storage is one per plugin).
+// one store per pin (as a plugin host's storage is one per plugin).
 package kvapp:store@0.1.0;
 
 interface kv {

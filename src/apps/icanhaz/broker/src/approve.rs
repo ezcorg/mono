@@ -155,8 +155,7 @@ pub fn notify(req: &PendingRequest, approve_url: &str) {
     {
         // Strip quotes/newlines so the AppleScript string can't be broken out of.
         let safe = body.replace('"', "'").replace(['\n', '\r'], " ");
-        let script =
-            format!("display notification \"{safe}\" with title \"icanhaz\"");
+        let script = format!("display notification \"{safe}\" with title \"icanhaz\"");
         let _ = std::process::Command::new("osascript")
             .arg("-e")
             .arg(script)

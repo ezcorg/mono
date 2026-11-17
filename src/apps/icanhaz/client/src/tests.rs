@@ -388,7 +388,7 @@ async fn a_registration_reply_the_pinned_key_did_not_sign_is_refused() {
                 self.0.confirm(identity)
             }
         }
-        let session = Session::new("witmproxy", key, Shared(Arc::clone(&pins))).registering("r");
+        let session = Session::new("proxy", key, Shared(Arc::clone(&pins))).registering("r");
         let err = session
             .establish(&client, "test")
             .await
@@ -404,7 +404,7 @@ async fn a_registration_reply_the_pinned_key_did_not_sign_is_refused() {
 /// Review E9: the identity file is believed only when it is a regular file
 /// owned by whom it should be (this process's uid, or an owner named
 /// explicitly), writable by nobody else, in a directory nobody else can
-/// write. As found only the mode was checked, and a root witmproxy can read
+/// write. As found only the mode was checked, and a root proxy can read
 /// a `0600` file of anyone's.
 #[cfg(unix)]
 #[tokio::test]

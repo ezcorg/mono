@@ -34,7 +34,7 @@
 //! let daemon = Client::mux("ws://127.0.0.1:7777").expect("a ws:// url");
 //! let snapshot = Client::call(
 //!     CONTROL_DEADLINE,
-//!     configuration::configured(&daemon, (), "witmproxy/@ezco/noshorts/"),
+//!     configuration::configured(&daemon, (), "proxy/@ezco/noshorts/"),
 //! )
 //! .await?;
 //! # let _ = snapshot;

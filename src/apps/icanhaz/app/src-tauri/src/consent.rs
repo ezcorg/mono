@@ -67,13 +67,13 @@ pub enum CapabilityDto {
     Inference {
         models: Vec<String>,
     },
-    /// A kind another host asked about on behalf of its caller (witmproxy's
+    /// A kind another host asked about on behalf of its caller (an application's
     /// plugin capabilities): known by path, narrowed only through the scope.
     Foreign {
         path: String,
         summary: String,
     },
-    /// A kind a registered application provides (witmproxy's plugin
+    /// A kind a registered application provides (a plugin host's plugin
     /// capabilities): its path, the application, and what the grant is
     /// pinned to there (a plugin id). Narrowed only through the scope.
     Provided {
@@ -400,7 +400,7 @@ fn list_grants_in(grants: &GrantStore) -> Vec<GrantDto> {
             let (kind, _, _, _) = grants.inspect(&view.id).ok()?;
             let (what, provided_by) = match &kind {
                 CapabilityKind::Provided(p) => {
-                    // `witmproxy:plugin/capabilities.local-storage-client`:
+                    // `proxy:plugin/capabilities.local-storage-client`:
                     // drop the package and the interface.
                     let resource = p.kind.rsplit('/').next().unwrap_or(&p.kind);
                     let resource = resource
@@ -518,7 +518,7 @@ async fn narrow_grant_in(
     Ok(ScopeText::of(&scope))
 }
 
-/// The registered native applications (witmproxy), with their key
+/// The registered native applications, with their key
 /// fingerprints and how many grants each holds. Empty until the daemon is up.
 #[tauri::command]
 pub fn list_applications(app: AppHandle) -> Vec<icanhaz_host::applications::ApplicationView> {
@@ -1115,8 +1115,8 @@ mod tests {
         let pairings = Pairings::shared();
         let subject = "@ezco/noshorts@00112233445566778899aabbccddeeff";
         let event = CapabilityKind::Provided(ProvidedRequest {
-            kind: "witmproxy:plugin/capabilities.handle-event.request".into(),
-            app: "witmproxy".into(),
+            kind: "proxy:plugin/capabilities.handle-event.request".into(),
+            app: "proxy".into(),
             pinned: Some(subject.into()),
             declaration: Some("sha256:00".into()),
         });
@@ -1136,7 +1136,7 @@ mod tests {
                     scope,
                     "an event".into(),
                     std::time::Duration::from_secs(600),
-                    Holder::application("witmproxy", Some(subject)),
+                    Holder::application("proxy", Some(subject)),
                     Vec::new(),
                 )
                 .expect("issued");
@@ -1166,8 +1166,8 @@ mod tests {
         let held = &listed[1];
         assert_eq!(held.view.id, event_token);
         assert_eq!(held.what, "handle-event.request");
-        assert_eq!(held.provided_by.as_deref(), Some("witmproxy"));
-        assert_eq!(held.view.app.as_deref(), Some("witmproxy"));
+        assert_eq!(held.provided_by.as_deref(), Some("proxy"));
+        assert_eq!(held.view.app.as_deref(), Some("proxy"));
         assert_eq!(held.view.subject.as_deref(), Some(subject));
         assert!(held.view.opaque);
         assert_eq!(held.view.scope.when.len(), 1);
@@ -1235,22 +1235,22 @@ mod tests {
     #[test]
     fn provided_kinds_and_registrations_show_and_defer_to_the_original() {
         let provided = CapabilityKind::Provided(icanhaz_host::broker::ProvidedRequest {
-            kind: "witmproxy:plugin/capabilities.local-storage-client".into(),
-            app: "witmproxy".into(),
+            kind: "proxy:plugin/capabilities.local-storage-client".into(),
+            app: "proxy".into(),
             pinned: Some("@ezco/noshorts".into()),
             declaration: Some("sha256:00".into()),
         });
         let dto = CapabilityDto::from(&provided);
         assert!(
-            matches!(&dto, CapabilityDto::Provided { app, pinned, .. } if app == "witmproxy" && pinned.as_deref() == Some("@ezco/noshorts"))
+            matches!(&dto, CapabilityDto::Provided { app, pinned, .. } if app == "proxy" && pinned.as_deref() == Some("@ezco/noshorts"))
         );
         assert!(dto.into_capability().is_none());
         let dto = CapabilityDto::from(&Want::Application {
-            name: "witmproxy".into(),
+            name: "proxy".into(),
             fingerprint: "ab12-cd34-ef56-7890".into(),
             remote: false,
         });
-        assert!(matches!(&dto, CapabilityDto::Application { name, .. } if name == "witmproxy"));
+        assert!(matches!(&dto, CapabilityDto::Application { name, .. } if name == "proxy"));
         assert!(dto.into_capability().is_none());
     }
 

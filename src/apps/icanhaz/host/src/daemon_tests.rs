@@ -64,7 +64,7 @@ async fn start_with(
     config.ws_bind = Some(ws_bind.to_string());
     config.browsers = browsers;
     config.local.push(LocalServe {
-        app: "witmproxy".to_string(),
+        app: "proxy".to_string(),
         listener,
     });
     config.ready = Some(ready_tx);
@@ -126,7 +126,7 @@ async fn an_embedded_daemon_names_its_application_and_refuses_browsers_and_stran
     .expect("reachable");
     assert!(held.expect("an application").grants.is_empty());
 
-    // The embedder, over the in-memory transport, is `witmproxy`.
+    // The embedder, over the in-memory transport, is `proxy`.
     let reply = Client::call(
         Duration::from_secs(10),
         broker_client::request(&daemon.local, (), &terminal(), "a shell", None),
@@ -137,7 +137,7 @@ async fn an_embedded_daemon_names_its_application_and_refuses_browsers_and_stran
     let held = granted(&daemon.local).await.expect("reachable");
     assert_eq!(held.len(), 1);
     assert!(matches!(held[0].holder.kind, PrincipalKind::InstalledApp));
-    assert_eq!(held[0].holder.id, "witmproxy");
+    assert_eq!(held[0].holder.id, "proxy");
 
     // A local process on the loopback port is the anonymous `local` peer:
     // it does not see (so cannot present) the application's grant.
@@ -146,7 +146,7 @@ async fn an_embedded_daemon_names_its_application_and_refuses_browsers_and_stran
     assert!(granted(&stranger).await.expect("reachable").is_empty());
 
     // A socket that has not proved a key is no application. The handshake
-    // itself is open to it: `hello` for `witmproxy` is answered (and `prove`
+    // itself is open to it: `hello` for `proxy` is answered (and `prove`
     // would need the key).
     let refused = Client::call(
         Duration::from_secs(10),
@@ -163,7 +163,7 @@ async fn an_embedded_daemon_names_its_application_and_refuses_browsers_and_stran
         icanhaz_client::applications::hello(
             &stranger,
             (),
-            "witmproxy",
+            "proxy",
             &bytes::Bytes::from_static(&[7; 32]),
         ),
     )
@@ -200,7 +200,7 @@ async fn an_embedded_daemon_names_its_application_and_refuses_browsers_and_stran
     // will do) makes its calls the application's.
     let after = crate::next_connection();
     for conn in before..after {
-        daemon.config_sessions.bind(conn, "witmproxy".to_string());
+        daemon.config_sessions.bind(conn, "proxy".to_string());
     }
     assert_eq!(granted(&stranger).await.expect("reachable").len(), 1);
 
@@ -481,7 +481,7 @@ async fn the_websocket_is_served_on_a_unix_socket_only_its_owner_opens() {
 /// directory the socket is first bound in used to carry the socket's name,
 /// the process id and a nanosecond stamp, 44 bytes more than the path the
 /// socket ends at: under a home directory of twenty characters,
-/// `witm run --user --plugins-icanhaz child` could not start its daemon
+/// An application starting its own daemon (as a child) could not start it
 /// ("path must be shorter than SUN_LEN"; found by the mission's final pass).
 #[cfg(unix)]
 #[tokio::test]
@@ -512,10 +512,10 @@ async fn a_socket_path_near_the_limit_binds() {
 }
 
 /// Re-review D2: a relay. A process holding another loopback address
-/// passes every frame through to the real daemon unchanged; witmproxy
+/// passes every frame through to the real daemon unchanged; proxy
 /// dials the relay. The handshake names the connection it runs on, so the
-/// daemon's `hello` names the relay's socket, witmproxy refuses it, and a
-/// proof made for witmproxy's socket binds no other.
+/// daemon's `hello` names the relay's socket, proxy refuses it, and a
+/// proof made for proxy's socket binds no other.
 #[tokio::test]
 async fn a_relayed_handshake_binds_nobody() {
     use icanhaz_client::{FixedPin, Session};
@@ -540,7 +540,7 @@ async fn a_relayed_handshake_binds_nobody() {
     let err = through
         .establish()
         .await
-        .expect_err("the relay's socket is not witmproxy's");
+        .expect_err("the relay's socket is not proxy's");
     assert!(icanhaz_client::session::is_refused(&err), "{err:#}");
     // At the daemon: a proof made for the socket the application sees (its
     // own address to the relay's), relayed onto the relay's socket, binds

@@ -1343,7 +1343,7 @@ mod tests {
         };
         // C5: an application session is not the operator either.
         let application = crate::ReqCtx {
-            app: Some("witmproxy".to_string()),
+            app: Some("proxy".to_string()),
             conn: Some(crate::next_connection()),
             ..Default::default()
         };
@@ -1434,7 +1434,7 @@ mod tests {
             (
                 "application",
                 crate::ReqCtx {
-                    app: Some("witmproxy".to_string()),
+                    app: Some("proxy".to_string()),
                     conn: Some(crate::next_connection()),
                     ..Default::default()
                 },

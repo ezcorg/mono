@@ -25,10 +25,10 @@
 //! `ICANHAZ_APPROVE_BIND` (the approval page, default `127.0.0.1:7779`), and
 //! `ICANHAZ_APPLICATION` (`<name>=<public key>`, comma-separated, each
 //! optionally followed by `,remote` to let it bind over iroh from another
-//! machine (default local-only): native applications known without registering, such as a witmproxy this daemon's
+//! machine (default local-only): native applications known without registering, such as an application this daemon's
 //! parent started; public keys only, so it is not a secret).
 //!
-//! Started by another program (witmproxy's `child` mode), it is told where to
+//! Started by another program (an application that starts its own daemon), it is told where to
 //! keep its data and how to report back:
 //!
 //! - `ICANHAZ_DATA_DIR`: the store (`icanhaz.db`), the component store and

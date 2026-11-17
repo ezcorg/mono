@@ -71,7 +71,7 @@ fn daemon_config(data_dir: Option<&Path>) -> DaemonConfig {
     let home = data_dir.map_or_else(icanhaz_host::daemon::default_data_dir, Path::to_path_buf);
     DaemonConfig {
         ws_bind: Some(env_or("ICANHAZ_WS_BIND", "127.0.0.1:7777")),
-        // Beside the TCP port, where a local witmproxy reaches the tray
+        // Beside the TCP port, where a local application reaches the tray
         // (`--plugins-icanhaz unix:~/.icanhaz/icanhazd.sock`), pinning the
         // `identity.pub` in the same directory.
         ws_unix: icanhaz_host::daemon::unix_socket_for(&home),

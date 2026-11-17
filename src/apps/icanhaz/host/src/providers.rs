@@ -209,7 +209,7 @@ impl Frame {
 /// `SSL_CERT_FILE` (or the directories in `SSL_CERT_DIR`) when set, else the
 /// platform's store (`/etc/ssl/certs` and the like). Both, so a user whose
 /// traffic goes through a TLS-inspecting proxy that their system trusts
-/// (witmproxy is one) reaches their backend, and a machine with no usable
+/// (a filtering proxy is one) reaches their backend, and a machine with no usable
 /// store still reaches the public ones. Proxies: reqwest's system proxy
 /// (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, either case), which
 /// a default builder keeps on.

@@ -23,7 +23,7 @@
 //!
 //! Every command that talks to a daemon takes `--daemon` (`$ICANHAZ_WS`):
 //! `ws://host:port` for its WebSocket port, or `unix:/path` for the Unix
-//! domain socket of a daemon another program started for itself (witmproxy's
+//! domain socket of a daemon another program started for itself (an application's
 //! `child` mode: `unix:<its data directory>/icanhazd.sock`).
 
 use std::path::PathBuf;
@@ -74,7 +74,7 @@ enum Cmd {
         #[arg(long, env = "ICANHAZ_WS", global = true)]
         daemon: Option<String>,
     },
-    /// The applications registered at the daemon (witmproxy), and whether
+    /// The applications registered at the daemon, and whether
     /// each may bind from another machine. The operator's only.
     Applications {
         #[command(subcommand)]
@@ -86,7 +86,7 @@ enum Cmd {
     },
     /// Print the daemon's identity (its public key), read from the
     /// `identity.pub` it writes in its data directory: what an application
-    /// (`witm --plugins-icanhaz-pin`) pins to trust it. Read from the file,
+    /// (an application) pins to trust it. Read from the file,
     /// never asked of a socket, which anyone could be answering.
     Identity {
         /// The daemon's data directory (default: the user's, `~/.icanhaz`,
@@ -968,7 +968,7 @@ fn compose(paths: &[PathBuf], out: &PathBuf) -> anyhow::Result<()> {
 // ==============================================================================
 //
 // What the tray does, for a daemon with no tray: a headless `icanhazd`, or
-// the child witmproxy starts. Every call is `icanhaz:nocap/operator`, which
+// the child an application starts. Every call is `icanhaz:nocap/operator`, which
 // the daemon serves to its own uid on its Unix socket and refuses to
 // everyone else (a loopback TCP caller, a page, a peer, an application
 // session). A grant is named by its handle; the daemon resolves it, so no

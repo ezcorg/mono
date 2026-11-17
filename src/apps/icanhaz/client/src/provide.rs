@@ -68,7 +68,7 @@ impl Forwarded {
 }
 
 /// Who holds the grant a forwarded call runs under, as the daemon knows its
-/// principal (kind and id: `installed-app` / `witmproxy:plugin-a`, `origin`
+/// principal (kind and id: `installed-app` / `proxy:plugin-a`, `origin`
 /// / `https://example.org`, …). For display and bookkeeping: the daemon has
 /// already admitted the call.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

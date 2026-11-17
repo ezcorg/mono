@@ -201,14 +201,14 @@ impl Daemon {
 #[tokio::test]
 async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (bound, key) = d.app("witmproxy").await;
+    let (bound, key) = d.app("proxy").await;
     assert!(client::held(&bound, ()).await.unwrap().is_ok());
 
     // The client refuses a daemon that is not the one it pinned (a squatter
     // has the public key, not the private one), and binds nothing.
     let squatted = d.local().await;
     let other = ezcap::Keypair::generate().unwrap().public();
-    let err = session(&squatted, (), "witmproxy", &key, &other, CHANNEL)
+    let err = session(&squatted, (), "proxy", &key, &other, CHANNEL)
         .await
         .expect_err("a daemon with another key");
     assert!(format!("{err:#}").contains("pinned"), "{err:#}");
@@ -220,7 +220,7 @@ async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
     // The wrong application key: `prove` is refused and nothing binds.
     let impostor = d.local().await;
     let wrong = ezcap::Keypair::generate().unwrap();
-    let err = session(&impostor, (), "witmproxy", &wrong, &d.identity(), CHANNEL)
+    let err = session(&impostor, (), "proxy", &wrong, &d.identity(), CHANNEL)
         .await
         .expect_err("a wrong application key");
     assert!(format!("{err:#}").contains("prove"), "{err:#}");
@@ -229,18 +229,13 @@ async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
     // A replayed `prove`: the nonce answered once already.
     let socket = d.local().await;
     let nonce_a = [7u8; NONCE_LEN];
-    let hello = client::hello(&socket, (), "witmproxy", &Bytes::copy_from_slice(&nonce_a))
+    let hello = client::hello(&socket, (), "proxy", &Bytes::copy_from_slice(&nonce_a))
         .await
         .unwrap()
         .unwrap();
     let sig = key.sign_message(
         PROVE_DOMAIN,
-        &[
-            b"witmproxy",
-            hello.nonce.as_ref(),
-            &nonce_a,
-            CHANNEL.as_bytes(),
-        ],
+        &[b"proxy", hello.nonce.as_ref(), &nonce_a, CHANNEL.as_bytes()],
     );
     let sig = Bytes::copy_from_slice(&sig);
     assert!(client::prove(&socket, (), &sig).await.unwrap().is_ok());
@@ -255,7 +250,7 @@ async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
     client::hello(
         &other_socket,
         (),
-        "witmproxy",
+        "proxy",
         &Bytes::copy_from_slice(&nonce_a),
     )
     .await
@@ -269,7 +264,7 @@ async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
 
     // A nonce of the wrong size, and a name nobody registered.
     assert!(
-        client::hello(&socket, (), "witmproxy", &Bytes::from_static(b"short"))
+        client::hello(&socket, (), "proxy", &Bytes::from_static(b"short"))
             .await
             .unwrap()
             .is_err()
@@ -285,7 +280,7 @@ async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
 #[tokio::test]
 async fn a_page_a_peer_or_a_connectionless_context_never_binds() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (_bound, key) = d.app("witmproxy").await;
+    let (_bound, key) = d.app("proxy").await;
     let peer = ezcap::Keypair::generate().unwrap().public();
     let contexts = [
         ReqCtx {
@@ -305,7 +300,7 @@ async fn a_page_a_peer_or_a_connectionless_context_never_binds() {
         let socket = d.socket_with(template).await;
         assert!(
             matches!(
-                client::hello(&socket, (), "witmproxy", &Bytes::copy_from_slice(&[1; 32]))
+                client::hello(&socket, (), "proxy", &Bytes::copy_from_slice(&[1; 32]))
                     .await
                     .unwrap(),
                 Err(Denied::NotAuthorized)
@@ -313,7 +308,7 @@ async fn a_page_a_peer_or_a_connectionless_context_never_binds() {
             "hello from {label}"
         );
         assert!(
-            session(&socket, (), "witmproxy", &key, &d.identity(), CHANNEL)
+            session(&socket, (), "proxy", &key, &d.identity(), CHANNEL)
                 .await
                 .is_err(),
             "session from {label}"
@@ -345,8 +340,8 @@ async fn a_page_a_peer_or_a_connectionless_context_never_binds() {
 #[tokio::test]
 async fn every_call_past_the_handshake_needs_a_session() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (bound, _) = d.app("witmproxy").await;
-    let token = client::request_for(&bound, (), "s", &kv_want("witmproxy"), &scope("true"), "r")
+    let (bound, _) = d.app("proxy").await;
+    let token = client::request_for(&bound, (), "s", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap();
     // Nothing declared yet: refused, but past the session check.
@@ -355,7 +350,7 @@ async fn every_call_past_the_handshake_needs_a_session() {
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&bound, (), "s", &kv_want("witmproxy"), &scope("true"), "r")
+    let held = client::request_for(&bound, (), "s", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -392,7 +387,7 @@ async fn every_call_past_the_handshake_needs_a_session() {
             &s,
             (),
             "s",
-            &kv_want("witmproxy"),
+            &kv_want("proxy"),
             &scope("true"),
             "r"
         )
@@ -442,14 +437,14 @@ async fn register_is_idempotent_for_a_key_and_refuses_another_without_a_prompt()
             }
         }
     });
-    let (_s, key) = d.app("witmproxy").await;
+    let (_s, key) = d.app("proxy").await;
     human.await.expect("the human answered");
     let socket = d.local().await;
     let public = key.public().to_string();
     let again = quickly(client::register(
         &socket,
         (),
-        "witmproxy",
+        "proxy",
         &public,
         "again",
         &nonce(),
@@ -463,7 +458,7 @@ async fn register_is_idempotent_for_a_key_and_refuses_another_without_a_prompt()
         quickly(client::register(
             &socket,
             (),
-            "witmproxy",
+            "proxy",
             &other,
             "takeover",
             &nonce(),
@@ -488,15 +483,15 @@ fn quickly<F: std::future::Future>(fut: F) -> tokio::time::Timeout<F> {
 async fn a_configured_name_is_never_registered_over_the_wire() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let owner = ezcap::Keypair::generate().unwrap();
-    d.apps.configure("witmproxy", owner.public()).unwrap();
+    d.apps.configure("proxy", owner.public()).unwrap();
     let stranger = ezcap::Keypair::generate().unwrap();
     let register = |socket: Socket, key: ezcap::PublicKey| async move {
         client::register(
             &socket,
             (),
-            "witmproxy",
+            "proxy",
             &key.to_string(),
-            "i am witmproxy",
+            "i am proxy",
             &nonce(),
         )
         .await
@@ -514,13 +509,13 @@ async fn a_configured_name_is_never_registered_over_the_wire() {
     ));
     // A stranger's `hello` is answered (the handshake is open), and its
     // `prove` with its own key binds nothing.
-    let err = session(&socket, (), "witmproxy", &stranger, &d.identity(), CHANNEL)
+    let err = session(&socket, (), "proxy", &stranger, &d.identity(), CHANNEL)
         .await
         .expect_err("the stranger's key is not the configured one");
     assert!(format!("{err:#}").contains("prove"), "{err:#}");
     assert!(client::held(&socket, ()).await.unwrap().is_err());
     // After the owner bound its own socket: still refused.
-    let owned = bind(&mut d, "witmproxy", &owner).await;
+    let owned = bind(&mut d, "proxy", &owner).await;
     assert!(client::held(&owned, ()).await.unwrap().is_ok());
     assert!(matches!(
         register(d.local().await, stranger.public()).await,
@@ -547,7 +542,7 @@ async fn names_like_schemes_or_principals_cannot_be_registered() {
         "iroh",
         "peer",
         "Https",
-        "witm:proxy",
+        "app:proxy",
         "a/b",
         "",
         too_long.as_str(),
@@ -578,25 +573,25 @@ async fn names_like_schemes_or_principals_cannot_be_registered() {
 #[tokio::test]
 async fn removing_an_application_revokes_what_it_holds_and_forgets_it() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
     assert_eq!(d.apps.list().len(), 1);
     assert_eq!(d.apps.list()[0].grants, 1);
-    assert!(d.apps.remove("witmproxy").await.expect("in memory"));
+    assert!(d.apps.remove("proxy").await.expect("in memory"));
     assert!(d.grants.lock().unwrap().held_grant(&held.token).is_none());
     assert!(d.apps.list().is_empty());
     // The session that was bound acts as no one now.
     assert!(client::held(&s, ()).await.unwrap().is_err());
     // The next registrant of the name inherits nothing, declarations
     // included.
-    let (s2, _) = d.app("witmproxy").await;
+    let (s2, _) = d.app("proxy").await;
     assert!(client::held(&s2, ())
         .await
         .unwrap()
@@ -604,7 +599,7 @@ async fn removing_an_application_revokes_what_it_holds_and_forgets_it() {
         .grants
         .is_empty());
     assert!(matches!(
-        client::request_for(&s2, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+        client::request_for(&s2, (), "p", &kv_want("proxy"), &scope("true"), "r")
             .await
             .unwrap(),
         Err(Denied::Unsupported(_))
@@ -627,7 +622,7 @@ async fn registrations_and_declarations_persist_but_configured_applications_do_n
     d.apps
         .configure("configured", ezcap::Keypair::generate().unwrap().public())
         .unwrap();
-    let (s, key) = d.app("witmproxy").await;
+    let (s, key) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
@@ -636,7 +631,7 @@ async fn registrations_and_declarations_persist_but_configured_applications_do_n
         &s,
         (),
         "p",
-        &kv_want("witmproxy"),
+        &kv_want("proxy"),
         &scope(r#"call.args.key.startsWith("seen/")"#),
         "r",
     )
@@ -659,9 +654,9 @@ async fn registrations_and_declarations_persist_but_configured_applications_do_n
     GrantStore::restore(&d.grants, &db).await;
     d.apps.prune_all().await;
     let names: Vec<String> = d.apps.list().into_iter().map(|a| a.name).collect();
-    assert_eq!(names, vec!["witmproxy".to_string()]);
+    assert_eq!(names, vec!["proxy".to_string()]);
     let s = d.local().await;
-    session(&s, (), "witmproxy", &key, &d.identity(), CHANNEL)
+    session(&s, (), "proxy", &key, &d.identity(), CHANNEL)
         .await
         .expect("the stored key still proves");
     let restored = client::held(&s, ()).await.unwrap().unwrap().grants;
@@ -689,7 +684,7 @@ use crate::broker::AdmitCall as AdmitCallAlias;
 #[tokio::test]
 async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     let big = Declaration {
         wit: Bytes::from(vec![0u8; MAX_DECLARATION_BYTES + 1]),
         ..declaration(STORE_WIT)
@@ -742,7 +737,7 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
         &s,
         (),
         "p",
-        &kv_want("witmproxy"),
+        &kv_want("proxy"),
         &scope(r#"call.method == "get""#),
         "r",
     )
@@ -758,7 +753,7 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
             &s,
             (),
             "p",
-            &kv_want("witmproxy"),
+            &kv_want("proxy"),
             &scope("call.args.ttl > 0"),
             "r"
         )
@@ -784,7 +779,7 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
         &s,
         (),
         "p",
-        &kv_want("witmproxy"),
+        &kv_want("proxy"),
         &scope(r#"call.method == "delete""#),
         "r",
     )
@@ -796,23 +791,23 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
     );
     // Once nothing names the old declaration, it is forgotten.
     assert!(client::release(&s, (), &old.token).await.unwrap().unwrap());
-    d.apps.prune("witmproxy").await;
+    d.apps.prune("proxy").await;
     assert!(!d
         .grants
         .lock()
         .unwrap()
-        .has_environment(&provided_env_key("witmproxy", &d1, KV)));
+        .has_environment(&provided_env_key("proxy", &d1, KV)));
     assert!(d
         .grants
         .lock()
         .unwrap()
-        .has_environment(&provided_env_key("witmproxy", &d2, KV)));
+        .has_environment(&provided_env_key("proxy", &d2, KV)));
 
     // Opaque kinds take closed clauses only, and the daemon admits nothing
     // on them.
     let event = CapabilityKind::Provided(ProvidedRequest {
         kind: EVENT.into(),
-        app: "witmproxy".into(),
+        app: "proxy".into(),
         pinned: None,
         declaration: None,
     });
@@ -863,7 +858,7 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
         r#"call.args.key == "k" //"#,
     ] {
         assert!(
-            client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope(allow), "r")
+            client::request_for(&s, (), "p", &kv_want("proxy"), &scope(allow), "r")
                 .await
                 .unwrap()
                 .is_err(),
@@ -1033,7 +1028,7 @@ async fn an_application_reaches_only_its_own_grants() {
 #[tokio::test]
 async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
@@ -1045,7 +1040,7 @@ async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
         .unwrap();
     assert!(start.changes.is_empty() && !start.lost);
 
-    let held = client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1134,7 +1129,7 @@ async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
 
     // A new process is a new epoch: the old cursor is lost there.
     let mut fresh = Daemon::new(Consent::AutoApprove);
-    let (fs, _) = fresh.app("witmproxy").await;
+    let (fs, _) = fresh.app("proxy").await;
     assert!(
         client::changes(&fs, (), Some(woke.cursor.clone()), 0)
             .await
@@ -1147,20 +1142,20 @@ async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
 #[tokio::test]
 async fn restrict_release_and_release_subject_act_in_place() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let one = client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+    let one = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
-    let two = client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+    let two = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
-    let other = client::request_for(&s, (), "q", &kv_want("witmproxy"), &scope("true"), "r")
+    let other = client::request_for(&s, (), "q", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1238,12 +1233,12 @@ async fn bind(d: &mut Daemon, name: &str, key: &ezcap::Keypair) -> Socket {
 #[tokio::test]
 async fn a_session_is_bound_to_a_registration_not_a_name() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (old, _) = d.app("witmproxy").await;
+    let (old, _) = d.app("proxy").await;
     assert!(client::held(&old, ()).await.unwrap().is_ok());
-    assert!(d.apps.remove("witmproxy").await.unwrap());
+    assert!(d.apps.remove("proxy").await.unwrap());
     // Registered again, with another key: the old socket is no one, even
     // though the name it proved is registered.
-    let (fresh, _) = d.app("witmproxy").await;
+    let (fresh, _) = d.app("proxy").await;
     assert!(matches!(
         client::held(&old, ()).await.unwrap(),
         Err(Denied::NotAuthorized)
@@ -1261,16 +1256,16 @@ async fn grants_of_an_application_no_longer_configured_do_not_survive_a_restart(
     let mut d = start(
         &db,
         &identity,
-        &[("witmproxy", key.public())],
+        &[("proxy", key.public())],
         Consent::AutoApprove,
     )
     .await;
-    let s = bind(&mut d, "witmproxy", &key).await;
+    let s = bind(&mut d, "proxy", &key).await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1282,7 +1277,7 @@ async fn grants_of_an_application_no_longer_configured_do_not_survive_a_restart(
     assert!(d.grants.lock().unwrap().inspect(&held.token).is_err());
     let rows = db.state_list("broker", "grant:").await.unwrap();
     assert!(rows.is_empty(), "{} rows left", rows.len());
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     assert!(client::held(&s, ())
         .await
         .unwrap()
@@ -1299,12 +1294,12 @@ async fn a_configured_key_that_changed_inherits_nothing() {
 
     // Registered through consent and persisted, with one key…
     let mut d = start(&db, &identity, &[], Consent::AutoApprove).await;
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1315,12 +1310,12 @@ async fn a_configured_key_that_changed_inherits_nothing() {
     let mut d = start(
         &db,
         &identity,
-        &[("witmproxy", other.public())],
+        &[("proxy", other.public())],
         Consent::AutoDeny,
     )
     .await;
     assert!(d.grants.lock().unwrap().inspect(&held.token).is_err());
-    let s = bind(&mut d, "witmproxy", &other).await;
+    let s = bind(&mut d, "proxy", &other).await;
     assert!(client::held(&s, ())
         .await
         .unwrap()
@@ -1329,7 +1324,7 @@ async fn a_configured_key_that_changed_inherits_nothing() {
         .is_empty());
     // Its declarations went too.
     assert!(matches!(
-        client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+        client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
             .await
             .unwrap(),
         Err(Denied::Unsupported(_))
@@ -1352,18 +1347,18 @@ async fn a_request_for_waiting_at_consent_is_refused_once_its_application_is_rem
     // configured, so registering it asks nobody.
     let mut held_up = Daemon::new(Consent::Surface(pending.clone()));
     let key = ezcap::Keypair::generate().unwrap();
-    held_up.apps.configure("witmproxy", key.public()).unwrap();
-    let s = bind(&mut held_up, "witmproxy", &key).await;
+    held_up.apps.configure("proxy", key.public()).unwrap();
+    let s = bind(&mut held_up, "proxy", &key).await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
     let request = tokio::spawn({
         let s = s.clone();
-        async move { client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r").await }
+        async move { client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r").await }
     });
     asked.notified().await;
-    assert!(held_up.apps.remove("witmproxy").await.unwrap());
+    assert!(held_up.apps.remove("proxy").await.unwrap());
     let id = pending
         .list()
         .first()
@@ -1388,7 +1383,7 @@ async fn a_request_for_waiting_at_consent_is_refused_once_its_application_is_rem
         .grants
         .lock()
         .unwrap()
-        .tokens_held("witmproxy", None)
+        .tokens_held("proxy", None)
         .is_empty());
 }
 
@@ -1455,12 +1450,12 @@ async fn a_write_that_does_not_land_is_not_answered_as_durable() {
     let db = open_db(&dir).await;
     let identity = ezcap::Keypair::generate().unwrap();
     let mut d = start(&db, &identity, &[], Consent::AutoApprove).await;
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1483,7 +1478,7 @@ async fn a_write_that_does_not_land_is_not_answered_as_durable() {
         EzScope::unrestricted(),
         String::new(),
         Duration::from_secs(60),
-        Holder::application("witmproxy", None),
+        Holder::application("proxy", None),
         vec![],
     );
     let token = token.expect("issued");
@@ -1501,11 +1496,11 @@ async fn a_write_that_does_not_land_is_not_answered_as_durable() {
             EzScope::unrestricted(),
             String::new(),
             Duration::from_secs(60),
-            Holder::application("witmproxy", Some("q")),
+            Holder::application("proxy", Some("q")),
             vec![],
         )
         .expect("issued");
-    assert!(d.apps.remove("witmproxy").await.is_err());
+    assert!(d.apps.remove("proxy").await.is_err());
 }
 
 use crate::broker::Holder;
@@ -1514,7 +1509,7 @@ use ezcap::Scope as EzScope;
 #[tokio::test]
 async fn removing_an_application_drops_its_change_log() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
@@ -1524,12 +1519,12 @@ async fn removing_an_application_drops_its_change_log() {
         .unwrap()
         .unwrap()
         .cursor;
-    client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+    client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
-    assert!(d.apps.remove("witmproxy").await.unwrap());
-    let (s2, _) = d.app("witmproxy").await;
+    assert!(d.apps.remove("proxy").await.unwrap());
+    let (s2, _) = d.app("proxy").await;
     let feed = client::changes(&s2, (), Some(start_cursor), 0)
         .await
         .unwrap()
@@ -1543,7 +1538,7 @@ async fn removing_an_application_drops_its_change_log() {
 #[tokio::test]
 async fn identical_declarations_in_parallel_leave_live_grants_admitting() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
@@ -1552,7 +1547,7 @@ async fn identical_declarations_in_parallel_leave_live_grants_admitting() {
         &s,
         (),
         "p",
-        &kv_want("witmproxy"),
+        &kv_want("proxy"),
         &scope("state.calls < 2"),
         "r",
     )
@@ -1599,12 +1594,12 @@ async fn revisions_rise_across_a_restart_and_restored_grants_keep_theirs() {
     let db = open_db(&dir).await;
     let identity = ezcap::Keypair::generate().unwrap();
     let mut d = start(&db, &identity, &[], Consent::AutoApprove).await;
-    let (s, key) = d.app("witmproxy").await;
+    let (s, key) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1612,13 +1607,13 @@ async fn revisions_rise_across_a_restart_and_restored_grants_keep_theirs() {
     drop(d);
 
     let mut d = start(&db, &identity, &[], Consent::AutoApprove).await;
-    let s = bind(&mut d, "witmproxy", &key).await;
+    let s = bind(&mut d, "proxy", &key).await;
     let after = client::held(&s, ()).await.unwrap().unwrap();
     assert_eq!(after.grants.len(), 1);
     assert_eq!(after.grants[0].revision, held.revision);
     assert!(after.cursor.revision >= before.revision);
     assert_ne!(after.cursor.epoch, before.epoch);
-    let next = client::request_for(&s, (), "q", &kv_want("witmproxy"), &scope("true"), "r")
+    let next = client::request_for(&s, (), "q", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1631,12 +1626,12 @@ async fn revisions_rise_across_a_restart_and_restored_grants_keep_theirs() {
 #[tokio::test]
 async fn held_carries_the_cursor_it_was_read_at() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let one = client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+    let one = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1656,7 +1651,7 @@ async fn held_carries_the_cursor_it_was_read_at() {
 #[tokio::test]
 async fn an_applications_own_grants_are_in_its_holdings_and_feed() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     let start_cursor = client::changes(&s, (), None, 0)
         .await
         .unwrap()
@@ -1692,7 +1687,7 @@ async fn the_client_refuses_the_pinned_identity_with_a_bad_signature() {
     let nonce_d = [4u8; NONCE_LEN];
     let good = daemon.sign_message(
         HELLO_DOMAIN,
-        &[b"witmproxy", &nonce_a, &nonce_d, CHANNEL.as_bytes()],
+        &[b"proxy", &nonce_a, &nonce_d, CHANNEL.as_bytes()],
     );
     let hello = |signature: &[u8]| client::DaemonHello {
         nonce: Bytes::copy_from_slice(&nonce_d),
@@ -1700,20 +1695,13 @@ async fn the_client_refuses_the_pinned_identity_with_a_bad_signature() {
         signature: Bytes::copy_from_slice(signature),
     };
     assert_eq!(
-        verify_hello(
-            "witmproxy",
-            &nonce_a,
-            &hello(&good),
-            &daemon.public(),
-            CHANNEL
-        )
-        .unwrap(),
+        verify_hello("proxy", &nonce_a, &hello(&good), &daemon.public(), CHANNEL).unwrap(),
         nonce_d
     );
     let mut tampered = good;
     tampered[0] ^= 1;
     let err = verify_hello(
-        "witmproxy",
+        "proxy",
         &nonce_a,
         &hello(&tampered),
         &daemon.public(),
@@ -1725,7 +1713,7 @@ async fn the_client_refuses_the_pinned_identity_with_a_bad_signature() {
     assert!(verify_hello("other", &nonce_a, &hello(&good), &daemon.public(), CHANNEL).is_err());
     // Or for another connection: a relay's.
     assert!(verify_hello(
-        "witmproxy",
+        "proxy",
         &nonce_a,
         &hello(&good),
         &daemon.public(),
@@ -1733,7 +1721,7 @@ async fn the_client_refuses_the_pinned_identity_with_a_bad_signature() {
     )
     .is_err());
     assert!(verify_hello(
-        "witmproxy",
+        "proxy",
         &[9u8; NONCE_LEN],
         &hello(&good),
         &daemon.public(),
@@ -1745,7 +1733,7 @@ async fn the_client_refuses_the_pinned_identity_with_a_bad_signature() {
 #[tokio::test]
 async fn a_revoke_between_issue_and_reply_is_a_later_revision_than_the_reply() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
@@ -1760,7 +1748,7 @@ async fn a_revoke_between_issue_and_reply_is_a_later_revision_than_the_reply() {
     *d.apps.hooks().after_issue.lock().unwrap() = Some(Box::new(move |token: &str| {
         assert!(grants.lock().unwrap().revoke(token));
     }));
-    let reply = client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+    let reply = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1779,26 +1767,21 @@ async fn a_revoke_between_issue_and_reply_is_a_later_revision_than_the_reply() {
 #[tokio::test]
 async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (_, key) = d.app("witmproxy").await;
+    let (_, key) = d.app("proxy").await;
     let prove_for = |hello: &client::DaemonHello, nonce_a: &[u8; NONCE_LEN]| {
         Bytes::copy_from_slice(&key.sign_message(
             PROVE_DOMAIN,
-            &[
-                b"witmproxy",
-                hello.nonce.as_ref(),
-                nonce_a,
-                CHANNEL.as_bytes(),
-            ],
+            &[b"proxy", hello.nonce.as_ref(), nonce_a, CHANNEL.as_bytes()],
         ))
     };
     // A second `hello` replaces the first.
     let s = d.local().await;
     let (a1, a2) = ([1u8; NONCE_LEN], [2u8; NONCE_LEN]);
-    let h1 = client::hello(&s, (), "witmproxy", &Bytes::copy_from_slice(&a1))
+    let h1 = client::hello(&s, (), "proxy", &Bytes::copy_from_slice(&a1))
         .await
         .unwrap()
         .unwrap();
-    let h2 = client::hello(&s, (), "witmproxy", &Bytes::copy_from_slice(&a2))
+    let h2 = client::hello(&s, (), "proxy", &Bytes::copy_from_slice(&a2))
         .await
         .unwrap()
         .unwrap();
@@ -1807,7 +1790,7 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
         .unwrap()
         .is_err());
     // The failed prove took the pending entry: hello again for the second.
-    let h3 = client::hello(&s, (), "witmproxy", &Bytes::copy_from_slice(&a2))
+    let h3 = client::hello(&s, (), "proxy", &Bytes::copy_from_slice(&a2))
         .await
         .unwrap()
         .unwrap();
@@ -1815,7 +1798,7 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
         .await
         .unwrap()
         .is_err());
-    let h4 = client::hello(&s, (), "witmproxy", &Bytes::copy_from_slice(&a2))
+    let h4 = client::hello(&s, (), "proxy", &Bytes::copy_from_slice(&a2))
         .await
         .unwrap()
         .unwrap();
@@ -1834,7 +1817,7 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
             ..Default::default()
         })
         .await;
-    let hc = client::hello(&closing, (), "witmproxy", &Bytes::copy_from_slice(&a1))
+    let hc = client::hello(&closing, (), "proxy", &Bytes::copy_from_slice(&a1))
         .await
         .unwrap()
         .unwrap();
@@ -1847,7 +1830,7 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
 
 /// Review E4. As found, the pending-hello table was one table for every
 /// transport, capped at 4,096: a local program on loopback TCP (or, once
-/// peers may say `hello`, any remote peer) held every slot, and witmproxy's
+/// peers may say `hello`, any remote peer) held every slot, and proxy's
 /// `hello` on its private Unix socket got `quota`. Now every live
 /// connection holds at most its own one entry, gone with the connection,
 /// and there is no table-wide cap to fill.
@@ -1855,7 +1838,7 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
 async fn a_flood_of_hellos_from_elsewhere_does_not_stop_one_on_the_unix_socket() {
     use bindings::exports::icanhaz::nocap::applications::Handler as _;
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (_, key) = d.app("witmproxy").await;
+    let (_, key) = d.app("proxy").await;
     let peer = ezcap::Keypair::generate().unwrap().public();
     for i in 0..5_000u32 {
         // A local program on loopback TCP, and a remote anonymous peer.
@@ -1880,11 +1863,7 @@ async fn a_flood_of_hellos_from_elsewhere_does_not_stop_one_on_the_unix_socket()
         for cx in [loopback, remote] {
             let _ = d
                 .apps
-                .hello(
-                    cx,
-                    "witmproxy".to_string(),
-                    Bytes::from_static(&[1; NONCE_LEN]),
-                )
+                .hello(cx, "proxy".to_string(), Bytes::from_static(&[1; NONCE_LEN]))
                 .await
                 .unwrap();
         }
@@ -1899,7 +1878,7 @@ async fn a_flood_of_hellos_from_elsewhere_does_not_stop_one_on_the_unix_socket()
         .apps
         .hello(
             own.clone(),
-            "witmproxy".to_string(),
+            "proxy".to_string(),
             Bytes::copy_from_slice(&nonce_a),
         )
         .await
@@ -1908,7 +1887,7 @@ async fn a_flood_of_hellos_from_elsewhere_does_not_stop_one_on_the_unix_socket()
     let proof = key.sign_message(
         PROVE_DOMAIN,
         &[
-            b"witmproxy",
+            b"proxy",
             hello.nonce.as_ref(),
             &nonce_a,
             b"unix:/run/icanhaz/icanhazd.sock",
@@ -1924,10 +1903,10 @@ async fn a_flood_of_hellos_from_elsewhere_does_not_stop_one_on_the_unix_socket()
 #[tokio::test]
 async fn an_expired_hello_is_a_transient_failure_not_another_key() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (_, key) = d.app("witmproxy").await;
+    let (_, key) = d.app("proxy").await;
     d.apps.set_pending_ttl(Duration::ZERO);
     let socket = d.local().await;
-    let err = session(&socket, (), "witmproxy", &key, &d.identity(), CHANNEL)
+    let err = session(&socket, (), "proxy", &key, &d.identity(), CHANNEL)
         .await
         .expect_err("every hello expires at once");
     assert!(
@@ -1937,7 +1916,7 @@ async fn an_expired_hello_is_a_transient_failure_not_another_key() {
     assert!(format!("{err:#}").contains("lost the handshake"), "{err:#}");
     // With time to answer, the same socket binds.
     d.apps.set_pending_ttl(Duration::from_secs(10));
-    session(&socket, (), "witmproxy", &key, &d.identity(), CHANNEL)
+    session(&socket, (), "proxy", &key, &d.identity(), CHANNEL)
         .await
         .expect("bound");
 }
@@ -1945,7 +1924,7 @@ async fn an_expired_hello_is_a_transient_failure_not_another_key() {
 #[tokio::test]
 async fn declarations_refuse_flips_duplicates_bad_paths_and_undeclared_kinds() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
@@ -1991,7 +1970,7 @@ async fn declarations_refuse_flips_duplicates_bad_paths_and_undeclared_kinds() {
         assert!(unsupported(client::declare(&s, (), &decl).await.unwrap()));
     }
     // A kind the current declaration does not name.
-    let mut undeclared = kv_want("witmproxy");
+    let mut undeclared = kv_want("proxy");
     if let CapabilityKind::Provided(p) = &mut undeclared {
         p.kind = "example:store/capabilities.other".into();
     }
@@ -2014,10 +1993,10 @@ fn the_long_poll_waits_at_most_thirty_seconds() {
 // Serving (provided.md)
 // ------------------------------------------------------------------------------
 
-/// What witmproxy serves, a kind it declares without serving, and every shape
+/// What proxy serves, a kind it declares without serving, and every shape
 /// the route cannot relay, each in an interface of its own.
 const SERVE_WIT: &str = r#"
-package witmproxy:host@0.1.0;
+package proxy:host@0.1.0;
 
 interface plugin-storage {
   get: func(grant: string, key: string) -> result<option<list<u8>>, string>;
@@ -2063,9 +2042,9 @@ interface fixed { f: func(grant: string, l: list<stream<u8>, 2>) -> result; }
 interface asynchronous { f: async func(grant: string) -> result; }
 interface empty { }
 "#;
-const STORAGE: &str = "witmproxy:host/plugin-storage@0.1.0";
-const PLUGINS: &str = "witmproxy:host/plugins@0.1.0";
-const STORE: &str = "witmproxy:host/store@0.1.0";
+const STORAGE: &str = "proxy:host/plugin-storage@0.1.0";
+const PLUGINS: &str = "proxy:host/plugins@0.1.0";
+const STORE: &str = "proxy:host/store@0.1.0";
 
 fn serving(text: &str, serve: &[(&str, bool)]) -> Declaration {
     Declaration {
@@ -2082,8 +2061,8 @@ fn serving(text: &str, serve: &[(&str, bool)]) -> Declaration {
     }
 }
 
-/// witmproxy's usual declaration: storage pinned, the plugin list not.
-fn witmproxy_serving() -> Declaration {
+/// proxy's usual declaration: storage pinned, the plugin list not.
+fn proxy_serving() -> Declaration {
     serving(SERVE_WIT, &[(STORAGE, true), (PLUGINS, false)])
 }
 
@@ -2124,8 +2103,8 @@ fn refused_because(r: Result<String, Denied>, why: &str) -> Result<(), String> {
 #[tokio::test]
 async fn serve_refuses_every_shape_the_route_cannot_relay() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
-    let iface = |name: &str| format!("witmproxy:host/{name}@0.1.0");
+    let (s, _) = d.app("proxy").await;
+    let iface = |name: &str| format!("proxy:host/{name}@0.1.0");
     let mut failures = Vec::new();
     let mut expect = |label: String, r: Result<String, Denied>, why: &str| {
         if let Err(e) = refused_because(r, why) {
@@ -2164,16 +2143,13 @@ async fn serve_refuses_every_shape_the_route_cannot_relay() {
     }
     // The interface's name: versioned exactly, an interface, in the WIT.
     for (interface, why) in [
-        ("witmproxy:host/plugin-storage", "names its version"),
-        ("witmproxy:host/plugin-storage@0.1", "MAJOR.MINOR.PATCH"),
-        (
-            "witmproxy:host/plugin-storage@0.1.0-pre",
-            "MAJOR.MINOR.PATCH",
-        ),
-        ("witmproxy:host/plugin-storage@0.1.0.get", "an interface"),
-        ("witmproxy:host/plugin-storage@0.2.0", "no such interface"),
-        ("witmproxy:host/absent@0.1.0", "no such interface"),
-        ("witmproxy:host/plugin-storage@0.1.0\n", "not a kind path"),
+        ("proxy:host/plugin-storage", "names its version"),
+        ("proxy:host/plugin-storage@0.1", "MAJOR.MINOR.PATCH"),
+        ("proxy:host/plugin-storage@0.1.0-pre", "MAJOR.MINOR.PATCH"),
+        ("proxy:host/plugin-storage@0.1.0.get", "an interface"),
+        ("proxy:host/plugin-storage@0.2.0", "no such interface"),
+        ("proxy:host/absent@0.1.0", "no such interface"),
+        ("proxy:host/plugin-storage@0.1.0\n", "not a kind path"),
         ("plugin-storage", "cannot serve"),
         // Another namespace: the daemon's, whatever the WIT says.
         ("icanhaz:nocap/broker@0.1.0", "namespace"),
@@ -2203,8 +2179,8 @@ async fn serve_refuses_every_shape_the_route_cannot_relay() {
     for opaque in [
         STORAGE.to_string(),
         format!("{STORAGE}.get"),
-        "witmproxy:host/plugin-storage".to_string(),
-        "witmproxy:host/plugin-storage.get".to_string(),
+        "proxy:host/plugin-storage".to_string(),
+        "proxy:host/plugin-storage.get".to_string(),
     ] {
         let decl = Declaration {
             opaque: vec![opaque.clone()],
@@ -2218,37 +2194,29 @@ async fn serve_refuses_every_shape_the_route_cannot_relay() {
     }
     // Too many functions, and types nested past the bound.
     let wide = format!(
-        "package witmproxy:wide@0.1.0;\ninterface wide {{\n{}}}\n",
+        "package proxy:wide@0.1.0;\ninterface wide {{\n{}}}\n",
         (0..=MAX_SERVED_FUNCTIONS)
             .map(|i| format!("  call{i}: func(grant: string) -> result;\n"))
             .collect::<String>()
     );
     expect(
         "wide".into(),
-        client::declare(
-            &s,
-            (),
-            &serving(&wide, &[("witmproxy:wide/wide@0.1.0", false)]),
-        )
-        .await
-        .unwrap(),
+        client::declare(&s, (), &serving(&wide, &[("proxy:wide/wide@0.1.0", false)]))
+            .await
+            .unwrap(),
         "1 to 32 functions",
     );
     let deep = format!(
-        "package witmproxy:deep@0.1.0;\ninterface deep {{\n  type t0 = u8;\n{}  f: func(grant: string, x: t40) -> result;\n}}\n",
+        "package proxy:deep@0.1.0;\ninterface deep {{\n  type t0 = u8;\n{}  f: func(grant: string, x: t40) -> result;\n}}\n",
         (1..=40)
             .map(|i| format!("  type t{i} = list<t{}>;\n", i - 1))
             .collect::<String>()
     );
     expect(
         "nested".into(),
-        client::declare(
-            &s,
-            (),
-            &serving(&deep, &[("witmproxy:deep/deep@0.1.0", false)]),
-        )
-        .await
-        .unwrap(),
+        client::declare(&s, (), &serving(&deep, &[("proxy:deep/deep@0.1.0", false)]))
+            .await
+            .unwrap(),
         "nest deeper",
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -2257,9 +2225,7 @@ async fn serve_refuses_every_shape_the_route_cannot_relay() {
     // interface exists, but is not in its namespace.
     let (other, _) = d.app("other").await;
     refused_because(
-        client::declare(&other, (), &witmproxy_serving())
-            .await
-            .unwrap(),
+        client::declare(&other, (), &proxy_serving()).await.unwrap(),
         "namespace",
     )
     .unwrap();
@@ -2270,16 +2236,13 @@ async fn serve_refuses_every_shape_the_route_cannot_relay() {
 #[tokio::test]
 async fn a_served_interface_cannot_turn_opaque_or_change_its_pin() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
-    let digest = client::declare(&s, (), &witmproxy_serving())
+    let (s, _) = d.app("proxy").await;
+    let digest = client::declare(&s, (), &proxy_serving())
         .await
         .unwrap()
         .unwrap();
     // The same bytes, the storage interface opaque now (any spelling).
-    for opaque in [
-        STORAGE.to_string(),
-        "witmproxy:host/plugin-storage.get".into(),
-    ] {
+    for opaque in [STORAGE.to_string(), "proxy:host/plugin-storage.get".into()] {
         let decl = Declaration {
             opaque: vec![opaque.clone()],
             ..serving(SERVE_WIT, &[])
@@ -2300,7 +2263,7 @@ async fn a_served_interface_cannot_turn_opaque_or_change_its_pin() {
     .unwrap();
     // The other way: opaque first, served after, under one digest.
     let (t, _) = d.app("other").await;
-    let other_wit = SERVE_WIT.replace("witmproxy:host", "other:host");
+    let other_wit = SERVE_WIT.replace("proxy:host", "other:host");
     let opaque_first = Declaration {
         opaque: vec!["other:host/plugins@0.1.0".into()],
         ..serving(&other_wit, &[])
@@ -2330,10 +2293,10 @@ async fn a_served_interface_cannot_turn_opaque_or_change_its_pin() {
 async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
     use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     // `serve` alone is a declaration; its interfaces and their functions
     // are its typed kinds.
-    let digest = client::declare(&s, (), &witmproxy_serving())
+    let digest = client::declare(&s, (), &proxy_serving())
         .await
         .unwrap()
         .unwrap();
@@ -2349,17 +2312,17 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
             format!("{PLUGINS}.probe"),
         ] {
             assert!(
-                grants.has_environment(&provided_env_key("witmproxy", &digest, &kind)),
+                grants.has_environment(&provided_env_key("proxy", &digest, &kind)),
                 "{kind}"
             );
-            assert!(!grants.is_opaque_key(&provided_env_key("witmproxy", &digest, &kind)));
+            assert!(!grants.is_opaque_key(&provided_env_key("proxy", &digest, &kind)));
         }
     }
     // The same bytes with a kind it declares but does not serve: the same
     // declaration, grown.
     let with_store = Declaration {
         kinds: vec![STORE.into()],
-        ..witmproxy_serving()
+        ..proxy_serving()
     };
     assert_eq!(
         client::declare(&s, (), &with_store).await.unwrap().unwrap(),
@@ -2373,7 +2336,7 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
 
     // A local requester (no application, no origin) gets a grant of a
     // served kind, checked against the serving declaration whatever it said.
-    let mut want = provided("witmproxy", STORAGE, Some("@ezco/noshorts"));
+    let mut want = provided("proxy", STORAGE, Some("@ezco/noshorts"));
     if let CapabilityKind::Provided(p) = &mut want {
         p.declaration = Some("sha256:not-it".into());
     }
@@ -2391,7 +2354,7 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
         .unwrap();
     assert_eq!(pg.request.declaration.as_deref(), Some(digest.as_str()));
     assert_eq!(pg.request.pinned.as_deref(), Some("@ezco/noshorts"));
-    assert_eq!(pg.request.app, "witmproxy");
+    assert_eq!(pg.request.app, "proxy");
     assert_eq!(
         (pg.holder_kind.as_str(), pg.holder_id.as_str()),
         // `ReqCtx::default()` is a local program, not the operator (the
@@ -2404,7 +2367,7 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
         .broker
         .request_scoped(
             ReqCtx::default(),
-            provided("witmproxy", &get, Some("@ezco/noshorts")),
+            provided("proxy", &get, Some("@ezco/noshorts")),
             scope(r#"call.args.key.startsWith("seen/")"#),
             "r".into(),
             None,
@@ -2432,7 +2395,7 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
     d.broker
         .request(
             ReqCtx::default(),
-            provided("witmproxy", PLUGINS, None),
+            provided("proxy", PLUGINS, None),
             "r".into(),
             None,
         )
@@ -2442,16 +2405,13 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
 
     // Refused, every one before consent (which would approve anything here).
     for (label, want) in [
-        ("pin required", provided("witmproxy", STORAGE, None)),
-        ("bad pin", provided("witmproxy", STORAGE, Some("a\nb"))),
-        ("typed, not served", provided("witmproxy", STORE, None)),
-        (
-            "no version",
-            provided("witmproxy", "witmproxy:host/plugins", None),
-        ),
+        ("pin required", provided("proxy", STORAGE, None)),
+        ("bad pin", provided("proxy", STORAGE, Some("a\nb"))),
+        ("typed, not served", provided("proxy", STORE, None)),
+        ("no version", provided("proxy", "proxy:host/plugins", None)),
         (
             "no such function",
-            provided("witmproxy", &format!("{PLUGINS}.nope"), None),
+            provided("proxy", &format!("{PLUGINS}.nope"), None),
         ),
         ("serves nothing", provided("beta", KV, Some("x"))),
         ("another application's", provided("beta", PLUGINS, None)),
@@ -2477,13 +2437,13 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
     }
     // Over the wire too.
     assert!(matches!(
-        broker_client::request(&beta, (), &provided("witmproxy", STORE, None), "r", None)
+        broker_client::request(&beta, (), &provided("proxy", STORE, None), "r", None)
             .await
             .unwrap(),
         Err(Denied::Unsupported(_))
     ));
     assert!(
-        broker_client::request(&beta, (), &provided("witmproxy", PLUGINS, None), "r", None)
+        broker_client::request(&beta, (), &provided("proxy", PLUGINS, None), "r", None)
             .await
             .unwrap()
             .is_ok()
@@ -2495,7 +2455,7 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
             &s,
             (),
             "p",
-            &provided("witmproxy", kind, Some("p")),
+            &provided("proxy", kind, Some("p")),
             &scope("true"),
             "r",
         )
@@ -2511,24 +2471,24 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
 #[tokio::test]
 async fn auto_consent_for_the_owner_never_grants_its_served_interfaces_to_others() {
     use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
-    let mut d = Daemon::new(Consent::AutoApproveFor("witmproxy".into()));
+    let mut d = Daemon::new(Consent::AutoApproveFor("proxy".into()));
     let key = ezcap::Keypair::generate().unwrap();
-    d.apps.configure("witmproxy", key.public()).unwrap();
-    let (s, _) = bind_on(&mut d, "witmproxy", &key).await;
-    client::declare(&s, (), &witmproxy_serving())
+    d.apps.configure("proxy", key.public()).unwrap();
+    let (s, _) = bind_on(&mut d, "proxy", &key).await;
+    client::declare(&s, (), &proxy_serving())
         .await
         .unwrap()
         .unwrap();
     for cx in [
         ReqCtx::default(),
         ReqCtx {
-            app: Some("witmproxy".into()),
+            app: Some("proxy".into()),
             ..Default::default()
         },
     ] {
         let answer = d
             .broker
-            .request(cx, provided("witmproxy", PLUGINS, None), "r".into(), None)
+            .request(cx, provided("proxy", PLUGINS, None), "r".into(), None)
             .await
             .unwrap();
         assert!(matches!(answer, Err(Denied::NotAuthorized)), "{answer:?}");
@@ -2538,7 +2498,7 @@ async fn auto_consent_for_the_owner_never_grants_its_served_interfaces_to_others
         &s,
         (),
         "p",
-        &provided("witmproxy", PLUGINS, None),
+        &provided("proxy", PLUGINS, None),
         &scope("true"),
         "r",
     )
@@ -2568,9 +2528,9 @@ async fn the_route_follows_the_last_declaring_session_and_goes_with_the_registra
         }
     }));
     let key = ezcap::Keypair::generate().unwrap();
-    d.apps.configure("witmproxy", key.public()).unwrap();
-    let (s1, c1) = bind_on(&mut d, "witmproxy", &key).await;
-    let digest = client::declare(&s1, (), &witmproxy_serving())
+    d.apps.configure("proxy", key.public()).unwrap();
+    let (s1, c1) = bind_on(&mut d, "proxy", &key).await;
+    let digest = client::declare(&s1, (), &proxy_serving())
         .await
         .unwrap()
         .unwrap();
@@ -2583,7 +2543,7 @@ async fn the_route_follows_the_last_declaring_session_and_goes_with_the_registra
             route.digest.as_str(),
             route.pin_required
         ),
-        ("witmproxy", Some(c1), digest.as_str(), true)
+        ("proxy", Some(c1), digest.as_str(), true)
     );
     assert_eq!(
         route.resolve.interfaces[route.iface].name.as_deref(),
@@ -2591,16 +2551,16 @@ async fn the_route_follows_the_last_declaring_session_and_goes_with_the_registra
     );
     assert!(!d.apps.provider(PLUGINS).expect("served").pin_required);
     assert!(
-        d.apps.provider("witmproxy:host/plugin-storage").is_none(),
+        d.apps.provider("proxy:host/plugin-storage").is_none(),
         "exact names only"
     );
     assert!(d.apps.provider(STORE).is_none());
 
     // Reconnected: the same bytes on a new socket move the route, and the
     // hooks hear of it.
-    let (s2, c2) = bind_on(&mut d, "witmproxy", &key).await;
+    let (s2, c2) = bind_on(&mut d, "proxy", &key).await;
     assert_eq!(
-        client::declare(&s2, (), &witmproxy_serving())
+        client::declare(&s2, (), &proxy_serving())
             .await
             .unwrap()
             .unwrap(),
@@ -2621,12 +2581,12 @@ async fn the_route_follows_the_last_declaring_session_and_goes_with_the_registra
     // bytes again makes them current and routes again.
     let other = serving(&SERVE_WIT.replace("0.1.0", "0.2.0"), &[]);
     let other = Declaration {
-        kinds: vec!["witmproxy:host/store@0.2.0".into()],
+        kinds: vec!["proxy:host/store@0.2.0".into()],
         ..other
     };
     client::declare(&s2, (), &other).await.unwrap().unwrap();
     assert!(d.apps.provider(STORAGE).is_none());
-    client::declare(&s1, (), &witmproxy_serving())
+    client::declare(&s1, (), &proxy_serving())
         .await
         .unwrap()
         .unwrap();
@@ -2634,7 +2594,7 @@ async fn the_route_follows_the_last_declaring_session_and_goes_with_the_registra
 
     // The in-process transport names its application with no connection.
     let in_process = ReqCtx {
-        app: Some("witmproxy".into()),
+        app: Some("proxy".into()),
         ..Default::default()
     };
     let decl = ServerDeclaration {
@@ -2650,10 +2610,10 @@ async fn the_route_follows_the_last_declaring_session_and_goes_with_the_registra
     assert_eq!(d.apps.provider(STORAGE).unwrap().conn, None);
 
     // Removed: no route; registered again: none inherited.
-    assert!(d.apps.remove("witmproxy").await.unwrap());
+    assert!(d.apps.remove("proxy").await.unwrap());
     assert!(d.apps.provider(STORAGE).is_none());
     assert!(d.apps.provider(PLUGINS).is_none());
-    let (_s3, _) = d.app("witmproxy").await;
+    let (_s3, _) = d.app("proxy").await;
     assert!(d.apps.provider(STORAGE).is_none());
 }
 
@@ -2664,10 +2624,10 @@ async fn served_kinds_persist_but_their_routes_do_not() {
     let db = open_db(&dir).await;
     let identity = ezcap::Keypair::generate().unwrap();
     let key = ezcap::Keypair::generate().unwrap();
-    let configured = [("witmproxy", key.public())];
+    let configured = [("proxy", key.public())];
     let mut d = start(&db, &identity, &configured, Consent::AutoApprove).await;
-    let (s, _) = bind_on(&mut d, "witmproxy", &key).await;
-    let digest = client::declare(&s, (), &witmproxy_serving())
+    let (s, _) = bind_on(&mut d, "proxy", &key).await;
+    let digest = client::declare(&s, (), &proxy_serving())
         .await
         .unwrap()
         .unwrap();
@@ -2675,7 +2635,7 @@ async fn served_kinds_persist_but_their_routes_do_not() {
         &s,
         (),
         "p",
-        &provided("witmproxy", &format!("{STORAGE}.get"), Some("p")),
+        &provided("proxy", &format!("{STORAGE}.get"), Some("p")),
         &scope(r#"call.args.key == "k""#),
         "r",
     )
@@ -2694,7 +2654,7 @@ async fn served_kinds_persist_but_their_routes_do_not() {
         assert_eq!(pg.request.declaration.as_deref(), Some(digest.as_str()));
         assert_eq!(
             (pg.holder_kind.as_str(), pg.holder_id.as_str()),
-            ("installed-app", "witmproxy:p")
+            ("installed-app", "proxy:p")
         );
         assert!(grants
             .admit(&held.token, AdmitCallAlias::new("get").arg("key", "k"))
@@ -2709,15 +2669,15 @@ async fn served_kinds_persist_but_their_routes_do_not() {
     d.broker
         .request(
             ReqCtx::default(),
-            provided("witmproxy", PLUGINS, None),
+            provided("proxy", PLUGINS, None),
             "r".into(),
             None,
         )
         .await
         .unwrap()
         .expect("still a served kind");
-    let (s, conn) = bind_on(&mut d, "witmproxy", &key).await;
-    client::declare(&s, (), &witmproxy_serving())
+    let (s, conn) = bind_on(&mut d, "proxy", &key).await;
+    client::declare(&s, (), &proxy_serving())
         .await
         .unwrap()
         .unwrap();
@@ -2735,17 +2695,17 @@ fn declaration_rows_from_before_serving_still_load() {
 #[tokio::test]
 async fn the_gate_refuses_grants_it_cannot_forward() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     let decl = Declaration {
         opaque: vec![EVENT.into()],
-        ..witmproxy_serving()
+        ..proxy_serving()
     };
     client::declare(&s, (), &decl).await.unwrap().unwrap();
     let opaque = client::request_for(
         &s,
         (),
         "p",
-        &provided("witmproxy", EVENT, None),
+        &provided("proxy", EVENT, None),
         &scope("true"),
         "r",
     )
@@ -2756,7 +2716,7 @@ async fn the_gate_refuses_grants_it_cannot_forward() {
         &s,
         (),
         "p",
-        &provided("witmproxy", PLUGINS, None),
+        &provided("proxy", PLUGINS, None),
         &scope("true"),
         "r",
     )
@@ -2806,12 +2766,12 @@ async fn a_failed_write_is_reported_to_the_caller_that_made_it() {
     let db = open_db(&dir).await;
     let identity = ezcap::Keypair::generate().unwrap();
     let mut d = start(&db, &identity, &[], Consent::AutoApprove).await;
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&s, (), "p", &kv_want("witmproxy"), &scope("true"), "r")
+    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -2841,7 +2801,7 @@ async fn a_failed_write_is_reported_to_the_caller_that_made_it() {
             EzScope::unrestricted(),
             String::new(),
             Duration::from_secs(60),
-            Holder::application("witmproxy", None),
+            Holder::application("proxy", None),
             vec![],
         )
         .expect("issued");
@@ -2859,7 +2819,7 @@ async fn a_failed_write_is_reported_to_the_caller_that_made_it() {
 #[tokio::test]
 async fn a_subject_is_an_identifier_not_text() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     client::declare(&s, (), &declaration(STORE_WIT))
         .await
         .unwrap()
@@ -2873,10 +2833,9 @@ async fn a_subject_is_an_identifier_not_text() {
         "",
         long.as_str(),
     ] {
-        let asked =
-            client::request_for(&s, (), subject, &kv_want("witmproxy"), &scope("true"), "r")
-                .await
-                .unwrap();
+        let asked = client::request_for(&s, (), subject, &kv_want("proxy"), &scope("true"), "r")
+            .await
+            .unwrap();
         assert!(
             matches!(&asked, Err(Denied::Unsupported(why)) if why.contains("subject")),
             "{subject:?}: {asked:?}"
@@ -2889,7 +2848,7 @@ async fn a_subject_is_an_identifier_not_text() {
         &"a".repeat(128),
     ] {
         assert!(
-            client::request_for(&s, (), subject, &kv_want("witmproxy"), &scope("true"), "r")
+            client::request_for(&s, (), subject, &kv_want("proxy"), &scope("true"), "r")
                 .await
                 .unwrap()
                 .is_ok(),
@@ -2907,8 +2866,8 @@ async fn a_subject_is_an_identifier_not_text() {
 #[tokio::test]
 async fn a_type_that_expands_exponentially_is_refused_at_declare() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
-    let mut wit = String::from("package witmproxy:host@0.1.0;\ninterface wide {\n");
+    let (s, _) = d.app("proxy").await;
+    let mut wit = String::from("package proxy:host@0.1.0;\ninterface wide {\n");
     wit.push_str("  record r0 { a: u8, b: u8 }\n");
     for i in 1..=16 {
         wit.push_str(&format!(
@@ -2918,7 +2877,7 @@ async fn a_type_that_expands_exponentially_is_refused_at_declare() {
         ));
     }
     wit.push_str("  f: func(grant: string, x: r16) -> result<_, string>;\n}\n");
-    let decl = serving(&wit, &[("witmproxy:host/wide@0.1.0", false)]);
+    let decl = serving(&wit, &[("proxy:host/wide@0.1.0", false)]);
     let started = std::time::Instant::now();
     let r = client::declare(&s, (), &decl).await.unwrap();
     refused_because(r, "nodes").expect("refused for its size");
@@ -2946,8 +2905,8 @@ fn the_daemons_and_its_standards_namespaces_are_not_application_names() {
 async fn a_pin_is_an_identifier_not_text() {
     use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
-    client::declare(&s, (), &witmproxy_serving())
+    let (s, _) = d.app("proxy").await;
+    client::declare(&s, (), &proxy_serving())
         .await
         .unwrap()
         .expect("declared");
@@ -2956,7 +2915,7 @@ async fn a_pin_is_an_identifier_not_text() {
             .broker
             .request_scoped(
                 ReqCtx::default(),
-                provided("witmproxy", STORAGE, Some(pin)),
+                provided("proxy", STORAGE, Some(pin)),
                 scope("true"),
                 "r".into(),
                 None,
@@ -2969,7 +2928,7 @@ async fn a_pin_is_an_identifier_not_text() {
         .broker
         .request_scoped(
             ReqCtx::default(),
-            provided("witmproxy", STORAGE, Some("@ezco/noshorts")),
+            provided("proxy", STORAGE, Some("@ezco/noshorts")),
             scope("true"),
             "r".into(),
             None,
@@ -2985,16 +2944,16 @@ async fn a_pin_is_an_identifier_not_text() {
 #[tokio::test]
 async fn a_served_interface_has_short_names() {
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
+    let (s, _) = d.app("proxy").await;
     let long = "c".repeat(200);
     let wit = format!(
-        "package witmproxy:names@0.1.0;\ninterface names {{\n  enum e {{ {long} }}\n  \
+        "package proxy:names@0.1.0;\ninterface names {{\n  enum e {{ {long} }}\n  \
          f: func(grant: string, x: list<e>) -> result<_, string>;\n}}\n"
     );
     let r = client::declare(
         &s,
         (),
-        &serving(&wit, &[("witmproxy:names/names@0.1.0", false)]),
+        &serving(&wit, &[("proxy:names/names@0.1.0", false)]),
     )
     .await
     .unwrap();
@@ -3041,16 +3000,16 @@ async fn prove_as_peer(d: &Daemon, name: &str, key: &ezcap::Keypair) -> Result<(
 
 /// Host review of the iroh stream, item 2. As found, an application known
 /// locally (given at start, or registered over a socket) could bind over
-/// iroh from anywhere with a copy of its key: witmproxy's `0600` key file
+/// iroh from anywhere with a copy of its key: proxy's `0600` key file
 /// was a network credential. Remote binding is now opt-in per application,
 /// default no.
 #[tokio::test]
 async fn a_copy_of_a_local_applications_key_cannot_bind_over_iroh() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let key = ezcap::Keypair::generate().unwrap();
-    d.apps.configure("witmproxy", key.public()).unwrap();
+    d.apps.configure("proxy", key.public()).unwrap();
     assert!(matches!(
-        prove_as_peer(&d, "witmproxy", &key).await,
+        prove_as_peer(&d, "proxy", &key).await,
         Err(Denied::NotAuthorized)
     ));
     // Registered over a socket: local-only too.
@@ -3068,12 +3027,12 @@ async fn a_copy_of_a_local_applications_key_cannot_bind_over_iroh() {
 async fn an_application_allowed_to_bind_remotely_does() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let key = ezcap::Keypair::generate().unwrap();
-    d.apps.configure_remote("witmproxy", key.public()).unwrap();
-    prove_as_peer(&d, "witmproxy", &key)
+    d.apps.configure_remote("proxy", key.public()).unwrap();
+    prove_as_peer(&d, "proxy", &key)
         .await
         .expect("marked remote: binds");
     assert!(
-        d.apps.set_remote("witmproxy", false).await.is_err(),
+        d.apps.set_remote("proxy", false).await.is_err(),
         "a configured application's setting is its configuration's"
     );
     let (_s, notes) = d.app("notes").await;
@@ -3086,11 +3045,7 @@ async fn an_application_allowed_to_bind_remotely_does() {
         prove_as_peer(&d, "notes", &notes).await,
         Err(Denied::NotAuthorized)
     ));
-    assert!(d
-        .apps
-        .list()
-        .iter()
-        .any(|a| a.name == "witmproxy" && a.remote));
+    assert!(d.apps.list().iter().any(|a| a.name == "proxy" && a.remote));
 }
 
 /// Item 2: registered over iroh (by a peer the human approved as a host),
@@ -3256,7 +3211,7 @@ fn the_hosts_review_list_is_bounded() {
 }
 
 /// Host review of the iroh stream, item 6: a peer's `hello` does not tell a
-/// registered name from an unknown one. As found, `hello("witmproxy")` was
+/// registered name from an unknown one. As found, `hello("proxy")` was
 /// answered (signed) for any peer and `hello("nobody")` refused, which named
 /// every registered application to anyone on the network.
 #[tokio::test]
@@ -3264,9 +3219,7 @@ async fn a_peers_hello_does_not_enumerate_names() {
     use bindings::exports::icanhaz::nocap::applications::Handler as _;
     let d = Daemon::new(Consent::AutoApprove);
     let owner = ezcap::Keypair::generate().unwrap();
-    d.apps
-        .configure_remote("witmproxy", owner.public())
-        .unwrap();
+    d.apps.configure_remote("proxy", owner.public()).unwrap();
     let stranger = ezcap::Keypair::generate().unwrap();
     let hello = |name: &'static str, key: ezcap::PublicKey| {
         let cx = ReqCtx {
@@ -3283,7 +3236,7 @@ async fn a_peers_hello_does_not_enumerate_names() {
                 .unwrap()
         }
     };
-    let known = hello("witmproxy", stranger.public()).await;
+    let known = hello("proxy", stranger.public()).await;
     let unknown = hello("nobody", stranger.public()).await;
     assert!(
         matches!(known, Err(Denied::NotAuthorized))
@@ -3291,7 +3244,7 @@ async fn a_peers_hello_does_not_enumerate_names() {
         "the same refusal for both: {known:?} / {unknown:?}"
     );
     // The application's own key is answered.
-    assert!(hello("witmproxy", owner.public()).await.is_ok());
+    assert!(hello("proxy", owner.public()).await.is_ok());
 }
 
 /// Host review of the iroh stream, item 7: a peer's `register` passes the
@@ -3305,8 +3258,8 @@ async fn a_remote_session_does_not_skip_the_host_gate_to_register() {
     // Consent `deny`: a prompt would answer `user-rejected`.
     let mut d = Daemon::new(Consent::AutoDeny);
     let key = ezcap::Keypair::generate().unwrap();
-    d.apps.configure_remote("witmproxy", key.public()).unwrap();
-    prove_as_peer(&d, "witmproxy", &key).await.expect("bound");
+    d.apps.configure_remote("proxy", key.public()).unwrap();
+    prove_as_peer(&d, "proxy", &key).await.expect("bound");
     let cx = ReqCtx {
         conn: Some(crate::next_connection()),
         channel: Some(icanhaz_client::session::Channel::iroh(
@@ -3314,7 +3267,7 @@ async fn a_remote_session_does_not_skip_the_host_gate_to_register() {
             &d.identity(),
         )),
         peer: Some(key.public()),
-        app: Some("witmproxy".to_string()),
+        app: Some("proxy".to_string()),
         remote: true,
         ..Default::default()
     };
@@ -3344,23 +3297,23 @@ async fn a_remote_session_does_not_skip_the_host_gate_to_register() {
 #[test]
 fn a_kind_path_is_an_identifier() {
     for ok in [
-        "witmproxy:plugin/capabilities.local-storage-client",
-        "witmproxy:plugin/capabilities.handle-event.inbound-content",
+        "proxy:plugin/capabilities.local-storage-client",
+        "proxy:plugin/capabilities.handle-event.inbound-content",
         "example:greeter/greeter@0.1.0.hello",
     ] {
         assert!(valid_kind_path(ok), "{ok}");
     }
     for bad in [
-        "witmproxy:plugin/capabilities.\u{202e}tneilc-egarots",
-        "witmproxy:plugin/capabilities.local\u{200b}-storage-client",
-        "witmproxy:plugin/capabilities.local storage",
+        "proxy:plugin/capabilities.\u{202e}tneilc-egarots",
+        "proxy:plugin/capabilities.local\u{200b}-storage-client",
+        "proxy:plugin/capabilities.local storage",
         "",
     ] {
         assert!(!valid_kind_path(bad), "{bad:?}");
     }
 }
 
-/// witmproxy review of provided, item 1: a provider withdraws a pin (a
+/// proxy review of provided, item 1: a provider withdraws a pin (a
 /// plugin removed) and every grant of its `provided` kinds pinned to it
 /// goes, whoever holds it. Another application cannot do it to these
 /// grants, and nothing else is touched: other pins, other applications'
@@ -3369,8 +3322,8 @@ fn a_kind_path_is_an_identifier() {
 async fn revoke_pinned_withdraws_a_providers_pin_and_nothing_else() {
     use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
     let mut d = Daemon::new(Consent::AutoApprove);
-    let (s, _) = d.app("witmproxy").await;
-    client::declare(&s, (), &witmproxy_serving())
+    let (s, _) = d.app("proxy").await;
+    client::declare(&s, (), &proxy_serving())
         .await
         .unwrap()
         .unwrap();
@@ -3392,10 +3345,10 @@ async fn revoke_pinned_withdraws_a_providers_pin_and_nothing_else() {
     };
     // Another program's grants: pinned to `p` (the plugin going), and to
     // `q`; beta's own kind pinned to `p`.
-    let outside_p = ask(provided("witmproxy", STORAGE, Some("p"))).await;
-    let outside_p_get = ask(provided("witmproxy", &format!("{STORAGE}.get"), Some("p"))).await;
-    let outside_q = ask(provided("witmproxy", STORAGE, Some("q"))).await;
-    let unpinned = ask(provided("witmproxy", PLUGINS, None)).await;
+    let outside_p = ask(provided("proxy", STORAGE, Some("p"))).await;
+    let outside_p_get = ask(provided("proxy", &format!("{STORAGE}.get"), Some("p"))).await;
+    let outside_q = ask(provided("proxy", STORAGE, Some("q"))).await;
+    let unpinned = ask(provided("proxy", PLUGINS, None)).await;
     let mut betas_want = kv_want("beta");
     if let CapabilityKind::Provided(p) = &mut betas_want {
         p.pinned = Some("p".into());
@@ -3411,8 +3364,8 @@ async fn revoke_pinned_withdraws_a_providers_pin_and_nothing_else() {
         grants.provided_grant(t).is_ok() || grants.held_grant(t).is_some()
     };
 
-    // beta names witmproxy's pin: its own kinds only, so nothing of
-    // witmproxy's goes; its own grant pinned to `p` does.
+    // beta names proxy's pin: its own kinds only, so nothing of
+    // proxy's goes; its own grant pinned to `p` does.
     assert!(matches!(
         client::revoke_pinned(&beta, (), "p").await.unwrap(),
         Ok(1)
@@ -3427,7 +3380,7 @@ async fn revoke_pinned_withdraws_a_providers_pin_and_nothing_else() {
         .is_err());
     assert!(live(&outside_p));
 
-    // witmproxy withdraws `p`: both of the other program's grants pinned
+    // proxy withdraws `p`: both of the other program's grants pinned
     // to it go; `q` and the unpinned one stay.
     assert!(matches!(
         client::revoke_pinned(&s, (), "p").await.unwrap(),
@@ -3450,10 +3403,10 @@ async fn revoke_pinned_withdraws_a_providers_pin_and_nothing_else() {
 /// the owner's `request-for` of any other native kind.
 #[tokio::test]
 async fn an_owned_daemon_approves_what_its_owners_plugins_can_ask_and_nothing_else() {
-    let mut d = Daemon::new(Consent::AutoApproveFor("witmproxy".into()));
+    let mut d = Daemon::new(Consent::AutoApproveFor("proxy".into()));
     let key = ezcap::Keypair::generate().unwrap();
-    d.apps.configure("witmproxy", key.public()).unwrap();
-    let (owner, _) = bind_on(&mut d, "witmproxy", &key).await;
+    d.apps.configure("proxy", key.public()).unwrap();
+    let (owner, _) = bind_on(&mut d, "proxy", &key).await;
     let inference = CapabilityKind::Inference(InferenceRequest { models: vec![] });
     let budget = scope("state.tokens < 30000");
     let model = client::request_for(&owner, (), "p", &inference, &budget, "a model")
@@ -3541,7 +3494,7 @@ async fn an_owned_daemon_approves_what_its_owners_plugins_can_ask_and_nothing_el
 #[tokio::test]
 async fn an_owned_daemon_lets_its_operator_configure_and_nobody_else() {
     use crate::broker::ConfigurationRequest;
-    let mut d = Daemon::new(Consent::AutoApproveFor("witmproxy".into()));
+    let mut d = Daemon::new(Consent::AutoApproveFor("proxy".into()));
     let want = |capability: &str, write: bool| {
         CapabilityKind::Configuration(ConfigurationRequest {
             capability: capability.into(),
@@ -3585,7 +3538,7 @@ async fn an_owned_daemon_lets_its_operator_configure_and_nobody_else() {
     // The owner's application session, even on the operator's socket:
     // refused, by `broker.request` and by `request-for`.
     let key = ezcap::Keypair::generate().unwrap();
-    d.apps.configure("witmproxy", key.public()).unwrap();
+    d.apps.configure("proxy", key.public()).unwrap();
     let conn = crate::next_connection();
     let owner = d
         .socket_with(ReqCtx {
@@ -3595,7 +3548,7 @@ async fn an_owned_daemon_lets_its_operator_configure_and_nobody_else() {
             ..Default::default()
         })
         .await;
-    session(&owner, (), "witmproxy", &key, &d.identity(), CHANNEL)
+    session(&owner, (), "proxy", &key, &d.identity(), CHANNEL)
         .await
         .expect("session");
     let refused = broker_client::request(&owner, (), &want("annotate", true), "r", None)

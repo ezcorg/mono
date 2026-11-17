@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The icanhaz home: where the user's daemon keeps its data and serves its
 //! socket, found by one rule that the daemon (`icanhazd`, the tray), the
-//! `icanhaz` command line and an application (witmproxy's `auto` mode) all
+//! `icanhaz` command line and an application looking for the user's daemon all
 //! share, so that what one serves is where the others look.
 //!
 //! The rule: `$ICANHAZ_DATA_DIR` when set, else the directory of
@@ -24,7 +24,7 @@ pub fn home() -> PathBuf {
 /// of the variable, so that [`home`], `icanhazd` and the tray agree on
 /// what an empty one means (unset).
 ///
-/// A daemon given one is another program's (witmproxy's `child` mode) or a
+/// A daemon given one is another program's (an application that started it) or a
 /// second instance: it keeps its store and its jail there and touches
 /// nothing of the user's daemon (no demo tree, no legacy trust files).
 pub fn data_dir_override() -> Option<PathBuf> {

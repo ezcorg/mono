@@ -864,7 +864,7 @@ async fn a_reconnected_provider_is_served_again_without_declaring_by_hand() {
     let d = start_at(dir.path(), &key, "embedded", &bind).await;
     assert_eq!(d.ready.identity, identity, "the same daemon, restarted");
     // The provider's socket died with the daemon; its next call (here an
-    // explicit establish, as witmproxy's feed would) opens a new one, and
+    // explicit establish, as proxy's feed would) opens a new one, and
     // the client declares on it before anything else.
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {

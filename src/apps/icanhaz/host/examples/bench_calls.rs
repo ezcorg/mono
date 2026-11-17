@@ -212,7 +212,7 @@ async fn main() -> anyhow::Result<()> {
     // `log` crate, checking only the compile-time level, and wRPC's frame
     // writer has a span whose field is its buffer in hex. A 64 KiB argument
     // was formatted on every write: ~40% of the time of such a call. Every
-    // real embedder (`icanhazd`, the tray, witmproxy) installs a
+    // real embedder (`icanhazd`, the tray, an application) installs a
     // subscriber, so this does what they do (`BENCH_NO_SUBSCRIBER=1` shows
     // the difference).
     let subscriber = std::env::var_os("BENCH_NO_SUBSCRIBER").is_none();

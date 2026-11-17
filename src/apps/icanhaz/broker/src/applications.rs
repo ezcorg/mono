@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `icanhaz:nocap/applications` over wRPC: a native program (witmproxy)
+//! `icanhaz:nocap/applications` over wRPC: a native program (an application)
 //! registers a public key under a name, proves it on each connection, declares
 //! the capability kinds it provides as WIT, and holds its grants here, so the
 //! tray lists, narrows and revokes them and a restart keeps them. The program
@@ -114,7 +114,7 @@ pub fn long_poll_wait(wait_ms: u32) -> Duration {
 // `prove` arrives, when another `hello` on the same connection replaces it,
 // and [`PENDING_TTL`] after it was made. There is no table-wide cap (review
 // E4): a cap was one pool for every transport, so a flood from loopback TCP
-// or a remote peer held every slot and witmproxy's `hello` on its private
+// or a remote peer held every slot and an application's `hello` on its private
 // socket got `quota`. The table is bounded by the live connections instead,
 // each of which costs its holder far more than its one entry.
 
@@ -467,7 +467,7 @@ impl State {
 /// What the tray lists of an application.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ApplicationView {
-    /// The registered name (`witmproxy`).
+    /// The registered name (`proxy`).
     pub name: String,
     /// Its key's fingerprint ([`fingerprint`]), which the program prints too.
     pub fingerprint: String,
@@ -1665,7 +1665,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
             }
         }
         // An iroh peer binds only as the application whose key it is: its
-        // node key is the application key (witmproxy's endpoint uses it), so
+        // node key is the application key (an application's endpoint uses it), so
         // a peer holding some other key cannot be any application, even one
         // whose proof it somehow had.
         if cx.peer().is_some_and(|peer| *peer != key) {

@@ -220,7 +220,7 @@ impl Operator {
 /// What a grant is of, without its scope, and who provides it: the
 /// kind's own summary, or for a kind an application provides its
 /// resource's name in that application's WIT
-/// (`witmproxy:plugin/capabilities.local-storage-client` is
+/// (`proxy:plugin/capabilities.local-storage-client` is
 /// `local-storage-client`) and the application. The tray's Grants tab
 /// labels a grant the same way (`consent::list_grants_in`).
 pub fn what_of(kind: &CapabilityKind) -> (String, Option<String>) {

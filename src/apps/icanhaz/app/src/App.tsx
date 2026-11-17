@@ -47,7 +47,7 @@ type GrantView = {
   kind: string;
   scope: ScopeText;
   scope_cel: { when: string; allow: string };
-  /** Its clauses run in its application (witmproxy's event filters). */
+  /** Its clauses run in its application (an event filter it evaluates). */
   opaque: boolean;
 };
 /** A registered application (`applications::ApplicationView`). */
@@ -177,7 +177,7 @@ export function App() {
   const capIcon = (id: string) => caps().find((c) => c.id === id)?.icon ?? "🔑";
 
   // ---- the Grants tab, grouped by who holds each grant ----------------------
-  // A grant held by an application (witmproxy) is listed under it, and under
+  // A grant held by an application is listed under it, and under
   // the plugin (subject) it is held for; any other grant under its holder (a
   // site's origin, "a local program", this machine's operator, a peer). The
   // groups are keyed by strings, so `For` keeps a group's rows across polls
@@ -346,7 +346,7 @@ export function App() {
           </For>
           <Show when={config().some((cfg) => !caps().some((c) => c.id === cfg.capability) && !SETTINGS_CONFIG.has(cfg.capability))}>
             <div class="section-label">from other hosts on this machine</div>
-            <p class="dim intro">// settings other programs declared here (witmproxy's plugins). They read the values back; keys stay in the store.</p>
+            <p class="dim intro">// settings applications declared here (for themselves or their plugins). They read the values back; keys stay in the store.</p>
             <For each={config().filter((cfg) => !caps().some((c) => c.id === cfg.capability) && !SETTINGS_CONFIG.has(cfg.capability))}>
               {(cfg) => (
                 <button class="row nav" onClick={() => setPage({ view: "foreign", id: cfg.capability })}>
@@ -558,7 +558,7 @@ export function App() {
             grants (a site by its origin, a program by its key), and a sixth
             tab would not fit the window's width. */}
         <div class="section-label">applications</div>
-        <p class="dim small">// programs registered with their own key (witmproxy). What they hold, for themselves and their plugins, is under Grants.</p>
+        <p class="dim small">// applications registered with their own key. What they hold, for themselves and their plugins, is under Grants.</p>
         <For each={applications()} fallback={<p class="empty">No registered applications.</p>}>
           {(a) => <ApplicationRow app={a} onChanged={refresh} />}
         </For>

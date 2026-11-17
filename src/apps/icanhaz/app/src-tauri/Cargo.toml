@@ -22,7 +22,7 @@ tokio = { version = "1", features = ["time"] }
 # The daemon itself — this app IS the icanhaz backend.
 icanhaz-host = { path = "../../host" }
 # The icanhaz home (`home::data_dir_override`): the one reading of
-# `$ICANHAZ_DATA_DIR` the daemon, the command line and witmproxy share.
+# `$ICANHAZ_DATA_DIR` the daemon, the command line and applications share.
 icanhaz-client = { version = "0.0.0", path = "../../client" }
 # The shared scope model (the consent window narrows scopes).
 ezcap = { path = "../../../../rust/ezcap" }

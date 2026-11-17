@@ -89,7 +89,7 @@ pub enum Decision {
 pub enum Want {
     Native(CapabilityKind),
     Foreign {
-        /// The WIT path (`witmproxy:plugin/capabilities.logger`).
+        /// The WIT path (`proxy:plugin/capabilities.logger`).
         kind: String,
         /// The asking host's one-liner for the prompt.
         summary: String,
@@ -167,7 +167,7 @@ pub enum Consent {
     /// Refuse everything (tests).
     AutoDeny,
     /// Decide by itself for a daemon application `owner` embeds or started
-    /// (`witmproxy`), approving as proposed only:
+    /// (`proxy`), approving as proposed only:
     ///
     /// - a foreign want (`broker.consent`, from any caller): a kind this
     ///   broker does not implement, asked about so the asker can enforce the
@@ -283,7 +283,7 @@ impl Consent {
     }
 }
 
-/// The native kinds a witmproxy plugin manifest can lead its owner to ask
+/// The native kinds an application's plugin manifest can lead its owner to ask
 /// for at an owned daemon: `inference` (a plugin's model, or the one lent
 /// to its annotator), and the shipped annotate interface's component grant
 /// (the annotator), with no provider or source named, so it is the
@@ -410,7 +410,7 @@ async fn surface_decide(
 
 /// The authority behind a token: what was granted, to whom, and when it lapses.
 /// What a grant is *of*: the host's capability kinds. icanhaz's are the
-/// `nocap` variants; witmproxy's are its plugin capability kinds. The store
+/// `nocap` variants; an application's are its own kinds (a plugin host's capability kinds). The store
 /// needs only a membrane tag, a one-liner and a durable form.
 pub trait GrantKind: Clone + Send + Sync + 'static {
     /// The membrane tag (`filesystem`, `logger`, …): which environment
@@ -575,7 +575,7 @@ struct Grant<K> {
     /// scope may have (`admit` refuses any other), or for an opaque grant.
     instance: Option<ezcap::InstanceId>,
     /// A grant of a kind its application declared *opaque*: one whose
-    /// clauses run over the application's own environment (witmproxy's
+    /// clauses run over the application's own environment (a plugin host's
     /// event `when`), which the daemon does not have. Its scope is stored,
     /// shown and fed back, each clause checked only for being a closed
     /// expression; the daemon admits nothing on it.
@@ -1546,7 +1546,7 @@ pub struct GrantView {
     pub app: Option<String>,
     pub subject: Option<String>,
     /// The kind's interface path (`process`, `example:greeter/greeter@0.1.0`,
-    /// `witmproxy:plugin/capabilities.local-storage-client`).
+    /// `proxy:plugin/capabilities.local-storage-client`).
     pub kind: String,
     /// The scope as sentences: what is enforced, for the tray to show beside
     /// its "narrow".
@@ -1578,7 +1578,7 @@ pub struct GrantView {
 /// SHA-256. Sixty-four bits tell a store's grants apart (a collision among
 /// a million live grants is a one-in-thirty-million event, and the
 /// operator interface refuses an ambiguous handle rather than guess) and
-/// say nothing about the token. witmproxy's log names tokens the same way
+/// say nothing about the token. an application's log should name tokens the same way
 /// (`plugins::mirror::fingerprint`), so the two logs and the listing agree.
 pub fn grant_handle(token: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -2225,7 +2225,7 @@ impl<K: GrantKind> GrantStore<K> {
 
     /// Hold a copy of a grant issued elsewhere, under the token it has
     /// there: what a holder that admits calls in-process from a mirror of
-    /// what a daemon holds does (witmproxy's plugin grants). The rules are
+    /// what a daemon holds does (an application's plugin grants). The rules are
     /// [`GrantStore::issue_for`]'s (a canonical scope that compiles against
     /// the kind's environment, the principal's quota); the token is the
     /// caller's, and a token already in the store is refused rather than
@@ -4207,8 +4207,8 @@ pub(crate) fn principal_label_of(cx: &impl AsOrigin) -> String {
 }
 
 /// `label`, marked as a remote application's when `remote`:
-/// `witmproxy` reads `witmproxy (remote)`, `noshorts (witmproxy)` reads
-/// `noshorts (witmproxy, remote)`.
+/// `proxy` reads `proxy (remote)`, `noshorts (proxy)` reads
+/// `noshorts (proxy, remote)`.
 pub(crate) fn marked(label: String, remote: bool) -> String {
     if !remote {
         return label;
@@ -5032,17 +5032,17 @@ mod tests {
     async fn an_application_is_its_own_principal_and_an_origin_outranks_it() {
         use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
         let app = crate::ReqCtx {
-            app: Some("witmproxy".to_string()),
+            app: Some("proxy".to_string()),
             ..Default::default()
         };
         let p = principal_of(&app);
         assert!(matches!(p.kind, PrincipalKind::InstalledApp));
-        assert_eq!(p.id, "witmproxy");
-        assert_eq!(p.display_name.as_deref(), Some("witmproxy"));
+        assert_eq!(p.id, "proxy");
+        assert_eq!(p.display_name.as_deref(), Some("proxy"));
 
         let both = crate::ReqCtx {
             origin: Some("https://evil.example".to_string()),
-            app: Some("witmproxy".to_string()),
+            app: Some("proxy".to_string()),
             ..Default::default()
         };
         let p = principal_of(&both);
@@ -6137,7 +6137,7 @@ mod tests {
         let store = GrantStore::shared();
         let provider = BrokerProvider::new(
             store.clone(),
-            Consent::AutoApproveFor("witmproxy".to_string()),
+            Consent::AutoApproveFor("proxy".to_string()),
             Pairings::shared(),
         );
         let refused = provider
@@ -6152,7 +6152,7 @@ mod tests {
         assert!(matches!(refused, Err(Denied::NotAuthorized)));
         assert_eq!(store.lock().unwrap().grants.len(), 0);
         let capability = bindings::ezco::ezcap::types::Capability {
-            kind: "witmproxy:plugin/capabilities.logger".to_string(),
+            kind: "proxy:plugin/capabilities.logger".to_string(),
             scope: ScopeWire {
                 when: "true".to_string(),
                 allow: "true".to_string(),
@@ -6164,7 +6164,7 @@ mod tests {
                 capability,
                 "logging for @ezco/noop".to_string(),
                 "log".to_string(),
-                "witmproxy".to_string(),
+                "proxy".to_string(),
             )
             .await
             .unwrap()
@@ -6176,7 +6176,7 @@ mod tests {
         // application's, every native kind (the owner's included) and every
         // registration (the owner's name included: host review 2, A1) are
         // not.
-        let consent = Consent::AutoApproveFor("witmproxy".to_string());
+        let consent = Consent::AutoApproveFor("proxy".to_string());
         let decides = |want: Want| {
             let consent = consent.clone();
             async move {
@@ -6190,13 +6190,13 @@ mod tests {
         };
         let provided = |app: &str| {
             Want::Native(CapabilityKind::Provided(ProvidedRequest {
-                kind: "witmproxy:plugin/capabilities.local-storage-client".to_string(),
+                kind: "proxy:plugin/capabilities.local-storage-client".to_string(),
                 app: app.to_string(),
                 pinned: Some("@ezco/noshorts".to_string()),
                 declaration: None,
             }))
         };
-        assert!(decides(provided("witmproxy")).await);
+        assert!(decides(provided("proxy")).await);
         assert!(!decides(provided("notes")).await);
         assert!(!decides(Want::Native(terminal_want())).await);
         // Host review, item 2: an owned daemon never hands out its own
@@ -6216,7 +6216,7 @@ mod tests {
             fingerprint: "f".to_string(),
             remote: false,
         };
-        assert!(!decides(register("witmproxy")).await);
+        assert!(!decides(register("proxy")).await);
         assert!(!decides(register("squatter")).await);
     }
 
@@ -6235,7 +6235,7 @@ mod tests {
     }
 
     /// S1: a bearer token is a credential, and no log line names one (the
-    /// rule mission 6 made for witmproxy). The broker's warnings name the
+    /// rule mission 6 made for proxy). The broker's warnings name the
     /// grant by its handle instead: here a rescope whose descendant cannot
     /// be rescoped (its instance gone) and the restore of a persisted row
     /// that can no longer be admitted. As found, both logged the token.

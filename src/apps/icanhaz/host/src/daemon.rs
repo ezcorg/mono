@@ -155,7 +155,7 @@ impl DaemonConfig {
 /// Parse `ICANHAZ_APPLICATION`: `<name>=<public key>`, comma-separated for
 /// several, each optionally followed by the flag `,remote` (allowed to bind
 /// over iroh, from another machine; default local-only):
-/// `witmproxy=<key>,remote,notes=<key>`. Only public keys: the variable is
+/// `proxy=<key>,remote,notes=<key>`. Only public keys: the variable is
 /// not a secret, so a process the daemon spawns learns nothing by reading
 /// it.
 pub fn parse_applications(spec: &str) -> anyhow::Result<Vec<(String, ezcap::PublicKey)>> {
@@ -464,7 +464,7 @@ pub fn default_data_dir() -> PathBuf {
 /// Where a daemon with its data in `data_dir` serves its Unix socket:
 /// `$ICANHAZ_WS_UNIX` when set (`none` serves none), else
 /// `<data_dir>/icanhazd.sock`, beside its TCP listener. A local application
-/// (witmproxy) reaches it there by `unix:<path>`, which only this user can
+/// (an application) reaches it there by `unix:<path>`, which only this user can
 /// open and nobody can relay (re-review D2); the identity file it pins is in
 /// the same directory. None where there are no Unix sockets.
 pub fn unix_socket_for(data_dir: &Path) -> Option<PathBuf> {

@@ -38,7 +38,7 @@ use tokio::io::{AsyncBufReadExt as _, BufReader};
 
 const DB_KEY: &str = "grants-daemon-test-key";
 
-/// A plugin's subject, as witmproxy names one: `<id>@<publisher>`.
+/// A plugin's subject, as proxy names one: `<id>@<publisher>`.
 const NOSHORTS: &str = "@ezco/noshorts@0123456789abcdef0123456789abcdef";
 
 /// The outer deadline for anything a busy machine may take a while to do.
@@ -620,7 +620,7 @@ async fn only_the_operator_reaches_the_operator_interface() {
     }
 
     // An application session on the daemon's Unix socket, from this uid:
-    // witmproxy's real position, where an anonymous caller *is* the
+    // proxy's real position, where an anonymous caller *is* the
     // operator, so only the session makes it someone else (B9: as first
     // written the session was on loopback TCP, where every caller is
     // refused already, and the check could not fail). Then an iroh peer.

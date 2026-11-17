@@ -374,7 +374,7 @@ impl InferenceProvider {
             .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?;
         // The peer's own refusal is the peer's word, not this daemon's
         // gate's: said as from the peer, so a client reading the gate's
-        // words (witmproxy) does not take it for this daemon's.
+        // words (an application) does not take it for this daemon's.
         let session = client::open(&client, (), &remote.token)
             .await
             .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?
@@ -443,7 +443,7 @@ impl InferenceProvider {
             .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?;
         // The peer's own refusal is the peer's word, not this daemon's
         // gate's: said as from the peer, so a client reading the gate's
-        // words (witmproxy) does not take it for this daemon's.
+        // words (an application) does not take it for this daemon's.
         let session = client::open(&client, (), &remote.token)
             .await
             .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?
@@ -1327,7 +1327,7 @@ mod tests {
                 ezcap::Scope::allow("state.tokens < 100000"),
                 "inference (echo)".to_string(),
                 GrantStore::<CapabilityKind>::FOREVER,
-                crate::broker::Holder::application("witmproxy", None),
+                crate::broker::Holder::application("proxy", None),
                 Vec::new(),
             )
             .expect("issued");
@@ -1371,7 +1371,7 @@ mod tests {
                 ezcap::Scope::allow("state.day_tokens < 1000000"),
                 "inference (echo)".to_string(),
                 GrantStore::<CapabilityKind>::FOREVER,
-                crate::broker::Holder::application("witmproxy", Some("@ezco/p@0")),
+                crate::broker::Holder::application("proxy", Some("@ezco/p@0")),
                 Vec::new(),
             )
             .expect("issued");
