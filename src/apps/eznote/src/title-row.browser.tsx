@@ -293,4 +293,46 @@ describe("eznote's title row", () => {
     });
     expect([...app.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Minimize", "Restore", "Close"]);
   });
+
+  // Host review H3: a double press as Tauri's own `drag.js` (tauri 2.10.3,
+  // src/window/scripts/drag.js) takes it: on Windows and Linux the second
+  // press maximizes; on macOS the second press only remembers where, and
+  // the release maximizes if the pointer has not moved (tauri#8306), so a
+  // double click then a drag does not zoom. A third press does nothing.
+  for (const os of ["linux", "macos"] as const) {
+    it(`takes a double press as Tauri's drag region does on ${os}`, async () => {
+      const { app, workspace } = await windowWith(900, [["a.md"]], false);
+      const calls: string[] = [];
+      cleanups.push(windowHandles(app, { move: () => calls.push("move"), toggle: () => calls.push("toggle") }, os));
+      const strip = bar(workspace.panes()[0].element)!.querySelector(".cm-toolbar-strip")!;
+      const fire = (type: string, detail: number, x = 300) => {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, detail, clientX: x, clientY: 10 });
+        strip.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      fire("mousedown", 1);
+      fire("mouseup", 1);
+      expect(calls).toEqual(["move"]);
+      calls.length = 0;
+      const prevented = fire("mousedown", 2);
+      if (os === "linux") {
+        expect(calls).toEqual(["toggle"]);
+        expect(prevented).toBe(true);
+      } else {
+        expect(calls).toEqual([]);
+        expect(prevented).toBe(false);
+        fire("mouseup", 2);
+        expect(calls).toEqual(["toggle"]);
+        // Moved between the second press and its release: no zoom.
+        calls.length = 0;
+        fire("mousedown", 2, 300);
+        fire("mouseup", 2, 340);
+        expect(calls).toEqual([]);
+      }
+      calls.length = 0;
+      fire("mousedown", 3);
+      fire("mouseup", 3);
+      expect(calls).toEqual([]);
+    });
+  }
 });

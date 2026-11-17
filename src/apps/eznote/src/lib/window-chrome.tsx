@@ -111,23 +111,57 @@ export function isWindowHandle(target: EventTarget | null): boolean {
 
 /**
  * Presses on the row move the window (`move`) and a double press maximizes
- * or restores it (`toggle`), as Tauri's `data-tauri-drag-region` does: the
- * row's elements are made by the editor library, so one listener on
- * `root` decides by what was pressed, not an attribute on each.
+ * or restores it (`toggle`), exactly as Tauri's `data-tauri-drag-region`
+ * does (its `drag.js`, tauri 2.10.3: src/window/scripts/drag.js; host
+ * review H3): the row's elements are made by the editor library, so one
+ * listener on `root` decides by what was pressed, and ports the script's
+ * branches. A first or second press only (a third does nothing). On
+ * Windows and Linux the second press maximizes. On macOS the second press
+ * only remembers where it was, and its release maximizes if the pointer has
+ * not moved, as the system does (tauri#8306: a double click then a drag
+ * must not zoom).
  */
-export function windowHandles(root: HTMLElement, window: { move: () => void; toggle: () => void }): () => void {
+export function windowHandles(
+  root: HTMLElement,
+  window: { move: () => void; toggle: () => void },
+  os: "macos" | "linux" | "windows" = isMac() ? "macos" : "linux",
+): () => void {
+  let initialX = 0;
+  let initialY = 0;
   const onDown = (event: MouseEvent) => {
-    if (event.button !== 0 || !isWindowHandle(event.target)) return;
+    if (event.button !== 0 || !(event.detail === 1 || event.detail === 2) || !isWindowHandle(event.target)) return;
+    if (os === "macos" && event.detail === 2) {
+      initialX = event.clientX;
+      initialY = event.clientY;
+      return;
+    }
+    // No text cursor; and (tauri#2549) nothing else takes the double press.
     event.preventDefault();
+    event.stopImmediatePropagation();
     if (event.detail === 2) window.toggle();
     else window.move();
   };
+  const onUp = (event: MouseEvent) => {
+    if (
+      event.button === 0 &&
+      event.detail === 2 &&
+      isWindowHandle(event.target) &&
+      event.clientX === initialX &&
+      event.clientY === initialY
+    ) {
+      window.toggle();
+    }
+  };
   root.addEventListener("mousedown", onDown);
-  return () => root.removeEventListener("mousedown", onDown);
+  if (os === "macos") root.addEventListener("mouseup", onUp);
+  return () => {
+    root.removeEventListener("mousedown", onDown);
+    root.removeEventListener("mouseup", onUp);
+  };
 }
 
 // ==============================================================================
-// Window controls (Linux, the `client` mode: m8 D4)
+// Window controls (Linux, the `client` and `plain` modes: m8 D4)
 // ==============================================================================
 //
 // On a desktop whose apps draw their own header bars (GNOME and its
@@ -143,7 +177,7 @@ export type WindowControl = "minimize" | "maximize" | "close";
 
 /** What the Rust side says of the decorations (decorations.rs). */
 export interface Decorations {
-  mode: "client" | "server";
+  mode: "client" | "plain" | "system";
   layout: { start: WindowControl[]; end: WindowControl[] };
 }
 
