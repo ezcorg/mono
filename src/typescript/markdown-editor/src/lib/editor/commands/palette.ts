@@ -112,6 +112,16 @@ export function paletteCommands(): SlashCommand[] {
                 command: ({ editor }) => action(editor as Editor)?.run(editor as Editor),
             }
         }),
+        // A new folder (the file tree's; host review H10, critique C+D 1):
+        // the tree shown, the folder named in place. "Create new file" is
+        // the toolbar's own.
+        {
+            title: 'New folder',
+            description: 'Make a folder in the vault (where the files panel’s selected row is) and name it',
+            kind: 'action',
+            when: (editor) => has(editor as Editor, 'newFolderInFileTree'),
+            command: ({ editor }) => void (editor as Editor).commands.newFolderInFileTree(),
+        },
         panel('Toggle files panel', 'Show or hide the vault’s files beside the note (⇧⌘E)', 'toggleFileTree'),
         panel('Toggle side panels', 'Fold or unfold the panels beside the note (⌥⌘B)', 'toggleRail'),
         panel('Toggle links panel', 'Show or hide the note’s links and backlinks (⇧⌘L)', 'toggleLinksPanel'),

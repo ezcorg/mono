@@ -4,7 +4,7 @@ import { userEvent } from '@vitest/browser/context'
 import { memoryVfs } from '@joinezco/storage'
 import { Vault } from '@joinezco/vault'
 import { createEditor } from '../index'
-import { createTestContainer, filepath, menuItem, mod, trackEditors, waitFor } from '../../../test/utils'
+import { createTestContainer, filepath, menuItem, menuLabels, mod, trackEditors, waitFor } from '../../../test/utils'
 
 const { created, openVault } = trackEditors()
 
@@ -268,5 +268,86 @@ describe('The file tree’s look', () => {
         await userEvent.click(row(container, 'zebra.md'))
         await waitFor(() => filepath(editor) === 'zebra.md', 3000)
         await waitFor(() => marked().map((r) => r.dataset.path).join() === 'zebra.md', 3000)
+    })
+})
+
+// Critique C+D 1 and host review H10: with the head gone (C4) nothing on
+// the screen or the keyboard reached New note / New folder in an empty
+// vault, New folder was nowhere but a row's menu, nothing showed on
+// touch, a right click with nothing to offer cancelled the browser's own
+// menu, and the outline and the tree ran together.
+describe('The file tree’s own actions', () => {
+    const vaultMenu = () => document.querySelector<HTMLElement>('.ezco-mde-files-menu')
+
+    it('in an empty vault: the quiet line takes the focus, and ⇧F10 opens the vault’s menu, New folder made', async () => {
+        const { editor, vault, container } = await openVault({ '.keep/x': '' }, { path: 'Untitled.md', autoSave: true, fileTree: {}, until: () => true })
+        editor.commands.focus()
+        await userEvent.keyboard(mod('{Shift>}e{/Shift}'))
+        await waitFor(() => !!container.querySelector('.ezco-mde-files-empty, .ezco-mde-files-item'), 3000)
+        const empty = container.querySelector<HTMLElement>('.ezco-mde-files-empty')
+        if (empty) await waitFor(() => document.activeElement === empty, 2000)
+        await userEvent.keyboard('{Shift>}{F10}{/Shift}')
+        await waitFor(() => !!vaultMenu(), 2000)
+        expect(menuLabels(vaultMenu()!)).toEqual(['New note', 'New folder'])
+        await userEvent.keyboard('{ArrowDown}{Enter}')
+        await waitFor(() => !!container.querySelector('.ezco-mde-files-rename'), 3000)
+        await userEvent.keyboard('Drafts{Enter}')
+        await waitFor(async () => await vault.fs.exists('Drafts'), 3000)
+    })
+
+    it('in a populated vault: a right click on the blank space opens the vault’s menu; one with nothing to offer leaves the browser’s menu alone', async () => {
+        const { container } = await open()
+        await waitFor(() => shown(container).includes('zebra.md'), 3000)
+        const list = container.querySelector<HTMLElement>('.ezco-mde-files-list')!
+        const blank = container.querySelector<HTMLElement>('.ezco-mde-files')!
+        const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })
+        blank.dispatchEvent(event)
+        await waitFor(() => !!vaultMenu(), 2000)
+        expect(event.defaultPrevented).toBe(true)
+        expect(menuLabels(vaultMenu()!)).toEqual(['New note', 'New folder'])
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !vaultMenu(), 2000)
+        void list
+        // (A tree with no file operations, where the browser's menu is left
+        // alone, cannot be made through `createEditor`: it always gives the
+        // tree the vault's. The code takes the menu's being shown as the
+        // condition: `openMenu` returns whether it showed one.)
+    })
+
+    it('shows a quiet "+" only while the panel is pointed at or focused, which opens the vault’s menu', async () => {
+        const { container } = await open()
+        await waitFor(() => shown(container).includes('zebra.md'), 3000)
+        const add = container.querySelector<HTMLElement>('.ezco-mde-files-add')!
+        expect(add).not.toBeNull()
+        expect(getComputedStyle(add).opacity).toBe('0')
+        row(container, 'zebra.md').focus()
+        await waitFor(() => getComputedStyle(add).opacity === '1', 2000)
+        // Nothing under it: the first row keeps clear of it.
+        const first = container.querySelector<HTMLElement>('.ezco-mde-files-item')!
+        const name = first.querySelector<HTMLElement>('.ezco-mde-files-name')!.getBoundingClientRect()
+        expect(name.right).toBeLessThanOrEqual(add.getBoundingClientRect().left)
+        await userEvent.hover(add)
+        await userEvent.click(add)
+        await waitFor(() => !!vaultMenu(), 2000)
+        expect(menuLabels(vaultMenu()!)).toEqual(['New note', 'New folder'])
+        await userEvent.keyboard('{Escape}')
+    })
+
+    it('offers New folder in the palette, made in the tree', async () => {
+        const { paletteCommands } = await import('../commands/palette')
+        const { editor, vault, container } = await open()
+        const command = paletteCommands().find((c) => c.title === 'New folder')
+        expect(command && (!command.when || command.when(editor as never))).toBe(true)
+        command!.command({ editor } as never)
+        await waitFor(() => !!container.querySelector('.ezco-mde-files-rename'), 3000)
+        await userEvent.keyboard('Later{Enter}')
+        await waitFor(async () => await vault.fs.exists('Later'), 3000)
+    })
+
+    it('stands under a hairline when the outline shows above it', async () => {
+        const { container } = await openVault(FILES, { path: 'index.md', autoSave: true, fileTree: { open: true }, sidebar: {} } as never)
+        await waitFor(() => !!container.querySelector('.ezco-mde-sidebar-link') && shown(container).length > 0, 3000)
+        const tree = container.querySelector<HTMLElement>('.ezco-mde-files')!
+        expect(getComputedStyle(tree).borderTopWidth).toBe('1px')
     })
 })

@@ -1024,6 +1024,10 @@ what the page sends, a slow peer made without loading the machine
   to rename, Delete (asks first), ⇧F10 or the menu key for the row's menu
   (New note, New folder, Rename, Delete; a right click opens it too, on the
   blank space the vault's), Escape to close it and return to the note.
+  New note and New folder are also the quiet "+" at the panel's top right
+  (shown while the panel is pointed at or focused, always on a touch
+  screen) and, in an empty vault, ⇧F10 on its one line; the palette has
+  "Create new file" (the toolbar's) and "New folder".
 - ⌘⇧L / Ctrl+Shift+L: show or hide the backlinks under the note (`links:
   { panel: { open: true } }` starts them open).
 - ⌘⌥M / Ctrl+Alt+M: comment on the selection. In a comment box,

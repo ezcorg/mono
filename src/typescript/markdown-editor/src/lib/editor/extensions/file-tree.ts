@@ -27,7 +27,7 @@ import type { SidebarMount } from './sidebar'
 import { openNotePath, persistenceOf } from './filesystem'
 import { mountInRail } from './rail'
 import { FOLDER_ICON, FOLDER_OPEN_ICON, getFileIcon } from '@joinezco/codeblock'
-import { el } from '../ui/dom'
+import { button, el, labelled } from '../ui/dom'
 import { ContextMenu, sectioned } from '../ui/context-menu'
 import { menuPopover, type Popover } from '../ui/popover'
 
@@ -53,6 +53,8 @@ declare module '@tiptap/core' {
         fileTree: {
             /** Show or hide the file tree (⌘⇧E). */
             toggleFileTree: () => ReturnType
+            /** A new folder made in the tree (shown), named in place. */
+            newFolderInFileTree: () => ReturnType
         }
     }
 }
@@ -72,6 +74,8 @@ class FileTreeView {
     private shown = false
     /** The rows' menu while it stands. */
     private menu: Popover | null = null
+    /** The "+" that opens the vault's menu. */
+    private add!: HTMLButtonElement
     /** Folders shown open. */
     private open = new Set<string>([''])
     /** What each open folder holds, as last read. */
@@ -115,10 +119,23 @@ class FileTreeView {
         // blank space under them (the vault's, or the selected folder's).
         this.dom.addEventListener('contextmenu', (e) => {
             const row = (e.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]')
-            e.preventDefault()
             if (row?.dataset.path) this.focusRow(row.dataset.path)
-            this.openMenu(row?.dataset.path ?? null, new DOMRect(e.clientX, e.clientY, 0, 0))
+            // The browser's own menu is left alone where ours has nothing
+            // to offer (a tree with no file operations).
+            if (this.openMenu(row?.dataset.path ?? null, new DOMRect(e.clientX, e.clientY, 0, 0))) e.preventDefault()
         })
+        // The one visible way to the vault's own actions (host review H10):
+        // a quiet "+" at the panel's top right, shown while the panel is
+        // pointed at or holds the focus (always on a touch screen), which
+        // opens the vault's menu (New note, New folder).
+        this.add = labelled(button('ezco-mde-files-add'), 'New note or folder')
+        this.add.textContent = '+'
+        this.add.addEventListener('mousedown', (e) => e.preventDefault())
+        this.add.addEventListener('click', () => {
+            const r = this.add.getBoundingClientRect()
+            this.openMenu(null, new DOMRect(r.left, r.bottom, 0, 0))
+        })
+        this.dom.prepend(this.add)
         this.mount(options.mount)
         this.setShown(!!options.open, false)
 
@@ -250,7 +267,17 @@ class FileTreeView {
         // Focus stays on the tree when a redraw replaces the row that had it.
         const hadFocus = this.list.contains(document.activeElement)
         if (!rows.length) {
-            if (!this.list.querySelector(':scope > .ezco-mde-files-empty') || this.list.children.length !== 1) this.list.replaceChildren(el('li', 'ezco-mde-files-empty', 'No files yet.'))
+            if (!this.list.querySelector(':scope > .ezco-mde-files-empty') || this.list.children.length !== 1) {
+                // Focusable: an empty vault's keys (⇧F10, the menu key)
+                // reach the vault's menu from it (critique C+D 1).
+                const empty = el('li', 'ezco-mde-files-empty', 'No files yet.')
+                empty.tabIndex = 0
+                this.list.replaceChildren(empty)
+            }
+            if (this.focusOnDraw || hadFocus) {
+                this.focusOnDraw = false
+                this.list.querySelector<HTMLElement>(':scope > .ezco-mde-files-empty')?.focus()
+            }
         } else {
             // In place: each row where it belongs, the rest taken out.
             rows.forEach((row, i) => {
@@ -376,10 +403,11 @@ class FileTreeView {
         }
         // The row's menu from the keys: ⇧F10 or the menu key, under the row.
         if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') {
-            e.preventDefault()
-            const row = this.list.querySelector<HTMLElement>(`[role="treeitem"][data-path="${CSS.escape(this.active ?? '')}"]`)
-            const r = row?.getBoundingClientRect()
-            this.openMenu(row ? this.active : null, r ? new DOMRect(r.left + 12, r.bottom, 0, 0) : null)
+            // The focused row's menu, or (the quiet line of an empty vault)
+            // the vault's, under it.
+            const row = (e.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]')
+            const r = (row ?? (e.target as HTMLElement)).getBoundingClientRect()
+            if (this.openMenu(row?.dataset.path ?? null, new DOMRect(r.left + 12, r.bottom, 0, 0))) e.preventDefault()
             return
         }
         if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
@@ -445,7 +473,7 @@ class FileTreeView {
      * as the key does. Folders are not deleted here (nor by the key): a
      * folder's files would go with it unasked.
      */
-    private openMenu(path: string | null, at: DOMRect | null) {
+    private openMenu(path: string | null, at: DOMRect | null): boolean {
         this.menu?.hide()
         const entry = path === null ? undefined : this.visible().find((e) => e.path === path)
         if (path === null) this.active = null
@@ -470,7 +498,7 @@ class FileTreeView {
                 })
             }
         }
-        if (!acts.length) return
+        if (!acts.length) return false
         const reference = (entry && this.list.querySelector<HTMLElement>(`[role="treeitem"][data-path="${CSS.escape(entry.path)}"]`)) || this.list
         const back = () => {
             if (entry) this.focusRow(entry.path)
@@ -499,6 +527,15 @@ class FileTreeView {
             },
         })
         this.menu = popup
+        return true
+    }
+
+    /** A new folder, from outside the tree (the palette's "New folder"):
+     *  the tree shown, the folder made where its selected row is, named in
+     *  place. */
+    newFolder() {
+        if (!this.shown) this.setShown(true)
+        void this.createFolder()
     }
 
     startRename(path: string) {
@@ -624,6 +661,14 @@ export const FileTree = Extension.create<FileTreeOptions>({
                     const view = views.get(editor)
                     if (!view) return false
                     view.toggleShown()
+                    return true
+                },
+            newFolderInFileTree:
+                () =>
+                ({ editor }) => {
+                    const view = views.get(editor)
+                    if (!view || !this.options.files) return false
+                    view.newFolder()
                     return true
                 },
         }

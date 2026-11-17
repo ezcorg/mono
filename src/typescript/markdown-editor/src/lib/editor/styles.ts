@@ -240,6 +240,11 @@ export const styleModule: StyleModule = new StyleModule({
         'max-height': 'none',
         'overflow-y': 'visible',
     },
+    // The tree's "+" stands at the tree's own top (it is the tree's
+    // positioning box), not the rail's, over the outline.
+    '.ezco-mde-rail > .ezco-mde-files': {
+        position: 'relative',
+    },
     // A rail whose panels are all hidden (the tree closed, no outline) takes
     // no room: nothing shows until asked for.
     '.ezco-mde-rail:not(:has(> :not([hidden], .ezco-mde-rail-toggle))), .ezco-mde-files[hidden], .ezco-mde-links[hidden]': {
@@ -4708,6 +4713,11 @@ export const styleModule: StyleModule = new StyleModule({
         '.ezco-mde-comment-tools': {
             opacity: 1,
         },
+        // The file tree's "+" (host review H10).
+        '.ezco-mde-files-add': {
+            opacity: 1,
+            'pointer-events': 'auto',
+        },
     },
     '.ezco-mde-comment-tool-button': {
         width: '22px',
@@ -4995,6 +5005,54 @@ export const styleModule: StyleModule = new StyleModule({
         'font-size': '13px',
         'line-height': 1.3,
         color: 'var(--ezco-mde-fg)',
+    },
+    // Under the outline when both show: a hairline between the two lists
+    // (critique C+D 8: the outline's current row and the tree's open file,
+    // both filled, read as one list once the heads went).
+    '.ezco-mde-rail > .ezco-mde-sidebar:not(.ezco-mde-sidebar--empty) ~ .ezco-mde-files:not([hidden])': {
+        'border-top': '1px solid var(--ezco-mde-divider)',
+    },
+    // The vault's own actions (host review H10): a quiet "+" at the panel's
+    // top right, the chrome's icon button, shown while the panel is pointed
+    // at or holds the focus, always on a touch screen. Nothing at rest.
+    '.ezco-mde-files-add': {
+        position: 'absolute',
+        top: 'var(--ezco-mde-row-inset)',
+        // Left of the rail's fold chevron (22px, 6px in), which stands at
+        // the rail's top right when the tree is first in it.
+        right: '32px',
+        'z-index': 1,
+        width: '24px',
+        height: '24px',
+        margin: 0,
+        padding: 0,
+        border: 'none',
+        'border-radius': 'var(--ezco-mde-row-radius)',
+        background: 'transparent',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        font: 'inherit',
+        'font-size': '16px',
+        'line-height': 1,
+        cursor: 'pointer',
+        opacity: 0,
+        'pointer-events': 'none',
+        transition: 'opacity 120ms ease, background-color 120ms ease',
+    },
+    '.ezco-mde-files:hover > .ezco-mde-files-add, .ezco-mde-files:focus-within > .ezco-mde-files-add': {
+        opacity: 1,
+        'pointer-events': 'auto',
+    },
+    '.ezco-mde-files-add:hover, .ezco-mde-files-add:focus-visible': {
+        color: 'var(--ezco-mde-fg)',
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        outline: 'none',
+    },
+    // (On a touch screen it shows always: with the comments' tools, in the
+    // one `@media (hover: none)` rule above: a second key of that name
+    // would replace the first in this object.)
+    // The first row keeps clear of it.
+    '.ezco-mde-files-list > :first-child': {
+        'padding-right': 'calc(var(--ezco-mde-row-pad-x) + 52px)',
     },
     '.ezco-mde-files-list[hidden], .ezco-mde-files-status[hidden]': {
         display: 'none',
