@@ -950,7 +950,7 @@ the bounds:
 | 6 CLI prints plugin bytes to a terminal | controls but newline and tab shown as `\x..` on a terminal; `--raw` |
 | 7 the sandbox allows more than said | `X-DNS-Prefetch-Control: off`; the list below corrected |
 | 13 | `.context()`, `expect()` |
-| 9, 10, 11 (tests) | not done (rounds D and D2) |
+| 9, 10, 11 (tests) | not done in rounds D and D2; written in mission 8 (A4), with the non-reserved SNI: below |
 | N1 noshorts answers any site | (D2) its agent endpoints need `sec-fetch-site: same-origin`, in the request scope and the guest |
 | H7-2 (host review) pages show other tenants' data | a page and a ticket need, besides `pages`, `tenants:*:read` or the local operator token: a page is plugin-wide, so it is the whole proxy's operator's to read |
 | H7-4 (host review) the deadline does not cover `handle` | one timeout around the whole page run; with `--timeout-ms 0` the 60 s page deadline is also the run's own, so the epoch deadline cuts a guest that never yields |
@@ -972,6 +972,33 @@ Tested (`plugins/pages_tests.rs`, `proxy/reserved.rs`, the ytfilter
 end-to-end test): the adversarial component's `page-*` modes, each
 asserting what reaches the client, and the reserved name refused
 through the explicit and the transparent proxy.
+
+**The four tests the critique asked for (mission 8, A4).** All passed
+on first run; no product code changed.
+
+- `proxy/reserved.rs`, the transparent test: on the same proxy, a
+  connection whose SNI is `www.example.com` is intercepted (a session
+  under a certificate the CA minted for it) before the reserved name's
+  is dropped.
+- `the_content_type_allowlist_as_a_table`: the rule is one
+  `Content-Type`, its media type trimmed and without regard to case one
+  of the three, every parameter `charset=utf-8` (quoted or not; a repeat
+  of it passes); sent as the lowercase type with `; charset=utf-8`.
+  Everything else (another charset, `utf8`, `text/html;`, script, SVG,
+  multipart, empty, missing, two headers, a comma) is the fixed 502; a
+  404 is the 404 whatever its type. A CR, LF or NUL cannot be in a field
+  value at all, so it never reaches the check.
+- `a_true_scoped_plugin_is_not_run_for_another_plugins_page`: a plugin
+  scoped `true` for requests and responses runs once for each through
+  the chain (the control) and not at all for another plugin's page.
+- `dot_segments_and_encoded_slashes_in_a_page_path`: sent raw (no
+  client-side URL parsing), `a/../b`, `%2e%2e`, `a%2fb`, `//a`, a
+  trailing slash, `%00`, and climbs towards another plugin's pages and
+  `/api/tenants` each reach the named plugin with exactly the spelling
+  sent: the server resolves no dot segment and decodes nothing in the
+  page path, so the plugin's scope judges what the caller wrote. A
+  4 KiB path is the fixed 404, no plugin asked. Every answer carries the
+  page route's CSP, and the other plugin never ran.
 
 ### The live run of the notice (2026-11-16, 23:20 to 23:30Z)
 

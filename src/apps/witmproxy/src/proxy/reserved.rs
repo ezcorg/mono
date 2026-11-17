@@ -209,7 +209,12 @@ mod tests {
     /// The transparent proxy reads the name from the ClientHello's SNI: a
     /// connection naming the reserved one is closed before any plugin's
     /// scope is asked, so no certificate for it is ever minted (with the
-    /// noop plugin in place, it used to be intercepted).
+    /// noop plugin in place, it used to be intercepted). The control, on
+    /// the same proxy: a connection whose SNI is an ordinary name is
+    /// intercepted as before (the noop plugin's scope matches it, and the
+    /// client gets a session under a certificate the proxy's CA minted for
+    /// that name), so the refusal is of the reserved name and not of the
+    /// test's setup.
     #[tokio::test]
     async fn a_transparent_connection_for_the_reserved_name_is_dropped() {
         use crate::config::TransparentProxyConfig;
@@ -252,16 +257,27 @@ mod tests {
             .with_root_certificates(roots)
             .with_no_client_auth();
         let connector = tokio_rustls::TlsConnector::from(Arc::new(tls));
-        let name = rustls::pki_types::ServerName::try_from(PAGES_HOST).expect("a name");
-        let tcp = tokio::net::TcpStream::connect(addr)
-            .await
-            .expect("the proxy accepts");
-        let handshake =
-            tokio::time::timeout(Duration::from_secs(30), connector.connect(name, tcp)).await;
+        let handshake = |name: &'static str| {
+            let connector = connector.clone();
+            async move {
+                let name = rustls::pki_types::ServerName::try_from(name).expect("a name");
+                let tcp = tokio::net::TcpStream::connect(addr)
+                    .await
+                    .expect("the proxy accepts");
+                tokio::time::timeout(Duration::from_secs(30), connector.connect(name, tcp)).await
+            }
+        };
+        let ordinary = handshake("www.example.com").await;
         assert!(
-            matches!(handshake, Ok(Err(_))),
+            matches!(ordinary, Ok(Ok(_))),
+            "an ordinary SNI is intercepted as before: {:?}",
+            ordinary.map(|r| r.map(|_| "a session"))
+        );
+        let reserved = handshake(PAGES_HOST).await;
+        assert!(
+            matches!(reserved, Ok(Err(_))),
             "no TLS session for the reserved name: {:?}",
-            handshake.map(|r| r.map(|_| "a session"))
+            reserved.map(|r| r.map(|_| "a session"))
         );
     }
 }

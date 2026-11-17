@@ -46,8 +46,10 @@ struct Admin {
     scoped: String,
     operator: String,
     _operator: (tempfile::TempDir, crate::web::local_operator::IssuedToken),
-    /// The web server's CA, as the CLI trusts the local daemon's.
+    /// The web server's CA, as the CLI trusts the local daemon's, and its
+    /// DER for a raw TLS client.
     root: reqwest::Certificate,
+    root_der: Vec<u8>,
     _server: WebServer,
 }
 
@@ -166,11 +168,10 @@ async fn serve(registry: &Arc<PluginRegistry>) -> Admin {
     let operator_token = crate::web::local_operator::read(operator_dir.path())
         .expect("read")
         .expect("a token");
-    let root = reqwest::Certificate::from_der(
-        &ca.get_root_certificate_der()
-            .expect("the test fixture works"),
-    )
-    .expect("the test fixture works");
+    let root_der = ca
+        .get_root_certificate_der()
+        .expect("the test fixture works");
+    let root = reqwest::Certificate::from_der(&root_der).expect("the test fixture works");
     let mut server = WebServer::new(ca, Some(Arc::clone(registry)), config)
         .with_db_pool(pool.clone())
         .with_local_operator(operator);
@@ -203,6 +204,7 @@ async fn serve(registry: &Arc<PluginRegistry>) -> Admin {
         operator: operator_token,
         _operator: (operator_dir, issued),
         root,
+        root_der,
         _server: server,
     }
 }
@@ -1136,5 +1138,347 @@ async fn with_no_timeout_the_page_deadline_bounds_handle() {
             "{name}"
         );
         assert_eq!(runs(&registry, &format!("test/{name}")), 1, "{name}");
+    }
+}
+
+// ==============================================================================
+// The four tests mission 7's critique asked for (A4 of mission 8)
+// ==============================================================================
+//
+// The fourth, the non-reserved SNI beside the reserved one, is in
+// `proxy/reserved.rs` with the transparent proxy's test.
+
+/// The content-type allowlist (`confine`, `allowed_type`), one row per
+/// case and the answer beside it. The rule: exactly one `Content-Type`;
+/// its media type, trimmed and compared without regard to case, one of
+/// `text/html`, `text/plain`, `application/json`; every parameter, if
+/// any, `charset=utf-8` (name and value without regard to case, the value
+/// quoted or not). What is sent is always the lowercase media type with
+/// `; charset=utf-8`. Anything else is the fixed 502, whatever the type
+/// claims; a 404 is the fixed 404 whatever its type; any other status the
+/// 502.
+#[test]
+fn the_content_type_allowlist_as_a_table() {
+    use crate::plugins::registry::PageDelivery;
+    use crate::web::plugin_pages::confine;
+
+    const HTML: Option<&str> = Some("text/html; charset=utf-8");
+    const PLAIN: Option<&str> = Some("text/plain; charset=utf-8");
+    const JSON: Option<&str> = Some("application/json; charset=utf-8");
+    /// The 502 and the 404: `None` here, as the fixed body's own type is
+    /// not the plugin's.
+    const FAILED: Option<&str> = None;
+
+    // (status the plugin sent, its `Content-Type` values in order, the
+    // status sent, the type sent for a 200)
+    let rows: &[(u16, &[&[u8]], u16, Option<&str>)] = &[
+        // Allowed, as written.
+        (200, &[b"text/html"], 200, HTML),
+        (200, &[b"text/plain"], 200, PLAIN),
+        (200, &[b"application/json"], 200, JSON),
+        (200, &[b"text/html; charset=utf-8"], 200, HTML),
+        (200, &[b"text/plain; charset=utf-8"], 200, PLAIN),
+        (200, &[b"application/json; charset=utf-8"], 200, JSON),
+        // Allowed: case and surrounding space do not matter, the charset
+        // may be quoted, and the type sent is the canonical spelling.
+        (200, &[b"TEXT/HTML"], 200, HTML),
+        (200, &[b"Application/JSON; Charset=UTF-8"], 200, JSON),
+        (200, &[b"  text/plain  "], 200, PLAIN),
+        (200, &[b"text/html;charset=utf-8"], 200, HTML),
+        (200, &[b"text/html; charset=\"utf-8\""], 200, HTML),
+        // Allowed, oddly: every parameter is `charset=utf-8`, so a repeat
+        // of it passes (and the one sent is single).
+        (
+            200,
+            &[b"text/html; charset=utf-8; charset=utf-8"],
+            200,
+            HTML,
+        ),
+        // Refused: another charset, or a spelling of UTF-8 that is not
+        // `utf-8`, or any other parameter, or an empty one.
+        (200, &[b"text/html; charset=iso-8859-1"], 502, FAILED),
+        (200, &[b"text/html; charset=utf8"], 502, FAILED),
+        (200, &[b"text/html; charset=utf-7"], 502, FAILED),
+        (200, &[b"text/html; q=1"], 502, FAILED),
+        (200, &[b"text/html; charset"], 502, FAILED),
+        (200, &[b"text/html;"], 502, FAILED),
+        // Refused: `text/html` spelled as something else.
+        (200, &[b"text/htm"], 502, FAILED),
+        (200, &[b"text/html5"], 502, FAILED),
+        (200, &[b"text /html"], 502, FAILED),
+        (200, &[b"text/x-html"], 502, FAILED),
+        (200, &[b"application/xhtml+xml"], 502, FAILED),
+        (200, &[b"text/html\xc2\xa0"], 502, FAILED),
+        // Refused: script, SVG (script inside), multipart, anything else.
+        (200, &[b"application/javascript"], 502, FAILED),
+        (200, &[b"text/javascript"], 502, FAILED),
+        (200, &[b"image/svg+xml"], 502, FAILED),
+        (200, &[b"multipart/mixed; boundary=frontier"], 502, FAILED),
+        (200, &[b"multipart/form-data"], 502, FAILED),
+        (200, &[b"application/octet-stream"], 502, FAILED),
+        (200, &[b"*/*"], 502, FAILED),
+        // Refused: an empty value, and no header at all (no sniffing).
+        (200, &[b""], 502, FAILED),
+        (200, &[], 502, FAILED),
+        // Refused: two headers, equal or not.
+        (200, &[b"text/html", b"text/html"], 502, FAILED),
+        (200, &[b"text/plain", b"text/html"], 502, FAILED),
+        // Refused: a list in one value (a comma), however it falls.
+        (200, &[b"text/html, text/plain"], 502, FAILED),
+        (200, &[b"text/html,"], 502, FAILED),
+        (
+            200,
+            &[b"text/html; charset=utf-8, text/javascript"],
+            502,
+            FAILED,
+        ),
+        // The status decides first: a 404 is "no such page" whatever its
+        // type; any status but 200 and 404 is the 502 even with a good
+        // type.
+        (404, &[b"text/html"], 404, FAILED),
+        (404, &[b"application/javascript"], 404, FAILED),
+        (404, &[], 404, FAILED),
+        (201, &[b"text/html"], 502, FAILED),
+        (204, &[b"text/plain"], 502, FAILED),
+        (302, &[b"text/html"], 502, FAILED),
+        (500, &[b"text/plain"], 502, FAILED),
+    ];
+    for (status, values, want_status, want_type) in rows {
+        let mut headers = hyper::HeaderMap::new();
+        for value in *values {
+            headers.append(
+                hyper::header::CONTENT_TYPE,
+                hyper::header::HeaderValue::from_bytes(value).expect("a valid field value"),
+            );
+        }
+        let what = format!("{status} {values:?}");
+        let answer = confine(PageDelivery::Answered {
+            status: *status,
+            headers,
+            body: bytes::Bytes::from_static(b"<p>the plugin's body</p>"),
+        });
+        assert_eq!(answer.status.as_u16(), *want_status, "{what}");
+        match (want_status, want_type) {
+            (200, Some(want)) => {
+                assert_eq!(answer.content_type, *want, "{what}");
+                assert_eq!(&answer.body[..], b"<p>the plugin's body</p>", "{what}");
+            }
+            (404, _) => assert_eq!(&answer.body[..], PAGE_NOT_FOUND.as_bytes(), "{what}"),
+            _ => assert_eq!(&answer.body[..], PAGE_FAILED.as_bytes(), "{what}"),
+        }
+        if *want_status != 200 {
+            assert_eq!(answer.content_type, "text/plain; charset=utf-8", "{what}");
+        }
+    }
+    // A value with a newline (a second header smuggled in) cannot reach
+    // the check at all: neither `wasi:http`'s `fields` nor `http`'s
+    // `HeaderValue` holds a CR, LF or NUL, so the plugin's `set` of it
+    // fails in the guest and the host never sees one.
+    for smuggled in [
+        &b"text/html\r\nx-hostile: 1"[..],
+        b"text/html\nset-cookie: a=b",
+        b"text/html\0",
+    ] {
+        assert!(
+            hyper::header::HeaderValue::from_bytes(smuggled).is_err(),
+            "{smuggled:?}"
+        );
+    }
+}
+
+/// A plugin whose scopes are `true` (it matches every request and every
+/// response) is not run for another plugin's page, in either direction:
+/// the page request goes to the named plugin alone, and its answer is
+/// written by the host, not passed through the chain's response
+/// handlers. The counter that says so is shown to count first: the same
+/// plugin runs for a request and a response through the chain.
+#[tokio::test]
+async fn a_true_scoped_plugin_is_not_run_for_another_plugins_page() {
+    use crate::plugins::adversarial_tests::test_request_context;
+    let (registry, _dir) = registry().await;
+    register_adversarial_events(
+        &registry,
+        "everything",
+        "passthrough",
+        LimitOverrides::default(),
+        &[(EventKind::Request, "true"), (EventKind::Response, "true")],
+    )
+    .await
+    .expect("the everything plugin registers");
+    register_adversarial_events(
+        &registry,
+        "pages",
+        "page-echo",
+        LimitOverrides::default(),
+        &[(EventKind::Request, &pages_under("/"))],
+    )
+    .await
+    .expect("the page plugin registers");
+
+    // The control: through the chain, `true` matches a request and a
+    // response, and each run is counted.
+    registry
+        .handle_event(youtube_request())
+        .await
+        .expect("a passthrough run succeeds");
+    assert_eq!(runs(&registry, "test/everything"), 1, "ran for a request");
+    let (response, _io) = wasmtime_wasi_http::p3::Response::from_http(
+        wasmtime_wasi_http::default_hooks(),
+        hyper::Response::new(http_body_util::Full::new(bytes::Bytes::from_static(
+            b"upstream",
+        ))),
+    );
+    registry
+        .handle_event(Box::new(crate::events::response::ContextualResponse {
+            request: test_request_context(),
+            response,
+        }))
+        .await
+        .expect("a passthrough run succeeds");
+    assert_eq!(runs(&registry, "test/everything"), 2, "ran for a response");
+    assert_eq!(runs(&registry, "test/pages"), 0, "not a page plugin's");
+
+    // The page: answered by its plugin, and `everything` not run again.
+    let admin = serve(&registry).await;
+    let got = admin.page("test/pages", "/review").await;
+    assert_eq!(got.status, 200, "{}", got.body);
+    assert!(
+        got.body
+            .starts_with("GET https://pages.witm.invalid/review\n"),
+        "{}",
+        got.body
+    );
+    assert_eq!(runs(&registry, "test/pages"), 1, "the page's plugin ran");
+    assert_eq!(
+        runs(&registry, "test/everything"),
+        2,
+        "neither for the page request nor for its answer"
+    );
+}
+
+impl Admin {
+    /// `GET <raw path>` as written, over TLS with the admin's bearer: no
+    /// client-side URL parsing, so `..`, `%2e%2e` and `//` reach the
+    /// server as sent (reqwest would resolve them first).
+    async fn raw_get(&self, raw_path: &str) -> Got {
+        use hyper_util::rt::TokioIo;
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(self.root_der.clone().into())
+            .expect("the root is a certificate");
+        let tls = rustls::ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let authority = self
+            .base
+            .strip_prefix("https://")
+            .expect("the base is https");
+        let addr: std::net::SocketAddr = authority.parse().expect("an address");
+        let tcp = tokio::net::TcpStream::connect(addr)
+            .await
+            .expect("the server accepts");
+        let name = rustls::pki_types::ServerName::IpAddress(addr.ip().into());
+        let stream = tokio_rustls::TlsConnector::from(Arc::new(tls))
+            .connect(name, tcp)
+            .await
+            .expect("a TLS session with the web server");
+        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+            .await
+            .expect("an HTTP/1.1 connection");
+        tokio::spawn(conn);
+        let req = hyper::Request::builder()
+            .method(hyper::Method::GET)
+            .uri(raw_path)
+            .header("host", authority)
+            .header("authorization", format!("Bearer {}", self.token))
+            .body(http_body_util::Empty::<bytes::Bytes>::new())
+            .expect("the raw path is a valid request target");
+        assert_eq!(
+            req.uri().path(),
+            raw_path.split('?').next().unwrap_or_default()
+        );
+        let resp = sender.send_request(req).await.expect("an answer");
+        let status = resp.status().as_u16();
+        let headers = resp.headers().clone();
+        let body = http_body_util::BodyExt::collect(resp.into_body())
+            .await
+            .expect("the whole body")
+            .to_bytes();
+        Got {
+            status,
+            headers,
+            body: String::from_utf8_lossy(&body).into_owned(),
+        }
+    }
+}
+
+/// `..`, `%2e%2e`, `%2f`, `//`, a trailing slash, `%00` and a 4 KiB path in
+/// a page path, sent raw. The rule, as built: the page path is the raw
+/// rest of the request target after `/api/plugins/<ns>/<name>/pages`,
+/// passed on as sent, percent-encoding and dot segments untouched (the
+/// server resolves nothing), so the plugin sees exactly the spelling the
+/// caller wrote and its scope judges that spelling; over 1024 bytes is the
+/// fixed 404 with no plugin asked. What none of them does: reach another
+/// route, another plugin or the admin API. Each answer carries the page
+/// route's CSP (it came from the page route), and plugin `b` is never run.
+#[tokio::test]
+async fn dot_segments_and_encoded_slashes_in_a_page_path() {
+    let (registry, _dir) = registry().await;
+    for name in ["a", "b"] {
+        register_adversarial_events(
+            &registry,
+            name,
+            "page-echo",
+            LimitOverrides::default(),
+            &[(EventKind::Request, &pages_under("/"))],
+        )
+        .await
+        .expect("registers");
+    }
+    let admin = serve(&registry).await;
+    let long = format!("/{}", "x".repeat(4096));
+    // (the page path as sent, what plugin `a` sees as its path, or `None`
+    // for the fixed 404 with no plugin asked)
+    let rows: &[(&str, Option<&str>)] = &[
+        ("/a/../b", Some("/a/../b")),
+        ("/%2e%2e/x", Some("/%2e%2e/x")),
+        ("/%2E%2E/x", Some("/%2E%2E/x")),
+        ("/a%2fb", Some("/a%2fb")),
+        ("//a", Some("//a")),
+        ("/a/", Some("/a/")),
+        ("/a%00b", Some("/a%00b")),
+        // Out of `a`'s pages towards `b`'s, and towards the admin API.
+        ("/../../b/pages/x", Some("/../../b/pages/x")),
+        ("/%2e%2e/%2e%2e/b/pages/x", Some("/%2e%2e/%2e%2e/b/pages/x")),
+        ("/../../../../api/tenants", Some("/../../../../api/tenants")),
+        ("/..%2f..%2f..%2ftenants", Some("/..%2f..%2f..%2ftenants")),
+        (long.as_str(), None),
+    ];
+    let mut ran = 0;
+    for (path, seen) in rows {
+        let got = admin
+            .raw_get(&format!("/api/plugins/test/a/pages{path}"))
+            .await;
+        let what = if path.len() > 64 {
+            format!("{} bytes", path.len())
+        } else {
+            (*path).to_string()
+        };
+        got.assert_confined(&what);
+        match seen {
+            Some(seen) => {
+                ran += 1;
+                assert_eq!(got.status, 200, "{what}: {}", got.body);
+                let first = got.body.lines().next().unwrap_or_default();
+                assert_eq!(
+                    first,
+                    format!("GET https://pages.witm.invalid{seen}"),
+                    "{what}"
+                );
+            }
+            None => assert_eq!((got.status, got.body.as_str()), (404, PAGE_NOT_FOUND)),
+        }
+        assert_eq!(runs(&registry, "test/a"), ran, "{what}: `a` alone ran");
+        assert_eq!(runs(&registry, "test/b"), 0, "{what}: never `b`");
     }
 }
