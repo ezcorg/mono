@@ -1738,6 +1738,7 @@ async fn a_short_lease_fails_closed_and_a_returning_daemon_reconciles() {
     );
 
     daemon.stop().await;
+    let stopped = Instant::now();
     // The lease runs from the daemon's last answer, which nothing renews
     // now: wait for its end (not a fixed time; the outer deadline only
     // turns a lease that never ends into a failure).
@@ -1752,6 +1753,18 @@ async fn a_short_lease_fails_closed_and_a_returning_daemon_reconciles() {
         "the lease's lapse",
     )
     .await;
+    // Nothing renewed the lease after the stop: its last answer is at least
+    // as old as the stop. (A feed that kept renewing it with the daemon
+    // gone would lapse late or never; this fails it on the first, without a
+    // bound on wall time that load could disturb: both clocks are read here,
+    // the answer's age last. The lease counts whole milliseconds, so its
+    // age may read up to one short.)
+    let since_stop = stopped.elapsed();
+    let age = lease.answered_age();
+    assert!(
+        age + Duration::from_millis(1) >= since_stop,
+        "the lease was renewed after the daemon stopped: answered {age:?} ago, stopped {since_stop:?} ago"
+    );
     // Fail-closed (the default): past the lease the authority is held but
     // unavailable, so the plugin's traffic is refused, not let through
     // unseen (critique 3 of item 4's first pass).
