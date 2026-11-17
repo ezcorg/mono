@@ -155,6 +155,27 @@ pub enum AgentRoute {
 
 pub const AGENT_PREFIX: &str = "/__witm/noshorts/";
 
+/// Whether an agent endpoint answers a request with this
+/// `sec-fetch-site`: only the agent's own, from YouTube's page
+/// (`same-origin`). Another site's `<img>` or `fetch` (`cross-site`), or a
+/// client that does not say (no header), would otherwise spend the user's
+/// daily budget through `tick` or read their settings through `status`.
+pub fn agent_caller_allowed(sec_fetch_site: Option<&str>) -> bool {
+    sec_fetch_site.is_some_and(|v| v.trim().eq_ignore_ascii_case("same-origin"))
+}
+
+/// The request scope's clause that keeps another site's requests for the
+/// agent endpoints from waking the plugin: the same rule as
+/// [`agent_caller_allowed`], which the guest checks again (a scope can be
+/// widened at the tray).
+pub fn agent_caller_clause() -> String {
+    format!(
+        "(!request.path().startsWith('{AGENT_PREFIX}') || \
+          ('sec-fetch-site' in request.headers() && \
+           'same-origin' in request.headers()['sec-fetch-site']))"
+    )
+}
+
 pub fn classify_path(path: &str) -> PathKind {
     if let Some(rest) = path.strip_prefix(AGENT_PREFIX) {
         let rest = rest.trim_end_matches('/');
@@ -319,6 +340,23 @@ pub fn time_verdict(settings: &Settings, now: &LocalTime, used_secs: u64) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_agent_answers_only_youtubes_own_page() {
+        assert!(agent_caller_allowed(Some("same-origin")));
+        assert!(agent_caller_allowed(Some(" Same-Origin ")));
+        for other in [
+            Some("cross-site"),
+            Some("same-site"),
+            Some("none"),
+            Some(""),
+            None,
+        ] {
+            assert!(!agent_caller_allowed(other), "{other:?}");
+        }
+        assert!(agent_caller_clause().contains("'same-origin'"));
+        assert!(agent_caller_clause().contains(AGENT_PREFIX));
+    }
     use crate::config::Settings;
 
     fn at(weekday_days_since_epoch: i64, hhmm: &str) -> LocalTime {

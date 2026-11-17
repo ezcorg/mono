@@ -108,6 +108,8 @@ impl Env {
             .get(self.url(path))
             .header("accept", "text/html,application/xhtml+xml")
             .header("sec-fetch-dest", "document")
+            // As YouTube's own page (the agent's iframe) sends it.
+            .header("sec-fetch-site", "same-origin")
             .send()
             .await
             .expect("request through proxy")
@@ -117,6 +119,7 @@ impl Env {
         self.client
             .get(self.url(path))
             .header("accept", "application/json")
+            .header("sec-fetch-site", "same-origin")
             .send()
             .await
             .expect("request through proxy")
@@ -431,6 +434,7 @@ async fn score_endpoint_flags_clickbait() -> Result<()> {
     let resp = env
         .client
         .post(env.url("/__witm/noshorts/score"))
+        .header("sec-fetch-site", "same-origin")
         .header("content-type", "application/json")
         .body(
             r#"{"items":[
@@ -461,6 +465,7 @@ async fn score_endpoint_flags_clickbait() -> Result<()> {
     let json: serde_json::Value = env
         .client
         .post(env.url("/__witm/noshorts/score"))
+        .header("sec-fetch-site", "same-origin")
         .body(r#"{"items":[{"id":"b","title":"YOU WON'T BELIEVE THIS!!!"}]}"#)
         .send()
         .await?
@@ -605,5 +610,35 @@ async fn real_youtube_is_rewritten_or_blocked() -> Result<()> {
         .send()
         .await?;
     assert_eq!(resp.status(), 403);
+    Ok(())
+}
+
+/// Host review N1: the agent's endpoints answer only YouTube's own page.
+/// Another site's `<img>` of `tick` (cross-site), or a client that does
+/// not say who asks, is not answered by the plugin (it goes on upstream),
+/// so it spends nothing of the budget and reads no settings.
+#[tokio::test]
+async fn the_agent_endpoints_answer_only_youtubes_own_page() -> Result<()> {
+    let env = start(&[]).await?;
+    let before = env.status().await;
+    for site in [Some("cross-site"), None] {
+        for path in [
+            "/__witm/noshorts/tick?active=1&dt=600",
+            "/__witm/noshorts/status",
+        ] {
+            let mut req = env.client.get(env.url(path));
+            if let Some(site) = site {
+                req = req.header("sec-fetch-site", site);
+            }
+            let resp = req.send().await?;
+            let body = resp.text().await?;
+            assert!(
+                !body.contains("used_secs") && !body.contains("budget"),
+                "{site:?} {path}: the plugin answered: {body}"
+            );
+        }
+    }
+    assert_eq!(env.status().await, before, "nothing was spent");
+    env.shutdown().await;
     Ok(())
 }

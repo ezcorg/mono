@@ -9,7 +9,8 @@ use wit_bindgen::StreamResult;
 use crate::config::{InputKind, Settings, Value, schema};
 use crate::pages::{PageFacts, agent_page, blocked_page, body_injection, head_injection};
 use crate::policy::{
-    AGENT_PREFIX, AgentRoute, Ledger, PathKind, Reason, classify_path, decide, time_verdict,
+    AGENT_PREFIX, AgentRoute, Ledger, PathKind, Reason, agent_caller_allowed, agent_caller_clause,
+    classify_path, decide, time_verdict,
 };
 use crate::rewrite::{charset_of, injecting_rewriter};
 use crate::score::score_title;
@@ -106,7 +107,11 @@ impl Guest for Component {
                 Capability {
                     kind: CapabilityKind::HandleEvent(EventKind::Request),
                     scope: Scope {
-                        when: host_scope("request.host()"),
+                        when: format!(
+                            "{} && {}",
+                            host_scope("request.host()"),
+                            agent_caller_clause()
+                        ),
                         allow: "true".into(),
                     },
                 },
@@ -268,6 +273,11 @@ impl PluginInstance {
         let mut ledger = host.load_ledger().await;
 
         if let PathKind::Agent(route) = kind {
+            // Only the agent's own requests, from YouTube's page: anything
+            // else goes on as if the plugin were not here.
+            if !agent_caller_allowed(header_value(&ctx, "sec-fetch-site")) {
+                return Ok(Some(Event::Request(req)));
+            }
             let response = self.serve_agent(route, req, &ctx, &host, &mut ledger).await;
             return Ok(Some(Event::Response(ContextualResponse {
                 response,
