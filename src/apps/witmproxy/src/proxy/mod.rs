@@ -330,38 +330,41 @@ impl ProxyServer {
     /// `tenant`. Returns true if MITM should be performed, false if the
     /// connection should be forwarded transparently.
     #[tracing::instrument(skip(self, tenant), fields(authority = %authority, tenant = ?tenant.tenant_id))]
-    async fn handle_connect(&self, authority: &str, tenant: &TenantContext) -> bool {
+    async fn handle_connect(
+        &self,
+        authority: &str,
+        tenant: &TenantContext,
+    ) -> crate::plugins::registry::ConnectDecision {
         let Some(plugin_registry) = &self.plugin_registry else {
             debug!("No plugin registry, skipping MITM for {}", authority);
-            return false;
+            return Default::default();
         };
 
         let (host, port) = match parse_authority_host_port(authority, 443) {
             Ok((h, p)) => (h, p),
             Err(e) => {
                 warn!("Failed to parse authority '{}': {}", authority, e);
-                return false;
+                return Default::default();
             }
         };
 
         let connect_event: Box<dyn Event> = Box::new(Connect::new(host, port));
-        let has_matching_plugin = plugin_registry
-            .can_handle_for(&*connect_event, tenant)
+        let decision = plugin_registry
+            .connect_decision_for(&*connect_event, tenant)
             .await;
 
-        if has_matching_plugin {
+        if decision.intercept {
             debug!(
                 "Found plugin(s) that can handle connection to {}, performing MITM",
                 authority
             );
-            true
         } else {
             debug!(
                 "No plugins match connection to {}, forwarding transparently",
                 authority
             );
-            false
         }
+        decision
     }
 
     /// Forward a connection transparently without MITM, to the addresses the
@@ -498,11 +501,12 @@ impl ProxyServer {
 
             // Check if any plugins want to handle this connection; never
             // for our own listeners, whose bytes no plugin may see.
-            let should_mitm = if own.is_some() {
-                false
+            let decision = if own.is_some() {
+                Default::default()
             } else {
                 self.handle_connect(&authority, tenant_ctx).await
             };
+            let should_mitm = decision.intercept;
 
             let on_upgrade = upgrade::on(&mut req);
 
@@ -511,7 +515,7 @@ impl ProxyServer {
                 let ca = self.ca.clone();
                 let upstream = self.upstream.client_for(tenant_ctx, port)?;
                 let plugin_registry = self.plugin_registry.clone();
-                let tenant = tenant_ctx.clone();
+                let tenant = tenant_ctx.clone().with_connect_errored(decision.errored);
 
                 tokio::spawn(async move {
                     match on_upgrade.await {

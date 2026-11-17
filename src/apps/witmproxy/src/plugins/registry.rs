@@ -62,6 +62,13 @@ pub struct Removal {
     pub unreleased: Vec<String>,
 }
 
+/// Whether to intercept a connection, and whose CONNECT scope errored.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConnectDecision {
+    pub intercept: bool,
+    pub errored: HashSet<String>,
+}
+
 /// What an install did beyond installing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Installed {
@@ -1937,6 +1944,37 @@ impl PluginRegistry {
             })
     }
 
+    /// [`PluginRegistry::find_first_unexecuted_in`], with the plugins whose
+    /// CONNECT scope errored for this connection taken as a scope error for
+    /// every event they hold a granted capability for.
+    fn find_first_unexecuted_with(
+        plugins: &HashMap<String, Arc<WitmPlugin>>,
+        event: &dyn Event,
+        executed_plugins: &HashSet<String>,
+        effective: Option<&HashSet<String>>,
+        mirror: Option<&Mirror>,
+        connect_errored: &HashSet<String>,
+    ) -> Option<(Arc<WitmPlugin>, ScopeVerdict)> {
+        let kind = event.capability();
+        if let Some(p) = plugins.values().find(|p| {
+            connect_errored.contains(&p.id())
+                && !executed_plugins.contains(&p.id())
+                && effective.is_none_or(|set| set.contains(&p.id()))
+                && (effective.is_some() || p.enabled)
+                && p.capabilities
+                    .iter()
+                    .any(|c| c.granted && c.inner.kind == kind)
+        }) {
+            return Some((
+                Arc::clone(p),
+                ScopeVerdict::Error(
+                    "its CONNECT scope could not be evaluated for this host".into(),
+                ),
+            ));
+        }
+        Self::find_first_unexecuted_in(plugins, event, executed_plugins, effective, mirror)
+    }
+
     /// What `plugin`'s scope says of `event` for the traffic `effective`
     /// describes. A tenant's set replaces the global enabled flag entirely:
     /// a plugin that is off for everyone runs for a tenant whose override
@@ -1995,30 +2033,65 @@ impl PluginRegistry {
         event: &dyn Event,
         tenant: &'a TenantContext,
     ) -> impl std::future::Future<Output = bool> + Send + 'a {
+        let decided = self.connect_decision_for(event, tenant);
+        async move { decided.await.intercept }
+    }
+
+    /// The decision to intercept a connection for `tenant`, and the plugins
+    /// whose CONNECT scope errored for it (carried into the connection: see
+    /// `TenantContext::connect_errored`).
+    ///
+    /// A plugin whose scope matched intercepts. One whose scope errored
+    /// intercepts only if it fails closed (the chain then refuses its
+    /// events); a fail-open one alone does not, since every event of the
+    /// connection would skip it anyway: the connection is tunnelled as
+    /// before.
+    pub fn connect_decision_for<'a>(
+        &'a self,
+        event: &dyn Event,
+        tenant: &'a TenantContext,
+    ) -> impl std::future::Future<Output = ConnectDecision> + Send + 'a {
         let plugins = self.plugins();
-        // A scope that cannot be evaluated is in scope for this decision:
-        // the chain then applies the plugin's policy to its events. Read as
-        // "no match" (as it was), it tunnelled the connection blind, which
-        // is the plugin's traffic passing unseen whatever its policy.
-        let in_scope: HashSet<String> = plugins
+        let verdicts: HashMap<String, bool> = plugins
             .values()
-            .filter(|p| {
-                p.scope_verdict_with(event, self.mirror.as_deref()) != ScopeVerdict::NoMatch
-            })
-            .map(|p| p.id())
+            .filter_map(
+                |p| match p.scope_verdict_with(event, self.mirror.as_deref()) {
+                    ScopeVerdict::NoMatch => None,
+                    ScopeVerdict::Match => Some((p.id(), false)),
+                    ScopeVerdict::Error(_) => Some((p.id(), true)),
+                },
+            )
             .collect();
         async move {
-            if in_scope.is_empty() {
-                return false;
+            if verdicts.is_empty() {
+                return ConnectDecision::default();
             }
-            match self.tenant_policy(tenant).await {
-                Some(policy) => Self::effective_plugins_in(&plugins, &policy.overrides)
-                    .iter()
-                    .any(|id| in_scope.contains(id)),
+            let effective: HashSet<String> = match self.tenant_policy(tenant).await {
+                Some(policy) => Self::effective_plugins_in(&plugins, &policy.overrides),
                 None => plugins
                     .values()
-                    .any(|p| p.enabled && in_scope.contains(&p.id())),
+                    .filter(|p| p.enabled)
+                    .map(|p| p.id())
+                    .collect(),
+            };
+            let mut decision = ConnectDecision::default();
+            for (id, errored) in verdicts {
+                if !effective.contains(&id) {
+                    continue;
+                }
+                if !errored {
+                    decision.intercept = true;
+                    continue;
+                }
+                let fails_closed = plugins.get(&id).is_some_and(|p| {
+                    self.limits_for(&self.overrides_of(p)).recovery == RecoveryPolicy::FailClosed
+                });
+                if fails_closed {
+                    decision.intercept = true;
+                }
+                decision.errored.insert(id);
             }
+            decision
         }
     }
 
@@ -2215,9 +2288,10 @@ impl PluginRegistry {
         let effective = policy
             .as_ref()
             .map(|p| Self::effective_plugins_in(&plugins, &p.overrides));
-        let any_plugins = plugins
-            .values()
-            .any(|p| Self::runs_for(p, &*event, effective.as_ref(), self.mirror.as_deref()));
+        let any_plugins = !tenant.connect_errored.is_empty()
+            || plugins
+                .values()
+                .any(|p| Self::runs_for(p, &*event, effective.as_ref(), self.mirror.as_deref()));
         if !any_plugins {
             debug!(
                 "No plugins with matching capability and scope; skipping plugin processing for event of kind: {:?}",
@@ -2239,12 +2313,13 @@ impl PluginRegistry {
         let mut store = self.new_store().context("make the event's store")?;
         let mut executed_plugins = HashSet::new();
 
-        while let Some((plugin, verdict)) = Self::find_first_unexecuted_in(
+        while let Some((plugin, verdict)) = Self::find_first_unexecuted_with(
             &plugins,
             &*current_event,
             &executed_plugins,
             effective.as_ref(),
             self.mirror.as_deref(),
+            &tenant.connect_errored,
         ) {
             tracing::info!(
                 plugin.id = %plugin.id(),

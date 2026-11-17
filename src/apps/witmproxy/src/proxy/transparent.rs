@@ -378,6 +378,10 @@ async fn should_intercept(
     };
 
     let connect_event: Box<dyn Event> = Box::new(Connect::new(host, port));
+    // TODO: carry the plugins whose connect scope errored into the
+    // intercepted connection, as the explicit proxy does
+    // (`TenantContext::connect_errored`); until then a fail-closed erroring
+    // scope intercepts and its request scope decides.
     registry.can_handle_for(&*connect_event, tenant).await
 }
 

@@ -737,6 +737,7 @@ mod breaker {
         TenantContext {
             tenant_id: id.map(str::to_string),
             peer: None,
+            connect_errored: Default::default(),
         }
     }
 

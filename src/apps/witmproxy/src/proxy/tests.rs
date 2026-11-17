@@ -324,3 +324,67 @@ async fn the_proxy_feeds_the_breaker_from_the_clients_request() {
     proxy.shutdown().await;
     server.shutdown().await;
 }
+
+/// Critique 1 of item 4's second pass: a CONNECT scope that errors for a
+/// host, paired with a request scope `true`, does not run the plugin on
+/// that host under either policy. Fail-closed: the connection is
+/// intercepted and every request refused (the fixed 502), the plugin never
+/// run. Fail-open: an erroring scope alone does not intercept, so the
+/// connection is tunnelled as before and the plugin sees nothing.
+#[tokio::test]
+async fn a_connect_scope_that_errors_never_runs_the_plugin_on_that_host() {
+    use crate::plugins::limits::{LimitOverrides, RecoveryPolicy};
+    use crate::wasm::bindgen::witmproxy::plugin::capabilities::EventKind;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    for (policy, status) in [
+        (RecoveryPolicy::FailClosed, 502),
+        (RecoveryPolicy::FailOpen, 200),
+    ] {
+        let (ca, mut config) = create_ca_and_config().await;
+        let server = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http1).await;
+        let (registry, _temp_dir) = create_plugin_registry().await.expect("a registry");
+        crate::plugins::adversarial_tests::register_adversarial_events(
+            &registry,
+            "adversarial",
+            "passthrough",
+            LimitOverrides {
+                recovery: Some(policy),
+                ..Default::default()
+            },
+            &[
+                (EventKind::Connect, r#"{"a": 1}[connect.host()] == 1"#),
+                (EventKind::Request, "true"),
+            ],
+        )
+        .await
+        .expect("registered");
+        let registry = Arc::new(registry);
+        config.proxy.proxy_bind_addr = Some("127.0.0.1:0".to_string());
+        let mut proxy = ProxyServer::new(ca.clone(), Some(Arc::clone(&registry)), config)
+            .expect("a proxy from a test config");
+        proxy.start().await.expect("the proxy binds loopback");
+        let client = create_client(
+            ca,
+            &format!("http://{}", proxy.listen_addr().expect("started")),
+            Protocol::Http1,
+        )
+        .await;
+        let resp = client
+            .get(format!("https://127.0.0.1:{}", server.listen_addr().port()))
+            .send()
+            .await
+            .expect("the proxy answers");
+        assert_eq!(resp.status(), status, "{policy:?}");
+        let runs = registry
+            .runs
+            .lock()
+            .map(|m| m.get("test/adversarial").copied().unwrap_or(0))
+            .unwrap_or(0);
+        assert_eq!(
+            runs, 0,
+            "{policy:?}: the plugin never ran on a host its connect scope did not match"
+        );
+        proxy.shutdown().await;
+        server.shutdown().await;
+    }
+}
