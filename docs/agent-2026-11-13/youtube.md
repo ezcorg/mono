@@ -986,3 +986,27 @@ now chooses the entry by the list: a `messageRenderer` beside items, that
 row in a grid (`NoticeShape`). On the fixtures, 17 of 20 take a notice
 (the four channel-grid responses added); the home pages (logged out: no
 items) and the player response take none.
+
+#### What fix round B changed
+
+| finding | what changed | commit |
+|---|---|---|
+| H6-1 (embedded player passes `requested_by_user`) | seen live (above); referer under `/embed/`, client name `56` and `sec-fetch-dest: iframe` refused in the scope and the guest | `808126da` |
+| H6-2 (no notice on grids) | probed live; a `richSectionRenderer` row with a `backgroundPromoRenderer` title in a rich grid and its continuations | `76df26e8` |
+| H6-3 (slow or hung provider silent forever) | the host tells the next lookup how a background task ended (`denied`, `unavailable`, `failed`; two minutes, 1,024 entries a plugin); the plugin counts all-`pending` responses (`s/slow`) and says `ytfilter: videos here have not been checked yet (answers are slow).` from the third | `79ea5871`, `da9e172a` |
+| H6-4 (wrong reason) | a background task that lost icanhaz is `pending`, not `failed`; the WIT cases are in `src/apps/icanhaz/docs/next.md`, waiting on W2 | `f76ad7d9`, `d9670a3f` |
+| H6-5 (old `d/` rows hold quota) | the scope admits `delete` alone under `d/` (`call.method`); an old row is deleted when its video is next marked under `d2/` | `fa2a7490` |
+| critique 1 ("off" on a partly filtered page) | `PartlyRefused`, `PartlyUnusable`: `ytfilter: some videos here were not checked (…).` when an item was decided; the hostile-parties line on uploaders corrected | `5e6aae7b` |
+| critique 2 (losing icanhaz mid-call reads as unusable) | as H6-4 | `f76ad7d9` |
+| critique 4 (answers that never come) | as H6-3; why a denial was not remembered: icanhaz stores annotations, not refusals, so the next stored lookup said `pending` | `79ea5871`, `da9e172a` |
+| critique 5 (the budget test passed broken) | it was: admission charges the reservation before reading the clause, so an install-time budget of 1 refused the warm-up too. The test narrows the lent grant after the warm-up is annotated, and asserts both | `1d113089` |
+| critique 7 (`insert_notice(&'static str)`) | takes `Off`; a `compile_fail` doctest | `436af696` |
+| critique 8 (two mislabelled fail-opens) | asks cut to icanhaz's 256 KiB a call; a marked title capped as parsing caps it | `e137256f` |
+| live run: `configure --set` not live | the CLI uses the proxy's config route when one answers | `2327a57c` |
+
+The sentences are now eight, in this precedence: `Unreachable`,
+`Refused`, `Budget` (never chosen), `Unusable`, `Slow`,
+`PartlyRefused`, `PartlyUnusable`, `AsksCap`. What each party can do
+that it could not before: an uploader can cause the partial sentence
+(above), nothing more; a page embedding YouTube can no longer get its
+player's requests annotated; a slow provider is now said, not silent.
