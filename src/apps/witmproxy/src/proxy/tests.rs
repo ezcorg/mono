@@ -217,3 +217,49 @@ fn a_request_for_another_host_is_misdirected() {
     assert!(misdirected(Some("192.168.1.1"), "api.example.com"));
     assert!(misdirected(Some("other.example.com"), "api.example.com"));
 }
+
+/// Critique 2: a plugin whose CONNECT scope cannot be evaluated for a host
+/// has the connection intercepted (it used to read as "no match", so the
+/// connection was tunnelled blind and the plugin never saw its traffic);
+/// the chain then applies its policy, here fail-closed: the fixed 502.
+#[tokio::test]
+async fn a_connect_scope_that_errors_intercepts_and_the_policy_refuses() {
+    use crate::plugins::limits::LimitOverrides;
+    use crate::wasm::bindgen::witmproxy::plugin::capabilities::EventKind;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (ca, mut config) = create_ca_and_config().await;
+    let server = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http1).await;
+    let (registry, _temp_dir) = create_plugin_registry().await.unwrap();
+    // A lookup of the host in an empty map: an error for every host.
+    let errs = r#"{"a": 1}[connect.host()] == 1"#;
+    let errs_too = r#"{"a": 1}[request.host()] == 1"#;
+    crate::plugins::adversarial_tests::register_adversarial_events(
+        &registry,
+        "adversarial",
+        "passthrough",
+        LimitOverrides::default(),
+        &[(EventKind::Connect, errs), (EventKind::Request, errs_too)],
+    )
+    .await
+    .unwrap();
+    config.proxy.proxy_bind_addr = Some("127.0.0.1:0".to_string());
+    let mut proxy = ProxyServer::new(ca.clone(), Some(Arc::new(registry)), config).unwrap();
+    proxy.start().await.unwrap();
+    let client = create_client(
+        ca,
+        &format!("http://{}", proxy.listen_addr().unwrap()),
+        Protocol::Http1,
+    )
+    .await;
+    let resp = client
+        .get(format!("https://127.0.0.1:{}", server.listen_addr().port()))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = resp.text().await.unwrap();
+    assert_eq!(status, 502, "{body}");
+    assert_eq!(body, crate::proxy::PLUGIN_REFUSAL_BODY);
+    proxy.shutdown().await;
+    server.shutdown().await;
+}

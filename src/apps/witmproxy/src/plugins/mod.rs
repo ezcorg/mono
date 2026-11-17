@@ -41,7 +41,7 @@ pub mod inputs;
 mod perf_tests;
 
 #[cfg(test)]
-mod adversarial_tests;
+pub(crate) mod adversarial_tests;
 
 #[cfg(test)]
 mod recovery_tests;

@@ -1815,7 +1815,7 @@ impl PluginRegistry {
         let mirror = self.mirror.as_deref();
         self.plugins()
             .values()
-            .any(|p| p.can_handle_with(event, mirror))
+            .any(|p| p.enabled && p.scope_verdict_with(event, mirror) != ScopeVerdict::NoMatch)
     }
 
     /// Whether any plugin handles `event` for `tenant`. For a CONNECT this is
@@ -1833,9 +1833,15 @@ impl PluginRegistry {
         tenant: &'a TenantContext,
     ) -> impl std::future::Future<Output = bool> + Send + 'a {
         let plugins = self.plugins();
+        // A scope that cannot be evaluated is in scope for this decision:
+        // the chain then applies the plugin's policy to its events. Read as
+        // "no match" (as it was), it tunnelled the connection blind, which
+        // is the plugin's traffic passing unseen whatever its policy.
         let in_scope: HashSet<String> = plugins
             .values()
-            .filter(|p| p.matches_scope_with(event, self.mirror.as_deref()))
+            .filter(|p| {
+                p.scope_verdict_with(event, self.mirror.as_deref()) != ScopeVerdict::NoMatch
+            })
             .map(|p| p.id())
             .collect();
         async move {

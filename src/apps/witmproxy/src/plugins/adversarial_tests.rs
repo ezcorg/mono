@@ -279,6 +279,17 @@ pub(super) async fn register_adversarial_scoped(
     event_kind: EventKind,
     when: &str,
 ) -> Result<()> {
+    register_adversarial_events(registry, name, mode, limits, &[(event_kind, when)]).await
+}
+
+/// The adversarial component with one event capability per `(kind, when)`.
+pub(crate) async fn register_adversarial_events(
+    registry: &crate::PluginRegistry,
+    name: &str,
+    mode: &str,
+    limits: LimitOverrides,
+    events: &[(EventKind, &str)],
+) -> Result<()> {
     let component_bytes = std::fs::read(adversarial_component_path()?)?;
     let component = Some(wasmtime::component::Component::from_binary(
         &registry.runtime.engine,
@@ -311,11 +322,17 @@ pub(super) async fn register_adversarial_scoped(
         url: "https://example.invalid".into(),
         publickey: vec![],
         enabled: true,
-        capabilities: vec![
+        capabilities: [
             cap(CapabilityKind::Logger, "true"),
             cap(CapabilityKind::LocalStorage, "true"),
-            cap(CapabilityKind::HandleEvent(event_kind), when),
-        ],
+        ]
+        .into_iter()
+        .chain(
+            events
+                .iter()
+                .map(|(kind, when)| cap(CapabilityKind::HandleEvent(*kind), when)),
+        )
+        .collect(),
         metadata: std::collections::HashMap::new(),
         input_schema: vec![],
         configuration: vec![UserInput {
