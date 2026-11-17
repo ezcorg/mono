@@ -1213,21 +1213,10 @@ impl AnnotatorClient {
                     }
                 }
                 Err(err) => {
-                    let (status, detail) = match err {
-                        ServiceError::Capability(CapabilityError::Denied(s)) => {
-                            (wit::AnnotationStatus::Denied, s.clone())
-                        }
-                        // Read the same as on the synchronous path.
-                        ServiceError::Capability(CapabilityError::Unavailable) => (
-                            wit::AnnotationStatus::Unavailable,
-                            "the annotator grant is not held".to_string(),
-                        ),
-                        ServiceError::Unreachable(s) | ServiceError::Failed(s) => {
-                            (wit::AnnotationStatus::Failed, s.clone())
-                        }
-                    };
-                    outcome.status = status;
-                    outcome.detail = Some(detail);
+                    if let Some((status, detail)) = background_ending(err) {
+                        outcome.status = status;
+                        outcome.detail = Some(detail);
+                    }
                 }
             }
         }
@@ -1235,6 +1224,31 @@ impl AnnotatorClient {
             served.waiting.send_modify(|w| *w -= 1);
         }
         Ok(outcomes)
+    }
+}
+
+/// What an item waiting on a background annotate task that ended in `err`
+/// is told: `None` leaves it `pending`.
+///
+/// TODO: a structured `unreachable` (and `budget`) case in the WIT's
+/// `annotation-status` would say it exactly; a plugin WIT bump stops every
+/// held grant, so it waits (`src/apps/icanhaz/docs/next.md`).
+fn background_ending(err: &ServiceError) -> Option<(wit::AnnotationStatus, String)> {
+    match err {
+        ServiceError::Capability(CapabilityError::Denied(s)) => {
+            Some((wit::AnnotationStatus::Denied, s.clone()))
+        }
+        // Read the same as on the synchronous path.
+        ServiceError::Capability(CapabilityError::Unavailable) => Some((
+            wit::AnnotationStatus::Unavailable,
+            "the annotator grant is not held".to_string(),
+        )),
+        ServiceError::Failed(s) => Some((wit::AnnotationStatus::Failed, s.clone())),
+        // icanhaz lost mid-task (its deadline, a reset): the answer is not
+        // here, which is `pending`, not `failed` (code critique 2: it read
+        // as "the model's replies could not be used"). The next call's own
+        // stored lookup says `unreachable` if icanhaz is still away.
+        ServiceError::Unreachable(_) => None,
     }
 }
 
@@ -1758,6 +1772,32 @@ mod tests {
             .map(|f| f.name.len() + f.value.len())
             .sum::<usize>();
         assert!(total <= 64 * 1024, "{total} bytes handed on");
+    }
+
+    /// Code critique 2: icanhaz lost in the middle of a background task
+    /// (its deadline, a reset connection) is not "the model's replies could
+    /// not be used": the answer is just not here. The item stays `pending`,
+    /// and the next load's own call says `unreachable` if icanhaz is still
+    /// away. A refusal and the provider's error are what they are.
+    #[test]
+    fn a_background_task_that_lost_icanhaz_leaves_its_items_pending() {
+        let lost = ServiceError::Unreachable("icanhaz did not answer within the deadline".into());
+        assert_eq!(background_ending(&lost), None);
+        let failed = ServiceError::Failed("the provider answered 501".into());
+        assert!(matches!(
+            background_ending(&failed),
+            Some((wit::AnnotationStatus::Failed, _))
+        ));
+        let denied = ServiceError::Capability(CapabilityError::Denied("out of scope".into()));
+        assert!(matches!(
+            background_ending(&denied),
+            Some((wit::AnnotationStatus::Denied, _))
+        ));
+        let gone = ServiceError::Capability(CapabilityError::Unavailable);
+        assert!(matches!(
+            background_ending(&gone),
+            Some((wit::AnnotationStatus::Unavailable, _))
+        ));
     }
 
     /// A daemon that accepts and never answers.
