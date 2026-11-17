@@ -365,14 +365,12 @@ async fn set_cap(under: &Under, registry: &PluginRegistry, subject: &str, n: f64
 /// The stand-in's host, as `request.host()` reads it (with its port).
 const LOOPBACK: &str = "request.host().startsWith('127.0.0.1:')";
 
-/// Install the shipped plugin, its host clause swapped for the stand-in's
-/// (and its annotator's budget for `budget`, when given); every capability
-/// it asks for must be granted. Its subject.
+/// Install the shipped plugin, its host clause swapped for the stand-in's;
+/// every capability it asks for must be granted. Its subject.
 async fn install_ytfilter(
     registry: &PluginRegistry,
     max_keys: Option<u64>,
     widened: bool,
-    budget: Option<&str>,
 ) -> String {
     let bytes = std::fs::read(ytfilter_plugin_path().expect("built")).expect("plugin built");
     let mut plugin = registry
@@ -401,11 +399,6 @@ async fn install_ytfilter(
             CapabilityKind::HandleEvent(EventKind::Request) => {
                 assert!(when.contains("/__witm/ytfilter/review"), "{when}");
                 *when = request_scope().replace(HOSTS_CLAUSE, LOOPBACK);
-            }
-            CapabilityKind::Annotator => {
-                if let Some(budget) = budget {
-                    cap.inner.scope.allow = budget.to_string();
-                }
             }
             _ => {}
         }
@@ -655,16 +648,6 @@ struct Setup {
 }
 
 async fn set_up(under: &Under, max_keys: Option<u64>, widened: bool) -> Setup {
-    set_up_with(under, max_keys, widened, None).await
-}
-
-/// [`set_up`], the annotator's budget (its `allow`) replaced by `budget`.
-async fn set_up_with(
-    under: &Under,
-    max_keys: Option<u64>,
-    widened: bool,
-    budget: Option<&str>,
-) -> Setup {
     let _ = rustls::crypto::ring::default_provider().install_default();
     configure_rubric(&under.configure, POLICY).await;
     let (ca, config) = create_ca_and_config().await;
@@ -682,7 +665,7 @@ async fn set_up_with(
         Protocol::Http2,
     )
     .await;
-    let subject = install_ytfilter(&registry, max_keys, widened, budget).await;
+    let subject = install_ytfilter(&registry, max_keys, widened).await;
     set_plugin(under, &registry, &subject, "remove", 6000.0).await;
 
     // The daemon's first annotate call instantiates its component and opens
@@ -1114,17 +1097,40 @@ async fn a_revoked_annotator_stops_the_filter(under: Under, mode: &str) {
     t.youtube.shutdown().await;
 }
 
-/// The annotator's budget (its `allow`, the scope of the inference grant
-/// asked for on its behalf) is one token a day: the warm-up's call is let
-/// in at nothing spent, and spends more than that, so the next fresh items
-/// are denied by the gate. Inference says `denied` with its sentence, as
-/// it does for any refusal: the WIT does not say "budget", so the plugin
-/// says `Refused` (`filter::Off`).
+/// The annotator's budget spent: the inference grant lent to it narrowed
+/// at the daemon to `state.day_tokens < 1` after the warm-up was annotated
+/// (as the lead's live run did with `icanhaz grants narrow`; an install
+/// with that budget was refused from its first call, since admission
+/// charges the reservation before it reads the clause, and the test then
+/// passed with nothing ever annotated: code critique 5). Inference says
+/// `denied` with its sentence, as it does for any refusal: the WIT does not
+/// say "budget", so the plugin says `Refused` (`filter::Off`).
 async fn a_spent_budget_says_so(under: Under, mode: &str) {
-    let t = set_up_with(&under, None, false, Some("state.day_tokens < 1")).await;
+    let t = set_up(&under, None, false).await;
+    // The warm-up was let in and annotated: its seen mark is kept under
+    // the rubric it was annotated with.
+    let storage = storage_of(&t);
+    let rubric = storage.get("s/rubric").await.expect("the warm-up's rubric");
+    let rubric = String::from_utf8(rubric.to_vec()).expect("a version");
+    assert!(
+        storage
+            .get(&format!("d2/{rubric}/warmupitem1"))
+            .await
+            .is_some(),
+        "{mode}: the warm-up was annotated"
+    );
+    let mirror = t.registry.mirror().expect("a mirror");
+    let (lent, _) = mirror
+        .inference_held_for(&t.subject, false)
+        .expect("the annotator's inference grant");
+    under
+        .grants
+        .narrow(&lent, ezcap::Narrowing::allow("state.day_tokens < 1"))
+        .await;
     // A loaded daemon may not reach the gate within the wait: the items
     // are then `pending` (no notice, nothing filtered), and the next load,
     // the background work done, asks again. Three loads at most.
+    let calls = t.served.annotate_calls();
     let mut body = fetch(&t.client, t.port, DESKTOP_JSON).await;
     for _ in 0..2 {
         if count(&body, REFUSED) == 1 {
@@ -1136,9 +1142,26 @@ async fn a_spent_budget_says_so(under: Under, mode: &str) {
         body = fetch(&t.client, t.port, DESKTOP_JSON).await;
     }
     assert_noticed(DESKTOP_JSON, &body, REFUSED);
+    assert!(
+        t.served.annotate_calls() > calls,
+        "{mode}: the denied load was asked about"
+    );
     println!("{mode}: the budget spent, the page says {REFUSED:?}");
     (under.stop)().await;
     t.youtube.shutdown().await;
+}
+
+/// The plugin's local storage, as witmproxy keeps it (seeded or read by a
+/// test, past the plugin's own scope).
+fn storage_of(t: &Setup) -> crate::wasm::LocalStorageClient {
+    let plugin = t
+        .registry
+        .plugins()
+        .values()
+        .find(|p| p.subject() == t.subject)
+        .map(|p| (**p).clone())
+        .expect("installed");
+    t.registry.storage_for_test(&plugin)
 }
 
 /// Host review finding 7 (H7): a row the plugin kept before annotate
@@ -1150,14 +1173,7 @@ async fn a_spent_budget_says_so(under: Under, mode: &str) {
 /// stays; the daemon stopped, it stays and the page says why.
 async fn an_old_decision_row_changes_nothing(under: Under, mode: &str) {
     let t = set_up(&under, None, false).await;
-    let plugin = t
-        .registry
-        .plugins()
-        .values()
-        .find(|p| p.subject() == t.subject)
-        .map(|p| (**p).clone())
-        .expect("installed");
-    let storage = t.registry.storage_for_test(&plugin);
+    let storage = storage_of(&t);
     let rubric = storage
         .get("s/rubric")
         .await
