@@ -108,8 +108,13 @@ async fn mutation_is_not_serialized_behind_inflight_event() {
     registry.register_plugin(plugin).await.unwrap();
     let elapsed = t.elapsed();
 
+    // Serialized, it would wait out the ~450 ms the in-flight event still
+    // holds its snapshot; anything well under that is not serialized. The
+    // bound was 200 ms: an install now also reads the stored row of its id
+    // (to carry a same-publisher policy over), and under the full suite's
+    // load the registration took 215 ms twice.
     assert!(
-        elapsed < Duration::from_millis(200),
+        elapsed < Duration::from_millis(400),
         "plugin registration took {elapsed:?}; it serialized behind the in-flight event"
     );
     // A fresh snapshot (a new request) sees the registered plugin immediately,
