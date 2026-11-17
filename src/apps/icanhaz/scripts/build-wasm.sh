@@ -17,6 +17,47 @@ check=0; [ "${1:-}" = "--check" ] && check=1
 
 # The daemon's WIT deps are committed (wit/deps; `wkg wit fetch` refreshes them).
 
+# Reproducible bytes. The fixtures are committed, so a build anywhere must
+# write the bytes already in git, or every build dirties the tree and
+# `--check` means nothing. A guest's panic messages carry the source path of
+# the code that panicked, and two of those paths are the machine's: the
+# registry's sources under $CARGO_HOME (`/root/.cargo/registry/...`), and
+# the standard library's, which rustc spells as its own rust-src component
+# (`<sysroot>/lib/rustlib/src/rust/library/...`, a Nix store path here,
+# `~/.rustup/toolchains/...` under rustup) once that component is installed.
+# Each is remapped to a fixed name: the registry to `/cargo`, the standard
+# library back to `/rustc/<commit>`, the name it was compiled under and
+# carries without rust-src. The checkout itself is remapped too (`/mono`),
+# so a path dependency outside a guest's own crate cannot bring its clone's
+# path in. Nothing else in a release guest is path-dependent (no debug
+# info; a guest's own sources are named relative to its crate).
+#
+# Same toolchain, same bytes: a different rustc or Cargo.lock still builds
+# different (and correct) bytes, and `--check` then reports the fixture as
+# stale. The toolchain is the dev shell's, from rust-toolchain.toml.
+#
+# The flags are set, not appended to: flags from the caller's environment
+# would change the bytes as much as the paths do. They go through
+# CARGO_ENCODED_RUSTFLAGS (which wins over RUSTFLAGS), whose separator is
+# 0x1f, so a path with a space in it stays one flag. Both spellings of a path
+# (as given and with its symlinks resolved) are remapped, since rustc
+# matches the prefix as text; where two prefixes match, rustc takes the last
+# one given, so the checkout (the widest) comes first.
+sysroot=$(rustc --print sysroot)
+commit=$(rustc -vV | sed -n 's/^commit-hash: //p')
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+repo=$(cd ../../.. && pwd)
+remap=()
+for pair in "$repo=/mono" "$cargo_home=/cargo" "$sysroot/lib/rustlib/src/rust=/rustc/$commit"; do
+  from=${pair%=*} to=${pair##*=}
+  remap+=("--remap-path-prefix=$from=$to")
+  real=$(realpath -m "$from")
+  [ "$real" = "$from" ] || remap+=("--remap-path-prefix=$real=$to")
+done
+CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\x1f'; echo "${remap[*]}")
+export CARGO_ENCODED_RUSTFLAGS
+unset RUSTFLAGS
+
 # A guest is built on its own (each crate is outside the mono workspace) into
 # its own target directory: a global cargo target-dir would take the artifact
 # elsewhere. Release, so a fixture's bytes do not depend on the profile.
