@@ -434,12 +434,21 @@ describe('The pane bar with little room', () => {
         expect(strip.classList.contains('cm-toolbar-strip-more-left')).toBe(true)
         expect(strip.classList.contains('cm-toolbar-strip-more-right')).toBe(true)
         expect(getComputedStyle(strip).maskImage).toContain('linear-gradient')
+        // Both ends: one mask fading both.
+        expect(getComputedStyle(strip).maskImage).toMatch(/^linear-gradient\(to right,.*100%/)
         strip.scrollLeft = 0
         await waitFor(() => !strip.classList.contains('cm-toolbar-strip-more-left'), 3000)
         expect(strip.classList.contains('cm-toolbar-strip-more-right')).toBe(true)
+        // The end only (critique C+D 4: each one-end mask asserted, not
+        // only the both-ends one).
+        expect(getComputedStyle(strip).maskImage).toMatch(/^linear-gradient\(to left,/)
         strip.scrollLeft = strip.scrollWidth
         await waitFor(() => !strip.classList.contains('cm-toolbar-strip-more-right'), 3000)
         expect(strip.classList.contains('cm-toolbar-strip-more-left')).toBe(true)
+        // The start only.
+        const start = getComputedStyle(strip).maskImage
+        expect(start).toMatch(/^linear-gradient\(to right,/)
+        expect(start).not.toContain('100%')
         // Wide: nothing past either end, no fade.
         element.style.width = '6000px'
         await settled(element)
