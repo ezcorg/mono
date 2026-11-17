@@ -1,0 +1,17 @@
+{
+    "$schema": "https://turborepo.com/schema.json",
+    "extends": ["//"],
+    "tasks": {
+        // The package's build compiles the iroh-web crate (src/rust/iroh-web)
+        // to wasm: a change there, or to the lockfile, must miss the cache,
+        // or a dependent (the editor, so eznote) ships the old module.
+        "build": {
+            "inputs": [
+                "$TURBO_DEFAULT$",
+                "$TURBO_ROOT$/src/rust/iroh-web/**",
+                "$TURBO_ROOT$/Cargo.lock",
+                "$TURBO_ROOT$/rust-toolchain.toml"
+            ]
+        }
+    }
+}

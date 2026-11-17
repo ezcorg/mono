@@ -130,10 +130,21 @@ pnpm --filter eznote tauri dev    # native app (first run cold-compiles Rust)
 pnpm --filter eznote dev          # http://localhost:1420
 ```
 
-If the editor's chrome looks out of date, rebuild the library it consumes:
+`tauri dev` and `tauri build` build the workspace packages eznote imports
+first (`pnpm turbo run build --filter "eznote^..."`, the
+`beforeDevCommand` and `beforeBuildCommand`; turbo skips what is
+unchanged), so a release from a fresh clone is one command after
+`pnpm install`:
 
 ```sh
-pnpm --filter @joinezco/markdown-editor build
+cd src/apps/eznote && pnpm tauri build   # target/release/eznote, and the bundles
+```
+
+The frontend-only `pnpm --filter eznote dev` does not: it serves what the
+packages last built. Rebuild them first when they changed:
+
+```sh
+pnpm turbo run build --filter "eznote^..."
 ```
 
 ## Scratch-pad shortcut

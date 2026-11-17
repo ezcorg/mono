@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.eznote.app",
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "pnpm turbo run build --filter \"eznote^...\" && pnpm dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "pnpm turbo run build --filter \"eznote^...\" && pnpm build",
     "frontendDist": "../dist"
   },
   "app": {

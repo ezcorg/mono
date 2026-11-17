@@ -14,3 +14,7 @@
 [submodule "src/typescript/codemirror-json-schema"]
 	path = src/typescript/codemirror-json-schema
 	url = https://github.com/ezcorg/codemirror-json-schema
+	# Its own .gitignore does not name `.turbo/`, where turbo writes each
+	# task's log on every build (eznote's `tauri build` runs turbo): without
+	# this, any build marks the submodule modified in `git status`.
+	ignore = untracked

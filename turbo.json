@@ -1,5 +1,21 @@
 {
     "$schema": "https://turborepo.com/schema.json",
+    // Turbo runs tasks with only the environment it is told about (strict
+    // mode). A package that builds Rust (iroh-web, through cargo) needs the
+    // toolchain's variables the dev shell or the user set: without
+    // CC_wasm32_unknown_unknown, `ring` looks for a `clang` on PATH and the
+    // build fails in the dev shell; without CARGO_TARGET_DIR, cargo builds
+    // into another target directory than the caller's. Passed through, not
+    // hashed: where the toolchain lives does not change what it builds.
+    "globalPassThroughEnv": [
+        "CC_*",
+        "AR_*",
+        "CARGO_*",
+        "RUSTUP_*",
+        "RUSTC",
+        "RUSTC_WRAPPER",
+        "RUSTFLAGS"
+    ],
     "tasks": {
         "build": {
             "dependsOn": [
@@ -8,6 +24,11 @@
             "outputs": [
                 "dist/**",
                 "lib/**"
+            ],
+            // Changes what iroh-web emits (no worker, no wasm), so it is
+            // part of the cache key.
+            "env": [
+                "IROH_WEB_SKIP_WASM"
             ]
         },
         "dev": {
