@@ -198,8 +198,23 @@ async fn list(
             }
             body.extend_from_slice(&chunk);
         }
-        let page: Page =
-            serde_json::from_slice(&body).map_err(|e| DiscoverError::Malformed(format!("{e}")))?;
+        let page: Page = serde_json::from_slice(&body).map_err(|e| {
+            // Where it went wrong, never what the provider wrote there
+            // (serde's message quotes the value: a key echoed back, or
+            // megabytes of it).
+            DiscoverError::Malformed(format!(
+                "{} at line {}, column {}",
+                match e.classify() {
+                    serde_json::error::Category::Data => "unexpected shape",
+                    serde_json::error::Category::Eof => "cut short",
+                    serde_json::error::Category::Syntax | serde_json::error::Category::Io => {
+                        "not JSON"
+                    }
+                },
+                e.line(),
+                e.column()
+            ))
+        })?;
         for entry in page.data {
             if ids.len() >= MAX_IDS {
                 return Ok(ids);
@@ -504,5 +519,26 @@ mod tests {
         )
         .await;
         assert!(matches!(got, Err(DiscoverError::Malformed(_))), "{got:?}");
+    }
+
+    /// Critique of B 6: the one line never carries the provider's own
+    /// strings (a key it echoes back, a 900 KB value): at most where in
+    /// the JSON it went wrong, in 80 characters.
+    #[tokio::test]
+    async fn a_malformed_answer_never_repeats_the_provider() {
+        let echoed = format!(r#"{{"data":"sk-echoed-key-{}"}}"#, "x".repeat(900_000));
+        let (base, _) = fake(move |_| Reply::Json(200, echoed.clone())).await;
+        let got = discover_models(
+            &reqwest::Client::new(),
+            &backend(ProviderKind::OpenAi, &base),
+        )
+        .await;
+        let line = got.expect_err("not a list").to_string();
+        assert!(
+            !line.contains("sk-echoed"),
+            "{}",
+            &line[..line.len().min(200)]
+        );
+        assert!(line.len() <= 140, "{} bytes", line.len());
     }
 }
