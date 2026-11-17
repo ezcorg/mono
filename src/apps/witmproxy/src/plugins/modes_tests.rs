@@ -1713,11 +1713,42 @@ async fn a_short_lease_fails_closed_and_a_returning_daemon_reconciles() {
 
     daemon.stop().await;
     let lapsed = Instant::now();
-    let mut p = probe(&client, port, "b").await;
-    while p.response_ran && lapsed.elapsed() < Duration::from_secs(5) {
+    // Fail-closed (the default): past the lease the authority is held but
+    // unavailable, so the plugin's traffic is refused, not let through
+    // unseen (critique 3 of item 4's first pass).
+    let status = || async {
+        client
+            .get(format!("https://127.0.0.1:{port}/"))
+            .header("x-witm-probe", "b")
+            .send()
+            .await
+            .expect("the proxy answers")
+            .status()
+    };
+    let mut refused = status().await;
+    while refused.is_success() && lapsed.elapsed() < Duration::from_secs(5) {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        p = probe(&client, port, "b").await;
+        refused = status().await;
     }
+    assert_eq!(refused, 502, "past the lease a fail-closed plugin refuses");
+    // Fail-open: the plugin is skipped, and its event capabilities match
+    // nothing, as before.
+    let (ns, name) = id.split_once('/').expect("namespace/name");
+    registry
+        .set_plugin_recovery(
+            ns,
+            name,
+            &crate::plugins::limits::RecoveryChange {
+                mode: crate::plugins::limits::Setting::Set(
+                    crate::plugins::limits::RecoveryPolicy::FailOpen,
+                ),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("set")
+        .expect("installed");
+    let p = probe(&client, port, "b").await;
     assert!(
         !p.response_ran && !p.content_ran && p.storage.is_none(),
         "past the lease the plugin's event capabilities match nothing: {p:?}"

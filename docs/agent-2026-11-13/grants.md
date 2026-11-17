@@ -290,7 +290,11 @@ cursor, and the mux and the browser stubs already carry plain calls.
   opt-in for fail-closed behaviour: past that many seconds since the last
   answered poll, daemon-held grants admit nothing
   (`capability-error::unavailable`) and event capabilities do not match,
-  until a reconcile succeeds.
+  until a reconcile succeeds. (Mission 7: such an event capability, held
+  but unavailable, is a failure under the plugin's recovery policy, so a
+  fail-closed plugin's traffic is refused and a fail-open one is skipped;
+  a grant refused or revoked still means the plugin does not see the
+  events. See `recovery.md`.)
 - Whatever the lease: on reconnect witmproxy reconciles fully (`held`)
   before it trusts anything new, and a grant that carries an expiry is
   expired by the mirror on its own clock.

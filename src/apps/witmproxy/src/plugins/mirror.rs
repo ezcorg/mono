@@ -1293,9 +1293,16 @@ impl Mirror {
     }
 
     /// [`Mirror::event_admits`], telling a scope that does not match from
-    /// one that could not be evaluated. A grant not held (no lease, a
-    /// poisoned copy, no live slot) is a no-match: the plugin is not
-    /// granted the event, which is not its failure.
+    /// one that could not be evaluated.
+    ///
+    /// Two kinds of "no" are told apart (critique 3 of the first pass). A
+    /// grant the daemon does not hold (refused, or revoked by the operator)
+    /// is a no-match: this plugin does not see these events, under either
+    /// policy. A grant that is held but whose authority is unavailable now
+    /// (the lease lapsed with the daemon away, the copy is poisoned, the
+    /// slot's lifetime ran out before the daemon renewed it) is an error:
+    /// the plugin's policy decides, so a fail-closed plugin refuses its
+    /// traffic rather than letting it through unseen.
     pub fn event_verdict(
         &self,
         subject: &str,
@@ -1304,10 +1311,10 @@ impl Mirror {
     ) -> crate::plugins::ScopeVerdict {
         use crate::plugins::ScopeVerdict;
         if !self.lease.holds() {
-            return ScopeVerdict::NoMatch;
+            return ScopeVerdict::Error("icanhaz's lease on the grants lapsed".into());
         }
         if self.poisoned() {
-            return ScopeVerdict::NoMatch;
+            return ScopeVerdict::Error("witmproxy's copy of the grants is not trusted".into());
         }
         let snapshot = self.published.load();
         let program = match snapshot.slots.get(&(subject.to_string(), kind_path(kind))) {
@@ -1315,7 +1322,8 @@ impl Mirror {
                 SlotKind::Event(program) => program,
                 SlotKind::Provider | SlotKind::Served => return ScopeVerdict::NoMatch,
             },
-            _ => return ScopeVerdict::NoMatch,
+            Some(_) => return ScopeVerdict::Error("the grant's lifetime ran out".into()),
+            None => return ScopeVerdict::NoMatch,
         };
         let Some(activation) = event.bind_cel_activation(Activation::new()) else {
             return ScopeVerdict::Error("the event could not be bound for its scope".into());
