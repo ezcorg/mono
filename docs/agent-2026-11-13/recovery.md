@@ -195,7 +195,7 @@ failure is taken to speak for the next. A hostile site that makes a
 fail-closed plugin fail on purpose gets its own traffic refused faster,
 never passed.
 
-**The key is (tenant, plugin, host).** If N failures anywhere disabled
+**The key is (tenant or client, plugin, host).** If N failures anywhere disabled
 the plugin everywhere, one site could switch a fail-open filter off for
 every other site, and one tenant for every other tenant. The host is
 the host of the client's request, taken **once, by the proxy, before
@@ -204,7 +204,11 @@ when it is not the scheme's default), never from an event a plugin
 returned: a plugin can rewrite the request context later plugins see,
 and must not be able to choose whose breaker a failure lands on. Timer
 events and failures of `create` that belong to no request share one key
-per tenant and plugin.
+per tenant and plugin. (Fix round C, critique 4: traffic with no tenant is keyed by the
+client's address, an IP without the port, at most 1,024 clients tracked
+per plugin, the one that failed longest ago evicted: anonymous clients
+are not one trusted party. A request with no host is answered 400 before
+any plugin runs, so "no host" in a key only ever means "no request".)
 
 **Which failures are evidence.** Three filters, each answering an
 attack:

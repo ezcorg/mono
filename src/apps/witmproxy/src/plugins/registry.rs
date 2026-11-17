@@ -2364,6 +2364,11 @@ impl PluginRegistry {
                 (
                     BreakerKey {
                         tenant: tenant.tenant_id.clone(),
+                        client: if tenant.tenant_id.is_none() {
+                            tenant.peer
+                        } else {
+                            None
+                        },
                         plugin: plugin_id.clone(),
                         host: origin.and_then(|o| o.host.clone()),
                     },

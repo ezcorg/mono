@@ -865,6 +865,16 @@ where
                 // the client sent, before any plugin could rewrite the
                 // context later plugins see or strip `Sec-Fetch-Site`.
                 let origin = crate::plugins::breaker::RequestOrigin::of(&req);
+                // A request with no host names nothing a plugin's scope or
+                // breaker could be about: refused before any plugin runs
+                // (critique 4 of item 4's second pass), so "no host" in a
+                // breaker key only ever means "no request".
+                if origin.host.is_none() {
+                    return Ok(plain_response(
+                        StatusCode::BAD_REQUEST,
+                        "witmproxy: a request needs a host.\n",
+                    ));
+                }
 
                 let request_event_result = if let Some(registry) = &plugin_registry {
                     let (request, _io) =

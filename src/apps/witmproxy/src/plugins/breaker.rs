@@ -42,15 +42,36 @@ pub const MAX_HOST_SHOWN: usize = 253;
 // The key, and the request class, from the client's request
 // ==============================================================================
 
-/// Whose breaker a failure lands on: (tenant, plugin, host). The host is
-/// the client's request's, normalised, taken once before any plugin runs;
-/// `None` for events that belong to no request (timers, a `create` that
-/// failed outside one), which share one key per tenant and plugin.
+/// Whose breaker a failure lands on: (tenant or client, plugin, host).
+///
+/// The first part is the resolved tenant, else the client's address (an
+/// IP, no port: critique 4 of item 4's second pass): anonymous clients are
+/// not one trusted party, and one that forges its request class must not
+/// trip a fail-open plugin for all the others. The host is the client's
+/// request's, normalised, taken once before any plugin runs. `None` is "no
+/// request" (timers, a `create` that failed outside one), its own key per
+/// party and plugin; a request without a host never reaches the chain (the
+/// proxy answers it 400), so it cannot land there.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BreakerKey {
     pub tenant: Option<String>,
+    /// The client's address, when there is no tenant.
+    pub client: Option<std::net::IpAddr>,
     pub plugin: String,
     pub host: Option<String>,
+}
+
+/// At most this many anonymous clients tracked per plugin; the one that
+/// failed longest ago is evicted (forgetting a prediction, as for hosts).
+pub const MAX_CLIENTS: usize = 1_024;
+
+/// The table key: (tenant, client, plugin).
+type TableKey = (Option<String>, Option<std::net::IpAddr>, String);
+
+impl BreakerKey {
+    fn table(&self) -> TableKey {
+        (self.tenant.clone(), self.client, self.plugin.clone())
+    }
 }
 
 /// Whether a request may be evidence against a plugin, read from the
@@ -249,6 +270,9 @@ type Table = HashMap<Option<String>, Entry>;
 )]
 pub struct TrippedView {
     pub tenant: Option<String>,
+    /// The anonymous client's address, when there is no tenant.
+    #[serde(default)]
+    pub client: Option<String>,
     /// As shown: escaped, at most 253 bytes; `--host` takes it so.
     pub host: String,
     /// `open` or `half-open`.
@@ -266,7 +290,7 @@ pub struct TrippedView {
 /// safe direction, since a closed breaker means the plugin runs).
 #[derive(Debug, Default)]
 pub struct Breakers {
-    tables: Mutex<HashMap<(Option<String>, String), Table>>,
+    tables: Mutex<HashMap<TableKey, Table>>,
 }
 
 impl Breakers {
@@ -274,7 +298,7 @@ impl Breakers {
         Arc::new(Self::default())
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(Option<String>, String), Table>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<TableKey, Table>> {
         // No invariant spans entries; a poisoned lock is a panic elsewhere.
         match self.tables.lock() {
             Ok(g) => g,
@@ -291,7 +315,7 @@ impl Breakers {
     ) -> Admission {
         let mut tables = self.lock();
         let Some(entry) = tables
-            .get_mut(&(key.tenant.clone(), key.plugin.clone()))
+            .get_mut(&key.table())
             .and_then(|t| t.get_mut(&key.host))
         else {
             return Admission::Run;
@@ -382,7 +406,7 @@ impl Breakers {
         probe: bool,
     ) -> Option<Said> {
         let mut tables = self.lock();
-        let table_key = (key.tenant.clone(), key.plugin.clone());
+        let table_key = key.table();
         match outcome {
             Outcome::Success | Outcome::UncountedFailure => {
                 // Never creates a table: only a counted failure is tracked.
@@ -401,6 +425,9 @@ impl Breakers {
                 None
             }
             Outcome::CountedFailure { began } => {
+                if key.client.is_some() && !tables.contains_key(&table_key) {
+                    make_room_for_a_client(&mut tables, &key.plugin);
+                }
                 let table = tables.entry(table_key).or_default();
                 if !table.contains_key(&key.host) {
                     make_room(table);
@@ -485,7 +512,7 @@ impl Breakers {
     ) -> usize {
         let mut tables = self.lock();
         let mut closed = 0;
-        for ((tenant, p), table) in tables.iter_mut() {
+        for ((tenant, _, p), table) in tables.iter_mut() {
             if p != plugin || !visible(tenant.as_deref()) {
                 continue;
             }
@@ -517,8 +544,8 @@ impl Breakers {
         let tables = self.lock();
         let mut out: Vec<TrippedView> = tables
             .iter()
-            .filter(|((tenant, p), _)| p == plugin && visible(tenant.as_deref()))
-            .flat_map(|((tenant, _), table)| {
+            .filter(|((tenant, _, p), _)| p == plugin && visible(tenant.as_deref()))
+            .flat_map(|((tenant, client, _), table)| {
                 table.iter().filter(|(_, e)| e.tripped()).map(|(host, e)| {
                     let (state, opened, closes) = match e.state {
                         State::Open { since, until } => (
@@ -530,6 +557,7 @@ impl Breakers {
                     };
                     TrippedView {
                         tenant: tenant.as_deref().map(|t| shown_tenant(Some(t))),
+                        client: client.map(|c| c.to_string()),
                         host: shown_host(host.as_deref()),
                         state: state.to_string(),
                         opened_secs_ago: opened,
@@ -552,8 +580,29 @@ impl Breakers {
     /// Hosts tracked for one tenant and plugin (tests: the bound).
     pub fn tracked(&self, tenant: Option<&str>, plugin: &str) -> usize {
         self.lock()
-            .get(&(tenant.map(str::to_string), plugin.to_string()))
+            .get(&(tenant.map(str::to_string), None, plugin.to_string()))
             .map_or(0, HashMap::len)
+    }
+}
+
+/// Make room for one more anonymous client of `plugin`: evict the one whose
+/// last failure is oldest.
+fn make_room_for_a_client(tables: &mut HashMap<TableKey, Table>, plugin: &str) {
+    let clients: Vec<(TableKey, Instant)> = tables
+        .iter()
+        .filter(|((_, client, p), _)| client.is_some() && p == plugin)
+        .filter_map(|(k, t)| {
+            t.values()
+                .map(|e| e.last_failure)
+                .max()
+                .map(|at| (k.clone(), at))
+        })
+        .collect();
+    if clients.len() < MAX_CLIENTS {
+        return;
+    }
+    if let Some((victim, _)) = clients.into_iter().min_by_key(|(_, at)| *at) {
+        tables.remove(&victim);
     }
 }
 
@@ -599,7 +648,7 @@ impl Drop for ProbeGuard {
         }
         let mut tables = self.breakers.lock();
         if let Some(entry) = tables
-            .get_mut(&(self.key.tenant.clone(), self.key.plugin.clone()))
+            .get_mut(&self.key.table())
             .and_then(|t| t.get_mut(&self.key.host))
             && entry.state == (State::HalfOpen { probing: true })
         {
@@ -617,6 +666,7 @@ mod tests {
     fn key(tenant: Option<&str>, host: &str) -> BreakerKey {
         BreakerKey {
             tenant: tenant.map(str::to_string),
+            client: None,
             plugin: PLUGIN.to_string(),
             host: Some(host.to_string()),
         }
@@ -960,10 +1010,42 @@ mod tests {
         assert_eq!(admitted(&b, &k, t0, 1_000_000), "covered");
         let tables = b.lock();
         let entry = tables
-            .get(&(None, PLUGIN.to_string()))
+            .get(&(None, None, PLUGIN.to_string()))
             .and_then(|t| t.get(&k.host))
             .expect("tracked");
         assert!(entry.counted.len() <= 3);
+    }
+
+    /// Anonymous clients are parties of their own: one that trips a
+    /// plugin's breaker for a host trips it for itself only; and at most
+    /// `MAX_CLIENTS` are tracked per plugin.
+    #[test]
+    fn anonymous_clients_have_their_own_breakers_and_are_bounded() {
+        let t0 = Instant::now();
+        let s = BreakerSettings {
+            failures: 1,
+            ..settings(Cooldown::Manual)
+        };
+        let b = Breakers::new();
+        let from = |ip: &str| BreakerKey {
+            tenant: None,
+            client: Some(ip.parse().expect("an address")),
+            plugin: PLUGIN.to_string(),
+            host: Some("www.youtube.com".to_string()),
+        };
+        fail(&b, &from("10.0.0.1"), &s, t0, 0, 1);
+        assert_eq!(admitted(&b, &from("10.0.0.1"), t0, 2), "covered");
+        assert_eq!(
+            admitted(&b, &from("10.0.0.2"), t0, 2),
+            "run",
+            "another client still runs it"
+        );
+        for i in 0..2_000u32 {
+            let ip = std::net::Ipv4Addr::from(0x0b00_0000 + i).to_string();
+            fail(&b, &from(&ip), &s, t0, 3 + u64::from(i), 4 + u64::from(i));
+        }
+        let clients = b.lock().keys().filter(|(_, c, _)| c.is_some()).count();
+        assert!(clients <= MAX_CLIENTS, "{clients}");
     }
 
     #[test]
