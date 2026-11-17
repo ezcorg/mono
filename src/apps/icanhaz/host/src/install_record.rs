@@ -7,13 +7,14 @@
 //! time it starts serving ([`crate::daemon::run`], when
 //! [`crate::daemon::DaemonConfig::install_record`] names who it is). It
 //! names the programs that start this daemon again, so an application that
-//! bound to it (witmproxy's `auto`) can tell "installed, not running" (an
-//! outage) from "no longer installed" (go back to a child) by asking
+//! bound to it can tell "installed, not running" (an outage) from "no
+//! longer installed" (an application that falls back to a child daemon
+//! of its own may do so) by asking
 //! whether any of them still exists ([`icanhaz_client::home::installed`]).
 //!
 //! The record is not removed at exit: it has to outlive the run. A child
-//! (witmproxy's own `icanhazd`, in witmproxy's directory) and an in-memory
-//! daemon write none.
+//! (an `icanhazd` an application starts for itself, in the application's
+//! own directory) and an in-memory daemon write none.
 
 use std::path::{Path, PathBuf};
 

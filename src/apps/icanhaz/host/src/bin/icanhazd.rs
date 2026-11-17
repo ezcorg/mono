@@ -236,8 +236,9 @@ async fn main() -> anyhow::Result<()> {
                 .context("invalid ICANHAZ_APPLICATION")?,
             Err(_) => Vec::new(),
         },
-        // A daemon that lives and dies with its parent (witmproxy's child,
-        // started with `ICANHAZ_EXIT_WITH_PARENT`) is not an install: only
+        // A daemon that lives and dies with its parent (an application's
+        // own child, started with `ICANHAZ_EXIT_WITH_PARENT`) is not an
+        // install: only
         // one a person or a unit runs on its own writes the record.
         install_record: (!exit_with_parent).then_some(icanhaz_host::install_record::ICANHAZD),
     };

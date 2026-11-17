@@ -102,9 +102,9 @@ pub struct DaemonConfig {
     /// a person or a unit, the tray: [`crate::install_record::ICANHAZD`],
     /// [`crate::install_record::TRAY`]): it then writes the install record
     /// beside its Unix socket each time it starts serving it
-    /// ([`crate::install_record`]). `None` for a child (witmproxy's own,
-    /// which lives and dies with its parent) and an in-memory daemon:
-    /// neither is an install.
+    /// ([`crate::install_record`]). `None` for a child (one an application
+    /// starts for itself, which lives and dies with it) and an in-memory
+    /// daemon: neither is an install.
     pub install_record: Option<&'static str>,
 }
 

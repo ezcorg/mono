@@ -238,10 +238,11 @@ The user's daemon (the tray, or an `icanhazd` not started with
 `ICANHAZ_EXIT_WITH_PARENT`) also writes `daemon.json` beside its socket
 each time it starts serving (`0600`, kept after it exits): the absolute
 paths of the programs that start it again (its executable, the path it was
-invoked by, `$APPIMAGE`). witmproxy's `auto`, finding the daemon it bound
-to not answering, reads it to tell "installed, not running" (an outage)
-from "no longer installed" (it goes back to a child): see witmproxy's
-README. A child (witmproxy's own) and an in-memory daemon write none.
+invoked by, `$APPIMAGE`). An application that bound to the user's daemon
+and finds it not answering reads it (`icanhaz_client::home::installed`)
+to tell "installed, not running" (an outage) from "no longer installed".
+A child (an `icanhazd` an application starts for itself, in the
+application's own directory) and an in-memory daemon write none.
 
 An application on **another machine** reaches the daemon over iroh (with
 `icanhaz-client`'s `iroh` feature: `icanhaz_client::remote::IrohClient`,
