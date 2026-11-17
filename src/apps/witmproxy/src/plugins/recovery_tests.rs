@@ -964,6 +964,44 @@ mod breaker {
         Ok(())
     }
 
+    /// Critique 9: a recovery PUT that changes nothing leaves the
+    /// breakers as they are; one that changes a setting closes them.
+    #[tokio::test]
+    async fn only_a_real_change_resets_the_breakers() -> Result<()> {
+        use crate::plugins::limits::{RecoveryChange, Setting};
+        let (registry, _tmp) = panicking(open_after(1)).await?;
+        let victim = origin("www.youtube.com", RequestClass::Countable);
+        registry
+            .handle_event_from(page("www.youtube.com")?, &tenant(None), Some(&victim))
+            .await?;
+        let now = || std::time::Instant::now();
+        assert_eq!(registry.breakers().tripped(PLUGIN, now()).len(), 1);
+        let same = RecoveryChange {
+            mode: Setting::Set(RecoveryPolicy::FailOpen),
+            ..Default::default()
+        };
+        registry
+            .set_plugin_recovery("test", "adversarial", &same, false)
+            .await?;
+        assert_eq!(
+            registry.breakers().tripped(PLUGIN, now()).len(),
+            1,
+            "nothing changed"
+        );
+        let changed = RecoveryChange {
+            breaker_failures: Setting::Set(3),
+            ..Default::default()
+        };
+        registry
+            .set_plugin_recovery("test", "adversarial", &changed, false)
+            .await?;
+        assert!(
+            registry.breakers().tripped(PLUGIN, now()).is_empty(),
+            "a change resets"
+        );
+        Ok(())
+    }
+
     /// The default (fail-closed, `fail-open-only`) never trips.
     #[tokio::test]
     async fn the_fail_closed_default_never_trips() -> Result<()> {

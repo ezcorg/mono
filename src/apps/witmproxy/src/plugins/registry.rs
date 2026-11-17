@@ -1410,6 +1410,7 @@ impl PluginRegistry {
         let Some(before) = self.plugins().get(&id).cloned() else {
             return Ok(StoredChange::NoSuchPlugin);
         };
+        let was = self.limits_for(&self.overrides_of(&before));
         let overrides = match change_stored_recovery(&self.db, namespace, name, change, clear)
             .await
             .context("write the plugin's recovery settings")?
@@ -1417,8 +1418,14 @@ impl PluginRegistry {
             StoredChange::Written(overrides) => overrides,
             other => return Ok(other),
         };
-        // A change of the plugin's settings closes its breakers.
-        self.breakers.reset(&id, None);
+        // A change of the plugin's settings closes its breakers, but only a
+        // change (critique 9 of item 4's second pass): a PUT that resolves
+        // to what ran before must not close every tenant's breakers, which
+        // would hand any caller with write on the plugin a reset of
+        // tenants it may not see.
+        if self.limits_for(&overrides) != was {
+            self.breakers.reset(&id, None);
+        }
         // Live only for the plugin the change was made to: one installed
         // meanwhile loaded its own limits, and must not get these
         // (critique 12). Checked under the side map's lock, which
