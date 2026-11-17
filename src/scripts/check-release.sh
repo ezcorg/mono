@@ -224,6 +224,15 @@ ensure_display() {
     sleep 0.2
   done
   display_env=(DISPLAY=":$n" WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1)
+  # Without a GL driver installed system-wide (NixOS without
+  # hardware.graphics), libglvnd finds no EGL vendor and WebKit's web
+  # process aborts ("Could not create default EGL display"): the window
+  # opens, blank. The store has Mesa all the same.
+  if [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ] && [ ! -d /run/opengl-driver ] && [ -d /nix/store ]; then
+    local mesa
+    mesa=$(find /nix/store -maxdepth 6 -path '*mesa*' -name 50_mesa.json 2> /dev/null | head -n1 || true)
+    [ -z "$mesa" ] || display_env+=(__EGL_VENDOR_LIBRARY_FILENAMES="$mesa")
+  fi
 }
 
 # One Tauri app: up, a window of its own process within the deadline, still
@@ -256,9 +265,11 @@ smoke_app() {
     sleep 0.5
   done
   kill "$pid"; wait "$pid" 2> /dev/null || true
-  if grep -q 'panicked at' "$home/stderr"; then
-    grep -A5 'panicked at' "$home/stderr" >&2
-    fail "$name panicked"
+  # A panic in the app, or WebKit's web process aborting (the window then
+  # stays up, blank, so the checks above pass).
+  if grep -qE 'panicked at|Aborting' "$home/stderr"; then
+    grep -E -A5 'panicked at|Aborting' "$home/stderr" >&2
+    fail "$name panicked, or its web view aborted"
   fi
 }
 
