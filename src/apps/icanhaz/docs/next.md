@@ -10,6 +10,22 @@ repository root), not here.
 
 ## Decided, not started
 
+- **`unreachable` and `budget` in the plugin WIT's `annotation-status`**
+  (host review H6-4, `docs/agent-2026-11-13/youtube.md`, fix round B).
+  Today a background annotate task that lost icanhaz is reported as
+  `pending` (witmproxy's `served.rs`, `background_ending`), and a spent
+  budget as `denied` with the gate's sentence, the same as any other
+  refusal. So ytfilter cannot say "icanhaz went away mid-call" for an
+  item, nor "today's budget is spent" (its `Off::Budget` sentence is never
+  chosen). The cases: `unreachable` (the task's call to the daemon ended
+  without an answer: its deadline, a reset), and `budget` (inference
+  refused the item for a scope clause over `state.tokens` or
+  `state.day_tokens`, which the gate knows structurally). Why it waits: a
+  change under witmproxy's `wit/` changes its one declaration digest,
+  which stops every held `witmproxy:host` grant (W2). It lands with W2's
+  fix (several current declarations per application at the daemon), or
+  with the next plugin WIT bump that has to happen anyway.
+
 - **The MCP front.** `docs/mcp.md`. Deferred on purpose: the waiting model
   (consent, streams, sessions as pollable handles) wants more thought
   before code.
