@@ -16,10 +16,21 @@ pub const SOCKET: &str = "icanhazd.sock";
 /// The icanhaz home of this process: `$ICANHAZ_DATA_DIR`, else
 /// [`default_home`].
 pub fn home() -> PathBuf {
-    match std::env::var_os("ICANHAZ_DATA_DIR") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => default_home(),
-    }
+    data_dir_override().unwrap_or_else(default_home)
+}
+
+/// `$ICANHAZ_DATA_DIR`, when it is set and not empty: a daemon told to
+/// keep its data there rather than in the user's home. The only reading
+/// of the variable, so that [`home`], `icanhazd` and the tray agree on
+/// what an empty one means (unset).
+///
+/// A daemon given one is another program's (witmproxy's `child` mode) or a
+/// second instance: it keeps its store and its jail there and touches
+/// nothing of the user's daemon (no demo tree, no legacy trust files).
+pub fn data_dir_override() -> Option<PathBuf> {
+    std::env::var_os("ICANHAZ_DATA_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
 }
 
 /// The home without `$ICANHAZ_DATA_DIR`: the directory of `$ICANHAZ_DB`,

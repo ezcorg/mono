@@ -3711,11 +3711,20 @@ fn is_executable(p: &std::path::Path) -> bool {
 pub const MAX_SEEN_HOSTS: usize = 256;
 
 impl Hosts {
+    /// Permissive (an empty allowlist allows all) and in memory until
+    /// [`Hosts::restore`] attaches the store.
     pub fn shared() -> Arc<Mutex<Self>> {
+        Self::in_memory(false)
+    }
+
+    /// No legacy file, in memory until [`Hosts::restore`] attaches the
+    /// store: a daemon with a data directory of its own. `strict` as in
+    /// [`Hosts::load`] (the tray is strict wherever its data is).
+    pub fn in_memory(strict: bool) -> Arc<Mutex<Self>> {
         Arc::new(Mutex::new(Self {
             allowed: HashSet::new(),
             seen: HashMap::new(),
-            strict: false,
+            strict,
             persist: Persist::None,
         }))
     }

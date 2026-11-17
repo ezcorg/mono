@@ -4222,6 +4222,7 @@ name = "icanhaz-app"
 version = "0.1.0"
 dependencies = [
  "ezcap",
+ "icanhaz-client",
  "icanhaz-host",
  "serde",
  "serde_json",

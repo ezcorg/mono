@@ -89,7 +89,7 @@ async fn main() -> anyhow::Result<()> {
     } else {
         Some(wt_bind.parse().context("parse ICANHAZ_WT_BIND")?)
     };
-    let data_dir = std::env::var_os("ICANHAZ_DATA_DIR").map(PathBuf::from);
+    let data_dir = icanhaz_client::home::data_dir_override();
     // The home every program finds the user's daemon by
     // (`icanhaz_client::home`): `ICANHAZ_DATA_DIR`, else the default.
     let ws_unix = icanhaz_host::daemon::unix_socket_for(&icanhaz_client::home::home());

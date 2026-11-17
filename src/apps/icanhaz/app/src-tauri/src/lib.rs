@@ -10,7 +10,7 @@
 
 mod consent;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::{
     menu::{Menu, MenuItem},
@@ -54,17 +54,27 @@ fn hosts_path() -> PathBuf {
         })
 }
 
-/// Read the same `ICANHAZ_*` env the headless binary does, with sensible defaults.
-fn daemon_config() -> DaemonConfig {
+/// Read the same `ICANHAZ_*` env the headless binary does, with sensible
+/// defaults. `data_dir` is `$ICANHAZ_DATA_DIR`
+/// ([`icanhaz_client::home::data_dir_override`]), and does here what it
+/// does to `icanhazd` (`src/apps/icanhaz/host/src/bin/icanhazd.rs`): the
+/// socket and the jail move into it, and no demo tree is seeded.
+fn daemon_config(data_dir: Option<&Path>) -> DaemonConfig {
     let root = std::env::var("ICANHAZ_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir().join("icanhaz-demo-root"));
+        .unwrap_or_else(|_| match data_dir {
+            Some(dir) => dir.join("root"),
+            None => std::env::temp_dir().join("icanhaz-demo-root"),
+        });
+    // The icanhaz home ([`icanhaz_client::home::home`]): the data
+    // directory when there is one, else the user's.
+    let home = data_dir.map_or_else(icanhaz_host::daemon::default_data_dir, Path::to_path_buf);
     DaemonConfig {
         ws_bind: Some(env_or("ICANHAZ_WS_BIND", "127.0.0.1:7777")),
         // Beside the TCP port, where a local witmproxy reaches the tray
         // (`--plugins-icanhaz unix:~/.icanhaz/icanhazd.sock`), pinning the
         // `identity.pub` in the same directory.
-        ws_unix: icanhaz_host::daemon::unix_socket_for(&icanhaz_host::daemon::default_data_dir()),
+        ws_unix: icanhaz_host::daemon::unix_socket_for(&home),
         wt_bind: Some(
             env_or("ICANHAZ_WT_BIND", "127.0.0.1:7778")
                 .parse()
@@ -87,9 +97,10 @@ fn daemon_config() -> DaemonConfig {
         iroh_bind: std::env::var("ICANHAZ_IROH_BIND")
             .ok()
             .map(|b| b.parse().expect("invalid ICANHAZ_IROH_BIND")),
-        // As before the embedding options existed: the demo tree, the banner,
-        // browsers on the WebSocket port, no in-memory transport.
-        seed_demo: true,
+        // As before the embedding options existed: the demo tree (unless
+        // the data is elsewhere, as `icanhazd`), the banner, browsers on the
+        // WebSocket port, no in-memory transport.
+        seed_demo: data_dir.is_none(),
         banner: true,
         browsers: true,
         local: Vec::new(),
@@ -99,6 +110,23 @@ fn daemon_config() -> DaemonConfig {
         // window rather than crash.
         applications: Vec::new(),
         remote_applications: Vec::new(),
+    }
+}
+
+type Shared<T> = std::sync::Arc<std::sync::Mutex<T>>;
+
+/// Pairings and the hosts allowlist. The tray's allowlist is strict
+/// (unapproved hosts are recorded, not prompted) wherever its data is.
+/// With a data directory nothing of the user's own daemon is touched, as
+/// with `icanhazd`: no legacy file is imported (and so deleted), and both
+/// live in the daemon's store alone, attached when it opens.
+fn trust_stores(data_dir: Option<&Path>) -> (Shared<Pairings>, Shared<Hosts>) {
+    match data_dir {
+        Some(_) => (Pairings::shared(), Hosts::in_memory(true)),
+        None => (
+            Pairings::load(pairings_path()),
+            Hosts::load(hosts_path(), true),
+        ),
     }
 }
 
@@ -202,12 +230,14 @@ pub fn run() {
             // The daemon = the whole NoCap surface, gated by that consent.
             let grants = GrantStore::shared();
             app.manage(grants.clone()); // for the audit view's list_grants / revoke_grant
-            let pairings = Pairings::load(pairings_path());
+                                        // `$ICANHAZ_DATA_DIR`: the store, the socket and the jail
+                                        // there, as `icanhazd` does with it.
+            let data_dir = icanhaz_client::home::data_dir_override();
+            let (pairings, hosts) = trust_stores(data_dir.as_deref());
             app.manage(pairings.clone()); // so revoke_grant can also forget the pairing
-            let hosts = Hosts::load(hosts_path(), true); // app: strict — unapproved hosts are recorded, not prompted
             app.manage(hosts.clone()); // for the Hosts allowlist section + gating
             let consent = Consent::Surface(pending);
-            let mut config = daemon_config();
+            let mut config = daemon_config(data_dir.as_deref());
             // In-app error surface (banner in the window) — so a daemon failure (e.g. a
             // port already in use) is visible instead of vanishing to stderr.
             let errors = consent::AppErrors::new();
@@ -222,7 +252,22 @@ pub fn run() {
                 // The store + configured capabilities: opened here so the
                 // settings surface (list/set/remove configuration) shares them
                 // with the daemon.
-                let services = Services::open().await;
+                let services = match &data_dir {
+                    // A data directory the store will not open in is an
+                    // error, as `icanhazd` makes it: running on without
+                    // persistence would lose what the user grants there.
+                    Some(dir) => match Services::open_in(dir, None).await {
+                        Ok(services) => services,
+                        Err(err) => {
+                            errors.push(format!(
+                                "daemon not started: open the data directory {}: {err:#}",
+                                dir.display()
+                            ));
+                            return;
+                        }
+                    },
+                    None => Services::open().await,
+                };
                 handle.manage(services.clone());
                 if let Err(err) =
                     icanhaz_host::daemon::run(config, grants, pairings, hosts, consent, services)
@@ -253,4 +298,53 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running icanhaz");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `$ICANHAZ_DATA_DIR` moves the tray's socket, jail and store as it
+    /// moves `icanhazd`'s, and seeds no demo tree. (Assumes no
+    /// `ICANHAZ_WS_UNIX` or `ICANHAZ_ROOT` in the test's environment.)
+    #[test]
+    fn a_data_directory_holds_the_socket_and_the_jail() {
+        let dir = Path::new("/srv/icanhaz-second");
+        let config = daemon_config(Some(dir));
+        assert_eq!(
+            config.ws_unix.as_deref(),
+            Some(dir.join("icanhazd.sock").as_path())
+        );
+        assert_eq!(config.root, dir.join("root"));
+        assert!(!config.seed_demo, "a data directory is not the demo");
+    }
+
+    /// Without one, the tray is the user's daemon: the socket in the
+    /// default home, the demo tree seeded, as before.
+    #[test]
+    fn without_a_data_directory_the_tray_is_the_users_daemon() {
+        let config = daemon_config(None);
+        assert_eq!(
+            config.ws_unix,
+            icanhaz_host::daemon::unix_socket_for(&icanhaz_host::daemon::default_data_dir())
+        );
+        assert!(config.seed_demo);
+    }
+
+    /// The tray's hosts allowlist is strict either way: a data directory
+    /// must not turn it into the headless daemon's permissive one, where
+    /// any page may prompt.
+    #[test]
+    fn the_hosts_allowlist_is_strict_with_or_without_a_data_directory() {
+        for data_dir in [None, Some(Path::new("/srv/icanhaz-second"))] {
+            let (_, hosts) = trust_stores(data_dir);
+            assert!(
+                !hosts
+                    .lock()
+                    .expect("not poisoned")
+                    .is_allowed("https://example.com"),
+                "an unapproved page may prompt ({data_dir:?})"
+            );
+        }
+    }
 }
