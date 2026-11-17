@@ -164,6 +164,7 @@ pub fn run() {
             consent::remove_application,
             consent::set_application_remote,
             consent::list_capabilities,
+            consent::annotate_model,
             consent::list_pairings,
             consent::forget_pairing,
             consent::list_hosts,

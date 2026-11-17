@@ -104,6 +104,8 @@ type ConfigurationView = {
   writable: boolean;
 };
 type SiteView = { origin: string; kinds: string[] };
+/** Mirrors `icanhaz_host::annotate::ModelResolution`: the model annotate asks and who serves it. */
+type ModelResolution = { model: string; configured: boolean; provider: [string, string] | null; offered: [string, string][] };
 
 type Provenance = { source: string; revision: string | null; build: string | null; builder: string | null };
 type ComponentInfo = {
@@ -206,6 +208,7 @@ export function App() {
   const [ttl, setTtl] = createSignal(defaultTtl());
   const [tab, setTab] = createSignal<Tab>("grants");
   const [page, setPage] = createSignal<Page>({ view: "list" });
+  const [annotateModel, setAnnotateModel] = createSignal<ModelResolution | null>(null);
   // A page opens at its top, not where the last one was scrolled to.
   createEffect(on(page, () => window.scrollTo(0, 0), { defer: true }));
   const [newHost, setNewHost] = createSignal("");
@@ -254,6 +257,7 @@ export function App() {
       const stable = <T,>(set: (f: (prev: T) => T) => void, next: T) =>
         set((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
       setGrants(reconcile(g, { key: "id" }));
+      stable(setAnnotateModel, await invoke<ModelResolution | null>("annotate_model"));
       stable(setApplications, ap);
       stable(setCaps, c);
       stable(setSites, s);
@@ -413,6 +417,53 @@ export function App() {
                   <div class="dim">{c().description}</div>
                 </div>
               </div>
+              <Show when={c().relies_on.length > 0 || c().used_by.length > 0}>
+                <div class="about">
+                  <Show when={c().relies_on.length > 0}>
+                    <div>
+                      <span class="dim">relies on</span>{" "}
+                      <For each={c().relies_on}>
+                        {(r) => <button class="link" onClick={() => setPage({ view: "capability", id: r })}>{capIcon(r)} {r}</button>}
+                      </For>
+                      <span class="dim"> · asks its questions through it, under its own grant of it</span>
+                    </div>
+                  </Show>
+                  <Show when={c().used_by.length > 0}>
+                    <div>
+                      <span class="dim">used by</span>{" "}
+                      <For each={c().used_by}>
+                        {(u) => <button class="link" onClick={() => setPage({ view: "capability", id: u })}>{capIcon(u)} {u}</button>}
+                      </For>
+                    </div>
+                  </Show>
+                  <Show when={c().relies_on.includes("inference") ? annotateModel() : null}>
+                    {(m) => (
+                      <>
+                        <div>
+                          <span class="dim">model</span> <code>{m().model}</code>{" "}
+                          <span class="dim">({m().configured ? "its `model` setting" : "the default; not set up yet"})</span>
+                        </div>
+                        <Show
+                          when={m().provider}
+                          fallback={
+                            <div class="warn">
+                              {m().offered.length === 0
+                                ? "inference has no backend configured: every call this makes will fail until one is added."
+                                : `no inference backend serves ${m().model}: every call this makes will fail. Set \`model\` below to one inference offers (${[...new Set(m().offered.map(([, model]) => model))].join(", ")}), or add a backend that serves it.`}
+                            </div>
+                          }
+                        >
+                          {(p) => (
+                            <div>
+                              <span class="dim">served by</span> inference's backend <b>{p()[0]}</b> <span class="dim">({p()[1]})</span>
+                            </div>
+                          )}
+                        </Show>
+                      </>
+                    )}
+                  </Show>
+                </div>
+              </Show>
               <div class="section-label">interfaces</div>
               <p class="dim small">// what a page or component talks to when it holds a {c().granted_as ?? c().id} grant</p>
               <For each={c().interfaces} fallback={<p class="empty small">No component in the store serves this kind yet.</p>}>
@@ -1434,6 +1485,7 @@ p.small { font-size: .85em; margin: .2rem 0 .4rem; }
 .form-err { color: var(--danger); font-size: .9em; }
 .warn { color: var(--warn); opacity: 1; }
 .provider { font-size: .9em; }
+.link { font: inherit; background: none; border: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; margin-right: .6rem; }
 .form .actions { margin-top: .2rem; }
 @media (max-width: 30rem) { .field, .field.check { grid-template-columns: 1fr; } .field-desc { grid-column: 1; } }
 .row.top { align-items: flex-start; }

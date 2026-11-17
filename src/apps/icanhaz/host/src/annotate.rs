@@ -71,7 +71,10 @@ pub fn declared() -> Declared {
             Field::new(
                 "model",
                 InputType::Str,
-                "Public criteria. The inference model to ask (one your inference grant allows).",
+                &format!(
+                    "Public criteria. The model to ask: one of the models inference's backends offer (and your inference grant allows). Blank: {}.",
+                    rubric::DEFAULT_MODEL
+                ),
             )
             .default(text(rubric::DEFAULT_MODEL)),
             Field::new(
@@ -109,6 +112,64 @@ pub fn declared() -> Declared {
     .describe(
         "How content is labelled (the public criteria: labels, heuristics, rules, model) and how you decide from the labels (your private policy). Changing a criterion starts a fresh store; changing your policy or goals does not.",
     )
+}
+
+// ==============================================================================
+// Which model annotate will ask, and through which provider (B2)
+// ==============================================================================
+
+/// What annotate's questions go to, resolved as the annotator resolves it
+/// now: the rubric's `model` ([`rubric::Rubric::from_settings`] over the
+/// stored settings, the default when there are none), and the inference
+/// provider serving that model ([`Providers::resolve`], the lookup the
+/// daemon makes for every inference call). For the tray, which shows it
+/// beside annotate's settings and links to inference's.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ModelResolution {
+    /// The model annotate asks for.
+    pub model: String,
+    /// Whether that is from the stored rubric (else the default).
+    pub configured: bool,
+    /// The configured inference backend serving it, and its kind
+    /// (`anthropic`): `None` when no backend lists the model, in which case
+    /// every annotate call fails at inference.
+    pub provider: Option<(String, String)>,
+    /// Every model inference's backends offer, `(backend, model)`: what
+    /// `model` may be set to.
+    pub offered: Vec<(String, String)>,
+}
+
+/// See [`ModelResolution`]. `store` holds annotate's settings (none: the
+/// default rubric); `providers` is the daemon's.
+pub async fn resolve_model(
+    store: Option<&crate::store::Store>,
+    providers: &crate::providers::Providers,
+) -> ModelResolution {
+    let mut settings: Vec<(String, rubric::Setting)> = Vec::new();
+    if let Some(store) = store {
+        let owner = format!("{NAME}/{}", crate::configuration::SINGLE);
+        if let Ok(rows) = store.configuration(&owner).await {
+            for (name, value) in rows {
+                if let Ok(Value::Str(text)) = serde_json::from_value::<Value>(value) {
+                    settings.push((name, rubric::Setting::Text(text)));
+                }
+            }
+        }
+    }
+    let configured = settings.iter().any(|(n, v)| {
+        n == "model" && matches!(v, rubric::Setting::Text(t) if !t.trim().is_empty())
+    });
+    let model = rubric::Rubric::from_settings(&settings)
+        .map(|r| r.model)
+        .unwrap_or_else(|_| rubric::DEFAULT_MODEL.to_string());
+    ModelResolution {
+        provider: providers
+            .resolve(&model)
+            .map(|p| (p.name.clone(), p.kind.as_str().to_string())),
+        offered: providers.models(),
+        model,
+        configured,
+    }
 }
 
 // ==============================================================================
@@ -592,5 +653,41 @@ mod tests {
             assert_eq!(shown, format!("a{}b", c.escape_unicode()), "{c:?}");
         }
         assert_eq!(excerpt("a b é ü 中"), "a b é ü 中");
+    }
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::*;
+    use crate::providers::{ProviderConfig, ProviderKind, Providers};
+
+    fn backend(name: &str, models: &[&str]) -> ProviderConfig {
+        ProviderConfig {
+            name: name.to_string(),
+            kind: ProviderKind::Echo,
+            base_url: String::new(),
+            api_key: String::new(),
+            models: models.iter().map(|m| m.to_string()).collect(),
+            max_output: 1024,
+        }
+    }
+
+    /// B2: with no rubric stored, annotate asks the default model; the
+    /// backend is the one `Providers::resolve` finds for it, or none.
+    #[tokio::test]
+    async fn annotate_resolves_its_model_through_inference() {
+        let none = resolve_model(None, &Providers::new(Vec::new(), None)).await;
+        assert_eq!(none.model, rubric::DEFAULT_MODEL);
+        assert!(!none.configured);
+        assert_eq!(none.provider, None);
+        assert!(none.offered.is_empty());
+
+        let providers = Providers::new(
+            vec![backend("local", &["echo"]), backend("work", &[rubric::DEFAULT_MODEL])],
+            None,
+        );
+        let served = resolve_model(None, &providers).await;
+        assert_eq!(served.provider, Some(("work".to_string(), "echo".to_string())));
+        assert_eq!(served.offered.len(), 2);
     }
 }

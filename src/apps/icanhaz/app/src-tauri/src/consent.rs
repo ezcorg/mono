@@ -730,6 +730,15 @@ pub async fn list_capabilities(app: AppHandle, lang: Option<String>) -> Vec<Capa
     out
 }
 
+/// Which model annotate asks and which inference backend serves it, as the
+/// daemon resolves it now (`icanhaz_host::annotate::resolve_model`, the
+/// annotator's own lookup): annotate's page shows it beside its settings.
+#[tauri::command]
+pub async fn annotate_model(app: AppHandle) -> Option<icanhaz_host::annotate::ModelResolution> {
+    let services = app.try_state::<Services>()?;
+    Some(icanhaz_host::annotate::resolve_model(services.store.as_ref(), &services.providers).await)
+}
+
 /// A site with durable pairing trust: origin + the capability kinds it covers.
 #[derive(Serialize)]
 pub struct SiteView {
