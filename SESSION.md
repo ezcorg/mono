@@ -2456,3 +2456,7 @@ Store busy (`store-busy`), found while fixing:
 - `check-packaged.sh` as it was (any worktree not rebased on this round)
   leaves an `icanhazd` and two `witm`s running after every run: `$!` of
   `clean … &` is a subshell. Seen here as orphans of ppid 1.
+- `plugins::modes_tests::ytfilter::the_fixtures_through_the_proxy_under_a_child_daemon`
+  failed once in a full `check-witmproxy.sh` (a continuation page came
+  back with 34 of 44 items still `pending`: the annotator's deadline
+  passed under load) and passed three times alone and in the next gate.
