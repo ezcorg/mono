@@ -105,6 +105,31 @@ impl Drop for PageSlot {
 /// request for ever.
 pub const PAGE_DEADLINE_WHEN_UNBOUNDED: Duration = Duration::from_secs(60);
 
+/// [`PAGE_DEADLINE_WHEN_UNBOUNDED`], or a test's shorter one.
+fn unbounded_page_deadline() -> Duration {
+    #[cfg(test)]
+    {
+        let ms = TEST_DEADLINE_MS.load(std::sync::atomic::Ordering::Relaxed);
+        if ms > 0 {
+            return Duration::from_millis(ms);
+        }
+    }
+    PAGE_DEADLINE_WHEN_UNBOUNDED
+}
+
+#[cfg(test)]
+static TEST_DEADLINE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Shorten [`PAGE_DEADLINE_WHEN_UNBOUNDED`] for the tests (process-wide;
+/// only a test of an unbounded plugin's page reads it).
+#[cfg(test)]
+pub fn page_deadline_when_unbounded_for_test(deadline: Duration) {
+    TEST_DEADLINE_MS.store(
+        u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
 impl PluginRegistry {
     /// Deliver `request` (a page request the host built) to the plugin
     /// `plugin_id` alone, outside the chain, and read its answer: a body of
@@ -146,16 +171,28 @@ impl PluginRegistry {
         // The plugin's own limits, fail-closed whatever its policy says.
         let mut limits = self.limits_for(&self.overrides_of(plugin));
         limits.recovery = RecoveryPolicy::FailClosed;
+        // One deadline for the whole page, `handle` and body (host review
+        // H7-4): the plugin's timeout, or the page deadline when the
+        // plugin's is `0` (unbounded), which then becomes the run's own
+        // timeout too, so the epoch deadline is armed to it and a guest
+        // that never yields is cut as well.
         let deadline = match limits.timeout_ms {
-            0 => PAGE_DEADLINE_WHEN_UNBOUNDED,
+            0 => {
+                let deadline = unbounded_page_deadline();
+                limits.timeout_ms = u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX);
+                deadline
+            }
             ms => Duration::from_millis(ms),
         };
         let started = Instant::now();
 
-        match self
-            .run_page(plugin, event, &limits, deadline, started, body_cap)
-            .await
-        {
+        let ran = tokio::time::timeout(
+            deadline,
+            self.run_page(plugin, event, &limits, deadline, started, body_cap),
+        )
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("the page took longer than {deadline:?}")));
+        match ran {
             Ok(delivery) => delivery,
             Err(e) => {
                 warn!(

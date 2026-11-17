@@ -35,6 +35,8 @@ use crate::{
 use std::future;
 
 mod page;
+#[cfg(test)]
+pub use page::page_deadline_when_unbounded_for_test;
 pub use page::{MAX_PAGE_RUNS, PAGE_DEADLINE_WHEN_UNBOUNDED, PageDelivery};
 
 /// What [`PluginRegistry::set_plugin_configuration`] did.

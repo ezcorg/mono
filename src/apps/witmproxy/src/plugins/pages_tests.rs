@@ -1097,3 +1097,44 @@ async fn a_tenant_scoped_principal_does_not_read_a_plugin_wide_page() {
     assert_eq!(get(admin.operator.clone()).await, 200, "the local operator");
     assert_eq!(ticket(admin.operator.clone()).await, 200);
 }
+
+/// Host review H7-4: with `--timeout-ms 0` the page deadline bounds the
+/// whole run, `handle` included: one that yields for ever and one that
+/// spins without yielding (fuel unbounded, so only the epoch deadline can
+/// stop it) are both the fixed 502 at the page deadline (shortened here
+/// from its 60 s for the test).
+#[tokio::test]
+async fn with_no_timeout_the_page_deadline_bounds_handle() {
+    crate::plugins::registry::page_deadline_when_unbounded_for_test(Duration::from_millis(1500));
+    let (registry, _dir) = registry().await;
+    for (name, mode) in [("stall", "page-stall"), ("spin", "spin")] {
+        register_adversarial_events(
+            &registry,
+            name,
+            mode,
+            LimitOverrides {
+                timeout_ms: Some(0),
+                max_fuel: Some(0),
+                ..LimitOverrides::default()
+            },
+            &[(EventKind::Request, &pages_under("/"))],
+        )
+        .await
+        .expect("registers");
+    }
+    let admin = serve(&registry).await;
+    for name in ["stall", "spin"] {
+        let got = tokio::time::timeout(
+            Duration::from_secs(30),
+            admin.page(&format!("test/{name}"), "/review"),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{name}: the page was never answered"));
+        assert_eq!(
+            (got.status, got.body.as_str()),
+            (502, PAGE_FAILED),
+            "{name}"
+        );
+        assert_eq!(runs(&registry, &format!("test/{name}")), 1, "{name}");
+    }
+}
