@@ -44,6 +44,43 @@ store.
 | `youtube`: the plugin | landed: the plugin, its critique's fixes, the last host review's (m73), the live run in Chromium on the real site with the real model, in the default mode | [youtube.md](youtube.md) |
 | `provided`: capabilities an application registers | landed: the daemon and client side (reviewed), witmproxy's two interfaces, the second client, the critique's fixes, the last host review's (m73) | [provided.md](provided.md) |
 
+## Mission 8 (2026-11-17): the maintainer used the release builds
+
+The maintainer built release binaries of `witm`, icanhaz (daemon, CLI,
+tray) and eznote on an Ubuntu desktop, used them, and answered mission
+7's questions. Mission 8 builds what he found, in his order: the builds
+first (A1), then what he will look at first (B the tray, C the editor,
+D eznote), with the carried-over items beside them (A2 to A4) and the
+largest last (A5). Builders' commits carry the trailer of the model
+that wrote them (Opus 5.5); the lead's carry Fable 5.2. Screenshots,
+before and after, are in `/work/handoff/shots-8/`, named by item.
+
+### A. Carried over from mission 7
+
+| # | what | commits | how to try it | state |
+|---|---|---|---|---|
+| A1 | **The release builds build.** The tray's Tauri npm packages are pinned to its crates (`@tauri-apps/api ~2.10.1`, the notification plugin `~2.3.3`: the npm side moved down, since moving the crates up to 2.12 would rewrite the lockfile it shares with eznote), so `tauri build` needs no flag. Mission 7's tray code compiled as written; the tray now honours `$ICANHAZ_DATA_DIR` through the one reader `icanhazd` uses (socket, identity, store and jail there; test failing first). eznote's `tauri build` and `tauri dev` build the workspace packages they import first (`turbo run build --filter "eznote^..."`; turbo passes the toolchain's variables through; iroh-web's Rust crate is a build input). `build-wasm.sh` maps the checkout, `$CARGO_HOME` and the toolchain's source path to fixed names, so the five committed fixtures are rebuilt byte for byte (proved from a second checkout at another path with another `CARGO_HOME`: 15 artifacts identical; the limit is the compiler: another rustc builds other bytes, and `rust-toolchain.toml` says `stable`). The gate: `src/scripts/check-release.sh`. | `988f981b`, `44841a91`, `2ce85565`, `e0182281`, `d12ed8de`, `473d669d`, `8fbfe10f`, `e1c832d9`, `0bc338bf` | From a clean clone, after `pnpm install --frozen-lockfile`: `src/scripts/check-release.sh` (on a NixOS host `--bundles deb,rpm`: the AppImage step needs FHS paths). It refuses a dirty tree, builds the wasm guests, `witm`, `icanhazd` and `icanhaz`, the tray and eznote in release by the commands a maintainer runs (its header lists them), starts each once (the two Tauri apps under the display, failing on a blank web view) and fails if `git status --porcelain` is not empty after. | landed; Opus-built; the gate passed from a fresh clone at another path (26 min warm, tree clean after) and in the worktree (19 min); `check-icanhaz.sh` (42, 27, 137, 26, 190; 21, 8, 5, 3, 3) and `check-witmproxy.sh` (540, 547 with `remote`, 10, packaged) pass on it. Here: deb and rpm bundles for both apps; AppImage fails on this NixOS VM for both (SESSION.md) |
+
+### C. markdown-editor
+
+Each item: a "before" shot from the untouched tree, the change, a test
+that measures (failing first), an "after" shot. Demo in Chromium.
+
+| # | what | commit | how to try it | state |
+|---|---|---|---|---|
+| C1 | The shown first tab's left border was cut in a pane head: the tab sits 1px before its icon column and that pixel fell outside the clipping strip. The strip (codeblock's `tabStripStyles`, once) reaches out a pixel and pads it back; nothing moves. | `3f5db678` | `cd src/typescript/markdown-editor && ./node_modules/.bin/vitest run src/lib/workspace/pane-bar.test.ts src/lib/editor/extensions/code-tabs.test.ts`; shots `C1-head-first-active-{before,after}.png` | landed |
+| C2 | Tab names, the lights and the theme switch on one line in the demo's title bar: they were 5px apart (controls centred at 20px of a 40px bar, names at 25px). The tabs are centred in their own bar, so the demo's bar is now the tabs' height (35px, `--ezco-mde-head-height`). Within 0.1px. | `1a34692a`, `dba9d229` | the test in `pane-bar.test.ts` that builds the demo's window; `C2-titlebar-{before,after}.png` | landed; eznote's bar is D2 |
+| C3 | "Nested list to …" left the block action menu and is in the selection menu's list section, when the selection is in or over a nested list. | `c4ad6a13` | select inside a nested list in the demo (`pnpm dev`), open the selection menu; `C3-selection-menu-after.png`, `C3-block-menu-after.png` | landed |
+| C4 | No panel draws a heading: the outline's "Document", the file tree's whole head ("Files", its toggle and two buttons: New note, New folder, Rename and Delete are a row's menu, by right click, Shift+F10 or the menu key), the links panel's "Linked from" and "Not written yet" (a hairline between the two lists). History and comments had none. Each keeps its `aria-label`. | `8e94142d` | `vitest run src/lib/editor/visible.test.ts`; `C4-rail-*`, `C4-links-*` | landed; the share and AI *dialogs* keep their titles (dialogs, not panels: say if they should go too) |
+| C5 | The Files panel redesigned as one of the chrome's lists: the menus' rows (new `--ezco-mde-row-*` tokens the context menu now uses too), 13px chrome type, one chevron a folder, a fixed 16px step a level, the Nerd Font icons, the menus' hover, an accent ring for focus, the open file filled with the accent as the outline marks its heading, long names ending in an ellipsis, one quiet line for an empty vault. | `c280ff76` | `C5-files-{wide,narrow}[-dark]-{before,after}.png`; the file tree's tests in the editor's suite | landed |
+| C6 | The pane bar with no room, in three stages: tabs at their natural width (capped), then shrinking together with an ellipsis down to a floor (the shown tab, which is the field, last and to a higher floor), then the strip scrolls sideways with faded ends, the shown tab always brought wholly into view. "+" stands outside the scrolling part and never over a tab. Scroll, not a menu: the strip scrolled already and the palette lists tabs. The room a host reserves in a top pane's head is the library's contract now (`--ezco-mde-head-inset-start/-end`, `createWorkspace({ chrome: 'window' })`), not the demo's private CSS. A code fence's strip keeps scrolling as before (a floor would widen names like `js`). | `baea7391` | `vitest run src/lib/workspace/pane-bar.test.ts` (five widths from 1400 to 360, five tab sets, the shown tab first, middle and last, insets on and off, two panes, a long path typed: no two boxes intersect, "+" over no tab, nothing in the reserved room); `C6-*-{before,after}.png` | landed |
+
+C's gates on its last commit: `pnpm typecheck`, `pnpm build`, eznote's
+build and tests; the whole Chromium suite 1367 passed, 5 failed (three
+pass alone; two are `codeblock-shadow`'s stand-in cases, which fail on
+mission 7's tip too: SESSION.md); the tab and nested-list scenarios in
+Chromium and Firefox (68 of 68, 2 of 2 each).
+
 ## Mission 7 (2026-11-16): the follow-up
 
 The maintainer read this document and decided eight things; mission 7
