@@ -369,9 +369,8 @@ async fn traffic_to_the_proxys_own_listeners_is_never_shown_to_a_plugin() -> Res
         );
     }
 
-    // TLS inside a tunnel to the proxy's own (plaintext) port fails when it
-    // is tunnelled blind; intercepted, it came back as a 502 the plugin had
-    // marked.
+    // A tunnel to the proxy's own proxy port is refused (it is never
+    // intercepted either): see the next test.
     if let Ok(resp) = client
         .get(format!("https://127.0.0.1:{}/", proxy_addr.port()))
         .send()
@@ -384,5 +383,36 @@ async fn traffic_to_the_proxys_own_listeners_is_never_shown_to_a_plugin() -> Res
         );
     }
     target.shutdown().await;
+    Ok(())
+}
+
+/// A CONNECT to the proxy's own proxy port is refused with a fixed 403
+/// (lead's T1): the tunnel's inner connection would arrive from loopback,
+/// so a tenant's client could reach an upstream as "loopback", outside its
+/// tenant's plugins and egress policy. Raw bytes, so nothing in between
+/// decides for us.
+#[tokio::test]
+async fn a_connect_to_the_proxys_own_proxy_port_is_refused() -> Result<()> {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let (mut proxy, _registry, _ca, _config, _temp_dir) = create_witmproxy().await?;
+    proxy.start().await?;
+    let proxy_addr = proxy.proxy_listen_addr().expect("the proxy has started");
+    for target in [
+        format!("127.0.0.1:{}", proxy_addr.port()),
+        format!("localhost:{}", proxy_addr.port()),
+    ] {
+        let mut conn = tokio::net::TcpStream::connect(proxy_addr).await?;
+        conn.write_all(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n").as_bytes())
+            .await?;
+        let mut reply = vec![0u8; 512];
+        let n = tokio::time::timeout(std::time::Duration::from_secs(30), conn.read(&mut reply))
+            .await??;
+        let reply = String::from_utf8_lossy(reply.get(..n).unwrap_or_default()).into_owned();
+        assert!(reply.starts_with("HTTP/1.1 403"), "{target}: {reply}");
+        assert!(
+            reply.contains(crate::proxy::SELF_PROXY_REFUSAL.trim_end()),
+            "{reply}"
+        );
+    }
     Ok(())
 }

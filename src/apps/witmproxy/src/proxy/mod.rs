@@ -101,6 +101,30 @@ pub(crate) fn plugin_refusal(
     plain_response(StatusCode::BAD_GATEWAY, PLUGIN_REFUSAL_BODY)
 }
 
+/// The body of the 403 a CONNECT to the proxy's own proxy port gets.
+pub(crate) const SELF_PROXY_REFUSAL: &str =
+    "witmproxy: a tunnel to this proxy's own proxy port is refused.\n";
+
+/// Say once per client (by peer address) that its tunnel to the proxy port
+/// was refused: a client that retries must not flood the log.
+fn refuse_self_proxy_once(peer: Option<std::net::IpAddr>) {
+    static WARNED: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashSet<Option<std::net::IpAddr>>>,
+    > = std::sync::OnceLock::new();
+    let warned = WARNED.get_or_init(Default::default);
+    let first = match warned.lock() {
+        Ok(mut set) => set.len() < 4096 && set.insert(peer),
+        Err(_) => false,
+    };
+    if first {
+        warn!(
+            peer = ?peer,
+            "refused a CONNECT to this proxy's own proxy port (a proxy does not proxy to \
+             itself); said once per client"
+        );
+    }
+}
+
 #[derive(Clone)]
 pub struct ProxyServer {
     listen_addr: Option<SocketAddr>,
@@ -422,23 +446,20 @@ impl ProxyServer {
                 Err(_) => None,
             };
             let mut resolved: Option<Vec<SocketAddr>> = None;
+            // A tunnel to the proxy port is refused: a proxy has no business
+            // proxying to itself, and the inner connection arrives from
+            // loopback, so a tenant resolver keyed by the peer's address
+            // would see `127.0.0.1` and a tenant's client could launder its
+            // identity (its tenant's plugins and egress policy) through it.
+            // Only the web port is tunnelled blind.
+            if let Some((own::OwnListener::Proxy, _)) = own {
+                refuse_self_proxy_once(tenant_ctx.peer);
+                return Ok(plain_response(StatusCode::FORBIDDEN, SELF_PROXY_REFUSAL));
+            }
             if let Some((which, dial)) = own {
                 debug!(
                     "CONNECT {authority} is to this proxy's {which:?} listener: blind to {dial}"
                 );
-                if which == own::OwnListener::Proxy
-                    && !self.egress.is_permissive()
-                    && !self
-                        .egress
-                        .decide(&client, None, Some(dial.ip()), dial.port())
-                        .is_permit()
-                {
-                    let decision = self
-                        .egress
-                        .decide(&client, None, Some(dial.ip()), dial.port());
-                    warn!("Refusing CONNECT {}: {}", authority, decision);
-                    return Ok(plain_response(StatusCode::FORBIDDEN, decision.to_string()));
-                }
                 authority = dial.to_string();
                 resolved = Some(vec![dial]);
             }
