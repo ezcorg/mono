@@ -146,14 +146,12 @@ pub struct ComponentInfo {
 // What a component is called, and what it provides
 // ==============================================================================
 
-// A component's decoded world name is what its toolchain called the world
-// it was built against: `cargo component` and wit-bindgen's usual layouts
-// call it `root`, so every shipped component (and most a user brings) is
-// "root". That says nothing about what it is for. A person reads a
-// component by what it provides instead; the world name is shown only
-// when an author chose one.
+// A component's decoded world name (`inspect`) is not the author's: the
+// world's name is not kept in a component's binary, and the decoder names
+// every decoded world `root`. It says nothing about what the component is
+// for, so a person reads a component by what it provides instead.
 
-/// The world name a component built the usual way declares.
+/// The world name the decoder gives every component.
 pub const DEFAULT_WORLD: &str = "root";
 
 /// The interface a registry capability is used through:
@@ -203,8 +201,9 @@ pub fn capabilities_wrapped(info: &ComponentInfo) -> Vec<String> {
 /// command line). In order: the name the daemon ships it under
 /// (`shipped`); else the capabilities whose interface it exports; else its
 /// first servable export, without the version (`icanhaz:annotate/annotate`);
-/// else the world name its author chose (never the toolchain's `root`);
-/// else the hash's first twelve digits.
+/// else the hash's first twelve digits. Never the decoded world's name:
+/// the decoder names every component's world `root` (the name is not in
+/// the binary), so it says nothing.
 ///
 /// A component the daemon does not ship (`is_shipped` false) never reads
 /// as one that it does (critique of B 4): a title taken from the
@@ -240,15 +239,7 @@ pub fn title_of(info: &ComponentInfo, shipped: Option<&str>, is_shipped: bool) -
     {
         return unversioned(export);
     }
-    match info.name.as_deref() {
-        Some(name) if !name.is_empty() && name != DEFAULT_WORLD => name.to_string(),
-        _ => info
-            .hash
-            .trim_start_matches("sha256:")
-            .chars()
-            .take(12)
-            .collect(),
-    }
+    hash12
 }
 
 fn package_of(interface: &str) -> &str {
@@ -1294,8 +1285,8 @@ mod title_tests {
         }
     }
 
-    /// A component whose world is `root` is never titled `root`, even with
-    /// nothing else to go by; an author's own world name is used.
+    /// A component is never titled by its decoded world's name (`root`
+    /// for every one), even with nothing else to go by.
     #[test]
     fn a_root_world_is_never_a_title() {
         let mut info = shipped("filesystem");
@@ -1304,8 +1295,6 @@ mod title_tests {
             title_of(&info, None, false),
             info.hash.trim_start_matches("sha256:")[..12]
         );
-        info.name = Some("link-preview".into());
-        assert_eq!(title_of(&info, None, false), "link-preview");
     }
 
     /// Critique of B 4: a component the daemon does not ship never reads as

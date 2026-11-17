@@ -74,9 +74,11 @@ README's two commands.
 
 ## B3: what is true
 
-- A component's `name` is the decoded world's name (`components::inspect`);
-  every component built the usual way (all seven shipped ones) calls its
-  world `root`. So the list read "root" seven times.
+- A component's `name` is the decoded world's name (`components::inspect`),
+  and the decoder names every decoded component's world `root`: the
+  name an author gave the world is not in the binary. So the list read
+  "root" seven times, and would for any component (the critique of B,
+  5, corrected this line).
 - A registry "capability" (`capabilities::registry()`: filesystem,
   terminal, process, watch, inference, workspace) is a row in a table of
   ids, icons and descriptions. Four of them are grant kinds the daemon
@@ -104,8 +106,9 @@ README's two commands.
   six. It is now listed with the others, from data (a shipped component
   with a novel export).
 - Titles: `components::title_of` (the shipped name; else the
-  capabilities it provides; else its first non-`types` export; else a
-  world name an author chose, never `root`; else the hash), filled in by
+  capabilities it provides, "(not shipped, <hash>)" after them for a
+  component the daemon does not ship; else its first non-`types` export;
+  else the hash; never the world name), filled in by
   `ComponentStore::list` with `provides`, `wraps` and `shipped`, so the
   tray's lists, pages, a grant's "via" and the consent prompt all use it.
   The wire's `component-info` is unchanged (the browser's stubs); the

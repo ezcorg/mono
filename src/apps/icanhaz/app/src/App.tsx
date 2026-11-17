@@ -145,8 +145,6 @@ const componentOrigin = (c: ComponentInfo): string =>
     : c.provenance
       ? `fetched from ${c.provenance.source}`
       : `added ${new Date(c.added * 1000).toLocaleDateString()}`;
-/** The toolchain's default world name: shown only when an author chose another. */
-const DEFAULT_WORLD = "root";
 /** A component's title, from the daemon (one function there). */
 const titleOf = (c: ComponentInfo) => c.title || c.hash.slice(7, 19);
 /** What a component is for, in a few words: "provides inference", "wraps filesystem". */
@@ -516,9 +514,6 @@ export function App() {
                 <span class="ico big">🧩</span>
                 <div class="grow">
                   <div class="page-title">{titleOf(c())}</div>
-                  <Show when={c().name && c().name !== DEFAULT_WORLD && c().name !== titleOf(c())}>
-                    <div class="dim small">world {c().name}</div>
-                  </Show>
                   <div class="dim">a component · {roleOf(c())} · {Math.round(c().size / 1024)} KB · {componentOrigin(c())}</div>
                 </div>
               </div>
