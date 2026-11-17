@@ -29,40 +29,42 @@ its front matter the first time it is opened.
 ## The title bar on Linux
 
 On Linux the row of tabs and the theme toggle is the window's title bar,
-in one of two modes chosen at start (`src-tauri/src/decorations.rs`):
+and no mode shows title text unless asked to. The mode is chosen at
+start (`src-tauri/src/decorations.rs`):
 
 - **client**, where `XDG_CURRENT_DESKTOP` names GNOME, Unity, Budgie,
   Pantheon or COSMIC (desktops whose apps draw their own header bars):
-  the system draws no title bar. GTK is given an empty, hidden title bar
-  before the window is first shown, so it still draws the window's
-  client-side frame (its shadow and resize borders where the desktop has
-  a compositor) and nothing else. The app draws the window controls at
-  the row's ends, those GTK's `gtk-decoration-layout` names on the side it
-  puts them (GNOME: close at the end; Ubuntu: minimize, maximize, close;
-  elementary: close at the start), following a change made in GNOME
-  Tweaks while running; maximize shows restore while maximized. A press
-  on the row where there is no control moves the window, a double press
-  maximizes or restores it.
-- **server**, anywhere else (KDE, Xfce, sway, i3, Hyprland, unknown): the
-  app asks nothing of the system and draws no controls; the row is the top
-  of the content, under whatever frame the compositor draws (or none).
-  Where GTK itself draws a header bar because the compositor draws no
-  frame (weston; GNOME forced to `server`), that header shows the title
-  and the system's controls.
+  GTK's own frame with an empty title bar. GTK is given an empty, hidden
+  title bar before the window is first shown, so it still draws the
+  window's client-side frame (its shadow and resize borders where the
+  desktop has a compositor) and nothing else.
+- **plain**, anywhere else (KDE, Xfce, sway, i3, Hyprland, unknown): no
+  frame at all (`decorations: false`). The window is resized from its
+  edges by Tauri's undecorated resizing (a press within a few pixels of
+  an edge); there is no shadow and the corners are square.
+- **system**, only with `EZNOTE_DECORATIONS=system`: the compositor's
+  own frame and title, and no controls of the app's (for a person who
+  wants their window manager's bar).
 
-`EZNOTE_DECORATIONS=client` or `=server` overrides the guess. The window
-title names the vault and eznote once each: `eznote` for the default
-vault (`~/Documents/eznote`, which said "eznote — eznote"),
-`eznote — notes` for another, `(read-only)` after. macOS keeps its
-overlay title bar with the traffic lights at the row's start; Windows
-keeps the system's title bar over the row (unchanged).
+In `client` and `plain` the app draws the window controls at the row's
+ends, those GTK's `gtk-decoration-layout` names on the side it puts them
+(GNOME: close at the end; Ubuntu: minimize, maximize, close; elementary:
+close at the start), following a change made in GNOME Tweaks while
+running; maximize shows restore while maximized. A press on the row
+where there is no control moves the window, a double press maximizes or
+restores it. `EZNOTE_DECORATIONS=client`, `=plain` or `=system`
+overrides the guess. The window title (what a task switcher shows) is
+the vault's name alone (`eznote` for the default vault, `notes` for
+another, `(read-only)` after). macOS keeps its overlay title bar with
+the traffic lights at the row's start; Windows keeps the system's title
+bar over the row (unchanged).
 
-Not done or not seen here (a VM with Xvfb and openbox, no GNOME): the
-shadow and resize borders under mutter, the layout following GNOME
-Tweaks live, a Wayland session, and the window menu (a right click on
-GNOME's own header bar; the row does not open it: GTK's
-`gtk_window_show_window_menu` is not reached through Tauri). Alt+F7 and
-Alt+F8 are mutter's own keys and need no title bar.
+Not done or not seen here (a VM with Xvfb and openbox; no GNOME, no
+mutter and no Wayland session was run): the shadow and resize borders
+under mutter, the layout following GNOME Tweaks live, a Wayland
+session, and the window menu (a right click on GNOME's own header bar;
+the row does not open it). Alt+F7 and Alt+F8 are mutter's own keys and
+need no title bar.
 
 ## What of the editor is on
 

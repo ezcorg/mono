@@ -1,20 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The window's title bar on Linux (m8 D4, the lead's design): the page's
-//! top row (the panes' heads, the theme toggle) is the title bar, in one
-//! of two modes chosen before the window is built.
+//! The window's title bar on Linux (m8 D4, the lead's design; the host
+//! review's H4): the page's top row (the panes' heads, the theme toggle,
+//! the window's controls) is the title bar, and no mode shows title text
+//! unless asked to. Chosen before the window is built:
 //!
 //! - **client** (GNOME and its relatives, which expect an app to draw its
-//!   own header bar): the system draws no title bar. GTK still decorates
-//!   the window client-side (its shadow and its resize borders, on mutter,
-//!   X11 and Wayland alike) because the window is given an empty, hidden
-//!   title bar of its own (`gtk_window_set_titlebar`) before it is shown;
-//!   the page draws the window controls, on the sides and in the order
-//!   GTK's `gtk-decoration-layout` says, sent at start and when it changes.
-//! - **server** (KDE, Xfce, sway, i3, Hyprland and anything unknown, which
-//!   draw a frame themselves or none): nothing is asked of the system and
-//!   the page draws no controls; the row is the top of the content.
+//!   own header bar): GTK's own frame with an empty title bar. GTK still
+//!   decorates the window client-side (its shadow and its resize borders,
+//!   on mutter, X11 and Wayland alike) because the window is given an
+//!   empty, hidden title bar of its own (`gtk_window_set_titlebar`) before
+//!   it is shown; the page draws the window controls, on the sides and in
+//!   the order GTK's `gtk-decoration-layout` says, sent at start and when
+//!   it changes.
+//! - **plain** (anywhere else: KDE, Xfce, sway, i3, Hyprland, unknown): no
+//!   frame at all (`decorations: false`); the page draws the controls as
+//!   in `client`, and the window is resized from its edges by Tauri's
+//!   undecorated resizing (tauri-runtime-wry's `undecorated_resizing`: a
+//!   press within a few pixels of an edge of an undecorated window starts
+//!   GTK's resize drag). No shadow; square corners.
+//! - **system** (only when asked: `EZNOTE_DECORATIONS=system`): the
+//!   compositor's own frame and title, no controls of the app's, for a
+//!   person who wants their window manager's bar.
 //!
-//! `EZNOTE_DECORATIONS=client|server` overrides the guess. macOS and
+//! `EZNOTE_DECORATIONS=client|plain|system` overrides the guess. macOS and
 //! Windows are not touched: macOS keeps its overlay title bar
 //! (`titleBarStyle: Overlay`), Windows the system's title bar.
 
@@ -28,10 +36,19 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
-    /// The app's top row is the header bar; the app draws the controls.
+    /// GTK's frame with an empty title bar; the app draws the controls.
     Client,
-    /// The compositor's frame (or none) over the app's row.
-    Server,
+    /// No frame; the app draws the controls, Tauri resizes by the edges.
+    Plain,
+    /// The compositor's frame and title; no controls of the app's.
+    System,
+}
+
+impl Mode {
+    /// Whether the page draws the window's controls in this mode.
+    pub fn draws_controls(self) -> bool {
+        matches!(self, Mode::Client | Mode::Plain)
+    }
 }
 
 /// Desktops whose own apps draw their header bars (client-side
@@ -54,7 +71,8 @@ pub fn choose(current_desktop: Option<&str>, override_: Option<&str>) -> Mode {
         .as_deref()
     {
         Some("client") => return Mode::Client,
-        Some("server") => return Mode::Server,
+        Some("plain") => return Mode::Plain,
+        Some("system") => return Mode::System,
         _ => {}
     }
     let named = current_desktop.unwrap_or_default();
@@ -66,7 +84,7 @@ pub fn choose(current_desktop: Option<&str>, override_: Option<&str>) -> Mode {
     if client {
         Mode::Client
     } else {
-        Mode::Server
+        Mode::Plain
     }
 }
 
@@ -134,7 +152,8 @@ pub fn initialization_script(decorations: &PageDecorations) -> String {
     let json = serde_json::to_string(decorations).expect("plain data serializes");
     let class = match decorations.mode {
         Mode::Client => "is-linux-client",
-        Mode::Server => "is-linux-server",
+        Mode::Plain => "is-linux-plain",
+        Mode::System => "is-linux-system",
     };
     format!(
         "window.__EZNOTE_DECORATIONS__ = {json}; \
@@ -245,21 +264,34 @@ mod tests {
     }
 
     #[test]
-    fn chooses_client_for_the_header_bar_desktops_and_server_otherwise() {
+    fn chooses_client_for_the_header_bar_desktops_and_plain_otherwise() {
         assert_eq!(choose(Some("GNOME"), None), Mode::Client);
         assert_eq!(choose(Some("ubuntu:GNOME"), None), Mode::Client);
         assert_eq!(choose(Some("Pantheon"), None), Mode::Client);
         assert_eq!(choose(Some("Budgie:GNOME"), None), Mode::Client);
         assert_eq!(choose(Some("COSMIC"), None), Mode::Client);
         assert_eq!(choose(Some("unity"), None), Mode::Client);
+        // Anywhere else no title text either: no frame, the app's own
+        // controls and resize edges (host review H4).
         for other in ["KDE", "XFCE", "sway", "i3", "Hyprland", "LXQt", ""] {
-            assert_eq!(choose(Some(other), None), Mode::Server, "{other}");
+            assert_eq!(choose(Some(other), None), Mode::Plain, "{other}");
         }
-        assert_eq!(choose(None, None), Mode::Server);
-        // The override wins either way; anything else is no override.
+        assert_eq!(choose(None, None), Mode::Plain);
+        // The overrides; `system` is the one way to the compositor's own
+        // frame and title. Anything else is no override.
         assert_eq!(choose(Some("KDE"), Some("client")), Mode::Client);
-        assert_eq!(choose(Some("GNOME"), Some("Server")), Mode::Server);
-        assert_eq!(choose(Some("GNOME"), Some("maybe")), Mode::Client);
+        assert_eq!(choose(Some("GNOME"), Some("Plain")), Mode::Plain);
+        assert_eq!(choose(Some("GNOME"), Some("system")), Mode::System);
+        assert_eq!(choose(Some("KDE"), Some(" SYSTEM ")), Mode::System);
+        assert_eq!(choose(Some("GNOME"), Some("server")), Mode::Client);
+        assert_eq!(choose(Some("KDE"), Some("maybe")), Mode::Plain);
+    }
+
+    #[test]
+    fn draws_controls_in_client_and_plain_only() {
+        assert!(Mode::Client.draws_controls());
+        assert!(Mode::Plain.draws_controls());
+        assert!(!Mode::System.draws_controls());
     }
 
     #[test]
@@ -269,6 +301,12 @@ mod tests {
             layout: parse_layout("appmenu:minimize,close"),
         });
         assert!(script.contains("\"is-linux-client\""));
+        let plain = initialization_script(&PageDecorations {
+            mode: Mode::Plain,
+            layout: Layout::default(),
+        });
+        assert!(plain.contains("\"is-linux-plain\""));
+        assert!(plain.contains(r#""mode":"plain""#));
         assert!(script.contains(r#""layout":{"start":[],"end":["minimize","close"]}"#));
         assert!(script.contains(r#""mode":"client""#));
     }

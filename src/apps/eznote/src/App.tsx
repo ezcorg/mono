@@ -56,8 +56,8 @@ const OPEN_NOTE = "eznote://open-note";
 const LAYOUT_CHANGED = "eznote://decoration-layout";
 
 /** Linux: the title bar's mode and the controls, set by the Rust side
- *  before the page runs (with the root's `is-linux-client` or
- *  `is-linux-server`); absent elsewhere. */
+ *  before the page runs (with the root's `is-linux-client`,
+ *  `is-linux-plain` or `is-linux-system`); absent elsewhere. */
 const DECORATIONS = (window as unknown as { __EZNOTE_DECORATIONS__?: Decorations }).__EZNOTE_DECORATIONS__;
 
 /** Whether `mode` should render dark right now. */
@@ -81,8 +81,9 @@ function App() {
   let vault: Vault | null = null;
   let unlisten: (() => void) | null = null;
 
-  // The window's controls, when the app draws them (Linux, `client`).
-  const client = DECORATIONS?.mode === "client";
+  // The window's controls, when the app draws them (Linux, `client`
+  // and `plain`; `system` leaves them to the compositor's frame).
+  const client = DECORATIONS?.mode === "client" || DECORATIONS?.mode === "plain";
   const [layout, setLayout] = createSignal<Decorations["layout"]>(DECORATIONS?.layout ?? { start: [], end: [] });
   const [maximized, setMaximized] = createSignal(false);
   const actions = {

@@ -114,7 +114,7 @@ second --help
 echo "2. a note inside a vault, first launch: that vault, that note"
 run --verbose notes/plan.md 2>"$log" &
 app_pid=$!
-if await_windows '^eznote — notes$' 1; then pass "window 'eznote — notes'"; else fail "no window for notes"; fi
+if await_windows '^notes$' 1; then pass "window 'notes'"; else fail "no window for notes"; fi
 sed 's/^/  log: /' "$log"
 grep -qF "opening vault $HOME/notes, note plan.md" "$log" && pass "log: opening plan.md" || fail "log"
 await_loaded notes/plan.md && pass "the page loaded plan.md (its version is kept)" || fail "plan.md not loaded"
@@ -130,7 +130,7 @@ second notes/ideas
 await_log "note ideas.md in the window main" && pass "opened in the existing window" || fail "not in the existing window"
 [ -f "$HOME/notes/ideas.md" ] && pass "notes/ideas.md created" || fail "not created"
 await_loaded notes/ideas.md && pass "the page opened it (a new tab)" || fail "ideas.md not loaded"
-[ "$(windows '^eznote — notes$')" -eq 1 ] && pass "still one notes window" || fail "a second notes window"
+[ "$(windows '^notes$')" -eq 1 ] && pass "still one notes window" || fail "a second notes window"
 
 echo "4b. a note already open, sent again (spelled two ways): its tab, not another"
 await_log "the window main shows ideas.md in a new tab" && pass "ideas.md came in a new tab" || fail "no new tab for ideas.md"
@@ -144,7 +144,7 @@ echo "4c. a note that is a link to a file outside the vault: the vault's note, n
 second notes/ext.md
 await_log "shows ext.md in a new tab" && pass "opened in the notes window" || fail "not in the notes window"
 [ ! -e "$HOME/outside/.vault" ] && pass "outside/ not made a vault" || fail "outside/ marked"
-[ "$(windows '^eznote — outside$')" -eq 0 ] && pass "no window for outside/" || fail "a window for outside/"
+[ "$(windows '^outside$')" -eq 0 ] && pass "no window for outside/" || fail "a window for outside/"
 
 echo "5. --no-create on a missing note: refused, nothing made"
 second --no-create notes/nope.md
@@ -153,7 +153,7 @@ second --no-create notes/nope.md
 
 echo "6. a folder outside any vault: made a vault, its own window"
 second loose
-await_windows '^eznote — loose$' 1 && pass "window 'eznote — loose'" || fail "no loose window"
+await_windows '^loose$' 1 && pass "window 'loose'" || fail "no loose window"
 [ -d "$HOME/loose/.vault" ] && pass "loose/.vault made" || fail "not marked"
 await_log "the window main-2 has loaded" && pass "its page loaded" || fail "page not loaded"
 
@@ -166,18 +166,18 @@ echo "8. missing outside any vault: refused; with --create, a new vault"
 second elsewhere/idea.md
 [ "$status" -eq 1 ] && pass "refused" || fail "not refused"
 second --create elsewhere/idea.md
-await_windows '^eznote — elsewhere$' 1 && pass "window 'eznote — elsewhere'" || fail "no elsewhere window"
+await_windows '^elsewhere$' 1 && pass "window 'elsewhere'" || fail "no elsewhere window"
 [ -f "$HOME/elsewhere/idea.md" ] && [ -d "$HOME/elsewhere/.vault" ] && pass "note and vault made" || fail "not made"
 await_loaded elsewhere/idea.md && pass "the page loaded idea.md" || fail "idea.md not loaded"
 
 echo "9. --new-window: a second window on a vault already shown"
 second --new-window notes/plan.md
-await_windows '^eznote — notes$' 2 && pass "two 'eznote — notes' windows" || fail "no second window"
+await_windows '^notes$' 2 && pass "two 'notes' windows" || fail "no second window"
 
 echo "10. --read-only: a window of its own, and nothing written"
 before=$(stat -c %Y "$HOME/notes/still.md")
 second --read-only notes/still.md
-await_windows '^eznote — notes \(read-only\)$' 1 && pass "window 'eznote — notes (read-only)'" || fail "no read-only window"
+await_windows '^notes \(read-only\)$' 1 && pass "window 'notes (read-only)'" || fail "no read-only window"
 await_log "the window main-5 has loaded" && pass "its page loaded" || fail "page not loaded"
 # Nothing to wait on for an absence: a writable window gives a note its id
 # within a second of loading it (case 2); five are given here.

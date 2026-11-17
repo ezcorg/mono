@@ -184,8 +184,11 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, launch: Launch) -> tauri::Result<()>
     #[cfg(target_os = "linux")]
     let decorations = page_decorations();
     #[cfg(target_os = "linux")]
-    if decorations.mode == crate::decorations::Mode::Client {
-        config.visible = false;
+    match decorations.mode {
+        crate::decorations::Mode::Client => config.visible = false,
+        // No frame: the app's controls, Tauri's undecorated resizing.
+        crate::decorations::Mode::Plain => config.decorations = false,
+        crate::decorations::Mode::System => {}
     }
     if registry.verbose {
         eprintln!(
@@ -256,30 +259,24 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, launch: Launch) -> tauri::Result<()>
     Ok(())
 }
 
-/// The window's title: the vault's name and eznote's, once each. The
-/// default vault is the folder `eznote`, whose window said "eznote —
-/// eznote" (the maintainer's "the 'eznote - eznote' title"): it says
-/// "eznote".
+/// The window's title (what a task switcher shows; no mode draws it in
+/// the window): the vault's name and nothing else, read-only said.
 fn window_title(vault: &str, read_only: bool) -> String {
-    let base = if vault == "eznote" {
-        "eznote".to_string()
-    } else {
-        format!("eznote — {vault}")
-    };
-    format!("{base}{}", if read_only { " (read-only)" } else { "" })
+    format!("{vault}{}", if read_only { " (read-only)" } else { "" })
 }
 
 /// The decorations the page is told of: the mode for this desktop (or the
 /// override) and, when the app draws the controls, GTK's layout of them.
 #[cfg(target_os = "linux")]
 fn page_decorations() -> crate::decorations::PageDecorations {
-    use crate::decorations::{choose, current_layout, Layout, Mode, PageDecorations};
+    use crate::decorations::{choose, current_layout, Layout, PageDecorations};
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
     let wanted = std::env::var("EZNOTE_DECORATIONS").ok();
     let mode = choose(desktop.as_deref(), wanted.as_deref());
-    let layout = match mode {
-        Mode::Client => current_layout(),
-        Mode::Server => Layout::default(),
+    let layout = if mode.draws_controls() {
+        current_layout()
+    } else {
+        Layout::default()
     };
     PageDecorations { mode, layout }
 }
@@ -287,7 +284,9 @@ fn page_decorations() -> crate::decorations::PageDecorations {
 /// A window the app decorates (the `client` mode), built hidden: GTK given
 /// an empty title bar (it draws the frame, no title or buttons), then shown.
 /// Too late for that (the window realized already): no decorations at all,
-/// said on standard error (no shadow, and the resizing is the web view's).
+/// said on standard error, as the `plain` mode (no shadow; Tauri's
+/// undecorated resizing by the edges, which it attaches to every web view
+/// and which acts only while the window is undecorated).
 #[cfg(target_os = "linux")]
 fn decorate_by_app<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
     let gtk_window = window.gtk_window()?;
@@ -359,10 +358,11 @@ mod tests {
     use super::window_title;
 
     #[test]
-    fn names_the_vault_and_eznote_once_each() {
+    fn names_the_vault_alone() {
+        // The vault's name and nothing else (host review H4): no
+        // "eznote — " before it, no special case for a folder `eznote`.
         assert_eq!(window_title("eznote", false), "eznote");
-        assert_eq!(window_title("eznote", true), "eznote (read-only)");
-        assert_eq!(window_title("notes", false), "eznote — notes");
-        assert_eq!(window_title("notes", true), "eznote — notes (read-only)");
+        assert_eq!(window_title("notes", false), "notes");
+        assert_eq!(window_title("notes", true), "notes (read-only)");
     }
 }
