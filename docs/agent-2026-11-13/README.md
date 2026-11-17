@@ -151,29 +151,67 @@ is measured in a new browser suite of eznote's own
 |---|---|---|---|---|
 | D1 | Every editor feature is on. Comments were off behind the library's switch: eznote calls `enableComments()` before any editor is made. Left off, with the reason, in the README's table: sharing and live mode (the Tauri shell has no transport to the peers) and prose actions (no model host). No CSP or fs-scope change was needed. | `226f48b4` | `src/apps/eznote/README.md`, the features table; `D1-comment-after.png`, `D1-history-after.png`, `D1-tree-after.png`, `D1-backlinks-after.png`, `D1-settings-after.png`, `D1-doodle-after.png` | landed; an embed's player was not loaded here (this network re-signs TLS) |
 | D2 | One title row, as in the demo: eznote's separate `.titlebar` is gone, the workspace takes `chrome: 'window'`, the macOS lights' room and the theme toggle lie over the top panes' insets. The window moves by a press on the row's empty part (one listener that decides by what was pressed; a tab, the field, "+" and the toggle never move it), a double press maximizes. | `d46e1e7d` | `cd src/apps/eznote && ../../typescript/markdown-editor/node_modules/.bin/vitest run --config vitest.browser.config.ts` (C6's rules and C2's centre line at 900, 700 and 480px); `D2-{before,after}[-dark].png` | landed; checked under openbox: a drag on the strip's empty part moved the window, a drag on a tab did not |
-| D3 | **Why wheel scrolling is laggier than the demo in a browser**: the answer below and in `src/apps/eznote/docs/scrolling.md`. One fix of ours: each code window's tab strip held a non-passive wheel listener (a 20-fence note had 20), now added only while a strip overflows. | `0eaf65e0` | `src/apps/eznote/scripts/measure-scroll.sh $(which eznote)` prints the table; `EZNOTE_WEBKIT_SMOOTH_SCROLLING=0 eznote` | landed; no frame time moved *here* (no GPU, no threaded scrolling to win back) |
-| D4 | On Linux the row of tabs is the title bar, in two modes chosen at start. `client` (when `XDG_CURRENT_DESKTOP` names GNOME, Unity, Budgie, Pantheon or COSMIC): no system title bar; the window gets an empty GTK title bar before it is first shown, so GTK keeps its frame, and the app draws the window controls in the order and on the side `gtk-decoration-layout` gives (re-sent when it changes). `server` (everything else): whatever the compositor draws, no controls of the app's. `EZNOTE_DECORATIONS=client|server` overrides. "eznote — eznote" was the title format "eznote — <vault>" with the default vault folder named `eznote`: each is named once now. macOS and Windows unchanged. | `c47fe069` | `EZNOTE_DECORATIONS=client eznote`, `EZNOTE_DECORATIONS=server eznote`; `D4-client-gnome-after.png`, `D4-client-ubuntu-after.png`, `D4-client-start-dark-after.png`, `D4-client-maximized-after.png`, `D4-server-after.png` (under openbox) | landed; **not seen here**: mutter's shadow and resize borders, the layout following GNOME Tweaks live, a Wayland session, a right-click window menu (not reachable through Tauri) |
+| D3 | **Why wheel scrolling is laggier than the demo in a browser**: not explained here, and not fixed here; the answer below and `src/apps/eznote/docs/scrolling.md` say what was measured and what the maintainer can run. One thing of ours that could matter on a desktop with a GPU was removed: each code window's tab strip held a non-passive wheel listener (a 20-fence note had 20), now there only while a strip overflows. | `0eaf65e0`; after the reviews `b834c470`, `cf1f9679`, `c5d41003`, `fb3f5957` | `src/apps/eznote/scripts/measure-scroll.sh $(which eznote) --compare` (X11, or `GDK_BACKEND=x11` on Wayland; needs `xdotool` and `jq`): wheel against a dragged scrollbar, smooth scrolling on and off, over equal distances; `EZNOTE_WEBKIT_SMOOTH_SCROLLING=0 eznote` | landed; no frame time moved *here* (no GPU, no vsync, no compositor) |
+| D4 | On Linux the row of tabs is the title bar and no default mode shows a title. `client` (when `XDG_CURRENT_DESKTOP` names GNOME, Unity, Budgie, Pantheon or COSMIC): the window gets an empty GTK title bar before it is first shown, so GTK keeps its own frame, and the app draws the window controls in the order and on the side `gtk-decoration-layout` gives (re-sent when it changes; logged once at start). `plain` (everything else, after host review m92): no frame at all, the same controls drawn by the app, Tauri's own edge resizing for frameless windows. `system` only by `EZNOTE_DECORATIONS=system`: the compositor's frame and title, no controls of the app's. GTK's frame follows the app's theme. The window's title (a task switcher's) is the vault's name alone: "eznote — eznote" was the format "eznote — <vault>" with the default vault folder named `eznote`. macOS and Windows unchanged. | `c47fe069`; after the reviews `1c8b7f74`, `9e554a98`, `22316e25`, `70db6781` | `EZNOTE_DECORATIONS=client eznote`, `EZNOTE_DECORATIONS=plain eznote`, `EZNOTE_DECORATIONS=system eznote`; `D4-client-gnome-after.png` (close only), `D4-client-ubuntu-after.png`, `D4-client-start-dark-after.png`, `D4-plain-after.png`, `D4-system-after.png` (under openbox) | landed. **Not seen here, to check on the desktop**: under mutter, `client`'s shadow and resize by the edge (under openbox with no compositor the edge did nothing in `client`; it resized in `plain`), a double click on the row maximizing (it does not under openbox in either mode, nor would Tauri's own drag region there), the layout following GNOME Tweaks live, a Wayland session. In `plain` the window's resize edge overlaps the right pane's scrollbar by its outer pixels (SESSION.md) |
 
-**D3, the answer.** (1) The page's own work per scrolled frame is small:
-in Chromium no forced layout and no long task, about 1 ms of handlers a
-frame; in WebKitGTK about 0.2 ms. Most of it is CodeMirror measuring
-each visible code window on every scroll event. (2) Ours, and fixed: a
-non-passive wheel listener on every code window's tab strip, which
-keeps a browser from scrolling off the main thread over it. (3) The
+**D3, the answer.** Not explained here and not fixed here; this is what
+was measured, and one command for the desktop. (1) The page's own work
+per scrolled frame is small: in Chromium no forced layout and no long
+task; in WebKitGTK the main thread ran 3 to 5 ms late a frame at the
+median and 7 to 9 ms at the 90th percentile, against a 16.7 ms frame.
+That explains no drop in frame rate. Most of the work is CodeMirror
+measuring each visible code window on every scroll event. (2) Ours, and
+removed: a non-passive wheel listener on every code window's tab strip,
+which can keep an engine from scrolling off the main thread over it;
+whether WebKitGTK does scroll these panes off the main thread on a GPU
+was not read or seen here, so this is a hypothesis, not a fix. (3) The
 platform's: WebKitGTK's smooth scrolling is on by default and neither
-wry nor Tauri changes it; one wheel notch becomes about two scroll
-events and frames, each handled on the main thread (59 notches: about
-120 scroll events and 4 ms of lateness a frame; with it off, 15 events
-and 1 ms, though WebKit then also scrolled a quarter of the distance, so
-per pixel the gain is about half). (4) Dragging a pane's edge fires no
-scroll event at all, which is why it feels smoother. (5) Not concluded
-here: absolute frame rates (llvmpipe, no vsync, no compositor) and
-whether WebKit scrolls the panes off the main thread on a real GPU. To
-try on the desktop: `scripts/measure-scroll.sh $(which eznote)`;
-`EZNOTE_WEBKIT_SMOOTH_SCROLLING=0 eznote`;
-`WEBKIT_DISABLE_COMPOSITING_MODE=1 eznote` (the software path, for
-comparison); `WEBKIT_DISABLE_DMABUF_RENDERER=1 eznote` (the NVIDIA
-workaround); the Web Inspector's timeline under `pnpm tauri dev`.
+wry nor Tauri changes it. Over equal distances (about 3,000 px, three
+passes):
+
+| run | scroll events per 1,000 px | lateness a frame (median / p90) | main-thread ms per 1,000 px |
+|---|---|---|---|
+| wheel, smooth scrolling on | 31 | 4-5 / 7-8 ms | 133-163 |
+| wheel, smooth scrolling off | 13 | 3-4 / 7-8 ms | 103-126 |
+| the scrollbar dragged | 23 | 1 / 6-8 ms | 60-62 |
+
+Per frame, smooth scrolling costs the same; per distance, about a fifth
+more. A dragged scrollbar does less than half the main-thread work of
+the wheel for the same distance, which fits "dragging is smoother" but
+does not prove it. (4) Not comparable, and not compared: Chromium's
+figures (synthetic events) and WebKit's (`xdotool` notches). (5) Not
+concluded: absolute frame rates (llvmpipe, no vsync, no compositor) and
+anything about a real GPU. **To run on the desktop**:
+`src/apps/eznote/scripts/measure-scroll.sh $(which eznote) --compare`
+prints the table above for his machine; then
+`EZNOTE_WEBKIT_SMOOTH_SCROLLING=0 eznote` to feel the difference,
+`WEBKIT_DISABLE_COMPOSITING_MODE=1 eznote` for the software path, and
+`WEBKIT_DISABLE_DMABUF_RENDERER=1 eznote` (the NVIDIA workaround).
+
+### Mission 8's reviews, and where each finding went
+
+One fresh Opus critique a group (C+D, B, A), each with mutations of the
+product code to see which tests fail; the operator's reviewer read the
+landings on the host (m92: C and D). Each finding was verified first
+and landed as its own commit, a test failing first where one could.
+
+| finding | what | commit | state |
+|---|---|---|---|
+| host m92 H1 | "Nested list to …" could not be reached from the keys | `fdaa4176` (Shift+F10 or the menu key opens the selection menu wherever there is a selection; the palette lists the conversions) | landed |
+| H2 | at 360px the strip's fade covered the shown tab's left edge (C1's defect again) | `80fe0121` (the shown tab is capped at the strip less both fades; C1's painted-pixel check at 360px) | landed |
+| H3 | a double press maximized on the second press on every OS | `c1712ff2` (Tauri's own drag-region logic ported per OS: on macOS on release, cancelled by movement) | landed; a double click maximizing was not seen under openbox (D4's row) |
+| H4 | `server` mode still showed a title bar with a title | `1c8b7f74` (`plain`: no frame, the app's controls, edge resizing; `system` the opt-out; the title is the vault's name alone) | landed; the lead's design changed here |
+| H5 | the "GNOME" shot was Ubuntu's layout | `9e554a98` (mislabelled: that run set no layout; shot again with `appmenu:close`; the parsed layout logged once) | landed; no Wayland session and no mutter was run |
+| H6 | a light GTK frame around the dark theme | `22316e25` | landed |
+| H7 = critique 5 | scrolling.md concluded more than it measured | `b834c470` (rewritten; equal distances; one command) | landed; the answer above is the corrected one |
+| H8 | shrunk tabs showed two letters | `faa573c6` (the floor is four characters of text and the ellipsis) | landed |
+| H9 | a scenario was relaxed: a click on a shrunk tab at the strip's very end still moves the strip under the pointer | tried (room at the strip's end), reverted: the jump stayed | **open** (Unfinished): the scroll has to be held across the switch |
+| H10 = critique 1, 8 | New note and New folder only in a context menu; outline and tree run together; a right click with nothing to offer cancelled the browser's menu | `1d8f5c29` (a quiet "+" at the tree's top on hover or focus, always on touch; an empty vault's line focusable; "New folder" in the palette; a hairline between rail panels) | landed |
+| critique C+D 2 | eznote's browser layout suite ran in no gate (CI's eznote job ran no test at all) | `ca3b8452` (`test:browser`, `test:all`; CI runs `test:all`) | landed |
+| 3, 4, 9 | mutations that survived: the wheel listener never checked to come off, the one-end fades unasserted; a fixed 150 ms wait | `cf1f9679`, `a66bde78`, `44071c63` | landed |
+| 6 | `measure_report` always registered, printing unbounded text | `c5d41003` (only while `EZNOTE_MEASURE` is set, one line, 64 KiB) | landed |
+| 7 | a missing decoration layout read as "no controls" on change | `70db6781` | landed |
+| 10 | a selection over a nested list was not offered the conversion | `3a17f098` | landed |
 
 ## Mission 7 (2026-11-16): the follow-up
 
