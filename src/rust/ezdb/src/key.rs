@@ -534,6 +534,8 @@ pub struct MemoryKeychain {
     /// Services whose `get` does not return while they are in it (a
     /// keychain waiting on a prompt).
     stalled: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Services whose `database` item reads back another secret.
+    lying: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl MemoryKeychain {
@@ -557,6 +559,17 @@ impl MemoryKeychain {
             stalled.insert(service.to_string());
         } else {
             stalled.remove(service);
+        }
+    }
+
+    /// Make `get` of `service`'s `database` item return another secret than
+    /// it holds (the probe's own items read back true).
+    pub fn lie_on_reads(&self, service: &str, lie: bool) {
+        let mut lying = self.lying.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if lie {
+            lying.insert(service.to_string());
+        } else {
+            lying.remove(service);
         }
     }
 
@@ -619,9 +632,15 @@ impl Keychain for MemoryKeychain {
             .items
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lying = self
+            .lying
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(service)
+            && account == "database";
         Ok(items
             .get(&(service.to_string(), account.to_string()))
-            .cloned())
+            .map(|secret| if lying { format!("{secret}-not") } else { secret.clone() }))
     }
 
     fn set(&self, service: &str, account: &str, secret: &str) -> Result<(), keyring::Error> {
@@ -813,7 +832,7 @@ pub fn move_key(
     marker: &std::path::Path,
     sources: &[KeySource],
     to: &str,
-    verify: impl FnOnce(&Key) -> Result<(), String>,
+    verify: impl Fn(&Key) -> Result<(), String>,
     fail_at: Option<MoveStep>,
 ) -> Result<(&'static str, &'static str), KeyError> {
     let marker_io = |source: std::io::Error| KeyError::Marker {
@@ -848,11 +867,41 @@ pub fn move_key(
         recorded: recorded.to_string(),
         detail: format!("{from:?} holds no key"),
     })?;
-    // Undo a new copy that is not recorded (best effort: what is left of it
-    // holds the same key and is never consulted while the marker names the
-    // old source).
+    // 0. The recorded source's key must open the database before anything
+    //    is written (critique A 7): a hand-edited or stale record would
+    //    otherwise move a wrong key over, and remove the place the real
+    //    one was.
+    verify(&key).map_err(|detail| {
+        failed(
+            MoveStep::Verify,
+            format!(
+                "{} (recorded) does not open the database: {detail}; nothing was changed",
+                describe(from)
+            ),
+        )
+    })?;
+    // What the target holds already is never overwritten: the same key is
+    // adopted, another is refused, and only a copy this call created is
+    // ever undone.
+    let created = match target.lookup()? {
+        Some(existing) if existing.expose() == key.expose() => false,
+        Some(_) => {
+            return Err(failed(
+                MoveStep::Write,
+                format!(
+                    "{} already holds another key; the database's is in {}. Nothing was \
+                     changed: if that other key is stale, remove it by hand and move again",
+                    describe(target),
+                    describe(from)
+                ),
+            ));
+        }
+        None => true,
+    };
     let undo = |target: &KeySource| {
-        let _ = remove(target);
+        if created {
+            let _ = remove(target);
+        }
     };
     let inject = |step: MoveStep| -> Result<(), KeyError> {
         if fail_at == Some(step) {
@@ -860,11 +909,11 @@ pub fn move_key(
         }
         Ok(())
     };
-    // 1. Write.
+    // 1. Write (a key file is created new: one that appeared since the
+    //    look above is not overwritten, and not removed either).
     inject(MoveStep::Write)?;
-    if let Err(e) = store(target, &key) {
-        undo(target);
-        return Err(failed(MoveStep::Write, e.to_string()));
+    if created {
+        store(target, &key).map_err(|e| failed(MoveStep::Write, e))?;
     }
     // 2. Verify with what reads back.
     let verified = inject(MoveStep::Verify).and_then(|()| {
@@ -878,16 +927,37 @@ pub fn move_key(
         return Err(e);
     }
     // 3. The marker: from here the new source is the database's.
-    if let Err(e) = inject(MoveStep::Marker)
-        .and_then(|()| std::fs::write(marker, format!("{}\n", target.label())).map_err(marker_io))
-    {
+    if let Err(e) = inject(MoveStep::Marker).and_then(|()| {
+        write_marker(marker, target.label()).map_err(marker_io)
+    }) {
         undo(target);
         return Err(e);
     }
     // 4. The old copy, last.
     inject(MoveStep::RemoveOld)?;
-    remove(from).map_err(|e| failed(MoveStep::RemoveOld, e.to_string()))?;
+    remove(from).map_err(|e| failed(MoveStep::RemoveOld, e))?;
     Ok((from.label(), target.label()))
+}
+
+/// Where `source` keeps its key, for a sentence.
+fn describe(source: &KeySource) -> String {
+    match source {
+        KeySource::File(path) => format!("the key file {}", path.display()),
+        KeySource::Keychain { service, account } => {
+            format!("the keychain item `{service}/{account}`")
+        }
+        other => format!("the {} source", other.label()),
+    }
+}
+
+/// Write the marker naming `label`: aside, then renamed over it, so a
+/// reader never sees an empty or half-written marker.
+fn write_marker(marker: &std::path::Path, label: &str) -> std::io::Result<()> {
+    let mut aside = marker.as_os_str().to_owned();
+    aside.push(".new");
+    let aside = PathBuf::from(aside);
+    std::fs::write(&aside, format!("{label}\n"))?;
+    std::fs::rename(&aside, marker)
 }
 
 /// Write `key` to `source` (a key file created new, a keychain item).

@@ -157,6 +157,18 @@ pub(crate) fn move_key(
     to: &str,
     fail_at: Option<ezdb::MoveStep>,
 ) -> Result<String> {
+    move_key_observed(db_path, instance, to, fail_at, &|| {})
+}
+
+/// [`move_key`], calling `checking` each time a key is checked against the
+/// database, inside the marker's lock (tests: to hold the move there).
+fn move_key_observed(
+    db_path: &std::path::Path,
+    instance: &Instance,
+    to: &str,
+    fail_at: Option<ezdb::MoveStep>,
+    checking: &(dyn Fn() + Sync),
+) -> Result<String> {
     anyhow::ensure!(
         matches!(to, "file" | "keychain"),
         "--to {to}: not one of file, keychain"
@@ -181,7 +193,10 @@ pub(crate) fn move_key(
         &marker,
         &sources,
         to,
-        |key| opens(&db, key.expose()),
+        |key| {
+            checking();
+            opens(&db, key.expose())
+        },
         fail_at,
     )
     .context("move the database's key")?;
@@ -355,21 +370,106 @@ mod tests {
     /// wait on the marker's lock and get the one key, from either source.
     #[tokio::test]
     async fn commands_during_a_move_get_the_one_key() {
+        // Critique A 7 (M23): the readers start while the move holds the
+        // marker's lock (a barrier inside its first check), so the overlap
+        // is forced, not left to the scheduler.
         let (_dir, db_path, instance) = database("dbmove-race", "keychain").await;
         let key = resolves(&db_path, &instance);
-        let keys: Vec<String> = std::thread::scope(|scope| {
-            let mover = scope.spawn(|| move_key(&db_path, &instance, "file", None));
+        let inside = std::sync::Barrier::new(2);
+        let first = std::sync::Once::new();
+        let ended = std::sync::Mutex::new(None);
+        let (keys, started): (Vec<String>, Vec<std::time::Instant>) = std::thread::scope(|scope| {
+            let mover = scope.spawn(|| {
+                let moved = move_key_observed(&db_path, &instance, "file", None, &|| {
+                    first.call_once(|| {
+                        inside.wait();
+                    });
+                });
+                *ended.lock().expect("unpoisoned") = Some(std::time::Instant::now());
+                moved
+            });
+            inside.wait();
             let readers: Vec<_> = (0..6)
-                .map(|_| scope.spawn(|| resolves(&db_path, &instance)))
+                .map(|_| {
+                    scope.spawn(|| {
+                        let started = std::time::Instant::now();
+                        (resolves(&db_path, &instance), started)
+                    })
+                })
                 .collect();
             mover.join().expect("joined").expect("moved");
-            readers
-                .into_iter()
-                .map(|r| r.join().expect("joined"))
-                .collect()
+            readers.into_iter().map(|r| r.join().expect("joined")).unzip()
         });
+        let ended = ended.lock().expect("unpoisoned").expect("the move ended");
+        assert!(started.iter().all(|s| *s < ended), "every reader began mid-move");
         assert!(keys.iter().all(|k| *k == key));
         assert_eq!(label(&db_path, &instance), "file");
+    }
+
+    /// Critique A 7: a record that names the wrong source (hand-edited to
+    /// `keychain`, a stale keychain item there) with the real key in the
+    /// key file: the move is refused before anything is written, and the
+    /// real key file is untouched. It used to hit EEXIST writing the file
+    /// and then delete it as its own undo.
+    #[tokio::test]
+    async fn a_stale_record_never_costs_the_real_key() {
+        let (_dir, db_path, instance) = database("dbmove-stale", "file").await;
+        let app = instance.keychain_app();
+        let dir = db_path.parent().expect("dir");
+        let file = dir.join(format!("{app}.key"));
+        let real = std::fs::read(&file).expect("the real key");
+        std::fs::write(crate::config::key_marker(dir, &app), "keychain\n").expect("hand-edited");
+        {
+            use ezdb::Keychain as _;
+            fake().set(&app, "database", "a-stale-key").expect("a stale item");
+        }
+        let err = move_key(&db_path, &instance, "file", None).expect_err("refused");
+        assert!(format!("{err:#}").contains("does not open the database"), "{err:#}");
+        assert_eq!(std::fs::read(&file).expect("still there"), real);
+        assert_eq!(fake().accounts(&app), vec!["database".to_string()]);
+        assert_eq!(label(&db_path, &instance), "keychain", "nothing changed");
+    }
+
+    /// The target already holds the same key: adopted, not overwritten or
+    /// removed; another key: refused, naming both, nothing changed.
+    #[tokio::test]
+    async fn an_existing_target_is_adopted_or_refused_never_overwritten() {
+        let (_dir, db_path, instance) = database("dbmove-adopt", "keychain").await;
+        let app = instance.keychain_app();
+        let key = resolves(&db_path, &instance);
+        let file = db_path.parent().expect("dir").join(format!("{app}.key"));
+        std::fs::write(&file, format!("{key}\n")).expect("the same key");
+        move_key(&db_path, &instance, "file", None).expect("adopted");
+        assert_eq!(label(&db_path, &instance), "file");
+        assert_eq!(resolves(&db_path, &instance), key);
+
+        let (_dir, db_path, instance) = database("dbmove-other", "keychain").await;
+        let app = instance.keychain_app();
+        let file = db_path.parent().expect("dir").join(format!("{app}.key"));
+        std::fs::write(&file, "another-key\n").expect("another key");
+        let err = move_key(&db_path, &instance, "file", None).expect_err("refused");
+        let err = format!("{err:#}");
+        assert!(err.contains("already holds another key"), "{err}");
+        assert!(err.contains("key file") && err.contains("keychain item"), "{err}");
+        assert_eq!(std::fs::read_to_string(&file).expect("kept"), "another-key\n");
+        assert_eq!(label(&db_path, &instance), "keychain");
+    }
+
+    /// Critique A 7 (M22): a keychain that reads back another secret than
+    /// it was given fails the check; the copy this call made is removed and
+    /// the file stays recorded.
+    #[tokio::test]
+    async fn a_keychain_that_reads_back_another_secret_fails_the_check() {
+        let (_dir, db_path, instance) = database("dbmove-lying", "file").await;
+        let app = instance.keychain_app();
+        let key = resolves(&db_path, &instance);
+        fake().lie_on_reads(&app, true);
+        let err = move_key(&db_path, &instance, "keychain", None).expect_err("refused");
+        fake().lie_on_reads(&app, false);
+        assert!(format!("{err:#}").contains("Verify"), "{err:#}");
+        assert_eq!(label(&db_path, &instance), "file");
+        assert!(fake().accounts(&app).is_empty(), "its own copy removed");
+        assert_eq!(resolves(&db_path, &instance), key);
     }
 
     /// With no keychain reachable, no move is attempted (either way needs
