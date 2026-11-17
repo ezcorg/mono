@@ -407,7 +407,7 @@ function canComment(editor: Editor | undefined): boolean {
  * and folding it to one line; Delete last.
  */
 export function actionsForNode(node: PMNode, editor?: Editor): BlockAction[] {
-    const actions = withNestedList(typeActions(node, editor), node, editor)
+    const actions = typeActions(node, editor)
     const extras: BlockAction[] = []
     const name = node.type.name
     if (canComment(editor) && name !== 'frontMatter') {
@@ -441,32 +441,38 @@ export function actionsForNode(node: PMNode, editor?: Editor): BlockAction[] {
 //
 // The gutter knows top-level blocks only, so a list's menu converts the
 // whole list (its nested lists with it). A nested list is converted from
-// the same menu when the caret is in it: a section "Nested list" names the
-// innermost list the caret's item is in and offers the other kinds for it
-// alone: its own items' markers, its sub-lists kept as they are (the
+// the selection menu (selection-menu.ts) when the selection is in it or
+// runs over it: "Nested list to numbers" names the innermost list the
+// selection's start is in (else its end's) and offers the other kinds for
+// it alone: its own items' markers, its sub-lists kept as they are (the
 // lead's reading of "without converting the parent": a list's children are
-// not it either). In a quote or a callout the block's menu offers the same
-// for any list the caret is in. The menu has no section headings, so the labels say it: "Nested
-// list to numbers". The parent list and the items outside the nested list are left
-// as they are. The block menu rather than the selection menu: it is where
-// a list's kind is already chosen, Ctrl+/ opens it from the caret, and it
-// needs no selection.
+// not it either). In a quote or a callout any list counts, nested or not
+// (the block menu there is the quote's, and its list had no way). The
+// parent list and the items outside the nested list are left as they are.
+// Mission 8 (C3): the maintainer moved them out of the block menu: "'Nested
+// list to […]' belongs in the selection menu, not the block action menu".
 
-const NESTED = 'Nested list'
-
-/** The innermost list holding the caret, when it lies inside a list nested
- *  in another (depth over 1); its position and node. */
-function nestedListAtCaret(editor: Editor, least = 2): { pos: number; node: PMNode } | null {
-    const { $from } = editor.state.selection
+/** The innermost list holding `$pos` when it lies inside a list nested in
+ *  another (depth over 1), or in any list inside a quote or a callout; its
+ *  position and node. */
+function nestedListAt(editor: Editor, side: 'from' | 'to'): { pos: number; node: PMNode } | null {
+    const $pos = editor.state.selection[side === 'from' ? '$from' : '$to']
     let lists = 0
+    let held = false
     let inner: { pos: number; node: PMNode } | null = null
-    for (let d = $from.depth; d > 0; d--) {
-        const n = $from.node(d)
-        if (!isListType(n.type.name)) continue
-        lists++
-        if (!inner) inner = { pos: $from.before(d), node: n }
+    for (let d = $pos.depth; d > 0; d--) {
+        const n = $pos.node(d)
+        if (isListType(n.type.name)) {
+            lists++
+            if (!inner) inner = { pos: $pos.before(d), node: n }
+        } else if (inner && (n.type.name === 'blockquote' || n.type.name === 'callout')) held = true
     }
-    return lists >= least ? inner : null
+    return lists >= 2 || (held && lists >= 1) ? inner : null
+}
+
+/** The nested list the selection is in or over: its start's, else its end's. */
+function nestedListOfSelection(editor: Editor): { pos: number; node: PMNode } | null {
+    return nestedListAt(editor, 'from') ?? nestedListAt(editor, 'to')
 }
 
 /** The kinds a nested list may be turned into, less its own. */
@@ -482,22 +488,17 @@ function listKinds(node: PMNode): Array<{ label: string; icon: string; type: Lis
     return kinds.filter((k) => !k.is)
 }
 
-/** `actions` of a top-level list with the caret's nested list's kinds after
- *  its "Turn into" (found again at the press: the menu may stand a while). */
-function withNestedList(actions: BlockAction[], node: PMNode, editor?: Editor): BlockAction[] {
-    // In a list, a list nested in it; in a quote or a callout, any list
-    // in it (the block's menu is the quote's, and its list had no way).
-    const holder = node.type.name === 'blockquote' || node.type.name === 'callout'
-    if (!editor || !(isListType(node.type.name) || holder)) return actions
-    const least = holder ? 1 : 2
-    const nested = nestedListAtCaret(editor, least)
-    if (!nested) return actions
-    const offered = listKinds(nested.node).map<BlockAction>((kind) => ({
+/** What the selection menu offers for the nested list the selection is in
+ *  or over (none when it is in none): the other kinds, each found again at
+ *  the press (the menu may stand a while). */
+export function nestedListActions(editor: Editor): Array<{ label: string; icon: string; run: (editor: Editor) => void }> {
+    const nested = nestedListOfSelection(editor)
+    if (!nested) return []
+    return listKinds(nested.node).map((kind) => ({
         label: kind.label,
         icon: kind.icon,
-        section: NESTED,
-        run: ({ editor }) => {
-            const now = nestedListAtCaret(editor, least)
+        run: (editor: Editor) => {
+            const now = nestedListOfSelection(editor)
             if (!now) return
             // A numbered list keeps its start and delimiter when it only
             // changes counting; any other kind starts afresh.
@@ -508,8 +509,6 @@ function withNestedList(actions: BlockAction[], node: PMNode, editor?: Editor): 
             editor.commands.focus()
         },
     }))
-    const at = actions.map((a) => a.section).lastIndexOf(TURN_INTO) + 1
-    return [...actions.slice(0, at), ...offered, ...actions.slice(at)]
 }
 
 /** The sections a block's menu is divided into, by what an action is for:

@@ -212,6 +212,86 @@ describe('Selection menu', () => {
         expect(menuLabels(open)).not.toContain('Outdent')
     })
 
+    // m8 C3: "'Nested list to […]' belongs in the selection menu, not the
+    // block action menu". Typed and selected with the keys, chosen with a
+    // press, as a person does.
+    describe('a nested list’s kind', () => {
+        /** A note typed in, the caret at the end of its last line. */
+        async function typed(keys: string) {
+            const made = await make('')
+            await new Promise((r) => requestAnimationFrame(r))
+            made.editor.commands.focus()
+            await new Promise((r) => requestAnimationFrame(r))
+            await userEvent.keyboard(keys)
+            return made
+        }
+        /** The current line selected from its start, with the keys. */
+        async function selectLine(container: HTMLElement) {
+            await userEvent.keyboard('{Shift>}{Home}{/Shift}')
+            await waitFor(() => btnOpacity(container) === '1', 2000)
+        }
+        const nestedLabels = (open: HTMLElement) => menuLabels(open).filter((l) => l.startsWith('Nested list to'))
+
+        it('is offered for a selection in a nested list, the other kinds after Indent and Outdent; each converts that list alone', async () => {
+            const { editor, container } = await typed('* one{Enter}{Tab}two{Enter}three{Enter}{Shift>}{Tab}{/Shift}four')
+            expect(getMarkdownContent(editor)).toBe('* one\n  * two\n  * three\n* four')
+            await userEvent.keyboard('{ArrowUp}{ArrowUp}{End}')
+            await waitFor(() => editor.state.selection.$from.parent.textContent === 'two', 2000)
+            await selectLine(container)
+            let open = await openMenu(container)
+            expect(nestedLabels(open)).toEqual(['Nested list to dashes', 'Nested list to numbers', 'Nested list to letters', 'Nested list to tasks'])
+            // In the list's section, after its depth.
+            const labels = menuLabels(open)
+            expect(labels.indexOf('Nested list to dashes')).toBeGreaterThan(labels.indexOf('Outdent'))
+            await choose('Nested list to numbers')
+            expect(getMarkdownContent(editor)).toBe('* one\n  1. two\n  2. three\n* four')
+            expect(editor.state.selection.$from.parent.textContent).toBe('two')
+            await waitFor(() => btnOpacity(container) === '1', 2000)
+            open = await openMenu(container)
+            expect(nestedLabels(open)).toEqual(['Nested list to bullets', 'Nested list to dashes', 'Nested list to letters', 'Nested list to tasks'])
+            await choose('Nested list to tasks')
+            expect(getMarkdownContent(editor)).toBe('* one\n  * [ ] two\n  * [ ] three\n* four')
+        })
+
+        it('converts the innermost list at depth 3, the two above it kept; a selection over the list from outside it counts', async () => {
+            const { editor, container } = await typed('1. one{Enter}{Tab}two{Enter}{Tab}three{Enter}deeper')
+            expect(getMarkdownContent(editor)).toBe('1. one\n   1. two\n      1. three\n      2. deeper')
+            await selectLine(container)
+            await openMenu(container)
+            await choose('Nested list to letters')
+            expect(getMarkdownContent(editor)).toBe('1. one\n   1. two\n      a. three\n      b. deeper')
+            // From the middle item's text into the innermost list: the
+            // selection's start is in the middle list, so that is the one.
+            await userEvent.keyboard('{ArrowUp}{ArrowUp}{Home}{Shift>}{ArrowDown}{End}{/Shift}')
+            await waitFor(() => btnOpacity(container) === '1', 2000)
+            await openMenu(container)
+            await choose('Nested list to dashes')
+            expect(getMarkdownContent(editor)).toBe('1. one\n   - two\n     a. three\n     b. deeper')
+        })
+
+        it('is offered for a list in a quote', async () => {
+            const { editor, container } = await typed('> - quoted{Enter}item')
+            expect(getMarkdownContent(editor)).toBe('> - quoted\n> - item')
+            await selectLine(container)
+            await openMenu(container)
+            await choose('Nested list to numbers')
+            expect(getMarkdownContent(editor)).toBe('> 1. quoted\n> 2. item')
+        })
+
+        it('is not offered in a top-level list, nor outside a list', async () => {
+            const { container } = await typed('* one{Enter}two')
+            await selectLine(container)
+            let open = await openMenu(container)
+            expect(nestedLabels(open)).toEqual([])
+            await userEvent.keyboard('{Escape}')
+            await waitFor(() => !menu(), 2000)
+            const plain = await make(PARA)
+            await select(plain.editor, plain.container, WORLD.from, WORLD.to)
+            open = await openMenu(plain.container)
+            expect(nestedLabels(open)).toEqual([])
+        })
+    })
+
     it('Clear formatting takes every mark off the selection', async () => {
         const { editor, container } = await make('Hello ***world*** paragraph.')
         expect(getMarkdownContent(editor)).toBe('Hello ***world*** paragraph.')

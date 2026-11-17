@@ -6,6 +6,7 @@ import { ContextMenu, sectioned } from '../ui/context-menu'
 import { button, pressable } from '../ui/dom'
 import { COMMENT_ICON, LINK_ICON } from '../ui/icons'
 import { menuPopover, type Popover } from '../ui/popover'
+import { nestedListActions } from './block-actions'
 
 /**
  * Selection menu.
@@ -23,8 +24,8 @@ import { menuPopover, type Popover } from '../ui/popover'
  *
  * The menu is divided (a line between sections) by what an action acts on:
  * the text itself (its marks, a link, clearing them), the block the
- * selection is in (what it can become), the list it is in (its depth), and
- * the rest (a comment, a model's rewrite).
+ * selection is in (what it can become), the list it is in (its depth, and
+ * a nested list's kind), and the rest (a comment, a model's rewrite).
  */
 
 /** The sections of the selection menu. */
@@ -191,6 +192,12 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
             if (t) e.chain().focus().liftListItem(t).run()
         },
     })
+
+    // The nested list the selection is in or over, made another kind
+    // (block-actions.ts, `nestedListActions`): its own items' markers, the
+    // list around it and its own sub-lists kept. Here and not in the block
+    // menu (m8 C3): the block menu is the top-level block's.
+    for (const action of nestedListActions(editor)) actions.push({ ...action, section: LIST })
 
     // The selected text made a footnote: moved into a numbered definition
     // at the note's end, a reference in its place (footnote.ts,

@@ -362,10 +362,7 @@ glyph opens the block's menu (⌘/ from the keyboard), in sections with a
 line between, by what an action is for: what the block can become, then
 what its own kind can do (a list's marker and lifting it to paragraphs;
 a task list's marking; a table's rows, columns and header; a code block's
-copy; the front matter's properties; with the caret in a nested list,
-or in a list inside a quote or a callout, "Nested list to bullets /
-dashes / numbers / letters / tasks", which retypes that list alone, its
-parent and its own sub-lists kept), then what any block can: Comment
+copy; the front matter's properties), then what any block can: Comment
 (the block quoted, the composer by it), Fold, and Delete. Fold folds as a
 code editor does: the block stays, cut to its first line, an ellipsis at
 the line's end, a chevron in the gutter; a heading folds its section (to
@@ -376,8 +373,11 @@ note's and can be edited. Folds are the view's, not the note's. A
 selection spanning blocks folds, or is commented on, together. The
 selection menu (the button at a selection's end, or Tab) is
 divided the same way: the text's (its marks, a link, clearing them), the
-block's (what it can become), the list's (its depth), the rest (a
-footnote of it, a comment, a model's rewrite).
+block's (what it can become), the list's (its depth; with the selection
+in or over a nested list, or a list inside a quote or a callout, "Nested
+list to bullets / dashes / numbers / letters / tasks", which retypes that
+list alone, its parent and its own sub-lists kept), the rest (a footnote
+of it, a comment, a model's rewrite).
 
 The outline lights the section being read as the note scrolls, and scrolls
 itself to keep that entry in view when it is longer than its column.
