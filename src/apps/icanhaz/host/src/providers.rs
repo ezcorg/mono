@@ -542,6 +542,25 @@ impl Providers {
             .collect()
     }
 
+    /// The backend configured as `name`, if any.
+    pub fn named(&self, name: &str) -> Option<ProviderConfig> {
+        let configs = self.configs.read().unwrap_or_else(|e| e.into_inner());
+        configs.iter().find(|c| c.name == name).cloned()
+    }
+
+    /// The models backend `name` lists (`crate::discover`), asked with its
+    /// own key and base URL through this daemon's HTTP client, the one
+    /// every inference call uses. Stores nothing.
+    pub async fn discover(
+        &self,
+        name: &str,
+    ) -> Result<Vec<String>, crate::discover::DiscoverError> {
+        let backend = self.named(name).ok_or_else(|| {
+            crate::discover::DiscoverError::Malformed(format!("no backend `{name}`"))
+        })?;
+        crate::discover::discover_models(&self.http, &backend).await
+    }
+
     /// The provider that serves `model`, if any.
     pub fn resolve(&self, model: &str) -> Option<ProviderConfig> {
         let configs = self.configs.read().unwrap_or_else(|e| e.into_inner());

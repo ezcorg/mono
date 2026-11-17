@@ -792,6 +792,55 @@ function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => vo
     setDraft(d);
     setEditing(inst?.name ?? "");
   };
+  // ---- B5: model discovery, beside an inference backend's `models` ----------
+  // Asks the saved backend (its stored key and URL) which models its account
+  // lists. Never blocks the form: the field stays editable, "cancel" drops
+  // the answer, and what is ticked is merged into the field, never replacing
+  // what was typed. Offered on inference's `models` only: the one field a
+  // provider can list values for.
+  const discoverable = (f: Field) => props.cfg.capability === "inference" && f.name === "models";
+  const [asking, setAsking] = createSignal<number | null>(null);
+  const [found, setFound] = createSignal<string[] | null>(null);
+  const [picked, setPicked] = createSignal<Set<string>>(new Set());
+  const [findErr, setFindErr] = createSignal<string | null>(null);
+  const [filter, setFilter] = createSignal("");
+  /** Why discovery cannot run for the backend being edited, if it cannot. */
+  const whyNot = (): string | null => {
+    const inst = props.cfg.instances.find((i) => i.name === editing());
+    if (!inst) return "save the backend first: discovery asks it with its stored key";
+    const kind = String(draft()["kind"] ?? "");
+    if (kind === "echo") return "the echo loopback has no models listing";
+    if (kind === "anthropic" && !secretSet("api_key")) return "no key configured yet";
+    return null;
+  };
+  const listed = (raw: unknown) =>
+    String(raw ?? "")
+      .split(/[,\n]/)
+      .map((m) => m.trim())
+      .filter((m) => m !== "");
+  const discover = async () => {
+    const ticket = Date.now();
+    setAsking(ticket);
+    setFound(null);
+    setFindErr(null);
+    try {
+      const ids = await invoke<string[]>("discover_models", { instance: editing() });
+      if (asking() !== ticket) return; // cancelled, or asked again
+      setFound(ids);
+      setPicked(new Set<string>());
+    } catch (e) {
+      if (asking() === ticket) setFindErr(String(e));
+    } finally {
+      if (asking() === ticket) setAsking(null);
+    }
+  };
+  const addPicked = () => {
+    const have = listed(draft()["models"]);
+    const merged = [...have, ...[...picked()].filter((m) => !have.includes(m))];
+    setDraft({ ...draft(), models: merged.join("\n") + "\n" });
+    setFound(null);
+  };
+
   const secretSet = (field: string) =>
     props.cfg.instances.find((i) => i.name === editing())?.values.find((v) => v.name === field)?.set ?? false;
   const value = (f: Field): Value | null => {
@@ -930,6 +979,54 @@ function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => vo
                   />
                 </Show>
                 <Show when={f.description}>{(d) => <span class="field-desc dim">{d()}</span>}</Show>
+                <Show when={discoverable(f)}>
+                  <div class="field-desc discover">
+                    <button type="button" class="mini" disabled={asking() !== null || whyNot() !== null} title={whyNot() ?? ""} onClick={discover}>
+                      discover
+                    </button>
+                    <Show when={whyNot()}>{(w) => <span class="dim"> {w()}</span>}</Show>
+                    <Show when={asking() !== null}>
+                      <span class="dim"> asking {String(draft()["kind"] ?? "the backend")}… </span>
+                      <button type="button" class="mini" onClick={() => setAsking(null)}>cancel</button>
+                    </Show>
+                    <Show when={findErr()}>{(e) => <div class="form-err">{e()}</div>}</Show>
+                    <Show when={found()}>
+                      {(ids) => (
+                        <div class="found">
+                          <Show when={ids().length > 12}>
+                            <input type="text" placeholder="filter" value={filter()} onInput={(e) => setFilter(e.currentTarget.value)} />
+                          </Show>
+                          <Show when={ids().length > 0} fallback={<div class="dim">the provider listed no models</div>}>
+                            <div class="found-list">
+                              <For each={ids().filter((m) => m.includes(filter()))}>
+                                {(m) => (
+                                  <div class="found-item">
+                                    <input
+                                      type="checkbox"
+                                      checked={picked().has(m) || listed(draft()["models"]).includes(m)}
+                                      disabled={listed(draft()["models"]).includes(m)}
+                                      onChange={(e) => {
+                                        const next = new Set(picked());
+                                        if (e.currentTarget.checked) next.add(m);
+                                        else next.delete(m);
+                                        setPicked(next);
+                                      }}
+                                    />{" "}
+                                    {m}
+                                  </div>
+                                )}
+                              </For>
+                            </div>
+                          </Show>
+                          <button type="button" class="mini" disabled={picked().size === 0} onClick={addPicked}>
+                            add {picked().size || ""}
+                          </button>{" "}
+                          <button type="button" class="mini" onClick={() => setFound(null)}>close</button>
+                        </div>
+                      )}
+                    </Show>
+                  </div>
+                </Show>
               </label>
             )}
           </For>
@@ -1520,6 +1617,11 @@ p.small { font-size: .85em; margin: .2rem 0 .4rem; }
 .provider { font-size: .9em; }
 .link { font: inherit; background: none; border: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; margin-right: .6rem; }
 .form .actions { margin-top: .2rem; }
+.discover { display: block; }
+.found { border: 1px solid var(--border); border-radius: 6px; padding: .4rem .5rem; margin-top: .3rem; background: var(--bg); }
+.found-list { max-height: 12rem; overflow-y: auto; margin: .2rem 0 .4rem; }
+.found-item { display: block; }
+.found input[type=text] { width: 100%; font: inherit; margin-bottom: .3rem; }
 @media (max-width: 30rem) { .field, .field.check { grid-template-columns: 1fr; } .field-desc { grid-column: 1; } }
 .row.top { align-items: flex-start; }
 .row.top .sentences { margin: .3rem 0 0; }

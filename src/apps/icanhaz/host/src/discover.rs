@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Model discovery (B5): asking a configured inference backend which
+//! models its account can use, so the operator can tick them into the
+//! backend's `models` instead of typing them.
+//!
+//! ```text
+//! tray "discover" ─▶ discover_models(backend) ─▶ GET <base>/v1/models (Anthropic, paginated)
+//!                                              └▶ GET <base>/models    (OpenAI-compatible, one list)
+//! ```
+//!
+//! It stores nothing and changes no setting: the tray shows the list and
+//! the operator merges what they tick into the field, which saves as any
+//! edit does. Only the operator reaches it (the tray, in process): it
+//! spends nothing, but it uses the backend's key and tells what the
+//! account can see, so no page, plugin or application has a route to it.
+//!
+//! Both providers' shapes were read from their documentation on
+//! 2026-11-17: Anthropic's `GET /v1/models` (`data[].id`, `has_more`,
+//! `last_id`, the next page by `after_id`, `limit` 1 to 1000; the messages
+//! call's `x-api-key` and `anthropic-version`), OpenAI's `GET /models`
+//! under its `/v1` base (`{"object": "list", "data": [{"id": …}]}`, one
+//! list, `Authorization: Bearer`). The parsing is tolerant: unknown
+//! fields are ignored and a missing `has_more` means one page.
+
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use crate::providers::{ProviderConfig, ProviderKind};
+
+// ==============================================================================
+// The bounds
+// ==============================================================================
+
+// A backend that stalls, pages for ever, or answers with megabytes must
+// cost the operator a line under the field, not a hung form or the
+// daemon's memory. Every bound is a constant, each asserted by a test.
+
+/// The whole discovery, every page included.
+pub const DEADLINE: Duration = Duration::from_secs(10);
+/// Pages followed (Anthropic's), at most.
+pub const MAX_PAGES: usize = 5;
+/// Model ids kept, at most; the rest are dropped.
+pub const MAX_IDS: usize = 500;
+/// One page's body, at most.
+pub const MAX_PAGE_BYTES: usize = 1024 * 1024;
+/// The longest model id shown.
+pub const MAX_ID_LEN: usize = 128;
+/// Ids asked for per Anthropic page.
+const PAGE_LIMIT: usize = 100;
+
+/// Why discovery gave no list, in one line the tray can show.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub enum DiscoverError {
+    /// The backend's kind has no models listing (the `echo` loopback).
+    NoListing,
+    /// The key was refused (401, 403).
+    Unauthorized,
+    /// The endpoint does not exist there (404).
+    NotFound,
+    /// Not done within [`DEADLINE`].
+    Timeout,
+    /// The answer was not a models list, or was too large.
+    Malformed(String),
+    /// Another HTTP status.
+    Status(u16),
+    /// The request did not reach the backend (refused, DNS, TLS).
+    Unreachable(String),
+}
+
+impl std::fmt::Display for DiscoverError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoListing => f.write_str("this kind of backend has no models listing"),
+            Self::Unauthorized => f.write_str("the backend refused its key"),
+            Self::NotFound => f.write_str("this provider has no models listing"),
+            Self::Timeout => write!(f, "no answer within {} s", DEADLINE.as_secs()),
+            Self::Malformed(why) => write!(f, "the answer was not a models list ({why})"),
+            Self::Status(code) => write!(f, "the backend answered HTTP {code}"),
+            Self::Unreachable(why) => write!(f, "could not reach the backend ({why})"),
+        }
+    }
+}
+
+/// Whether `id` may be shown as a model id: 1 to [`MAX_ID_LEN`] bytes of
+/// letters, digits and `.` `_` `-` `:` `/` `@` `+`. Everything a provider
+/// names a model with today, and nothing a terminal or a page would
+/// interpret (no control characters, spaces, quotes or markup).
+pub fn valid_model_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ID_LEN
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_:/@+".contains(&b))
+}
+
+// ==============================================================================
+// The call
+// ==============================================================================
+
+/// One page as both providers shape it; unknown fields are ignored.
+#[derive(Deserialize)]
+struct Page {
+    data: Vec<Entry>,
+    #[serde(default)]
+    has_more: bool,
+    #[serde(default)]
+    last_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    id: String,
+}
+
+/// The models `backend`'s account can use, as its provider lists them:
+/// valid ids only, each once, at most [`MAX_IDS`], within [`DEADLINE`].
+/// `http` is the daemon's client (the proxy and CA handling every
+/// inference call has).
+pub async fn discover_models(
+    http: &reqwest::Client,
+    backend: &ProviderConfig,
+) -> Result<Vec<String>, DiscoverError> {
+    if matches!(backend.kind, ProviderKind::Echo) {
+        return Err(DiscoverError::NoListing);
+    }
+    tokio::time::timeout(DEADLINE, list(http, backend))
+        .await
+        .unwrap_or(Err(DiscoverError::Timeout))
+}
+
+async fn list(
+    http: &reqwest::Client,
+    backend: &ProviderConfig,
+) -> Result<Vec<String>, DiscoverError> {
+    let base = backend.base_url.trim_end_matches('/');
+    let mut ids: Vec<String> = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_PAGES {
+        // The same base URL and headers as the backend's own calls:
+        // Anthropic's base has no `/v1` (`<base>/v1/messages`), an
+        // OpenAI-compatible one does (`<base>/chat/completions`).
+        let request = match backend.kind {
+            ProviderKind::Anthropic => {
+                let mut query = vec![("limit", PAGE_LIMIT.to_string())];
+                if let Some(after) = &after {
+                    query.push(("after_id", after.clone()));
+                }
+                http.get(format!("{base}/v1/models"))
+                    .query(&query)
+                    .header("x-api-key", &backend.api_key)
+                    .header("anthropic-version", "2023-06-01")
+            }
+            ProviderKind::OpenAi => {
+                let request = http.get(format!("{base}/models"));
+                if backend.api_key.is_empty() {
+                    request
+                } else {
+                    request.bearer_auth(&backend.api_key)
+                }
+            }
+            ProviderKind::Echo => return Err(DiscoverError::NoListing),
+        };
+        let mut response = request
+            .send()
+            .await
+            .map_err(|e| DiscoverError::Unreachable(e.without_url().to_string()))?;
+        match response.status().as_u16() {
+            200..=299 => {}
+            401 | 403 => return Err(DiscoverError::Unauthorized),
+            404 => return Err(DiscoverError::NotFound),
+            code => return Err(DiscoverError::Status(code)),
+        }
+        // The body, read a chunk at a time and refused past the cap: a
+        // declared length is not trusted, and a body without one is read
+        // only as far as the cap.
+        let mut body = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| DiscoverError::Unreachable(e.without_url().to_string()))?
+        {
+            if body.len() + chunk.len() > MAX_PAGE_BYTES {
+                return Err(DiscoverError::Malformed(format!(
+                    "a page over {} KiB",
+                    MAX_PAGE_BYTES / 1024
+                )));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let page: Page =
+            serde_json::from_slice(&body).map_err(|e| DiscoverError::Malformed(format!("{e}")))?;
+        for entry in page.data {
+            if ids.len() >= MAX_IDS {
+                return Ok(ids);
+            }
+            if valid_model_id(&entry.id) && !ids.contains(&entry.id) {
+                ids.push(entry.id);
+            }
+        }
+        // OpenAI's list is one page; Anthropic's says whether another
+        // follows and from where.
+        match (&backend.kind, page.has_more, page.last_id) {
+            (ProviderKind::Anthropic, true, Some(last)) => after = Some(last),
+            _ => return Ok(ids),
+        }
+    }
+    Ok(ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    /// What the fake answers one request with.
+    enum Reply {
+        Json(u16, String),
+        /// Headers, then nothing: a backend that stalls.
+        Stall,
+    }
+
+    /// A local fake of a models endpoint: answers each request (its first
+    /// line and headers, lowercased) with `reply`, and records them. The
+    /// backend's base URL is its address, so no request leaves the machine.
+    async fn fake(
+        reply: impl Fn(&str) -> Reply + Send + Sync + 'static,
+    ) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a free port");
+        let base = format!("http://{}", listener.local_addr().expect("bound"));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let reply = Arc::new(reply);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let reply = reply.clone();
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") {
+                        if socket.read(&mut byte).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        head.push(byte[0]);
+                    }
+                    let request = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                    log.lock().expect("not poisoned").push(request.clone());
+                    match reply(&request) {
+                        Reply::Json(status, body) => {
+                            let response = format!(
+                                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = socket.write_all(response.as_bytes()).await;
+                        }
+                        Reply::Stall => {
+                            let _ = socket
+                                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n")
+                                .await;
+                            tokio::time::sleep(Duration::from_secs(60)).await;
+                        }
+                    }
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    fn backend(kind: ProviderKind, base: &str) -> ProviderConfig {
+        ProviderConfig {
+            name: "fake".into(),
+            kind,
+            base_url: base.into(),
+            api_key: "stand-in-key".into(),
+            models: Vec::new(),
+            max_output: 1024,
+        }
+    }
+
+    fn ids(ids: &[&str]) -> String {
+        let data: Vec<String> = ids
+            .iter()
+            .map(|id| format!(r#"{{"id":"{id}","type":"model"}}"#))
+            .collect();
+        data.join(",")
+    }
+
+    #[tokio::test]
+    async fn anthropic_pages_by_after_id_with_its_headers() {
+        let (base, seen) = fake(|req| {
+            if req.contains("after_id=b") {
+                Reply::Json(
+                    200,
+                    format!(
+                        r#"{{"data":[{}],"has_more":false,"last_id":"c"}}"#,
+                        ids(&["c"])
+                    ),
+                )
+            } else {
+                Reply::Json(
+                    200,
+                    format!(
+                        r#"{{"data":[{}],"has_more":true,"first_id":"a","last_id":"b","extra":1}}"#,
+                        ids(&["a", "b"])
+                    ),
+                )
+            }
+        })
+        .await;
+        let got = discover_models(
+            &reqwest::Client::new(),
+            &backend(ProviderKind::Anthropic, &base),
+        )
+        .await
+        .expect("two pages");
+        assert_eq!(got, ["a", "b", "c"]);
+        let seen = seen.lock().expect("not poisoned");
+        assert_eq!(seen.len(), 2);
+        assert!(
+            seen[0].starts_with("get /v1/models?limit=100 "),
+            "{}",
+            seen[0]
+        );
+        assert!(seen[0].contains("x-api-key: stand-in-key"));
+        assert!(seen[0].contains("anthropic-version: 2023-06-01"));
+    }
+
+    #[tokio::test]
+    async fn openai_is_one_list_with_a_bearer_key() {
+        let (base, seen) = fake(|_| {
+            Reply::Json(
+                200,
+                format!(
+                    r#"{{"object":"list","data":[{}],"has_more":true}}"#,
+                    ids(&["gpt-x", "o9"])
+                ),
+            )
+        })
+        .await;
+        let got = discover_models(
+            &reqwest::Client::new(),
+            &backend(ProviderKind::OpenAi, &format!("{base}/v1")),
+        )
+        .await
+        .expect("one list");
+        assert_eq!(got, ["gpt-x", "o9"]);
+        let seen = seen.lock().expect("not poisoned");
+        assert_eq!(seen.len(), 1, "an OpenAI list is one page whatever it says");
+        assert!(seen[0].starts_with("get /v1/models "));
+        assert!(seen[0].contains("authorization: bearer stand-in-key"));
+    }
+
+    #[tokio::test]
+    async fn refusals_and_absences_are_one_line_each() {
+        for (status, want) in [
+            (401, DiscoverError::Unauthorized),
+            (403, DiscoverError::Unauthorized),
+            (404, DiscoverError::NotFound),
+            (500, DiscoverError::Status(500)),
+        ] {
+            let (base, _) = fake(move |_| Reply::Json(status, "{}".into())).await;
+            let got = discover_models(
+                &reqwest::Client::new(),
+                &backend(ProviderKind::OpenAi, &base),
+            )
+            .await;
+            assert_eq!(got, Err(want), "HTTP {status}");
+        }
+        let echo = discover_models(
+            &reqwest::Client::new(),
+            &backend(ProviderKind::Echo, "http://127.0.0.1:9"),
+        )
+        .await;
+        assert_eq!(echo, Err(DiscoverError::NoListing));
+        assert_eq!(
+            DiscoverError::NotFound.to_string(),
+            "this provider has no models listing"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stall_ends_at_the_deadline() {
+        let (base, _) = fake(|_| Reply::Stall).await;
+        let started = std::time::Instant::now();
+        let got = discover_models(
+            &reqwest::Client::new(),
+            &backend(ProviderKind::OpenAi, &base),
+        )
+        .await;
+        assert_eq!(got, Err(DiscoverError::Timeout));
+        let took = started.elapsed();
+        assert!(
+            took >= DEADLINE && took < DEADLINE + Duration::from_secs(20),
+            "{took:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_body_past_the_cap_is_refused() {
+        let five_mib = format!(r#"{{"data":[{{"id":"{}"}}]}}"#, "m".repeat(5 * 1024 * 1024));
+        let (base, _) = fake(move |_| Reply::Json(200, five_mib.clone())).await;
+        let got = discover_models(
+            &reqwest::Client::new(),
+            &backend(ProviderKind::OpenAi, &base),
+        )
+        .await;
+        assert!(
+            matches!(got, Err(DiscoverError::Malformed(ref why)) if why.contains("1024 KiB")),
+            "{got:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ids_are_capped_validated_and_pages_bounded() {
+        // 10,000 ids in one list: the first 500 are kept.
+        let many: Vec<String> = (0..10_000).map(|i| format!("m-{i}")).collect();
+        let refs: Vec<&str> = many.iter().map(String::as_str).collect();
+        let body = format!(r#"{{"object":"list","data":[{}]}}"#, ids(&refs));
+        let (base, _) = fake(move |_| Reply::Json(200, body.clone())).await;
+        let got = discover_models(
+            &reqwest::Client::new(),
+            &backend(ProviderKind::OpenAi, &base),
+        )
+        .await
+        .expect("a list");
+        assert_eq!(got.len(), MAX_IDS);
+        assert_eq!(got[0], "m-0");
+
+        // Hostile ids: control characters, markup, spaces, too long, and a
+        // repeat; only the plain ones are shown.
+        let long = "x".repeat(MAX_ID_LEN + 1);
+        let hostile = format!(
+            r#"{{"data":[{{"id":"ok-1"}},{{"id":"bad\u001b[31m"}},{{"id":"<img src=x>"}},{{"id":"a b"}},{{"id":"{long}"}},{{"id":"ok-1"}},{{"id":"claude-x@2026"}}]}}"#
+        );
+        let (base, _) = fake(move |_| Reply::Json(200, hostile.clone())).await;
+        let got = discover_models(
+            &reqwest::Client::new(),
+            &backend(ProviderKind::OpenAi, &base),
+        )
+        .await
+        .expect("a list");
+        assert_eq!(got, ["ok-1", "claude-x@2026"]);
+
+        // A backend that always has more: at most MAX_PAGES requests.
+        let (base, seen) = fake(|_| {
+            Reply::Json(
+                200,
+                r#"{"data":[{"id":"p"}],"has_more":true,"last_id":"p"}"#.into(),
+            )
+        })
+        .await;
+        let got = discover_models(
+            &reqwest::Client::new(),
+            &backend(ProviderKind::Anthropic, &base),
+        )
+        .await
+        .expect("bounded pages");
+        assert_eq!(got, ["p"]);
+        assert_eq!(seen.lock().expect("not poisoned").len(), MAX_PAGES);
+    }
+
+    /// Who may call it: the operator only. The tray calls it in process;
+    /// nothing on the wire does. No interface of the daemon's WIT (what a
+    /// page, a peer, a plugin or an application can reach) names it, so
+    /// none of them has a route to the key it uses.
+    #[test]
+    fn no_wire_interface_reaches_discovery() {
+        let wit = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../wit");
+        for entry in std::fs::read_dir(&wit).expect("the daemon's WIT") {
+            let path = entry.expect("a WIT entry").path();
+            if path.extension().is_some_and(|e| e == "wit") {
+                let text = std::fs::read_to_string(&path).expect("readable WIT");
+                assert!(!text.contains("discover"), "{} exposes discovery", path.display());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_malformed_answer_is_said() {
+        let (base, _) = fake(|_| Reply::Json(200, r#"{"models":["a"]}"#.into())).await;
+        let got = discover_models(
+            &reqwest::Client::new(),
+            &backend(ProviderKind::OpenAi, &base),
+        )
+        .await;
+        assert!(matches!(got, Err(DiscoverError::Malformed(_))), "{got:?}");
+    }
+}

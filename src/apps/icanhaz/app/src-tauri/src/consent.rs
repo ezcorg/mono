@@ -739,6 +739,22 @@ pub async fn annotate_model(app: AppHandle) -> Option<icanhaz_host::annotate::Mo
     Some(icanhaz_host::annotate::resolve_model(services.store.as_ref(), &services.providers).await)
 }
 
+/// The models inference backend `instance` lists (B5), asked with its
+/// stored key: the operator's only, so it is a tray command and nothing
+/// on the wire (a page, a plugin or an application has no route to it).
+/// One line on failure.
+#[tauri::command]
+pub async fn discover_models(app: AppHandle, instance: String) -> Result<Vec<String>, String> {
+    let Some(services) = app.try_state::<Services>() else {
+        return Err("the daemon is still starting".to_string());
+    };
+    services
+        .providers
+        .discover(&instance)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// A site with durable pairing trust: origin + the capability kinds it covers.
 #[derive(Serialize)]
 pub struct SiteView {

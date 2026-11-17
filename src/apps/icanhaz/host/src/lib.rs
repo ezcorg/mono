@@ -41,6 +41,8 @@ pub mod serve;
 /// One-call daemon bring-up (seed jail + build providers + serve), shared by the
 /// headless `icanhazd` binary and the native app.
 pub mod daemon;
+/// Model discovery: which models a configured inference backend lists (B5).
+pub mod discover;
 
 /// Grant-scoped streaming — ends a capability's stream + releases its resource when
 /// the grant is revoked or expires. Shared by terminal / process / watch.
