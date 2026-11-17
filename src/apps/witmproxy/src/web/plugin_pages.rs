@@ -328,6 +328,9 @@ struct Ticketed {
     owner: String,
     issued: Instant,
     plugin_id: String,
+    /// The plugin's subject when the ticket was issued: a ticket does not
+    /// open the page of another plugin installed under the id since.
+    subject: String,
     path: String,
     query: Option<String>,
     expires: Instant,
@@ -362,6 +365,7 @@ impl Tickets {
         &self,
         owner: &str,
         plugin_id: &str,
+        subject: &str,
         path: &str,
         query: Option<&str>,
         now: Instant,
@@ -391,6 +395,7 @@ impl Tickets {
                 owner: owner.to_string(),
                 issued: now,
                 plugin_id: plugin_id.to_string(),
+                subject: subject.to_string(),
                 path: path.to_string(),
                 query: query.map(str::to_string),
                 expires: now + TICKET_LIFETIME,
@@ -399,19 +404,28 @@ impl Tickets {
         Some(ticket)
     }
 
-    /// What `presented` opens at `now`: the plugin, the path and the query
-    /// it was issued for. `None` for a ticket never issued or expired.
-    pub fn redeem(
-        &self,
-        presented: &str,
-        now: Instant,
-    ) -> Option<(String, String, Option<String>)> {
+    /// What `presented` opens at `now`: the plugin (its id and subject),
+    /// the path and the query it was issued for. `None` for a ticket never
+    /// issued or expired.
+    pub fn redeem(&self, presented: &str, now: Instant) -> Option<Opened> {
         let mut alive = self.lock();
         alive.retain(|_, t| t.expires > now);
-        alive
-            .get(&digest(presented))
-            .map(|t| (t.plugin_id.clone(), t.path.clone(), t.query.clone()))
+        alive.get(&digest(presented)).map(|t| Opened {
+            plugin_id: t.plugin_id.clone(),
+            subject: t.subject.clone(),
+            path: t.path.clone(),
+            query: t.query.clone(),
+        })
     }
+}
+
+/// What a ticket opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    pub plugin_id: String,
+    pub subject: String,
+    pub path: String,
+    pub query: Option<String>,
 }
 
 /// What a ticket is asked for: the page's path, with its query if it takes
@@ -456,10 +470,10 @@ pub async fn create_ticket(
 ) -> Result<salvo::writing::Json<TicketReply>, salvo::http::StatusError> {
     use salvo::http::StatusError;
     let plugin_id = format!("{}/{}", namespace.into_inner(), name.into_inner());
-    let installed = registry_of(depot).is_some_and(|r| r.plugins().contains_key(&plugin_id));
-    if !installed {
+    let subject = registry_of(depot).and_then(|r| r.plugins().get(&plugin_id).map(|p| p.subject()));
+    let Some(subject) = subject else {
         return Err(StatusError::not_found().brief(PAGE_NOT_FOUND.trim_end()));
-    }
+    };
     let (path, query) = split_page_path(body.into_inner().path.as_deref());
     if page_request(&path, query.as_deref()).is_none() {
         return Err(StatusError::bad_request().brief("the page path is out of bounds"));
@@ -472,8 +486,14 @@ pub async fn create_ticket(
         .get::<String>("tenant_id")
         .map(String::clone)
         .unwrap_or_default();
-    let Some(ticket) = tickets.issue(&owner, &plugin_id, &path, query.as_deref(), Instant::now())
-    else {
+    let Some(ticket) = tickets.issue(
+        &owner,
+        &plugin_id,
+        &subject,
+        &path,
+        query.as_deref(),
+        Instant::now(),
+    ) else {
         return Err(StatusError::too_many_requests()
             .brief("too many page tickets are alive; try again in five minutes"));
     };
@@ -506,8 +526,22 @@ pub async fn ticket_page(ticket: PathParam<String>, depot: &mut Depot, res: &mut
         .ok()
         .and_then(|t| t.redeem(&ticket.into_inner(), Instant::now()));
     let answer = match (registry_of(depot), opened) {
-        (Some(registry), Some((plugin_id, path, query))) => {
-            serve(&registry, &plugin_id, &path, query.as_deref()).await
+        // The plugin under the id must still be the one the ticket was
+        // issued for (critique finding 5): a reinstall by another
+        // publisher does not inherit its tickets.
+        (Some(registry), Some(opened))
+            if registry
+                .plugins()
+                .get(&opened.plugin_id)
+                .is_some_and(|p| p.subject() == opened.subject) =>
+        {
+            serve(
+                &registry,
+                &opened.plugin_id,
+                &opened.path,
+                opened.query.as_deref(),
+            )
+            .await
         }
         _ => PageAnswer::not_found(),
     };

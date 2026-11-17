@@ -167,7 +167,13 @@ impl WebServer {
 
         let mut app = Router::new()
             .hoop(ForceHttps::new().https_port(listen_addr.port()))
-            .hoop(cors)
+            // Not on a ticket's page (critique finding 5): a leaked ticket
+            // URL must not be readable by a web page of any origin.
+            .hoop_when(cors, |req, _| {
+                !req.uri()
+                    .path()
+                    .starts_with(crate::web::plugin_pages::TICKET_PREFIX)
+            })
             .hoop(affix_state::inject(state))
             .push(Router::with_path("/").get(index_page))
             .push(Router::with_path("/cert").get(download_certificate))

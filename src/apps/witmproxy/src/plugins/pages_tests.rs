@@ -644,6 +644,37 @@ async fn a_ticket_opens_one_page_without_a_header() {
         );
     }
 
+    // Another site's page cannot read it, even with the URL (critique
+    // finding 5): no `Access-Control-*` on a ticket's page, where the API
+    // has them.
+    let resp = admin
+        .client
+        .get(&reply.url)
+        .header("origin", "https://evil.example")
+        .send()
+        .await
+        .expect("sent");
+    assert_eq!(resp.status(), 200);
+    assert!(
+        !resp
+            .headers()
+            .keys()
+            .any(|k| k.as_str().starts_with("access-control-")),
+        "{:?}",
+        resp.headers()
+    );
+    let api = admin
+        .client
+        .get(format!("{}/api/health", admin.base))
+        .header("origin", "https://evil.example")
+        .send()
+        .await
+        .expect("sent");
+    assert!(
+        api.headers().contains_key("access-control-allow-origin"),
+        "the control: the API answers any origin"
+    );
+
     // A ticket one character off, and no ticket: the fixed 404.
     let mut near = ticket.clone();
     let last = near.pop().unwrap();
@@ -672,7 +703,7 @@ async fn a_ticket_opens_one_page_without_a_header() {
         .await
         .unwrap();
     assert_eq!(resp.status(), 404);
-    assert_eq!(runs(&registry, "test/a"), 2, "only the two loads ran it");
+    assert_eq!(runs(&registry, "test/a"), 3, "only the three loads ran it");
 }
 
 #[test]
@@ -681,11 +712,16 @@ fn tickets_expire_and_one_caller_cannot_use_up_the_rest() {
     let tickets = Tickets::default();
     let now = Instant::now();
     let first = tickets
-        .issue("t-mallory", "test/a", "/review", None, now)
+        .issue("t-mallory", "test/a", "test/a@k", "/review", None, now)
         .expect("room");
     assert_eq!(
         tickets.redeem(&first, now + TICKET_LIFETIME - Duration::from_secs(1)),
-        Some(("test/a".to_string(), "/review".to_string(), None))
+        Some(crate::web::plugin_pages::Opened {
+            plugin_id: "test/a".to_string(),
+            subject: "test/a@k".to_string(),
+            path: "/review".to_string(),
+            query: None,
+        })
     );
     // One caller asking for many: its own oldest give way, and it never
     // holds more than its share (critique finding 4).
@@ -695,6 +731,7 @@ fn tickets_expire_and_one_caller_cannot_use_up_the_rest() {
             .issue(
                 "t-mallory",
                 "test/a",
+                "test/a@k",
                 "/review",
                 None,
                 now + Duration::from_millis(i),
@@ -709,7 +746,14 @@ fn tickets_expire_and_one_caller_cannot_use_up_the_rest() {
         for _ in 0..MAX_TICKETS_PER_CALLER {
             assert!(
                 tickets
-                    .issue(&format!("t-{caller}"), "test/a", "/review", None, now)
+                    .issue(
+                        &format!("t-{caller}"),
+                        "test/a",
+                        "test/a@k",
+                        "/review",
+                        None,
+                        now
+                    )
                     .is_some(),
                 "caller {caller}"
             );
@@ -717,7 +761,7 @@ fn tickets_expire_and_one_caller_cannot_use_up_the_rest() {
     }
     assert!(
         tickets
-            .issue("t-late", "test/a", "/review", None, now)
+            .issue("t-late", "test/a", "test/a@k", "/review", None, now)
             .is_none(),
         "64 alive: the backstop"
     );
@@ -726,7 +770,7 @@ fn tickets_expire_and_one_caller_cannot_use_up_the_rest() {
     assert_eq!(tickets.redeem(&last, later), None);
     assert!(
         tickets
-            .issue("t-late", "test/a", "/review", None, later)
+            .issue("t-late", "test/a", "test/a@k", "/review", None, later)
             .is_some()
     );
 }
