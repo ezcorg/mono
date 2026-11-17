@@ -553,7 +553,7 @@ describe('The wheel over the note', () => {
         try {
             const many: Record<string, string> = { ...FILES }
             for (let i = 0; i < 20; i++) many[`note ${i} with a longer name.md`] = `# ${i}\n`
-            const { workspace } = await open(many, 'a.md', { width: 700, height: 500 })
+            const { workspace, element } = await open(many, 'a.md', { width: 700, height: 500 })
             const pane = workspace.panes()[0]
             await waitFor(() => !!pane.element.querySelector('.ezco-mde-pane-body:not([hidden]) .cm-editor[data-fence] .cm-toolbar-tabs-after .cm-toolbar-tab:not(.cm-toolbar-tab-add)'), 5000)
             await frames(6)
@@ -569,7 +569,14 @@ describe('The wheel over the note', () => {
             const before = strip.scrollLeft
             strip.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true }))
             expect(strip.scrollLeft).toBeLessThan(before)
-            expect(watch.within(pane.element.querySelector('.ezco-mde-pane-head')!)).toContain('cm-toolbar-strip cm-toolbar-strip-more-left')
+            const head = pane.element.querySelector('.ezco-mde-pane-head')!
+            expect(watch.within(head)).toContain('cm-toolbar-strip cm-toolbar-strip-more-left')
+            // Critique C+D 3: room for every tab again, the strip no longer
+            // overflows, and its wheel listener comes off.
+            element.style.width = '8000px'
+            await waitFor(() => strip.scrollWidth <= strip.clientWidth && !strip.classList.contains('cm-toolbar-strip-more-left') && !strip.classList.contains('cm-toolbar-strip-more-right'), 5000)
+            await waitFor(() => watch.within(head).length === 0, 5000).catch(() => {})
+            expect(watch.within(head)).toEqual([])
         } finally {
             watch.stop()
         }
