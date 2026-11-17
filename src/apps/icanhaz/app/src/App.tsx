@@ -89,7 +89,17 @@ type Value =
   | { datetime: string }
   | { daterange: [string, string] }
   | { secret: string };
-type Field = { name: string; input_type: InputType; optional: boolean; default: Value | null; description: string | null };
+type Field = {
+  name: string;
+  input_type: InputType;
+  optional: boolean;
+  default: Value | null;
+  description: string | null;
+  /** Text of several lines (a list one per line, a policy): a text area. */
+  multiline?: boolean;
+};
+/** A text area's rows: its lines, at least three, at most fourteen (then it scrolls). */
+const rowsFor = (text: string) => Math.min(14, Math.max(3, text.split("\n").length + 1));
 type Configured = { name: string; value: Value | null; set: boolean };
 type Instance = { name: string; owner: string; values: Configured[] };
 type ConfigurationView = {
@@ -473,7 +483,7 @@ export function App() {
               <p class="dim small">
                 {c().granted_as
                   ? `// used with a ${c().granted_as} grant: the daemon enforces it at the ${c().granted_as} gate, and these components offer this interface over it`
-                  : c().relies_on.length === 0 && c().served_by.length > 0 && !c().served_by[0]!.exports.some((e) => e.startsWith(`icanhaz:nocap/${c().id}@`))
+                  : c().served_by.length > 0 && !c().served_by[0]!.exports.some((e) => e.startsWith(`icanhaz:nocap/${c().id}@`))
                     ? `// a component's own capability: a grant of it is used through the component below`
                     : `// enforced by the daemon, offered through the components below; the shipped one by default, a wrapper when chosen at consent`}
               </p>
@@ -788,6 +798,10 @@ function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => vo
     const raw = draft()[f.name];
     if (f.input_type === "boolean") return { boolean: raw === true };
     const s = typeof raw === "string" ? raw.trim() : "";
+    // Text of several lines is kept exactly as typed (its line breaks and
+    // a last newline included), so it round-trips byte for byte with the
+    // command line's `@file:` and `--field`; only all-blank is empty.
+    if (f.multiline && f.input_type === "str") return { str: s === "" ? "" : String(raw) };
     if (isSelect(f.input_type)) return { select: s };
     if (f.input_type === "number") return s === "" ? null : { number: Number(s) };
     if (f.input_type === "secret") return { secret: s }; // blank keeps the stored secret
@@ -889,7 +903,17 @@ function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => vo
                     onChange={(e) => setDraft({ ...draft(), [f.name]: e.currentTarget.checked })}
                   />
                 </Show>
-                <Show when={!isSelect(f.input_type) && f.input_type !== "boolean"}>
+                <Show when={f.multiline && f.input_type === "str"}>
+                  <textarea
+                    id={`cfg-${props.cfg.capability}-${f.name}`}
+                    class="multiline"
+                    rows={rowsFor(String(draft()[f.name] ?? ""))}
+                    spellcheck={false}
+                    value={String(draft()[f.name] ?? "")}
+                    onInput={(e) => setDraft({ ...draft(), [f.name]: e.currentTarget.value })}
+                  />
+                </Show>
+                <Show when={!isSelect(f.input_type) && f.input_type !== "boolean" && !(f.multiline && f.input_type === "str")}>
                   <input
                     id={`cfg-${props.cfg.capability}-${f.name}`}
                     type={f.input_type === "secret" ? "password" : f.input_type === "number" ? "number" : "text"}
@@ -1482,6 +1506,9 @@ p.small { font-size: .85em; margin: .2rem 0 .4rem; }
 .field-desc { grid-column: 2; font-size: .85em; }
 .field input:not([type=checkbox]), .field select { width: 100%; font: inherit; padding: .3rem .45rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: inherit; }
 .field input[type=checkbox] { accent-color: var(--accent); justify-self: start; }
+.field:has(textarea) { align-items: start; }
+.field:has(textarea) .field-name { padding-top: .3rem; }
+.field textarea { width: 100%; font: inherit; line-height: 1.45; padding: .3rem .45rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: inherit; resize: vertical; white-space: pre-wrap; }
 .form-err { color: var(--danger); font-size: .9em; }
 .warn { color: var(--warn); opacity: 1; }
 .provider { font-size: .9em; }

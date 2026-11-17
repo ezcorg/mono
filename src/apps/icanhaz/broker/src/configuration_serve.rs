@@ -227,10 +227,11 @@ fn field_from_wire(s: SchemaWire) -> Field {
         optional: s.optional,
         default: s.default.map(value_from_wire),
         description: s.description,
-        // Private and destination are the daemon's own attributes; a wire
-        // declaration has neither.
+        // Private, destination and multiline are the daemon's own
+        // attributes; a wire declaration has none of them.
         private: false,
         destination: false,
+        multiline: false,
     }
 }
 

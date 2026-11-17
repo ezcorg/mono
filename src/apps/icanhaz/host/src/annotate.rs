@@ -55,18 +55,21 @@ pub fn declared() -> Declared {
                 InputType::Str,
                 "Public criteria. One label per line, `name: what it means`. Every label is scored 0 to 1000 for every item.",
             )
+            .multiline()
             .default(text(rubric::DEFAULT_LABELS)),
             Field::new(
                 "heuristics",
                 InputType::Str,
                 "Public criteria. General guidance on what is worth attention, given to the model.",
             )
+            .multiline()
             .default(text(rubric::DEFAULT_HEURISTICS)),
             Field::new(
                 "rules",
                 InputType::Str,
                 "Public criteria. Optional, one per line, `label: phrase, phrase`: a case-insensitive match in the title or text sets that label to 1000 without asking a model.",
             )
+            .multiline()
             .optional(),
             Field::new(
                 "model",
@@ -88,6 +91,7 @@ pub fn declared() -> Declared {
                 InputType::Str,
                 "Your verdict, private. One per line, `not-worth-it: clickbait >= 700` or `worth-it: nourishing >= 800`; the first line that matches decides, else undecided. Never sent to a model or stored with an annotation.",
             )
+            .multiline()
             .default(text(rubric::DEFAULT_POLICY))
             // The user's own (see `Field::private`): ordinary text in the
             // tray's form and to the component's `settings.get`, left out
@@ -98,6 +102,7 @@ pub fn declared() -> Declared {
                 InputType::Str,
                 "Private. Your goals and preferences, in your words. Kept here; not yet sent anywhere.",
             )
+            .multiline()
             .optional()
             .private(),
             Field::new(
@@ -683,11 +688,17 @@ mod model_tests {
         assert!(none.offered.is_empty());
 
         let providers = Providers::new(
-            vec![backend("local", &["echo"]), backend("work", &[rubric::DEFAULT_MODEL])],
+            vec![
+                backend("local", &["echo"]),
+                backend("work", &[rubric::DEFAULT_MODEL]),
+            ],
             None,
         );
         let served = resolve_model(None, &providers).await;
-        assert_eq!(served.provider, Some(("work".to_string(), "echo".to_string())));
+        assert_eq!(
+            served.provider,
+            Some(("work".to_string(), "echo".to_string()))
+        );
         assert_eq!(served.offered.len(), 2);
     }
 }

@@ -285,7 +285,12 @@ impl Providers {
                 .optional()
                 .destination(),
                 Field::new("api_key", InputType::Secret, "API key, if the backend needs one").optional(),
-                Field::new("models", InputType::Str, "Comma-separated model names this backend serves"),
+                Field::new(
+                    "models",
+                    InputType::Str,
+                    "The model names this backend serves, one per line (commas also separate them)",
+                )
+                .multiline(),
                 Field::new(
                     "max_output",
                     InputType::Number,
@@ -357,9 +362,11 @@ impl Providers {
                 kind,
                 base_url: get("base_url").unwrap_or_default(),
                 api_key: get("api_key").unwrap_or_default(),
+                // One per line, or comma-separated as values stored before
+                // `models` was a multi-line field.
                 models: get("models")
                     .unwrap_or_default()
-                    .split(',')
+                    .split([',', '\n'])
                     .map(str::trim)
                     .filter(|m| !m.is_empty())
                     .map(str::to_string)

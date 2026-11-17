@@ -364,6 +364,16 @@ impl Rubric {
 
 #[cfg(test)]
 mod tests {
+
+    /// B1: the three-line value the tray's text area and `@file:` store
+    /// (last newline included) is three labels to the annotator.
+    #[test]
+    fn three_lines_are_three_labels() {
+        let three = "clickbait: promises more\nnourishing: worth it\nrage: angers on purpose\n";
+        let labels = parse_labels(three).expect("three labels");
+        let names: Vec<&str> = labels.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["clickbait", "nourishing", "rage"]);
+    }
     use super::*;
 
     fn settings(pairs: &[(&str, Setting)]) -> Vec<(String, Setting)> {

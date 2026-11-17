@@ -114,7 +114,21 @@ pub struct Field {
     /// anew (see `Declared::resolve`). Never set by a wire declaration.
     #[serde(default)]
     pub destination: bool,
+    /// Text of several lines (a list one per line, a program): the tray
+    /// renders a text area, and a value may be up to [`MAX_MULTILINE`]
+    /// bytes. Still a `str` input and a `str` value: daemon-side like
+    /// `private`, not a case of the shared `forms` WIT, whose
+    /// `input-type` variant is part of every declaration digest an
+    /// application's grants name (adding a case would move them all, W2),
+    /// so values stored before read as they did. A wire declaration never
+    /// has it; its fields are single-line.
+    #[serde(default)]
+    pub multiline: bool,
 }
+
+/// The most bytes a multi-line text value may hold: a long label list or a
+/// policy fits in a few KiB; 64 KiB keeps one setting from being a store.
+pub const MAX_MULTILINE: usize = 64 * 1024;
 
 impl Field {
     pub fn new(name: &str, input_type: InputType, description: &str) -> Self {
@@ -126,7 +140,14 @@ impl Field {
             description: Some(description.to_string()),
             private: false,
             destination: false,
+            multiline: false,
         }
+    }
+
+    /// See [`Field::multiline`].
+    pub fn multiline(mut self) -> Self {
+        self.multiline = true;
+        self
     }
 
     /// See [`Field::destination`].
@@ -305,6 +326,13 @@ impl Declared {
                 bail!(
                     "{shown} is not a valid value for `{}`{admitted}",
                     field.name
+                );
+            }
+            if field.multiline && input.value.text().is_some_and(|t| t.len() > MAX_MULTILINE) {
+                bail!(
+                    "`{}` is longer than {} KiB",
+                    field.name,
+                    MAX_MULTILINE / 1024
                 );
             }
         }
@@ -698,6 +726,42 @@ mod tests {
             name: name.into(),
             value,
         }
+    }
+
+    /// B1: a multi-line text field keeps three lines byte for byte (its
+    /// last newline included) through `set` and back, refuses more than
+    /// `MAX_MULTILINE` bytes, and is still a `str` on the way in and out,
+    /// so a value stored before it was multi-line reads the same.
+    #[tokio::test]
+    async fn a_multiline_value_round_trips_and_is_capped() {
+        let (_dir, store) = store().await;
+        let schema = Declared::new(
+            "rubric",
+            "rubric",
+            vec![Field::new("labels", InputType::Str, "one per line").multiline()],
+        )
+        .single();
+        let three = "clickbait: promises more\nnourishing: worth it\nrage: angers on purpose\n";
+        schema
+            .set(&store, SINGLE, &[input("labels", Value::Str(three.into()))])
+            .await
+            .expect("three lines are a value");
+        let stored = schema.values(&store).await.expect("read back");
+        assert_eq!(stored[0].1[0].value, Value::Str(three.into()));
+        let long = "x".repeat(MAX_MULTILINE + 1);
+        let err = schema
+            .set(&store, SINGLE, &[input("labels", Value::Str(long))])
+            .await
+            .expect_err("over the cap");
+        assert!(err.to_string().contains("longer than 64 KiB"), "{err}");
+        // Not part of the wire's `forms` schema: a field serialises with it,
+        // and one stored without it reads as single-line.
+        let old: Field = serde_json::from_value(serde_json::json!({
+            "name": "labels", "input_type": "str", "optional": false,
+            "default": null, "description": null
+        }))
+        .expect("a field stored before `multiline`");
+        assert!(!old.multiline);
     }
 
     #[test]

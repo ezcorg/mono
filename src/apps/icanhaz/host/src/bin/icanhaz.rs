@@ -480,6 +480,12 @@ enum Capability {
     /// daemon for a read grant first.
     Settings {
         capability: String,
+        /// Print only this field's value, exactly as stored (no quoting, no
+        /// newline added): `--field labels`, or `--field <instance>.<field>`
+        /// for a capability with named instances. Text of several lines
+        /// comes out byte for byte, for a file `@file:` can give back.
+        #[arg(long)]
+        field: Option<String>,
         /// The daemon's address; by default its Unix socket in the data
         /// directory, the operator's connection (`ws://…` has a local
         /// program's rights).
@@ -494,10 +500,11 @@ enum Capability {
     /// or `false`, a secret is sent as one), or typed explicitly as
     /// `name:secret=`, `name:boolean=`, `name:number=`, `name:select=`.
     /// Any value may instead be `name=@env:VAR` (read from this command's
-    /// environment) or `name=-` (one line from stdin): give a secret that
-    /// way, since a value written on the command line stays in the shell's
-    /// history and every local user can read it from the process list
-    /// while the command runs.
+    /// environment), `name=-` (one line from stdin) or `name=@file:PATH`
+    /// (the whole file, byte for byte: how a multi-line value such as
+    /// annotate's `labels` is given): give a secret that way, since a value
+    /// written on the command line stays in the shell's history and every
+    /// local user can read it from the process list while the command runs.
     Configure {
         capability: String,
         instance: String,
@@ -694,7 +701,8 @@ async fn ws(daemon: Option<&str>) -> anyhow::Result<icanhaz_host::ws_client::Mux
 /// The command line's `name=value` pairs with every value given by
 /// reference read: `name=@env:VAR` is `VAR` from this process's environment
 /// (refused when unset or not UTF-8), `name=-` the next line of `stdin`
-/// (each `-` reads one more; its line ending dropped). A secret given this
+/// (each `-` reads one more; its line ending dropped), `name=@file:PATH` the
+/// whole file as it is. A secret given this
 /// way is never in the shell's history or the process list, where a value
 /// on the command line is for every local user.
 ///
@@ -711,7 +719,14 @@ fn resolve_values(
             out.push(v.clone());
             continue;
         };
-        let value = if let Some(var) = value.strip_prefix("@env:") {
+        let value = if let Some(path) = value.strip_prefix("@file:") {
+            // The whole file, its last newline included: a multi-line value
+            // is stored as given, and `settings --field` prints it back the
+            // same way.
+            std::fs::read_to_string(path).with_context(|| {
+                format!("read `{key}` from the file `{path}` (missing, or not UTF-8)")
+            })?
+        } else if let Some(var) = value.strip_prefix("@env:") {
             std::env::var(var).with_context(|| {
                 format!("read `{key}` from the environment variable `{var}` (unset, or not UTF-8)")
             })?
@@ -1499,7 +1514,11 @@ async fn main() -> anyhow::Result<()> {
                 Err(e) => bail!("{e}"),
             }
         }
-        Capability::Settings { capability, daemon } => {
+        Capability::Settings {
+            capability,
+            field,
+            daemon,
+        } => {
             let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             let grant = configuration_grant(&client, &capability, false)
                 .await
@@ -1512,6 +1531,34 @@ async fn main() -> anyhow::Result<()> {
                 Ok(snapshot) => snapshot,
                 Err(e) => bail!("{e}"),
             };
+            if let Some(field) = field {
+                // `<instance>.<field>`, or a bare field of the one instance.
+                let (instance, name) = match field.split_once('.') {
+                    Some((instance, name)) => (Some(instance), name),
+                    None => (None, field.as_str()),
+                };
+                let value = snapshot
+                    .instances
+                    .iter()
+                    .filter(|i| instance.is_none_or(|want| i.name == want))
+                    .flat_map(|i| i.values.iter())
+                    .find(|v| v.name == name)
+                    .with_context(|| format!("`{capability}` has no stored `{field}`"))?;
+                use icanhaz_host::configuration_serve::bindings::ezco::ezcap::forms::ActualInput;
+                let text = match &value.value {
+                    ActualInput::Str(t) | ActualInput::Select(t) | ActualInput::Datetime(t) => {
+                        t.clone()
+                    }
+                    ActualInput::Number(n) => n.to_string(),
+                    ActualInput::Boolean(b) => b.to_string(),
+                    other => bail!("`{field}` is not text ({other:?})"),
+                };
+                use std::io::Write as _;
+                std::io::stdout()
+                    .write_all(text.as_bytes())
+                    .context("write the value")?;
+                return Ok(());
+            }
             for instance in snapshot.instances {
                 for value in instance.values {
                     println!("{}\t{}\t{:?}", instance.name, value.name, value.value);
