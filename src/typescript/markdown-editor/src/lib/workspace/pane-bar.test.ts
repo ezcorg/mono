@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { page } from 'vitest/browser'
 import { memoryVfs } from '@joinezco/storage'
 import { Vault } from '@joinezco/vault'
-import { createWorkspace, type Workspace } from './index'
+import { createWorkspace, createTabGroup, type TabGroup, type Workspace } from './index'
 import { persistenceOf } from '../editor/extensions/filesystem'
+import { userEvent } from 'vitest/browser'
 import { frames, waitFor } from '../../test/utils'
 
 /**
@@ -87,7 +88,9 @@ describe('The shown first tab', () => {
         const border = parseFloat(getComputedStyle(field).borderLeftWidth)
         expect(border).toBe(1)
         // The strip's visible box: its padding box (it clips there).
-        const visible = { left: s.left + strip.clientLeft, right: s.left + strip.clientLeft + strip.clientWidth, top: s.top + strip.clientTop, bottom: s.top + strip.clientTop + strip.clientHeight }
+        // (No border: its rect, whose width is not rounded as `clientWidth`.)
+        expect(strip.clientLeft).toBe(0)
+        const visible = { left: s.left, right: s.right, top: s.top, bottom: s.bottom }
         // Painted: the hairline's column differs from the surface beside it
         // (inside the tab, on its surface).
         const y = f.top + 12
@@ -139,4 +142,294 @@ describe('The shown first tab', () => {
         await edges(window, window)
         expect(pane.tabs.tabs()).toHaveLength(1)
     })
+})
+
+// ==============================================================================
+// C6. The pane bar when there is no room
+// ==============================================================================
+//
+// The lead's design: (a) room for all, tabs at their natural width, a label
+// capped at 22ch; (b) not enough, the tabs that are not the field shrink
+// together to a floor (icon, four characters, close), the field last to a
+// higher one (fourteen characters, or the strip's width); (c) every tab at
+// its floor, the strip scrolls, the shown tab wholly in view. "+" stands
+// after the strip, never over a tab; the reserved insets stay clear.
+// Measured at five widths, five sets of tabs, the shown tab first, in the
+// middle and last, the demo's insets and none, one pane and two.
+
+const LONG = 'the quarterly planning notes for the editor team, with every decision we took and why we took it, in order of when.md'
+const SETS: Record<string, string[]> = {
+    short: ['a.md'],
+    long: [LONG],
+    mixed: ['notes.md', 'a rather longer file name.md', 'x.ts'],
+    eight: ['alpha.md', 'beta notes.md', 'gamma.ts', 'delta.md', 'epsilon readme.md', 'zeta.css', 'eta.md', 'theta.md'],
+    twenty: Array.from({ length: 20 }, (_, i) => `note ${i + 1} of twenty.md`),
+}
+/** The demo's insets (App.css): the lights' 72px, the switch's 98px. */
+const DEMO_INSETS = { start: 72, end: 98 }
+
+/** A workspace in `chrome: 'window'` whose panes come with `sets` (one
+ *  per pane, in order) already open, `shown` the index shown in each. */
+async function openWith(sets: string[][], shown: (count: number) => number, width: number, insets: { start: number; end: number } | null) {
+    const files: Record<string, string> = {}
+    for (const set of sets) for (const path of set) files[path] = `# ${path}\n`
+    const vault = await Vault.open(memoryVfs(files), { watch: false })
+    const element = document.createElement('div')
+    Object.assign(element.style, { width: `${width}px`, height: '400px' })
+    if (insets) {
+        element.style.setProperty('--ezco-mde-head-inset-start', `${insets.start}px`)
+        element.style.setProperty('--ezco-mde-head-inset-end', `${insets.end}px`)
+    }
+    document.body.appendChild(element)
+    const queue = [...sets]
+    const groups: TabGroup[] = []
+    const workspace = createWorkspace({
+        element,
+        chrome: 'window',
+        tabs: (init) => {
+            // The pane comes with its tabs (a host's model, restored).
+            const group = createTabGroup(init)
+            const set = queue.shift() ?? []
+            for (const path of set) group.open(path, { newTab: true })
+            if (set.length) group.activate(group.tabs()[shown(set.length)].id)
+            groups.push(group)
+            return group
+        },
+        editor: () => ({ fs: { fs: vault.fs, autoSave: false }, search: vault.search, files: vault.files, settings: false }),
+    })
+    made.push({ workspace, element, vault })
+    for (let i = 1; i < sets.length; i++) workspace.split('row', workspace.panes()[i - 1])
+    for (const pane of workspace.panes()) {
+        await waitFor(() => !!bar(pane.element)?.querySelector('.cm-toolbar-input') && persistenceOf(pane.editor)?.options.filepath === pane.tabs.active()?.path, 5000)
+    }
+    // A split's new pane opens its field: put the focus away, as at rest.
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    await settled(element)
+    return { workspace, element }
+}
+
+/** Every bar laid out and still: the strips' scroll and every tab's box
+ *  the same over two looks a few frames apart (the strip settles a frame
+ *  after a change and once more after 80 ms). */
+async function settled(element: HTMLElement) {
+    const look = () => JSON.stringify([...element.querySelectorAll<HTMLElement>('.ezco-mde-pane-bar:not([hidden]) .cm-toolbar-strip')].map((strip) => [strip.scrollLeft, strip.className, [...strip.parentElement!.querySelectorAll('.cm-toolbar-tab, .cm-toolbar-input-container')].map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.width] })]))
+    let last = ''
+    await waitFor(async () => {
+        await frames(4)
+        await new Promise((r) => setTimeout(r, 100))
+        const now = look()
+        const same = now === last
+        last = now
+        return same
+    }, 30000)
+}
+
+type Box = { left: number; right: number; top: number; bottom: number }
+const boxOf = (e: Element): Box => {
+    const r = e.getBoundingClientRect()
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+}
+const EPS = 0.5
+const meets = (a: Box, b: Box) => a.left < b.right - EPS && b.left < a.right - EPS && a.top < b.bottom - EPS && b.top < a.bottom - EPS
+const clip = (a: Box, b: Box): Box | null => {
+    const c = { left: Math.max(a.left, b.left), right: Math.min(a.right, b.right), top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom) }
+    return c.right - c.left > EPS && c.bottom - c.top > EPS ? c : null
+}
+const inside = (a: Box, b: Box) => a.left >= b.left - EPS && a.right <= b.right + EPS && a.top >= b.top - EPS && a.bottom <= b.bottom + EPS
+
+/** The width of `n` characters in `el`'s font. */
+function chars(el: Element, n: number): number {
+    const probe = document.createElement('span')
+    probe.textContent = '0'.repeat(n)
+    const cs = getComputedStyle(el)
+    Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre', font: cs.font, letterSpacing: cs.letterSpacing })
+    document.body.appendChild(probe)
+    const w = probe.getBoundingClientRect().width
+    probe.remove()
+    return w
+}
+
+/** A part's natural width: what it holds less its text, plus the text's
+ *  whole width (measured on the text, whatever is drawn). */
+function natural(box: HTMLElement, text: HTMLElement): { width: number; rest: number; pad: number; text: number } {
+    const cs = getComputedStyle(text)
+    const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)
+    let textWidth: number
+    if (text instanceof HTMLInputElement) {
+        const probe = document.createElement('span')
+        probe.textContent = text.value || text.placeholder
+        Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre', font: cs.font, letterSpacing: cs.letterSpacing })
+        document.body.appendChild(probe)
+        // Being typed in or empty, the field keeps room to type (its own
+        // `min-width`).
+        textWidth = Math.max(probe.getBoundingClientRect().width, (parseFloat(cs.minWidth) || 0) - pad)
+        probe.remove()
+    } else {
+        const range = document.createRange()
+        range.selectNodeContents(text)
+        textWidth = range.getBoundingClientRect().width
+    }
+    const rest = box.getBoundingClientRect().width - text.getBoundingClientRect().width
+    return { width: rest + pad + textWidth, rest, pad, text: textWidth }
+}
+
+/** What is wrong with the bars of `element`, by the design's rules. */
+function problemsIn(element: HTMLElement, insets: { start: number; end: number } | null, where: string): string[] {
+    const problems: string[] = []
+    const say = (what: string) => problems.push(`${where}: ${what}`)
+    for (const pane of element.querySelectorAll<HTMLElement>(':scope > .ezco-mde-pane')) {
+        const head = pane.querySelector<HTMLElement>(':scope > .ezco-mde-pane-head')!
+        const b = bar(pane)!
+        const strip = b.querySelector<HTMLElement>('.cm-toolbar-strip')!
+        const add = b.querySelector<HTMLElement>('.cm-toolbar-tab-add')!
+        const field = b.querySelector<HTMLElement>('.cm-toolbar-input-container')!
+        const input = field.querySelector<HTMLInputElement>('.cm-toolbar-input')!
+        const tabs = [...strip.querySelectorAll<HTMLElement>('.cm-toolbar-tab:not(.cm-toolbar-tab-add)')]
+        const s = boxOf(strip)
+        const visible: Box = s
+        const h = boxOf(head)
+        // "+" is outside the strip, after it.
+        if (strip.contains(add)) say('"+" inside the strip')
+        // The parts, in order: the tabs and the field.
+        const parts: { el: HTMLElement; box: Box; field: boolean }[] = [
+            ...tabs.map((el) => ({ el, box: boxOf(el), field: false })),
+            { el: field, box: boxOf(field), field: true },
+        ]
+        for (let i = 0; i < parts.length; i++) {
+            for (let j = i + 1; j < parts.length; j++) if (meets(parts[i].box, parts[j].box)) say(`tabs ${i} and ${j} overlap`)
+        }
+        const a = boxOf(add)
+        if (!inside(a, h)) say('"+" outside the bar')
+        for (const part of parts) {
+            const seen = clip(part.box, visible)
+            if (seen && meets(seen, a)) say(`"+" over ${part.field ? 'the field' : part.el.title}`)
+        }
+        // The reserved room at a top pane's ends.
+        const edges = pane.dataset.edges ?? ''
+        if (insets && edges.includes('top')) {
+            const reserved: Box[] = []
+            if (edges.includes('start')) reserved.push({ left: h.left, right: h.left + insets.start, top: h.top, bottom: h.bottom })
+            if (edges.includes('end')) reserved.push({ left: h.right - insets.end, right: h.right, top: h.top, bottom: h.bottom })
+            for (const r of reserved) {
+                if (meets(r, a)) say('"+" in the reserved room')
+                if (meets(r, visible)) say('the strip in the reserved room')
+                for (const part of parts) {
+                    const seen = clip(part.box, visible)
+                    if (seen && meets(r, seen)) say('a tab in the reserved room')
+                }
+            }
+        }
+        // The shown tab wholly in view.
+        if (!inside(boxOf(field), visible)) say(`the field not wholly in view (${JSON.stringify(boxOf(field))} in ${JSON.stringify(visible)})`)
+        // Floors: never narrower; and overflow only with every tab at it.
+        const pad4 = (el: HTMLElement) => chars(el, 4)
+        let allAtFloor = true
+        const above: string[] = []
+        for (const tab of tabs) {
+            const label = tab.querySelector<HTMLElement>('.cm-toolbar-tab-label')!
+            const n = natural(tab, label)
+            const floor = Math.min(n.width, n.rest + n.pad + pad4(label))
+            const w = tab.getBoundingClientRect().width
+            if (w < floor - EPS) say(`${tab.title} under its floor (${w} < ${floor})`)
+            if (w > floor + 1.5) {
+                allAtFloor = false
+                above.push(`${tab.title} ${w.toFixed(1)} > ${floor.toFixed(1)}`)
+            }
+            // A label cut shows an ellipsis.
+            if (label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow !== 'ellipsis') say(`${tab.title} cut without an ellipsis`)
+        }
+        const fn = natural(field, input)
+        const fieldFloor = Math.min(fn.width, fn.rest + fn.pad + chars(input, 14), strip.getBoundingClientRect().width - parseFloat(getComputedStyle(strip).paddingLeft) - parseFloat(getComputedStyle(strip).paddingRight))
+        const fw = field.getBoundingClientRect().width
+        if (fw < fieldFloor - EPS) say(`the field under its floor (${fw} < ${fieldFloor})`)
+        if (fw > fieldFloor + 1.5) {
+            allAtFloor = false
+            above.push(`the field ${fw.toFixed(1)} > ${fieldFloor.toFixed(1)}`)
+        }
+        if (input.scrollWidth > input.clientWidth && getComputedStyle(input).textOverflow !== 'ellipsis') say('the field cut without an ellipsis')
+        if (strip.scrollWidth > strip.clientWidth + 1 && !allAtFloor) say(`the strip scrolls (${strip.scrollWidth} > ${strip.clientWidth}) before every tab is at its floor (${above.join(', ')})`)
+    }
+    return problems
+}
+
+describe('The pane bar with little room', () => {
+    const WIDTHS = [1400, 1000, 700, 480, 360]
+    const SHOWN: Record<string, (n: number) => number> = { first: () => 0, middle: (n) => Math.floor(n / 2), last: (n) => n - 1 }
+
+    for (const [setName, set] of Object.entries(SETS)) {
+        it(`one pane, ${setName}: every width, the shown tab first, in the middle and last, with the demo's insets and none`, async () => {
+            const problems: string[] = []
+            for (const [shownName, shown] of Object.entries(SHOWN)) {
+                if (set.length === 1 && shownName !== 'first') continue
+                for (const insets of [DEMO_INSETS, null]) {
+                    const { element } = await openWith([set], shown, WIDTHS[0], insets)
+                    for (const width of WIDTHS) {
+                        element.style.width = `${width}px`
+                        await settled(element)
+                        problems.push(...problemsIn(element, insets, `${width}px, ${shownName}, ${insets ? 'insets' : 'no insets'}`))
+                    }
+                    const done = made.pop()!
+                    done.workspace.destroy()
+                    done.element.remove()
+                    done.vault.close()
+                }
+            }
+            expect(problems).toEqual([])
+        }, 180_000)
+    }
+
+    for (const width of [1000, 700]) {
+        it(`two panes side by side at ${width}px: eight and three, the shown tab last`, async () => {
+            const problems: string[] = []
+            for (const insets of [DEMO_INSETS, null]) {
+                const { element } = await openWith([SETS.eight, SETS.mixed], SHOWN.last, width, insets)
+                expect(element.querySelectorAll(':scope > .ezco-mde-pane')).toHaveLength(2)
+                problems.push(...problemsIn(element, insets, `${width}px, ${insets ? 'insets' : 'no insets'}`))
+                const done = made.pop()!
+                done.workspace.destroy()
+                done.element.remove()
+                done.vault.close()
+            }
+            expect(problems).toEqual([])
+        }, 60_000)
+    }
+
+    it('keeps the shown tab in view when a tab opens, and a long path typed in the field scrolls inside it, never under "+" (480px)', async () => {
+        const { workspace, element } = await openWith([SETS.eight], SHOWN.first, 480, DEMO_INSETS)
+        const pane = workspace.panes()[0]
+        pane.tabs.open('theta.md', { newTab: false })
+        // A new tab at the end, shown: in view.
+        pane.tabs.open(null, { newTab: true })
+        await waitFor(() => !!bar(pane.element)?.querySelector('.cm-toolbar-input') && document.activeElement === bar(pane.element)!.querySelector('.cm-toolbar-input'), 5000)
+        await settled(element)
+        expect(problemsIn(element, DEMO_INSETS, 'a new tab')).toEqual([])
+        const input = bar(pane.element)!.querySelector<HTMLInputElement>('.cm-toolbar-input')!
+        await userEvent.keyboard('notes/projects/2026/the quarterly planning notes for the editor team with every decision')
+        await settled(element)
+        expect(input.value.length).toBeGreaterThan(60)
+        // Scrolls inside the field: its text wider than it.
+        expect(input.scrollWidth).toBeGreaterThan(input.clientWidth)
+        expect(problemsIn(element, DEMO_INSETS, 'typing')).toEqual([])
+        await userEvent.keyboard('{Escape}')
+    }, 60_000)
+
+    it('fades an end of the strip only while there is more past it', async () => {
+        const { workspace, element } = await openWith([SETS.twenty], SHOWN.middle, 700, null)
+        const strip = bar(workspace.panes()[0].element)!.querySelector<HTMLElement>('.cm-toolbar-strip')!
+        expect(strip.scrollWidth).toBeGreaterThan(strip.clientWidth)
+        expect(strip.classList.contains('cm-toolbar-strip-more-left')).toBe(true)
+        expect(strip.classList.contains('cm-toolbar-strip-more-right')).toBe(true)
+        expect(getComputedStyle(strip).maskImage).toContain('linear-gradient')
+        strip.scrollLeft = 0
+        await waitFor(() => !strip.classList.contains('cm-toolbar-strip-more-left'), 3000)
+        expect(strip.classList.contains('cm-toolbar-strip-more-right')).toBe(true)
+        strip.scrollLeft = strip.scrollWidth
+        await waitFor(() => !strip.classList.contains('cm-toolbar-strip-more-right'), 3000)
+        expect(strip.classList.contains('cm-toolbar-strip-more-left')).toBe(true)
+        // Wide: nothing past either end, no fade.
+        element.style.width = '6000px'
+        await settled(element)
+        expect(strip.scrollWidth).toBeLessThanOrEqual(strip.clientWidth)
+        expect(getComputedStyle(strip).maskImage).toBe('none')
+    }, 60_000)
 })

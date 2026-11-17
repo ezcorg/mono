@@ -768,7 +768,15 @@ demo. So, for any change that shows:
   change a tab's look there, once. A rule after the spread with the same
   selector as one of the strip's replaces it whole (a duplicate key in
   the style object): the pane's sticky "+" rule did, and the "+" took a
-  tab's border. Give an override a selector of its own. `idle` waits on hidden tabs' pending writes too
+  tab's border. Give an override a selector of its own. With little room a
+  pane's tabs shrink in stages (m8 C6, README "Tabs and splits"): the
+  floors are `min(natural, N ch)` from `--cm-tab-natural`/`--cm-tab-rest`,
+  which `TabStrip.measure` publishes (a rest measured as box less text
+  held a box wider than it needed, for ever); the field's shrink weight
+  is 0.0001 and the strip's `::after` an empty item of weight 1 (flexbox
+  hands out only that sum's share of the overflow when it is under 1, so
+  the field alone never shrank). "+" is the strip's sibling in a pane
+  (`addAfterStrip`), still inside a code window's strip. `idle` waits on hidden tabs' pending writes too
   (`state().workspace.behind`). Panes are placed by
   `inset-inline-start`/`top`/sizes in one container and never re-parented
   (an iframe in a moved pane reloads). A code file's `load` event comes

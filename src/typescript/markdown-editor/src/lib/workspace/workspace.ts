@@ -63,6 +63,14 @@ export interface WorkspaceOptions {
      *  ⌘⇧[), for a host whose keys reach the page (eznote). `web` (the
      *  default) keeps the ⌥ ones a web page can take. */
     keys?: 'web' | 'native'
+    /** `window`: the top panes' heads are the host window's title bar
+     *  (`ezco-mde-workspace--window` on the element, styles.ts): as tall as
+     *  `--ezco-mde-head-height` (40px), the tabs on its floor, their labels
+     *  centred 15px above its bottom edge. With either, a host keeps room
+     *  at the top heads' ends by `--ezco-mde-head-inset-start` and
+     *  `--ezco-mde-head-inset-end`. `plain` (the default): a bar of tabs
+     *  over each pane. */
+    chrome?: 'plain' | 'window'
 }
 
 export type WorkspaceEvent =
@@ -110,6 +118,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
     const root = options.element
     const prefix = `ws${++workspaces}`
     root.classList.add('ezco-mde-workspace')
+    if (options.chrome === 'window') root.classList.add('ezco-mde-workspace--window')
     const splits = (options.splits ?? createSplits)(root)
     const makeTabs = options.tabs ?? createTabGroup
     const panes: WorkspacePane[] = []
@@ -619,7 +628,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             }
             splits.destroy()
             listeners.clear()
-            root.classList.remove('ezco-mde-workspace')
+            root.classList.remove('ezco-mde-workspace', 'ezco-mde-workspace--window')
         },
     }
 }

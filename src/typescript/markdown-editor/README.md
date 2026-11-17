@@ -758,6 +758,7 @@ const workspace = createWorkspace({
     open: 'index.md',        // the first tab
     editor: () => ({ fs: { fs: vault.fs, autoSave: true }, search: vault.search, files: vault.files, links: { resolver: vault.links, index: vault.links } }),
     keys: 'native',          // a host whose keys reach the page (eznote): ⌘T, ⌘W, ⌘⇧], ⌘⇧[
+    chrome: 'window',        // the top panes' heads are the window's title bar (below)
     // tabs: (init) => myTabGroup(init),       // the tab model (`TabGroup`), `createTabGroup` by default
     // splits: (container) => myLayout(container), // the layout (`Splits`), `createSplits` by default
 })
@@ -801,10 +802,40 @@ const workspace = createWorkspace({
 - The keys (`keys.newTab`, `closeTab`, `nextTab`, `previousTab`,
   `splitRight`, `splitDown`, `nextPane`, `previousPane`: Keys below) work
   from anywhere in a pane.
+- With little room (a narrow window, many tabs, long names; m8 C6), in
+  order: (a) every tab at its natural width, a name capped at 22
+  characters; (b) the tabs that are not the shown one shrink together,
+  their names cut with an ellipsis, down to their icon, four characters
+  and the ×; the shown tab (the field, where a path is typed) shrinks
+  last, to fourteen characters, or the strip's width where that is less.
+  A floor is never wider than the name, and icons, dots and × never
+  shrink. (c) Every tab at its floor and still no room: the strip scrolls
+  sideways (the wheel, a touch drag, the keys that switch tabs), the shown
+  tab kept wholly in view when it is shown, when the bar resizes and when
+  a tab opens, and an end with more past it fades. Scroll rather than a
+  menu of the tabs that do not fit: the strip already scrolls and keeps
+  its place across a switch, and the palette lists the tabs by name; a
+  menu would be a second way to do the same. "+" stands after the strip,
+  outside what scrolls (`ToolbarHost.addAfterStrip`): after the last tab
+  while they fit, at the strip's end once it scrolls, never over a tab.
+  A long path typed in the field scrolls inside the field. A code
+  window's strip keeps scrolling as before (its tabs do not shrink: a
+  fence's first tab keeps the gutter's column, and short names such as
+  `js` would gain room from a floor).
 - A pane says which edges of the workspace it stands on (`data-edges`:
   `top`, `bottom`, `start`, `end`), for a host whose chrome meets the
   panes there (the demo's title bar: the traffic lights before the tabs
-  of the top-start pane, the theme switch after the top-end pane's).
+  of the top-start pane, the theme switch after the top-end pane's). A
+  host keeps room there with two custom properties on any ancestor,
+  `--ezco-mde-head-inset-start` and `--ezco-mde-head-inset-end` (0 by
+  default), added to the head's own 8px at the start of the top-start
+  pane's head and the end of the top-end pane's: nothing of the strip or
+  "+" stands in that room. `chrome: 'window'` (`ezco-mde-workspace--window`)
+  makes the top heads a window's title bar: `--ezco-mde-head-height` tall
+  (40px), the tabs on its floor, their names centred 15px above its
+  bottom edge, where a host centres its own controls (25px down a 40px
+  bar). The demo sets the insets from its lights (72px) and theme switch
+  (98px) and nothing else of the heads.
 - The demo shows a workspace under `?tabs` (the header's "tabs and
   splits" link), its title bar the top panes' heads; eznote's window is
   one.

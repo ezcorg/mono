@@ -608,6 +608,9 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                                 // ⌘/Ctrl on a row asks for a new tab only
                                 // where the host can open one.
                                 newTabs: !!extension.options.tabs.openInNewTab,
+                                // "+" on the bar after the strip, never over
+                                // a tab (m8 C6: the strip scrolls under it).
+                                addAfterStrip: true,
                             }
                             : {}),
                         openFile(path, options) {

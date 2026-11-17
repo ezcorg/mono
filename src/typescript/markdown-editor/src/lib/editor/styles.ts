@@ -1701,32 +1701,121 @@ export const styleModule: StyleModule = new StyleModule({
     [`${PANE_HEAD} .cm-toolbar-panel.ezco-mde-tabbar .cm-toolbar-input`]: {
         color: 'var(--ezco-mde-fg)',
     },
-    // "+" stays in view at the strip's end when the tabs outgrow it (seven
-    // tabs squeezed it to a sliver): sticky in the strip, which scrolls
-    // sideways, on the head's surface. A selector of its own: written as
-    // the strip's own "+" rule's key, it replaced that rule in this object
-    // (a duplicate key), and the "+" took a tab's hairline and tint (the
-    // maintainer's "border styling it shouldn't").
-    // Sticky holds only within its parent's box: in the tabs after the field
-    // it could not leave that group, so with the strip scrolled to show the
-    // field, "+" stood half past the strip's end, under the demo's theme
-    // switch. The group is laid out as the strip's own items, so "+" sticks
-    // to the strip's visible end whatever its scroll.
-    [`${PANE_HEAD} .cm-toolbar-tabs.cm-toolbar-tabs-after`]: {
+    // ── When there is no room (m8 C6, the lead's design) ──
+    // Three stages, in order. (a) Room for all: every tab at its natural
+    // width, its label capped at 22ch. (b) Not enough: the tabs that are
+    // not the field shrink together, their labels cut with an ellipsis,
+    // down to a floor of the icon, four characters and the close button;
+    // the field (the shown tab, the search field) shrinks last, to a floor
+    // of fourteen characters, or the strip's width where that is less. A
+    // floor is never wider than the name (`min(natural, N ch)`: TabStrip
+    // publishes `--cm-tab-natural` and `--cm-tab-rest`), so a short name is
+    // never widened. Icons, the dirty dot and the close button never shrink;
+    // only the labels do. (c) Every tab at its floor and still no room: the
+    // strip scrolls sideways (the wheel, a touch drag, the keys), and the
+    // shown tab is kept wholly in view (TabStrip's `reveal`), its ends
+    // fading while there is more past them. Scroll, not a menu of the tabs
+    // that do not fit: the strip already scrolls and keeps its place across
+    // a switch (workspace.ts), the palette lists the tabs by name, and a
+    // menu would be a second way to do the same.
+    //
+    // The tab groups are laid out as the strip's own items, so every tab
+    // shrinks against every other.
+    [`${PANE_HEAD} .cm-toolbar-tabs.cm-toolbar-tabs-before, ${PANE_HEAD} .cm-toolbar-tabs.cm-toolbar-tabs-after`]: {
         display: 'contents',
+    },
+    [`${PANE_HEAD} .cm-toolbar-tabs-before > .cm-toolbar-tab`]: {
+        'margin-inline-end': '3px',
+        'align-self': 'flex-end',
     },
     [`${PANE_HEAD} .cm-toolbar-tabs-after > .cm-toolbar-tab`]: {
         'margin-inline-start': '3px',
         'align-self': 'flex-end',
     },
-    [`${PANE_HEAD} .cm-toolbar-tabs-after > .cm-toolbar-tab.cm-toolbar-tab-add`]: {
-        position: 'sticky',
-        'inset-inline-end': 0,
-        'z-index': 3,
-        background: 'var(--ezco-mde-bg)',
+    // The strip as wide as its tabs (so "+" follows the last), no wider
+    // than the bar leaves it (so "+" stays in view): "+" is the strip's
+    // sibling (`addAfterStrip`), outside what scrolls.
+    [`${PANE_HEAD} .cm-toolbar-panel.ezco-mde-tabbar > .cm-toolbar-strip`]: {
+        flex: '0 1 auto',
+        'min-width': 0,
     },
-    [`${PANE_HEAD} .cm-toolbar-tabs-after > .cm-toolbar-tab.cm-toolbar-tab-add:hover`]: {
-        background: 'color-mix(in srgb, var(--ezco-mde-fg) 6%, var(--ezco-mde-bg))',
+    [`${PANE_HEAD} .cm-toolbar-panel.ezco-mde-tabbar > .cm-toolbar-tab.cm-toolbar-tab-add`]: {
+        flex: 'none',
+        'align-self': 'flex-end',
+        'margin-inline-start': '3px',
+        'margin-bottom': '1px',
+    },
+    // A tab: shrinks with the others, to its floor.
+    [`${PANE_HEAD} .cm-toolbar-strip .cm-toolbar-tab:not(.cm-toolbar-tab-add)`]: {
+        '--cm-tab-floor': '4ch',
+        'box-sizing': 'border-box',
+        flex: '0 1 auto',
+        'max-width': 'none',
+        'min-width': 'calc(var(--cm-tab-rest, 0px) + min(var(--cm-tab-natural, 0px), var(--cm-tab-pad) + var(--cm-tab-floor)))',
+    },
+    [`${PANE_HEAD} .cm-toolbar-strip .cm-toolbar-tab > .cm-toolbar-tab-label`]: {
+        'box-sizing': 'border-box',
+        flex: '0 1 auto',
+        'min-width': 0,
+        'max-width': 'calc(var(--cm-tab-pad) + 22ch)',
+    },
+    // The field: shrinks last (a weight ten thousand times smaller: it
+    // gives a pixel for every ten thousand the others give, until they
+    // are at their floors), to its own floor. The strip's `::after` is an
+    // empty item of weight 1 and no width: flexbox hands out only part of
+    // the overflow when the weights left shrinking sum under 1, so with
+    // the field alone left it gave a ten-thousandth and the strip
+    // scrolled with the field still wide.
+    [`${PANE_HEAD} .cm-toolbar-strip > .cm-toolbar-input-container`]: {
+        '--cm-tab-floor': '14ch',
+        // In the field's own type, so `ch` is its characters'.
+        'font-family': 'var(--cm-font-family)',
+        'font-size': 'var(--cm-toolbar-font-size, var(--cm-font-size, 16px))',
+        flex: '0 0.0001 auto',
+        'min-width': 'min(100%, calc(var(--cm-tab-rest, 0px) + min(var(--cm-tab-natural, 0px), var(--cm-tab-pad) + var(--cm-tab-floor))))',
+    },
+    [`${PANE_HEAD} .cm-toolbar-strip > .cm-toolbar-input-container > .cm-toolbar-input`]: {
+        'box-sizing': 'border-box',
+        flex: '0 1 auto',
+        'min-width': 0,
+        'max-width': 'calc(var(--cm-tab-pad) + 22ch)',
+        'text-overflow': 'ellipsis',
+    },
+    // Being typed in, or empty (its placeholder): room to type.
+    [`${PANE_HEAD} .cm-toolbar-strip > .cm-toolbar-input-container > .cm-toolbar-input:focus, ${PANE_HEAD} .cm-toolbar-strip > .cm-toolbar-input-container > .cm-toolbar-input:placeholder-shown`]: {
+        'min-width': '8ch',
+    },
+    [`${PANE_HEAD} .cm-toolbar-strip::after`]: {
+        content: '""',
+        flex: '0 1 0px',
+        'min-width': 0,
+    },
+    // A label's padding (its gap after the icon column, and 4px after).
+    [`${PANE_HEAD} .cm-toolbar-strip`]: {
+        '--cm-tab-pad': 'calc(var(--cm-tab-col, 26px) - var(--cm-tab-lineno, 26px) + var(--cm-tab-gap, 13px) + 4px)',
+    },
+    // ── The room a host keeps (m8 C6) ──
+    // A top pane's head leaves room at its ends for what the host draws
+    // over it (a window's controls, a theme switch): the host sets
+    // `--ezco-mde-head-inset-start` and `--ezco-mde-head-inset-end` on any
+    // ancestor (0 by default), added to the head's own 8px. Only the panes
+    // on the workspace's top edge, at its start or end (`data-edges`,
+    // splits.ts), take them.
+    '.ezco-mde-workspace .ezco-mde-pane[data-edges~="top"][data-edges~="start"] > .ezco-mde-pane-head': {
+        'padding-inline-start': 'calc(8px + var(--ezco-mde-head-inset-start, 0px))',
+    },
+    '.ezco-mde-workspace .ezco-mde-pane[data-edges~="top"][data-edges~="end"] > .ezco-mde-pane-head': {
+        'padding-inline-end': 'calc(8px + var(--ezco-mde-head-inset-end, 0px))',
+    },
+    // `createWorkspace({ chrome: 'window' })`: the top panes' heads are the
+    // window's title bar, `--ezco-mde-head-height` tall (40px), the tabs
+    // standing on its floor. The tabs' labels are centred 15px above the
+    // head's bottom edge: a host's controls in the bar (a window's lights,
+    // a switch) are centred on that line (25px down a 40px bar).
+    '.ezco-mde-workspace.ezco-mde-workspace--window > .ezco-mde-pane[data-edges~="top"] > .ezco-mde-pane-head': {
+        'box-sizing': 'border-box',
+        'min-height': 'var(--ezco-mde-head-height, 40px)',
+        'padding-top': 'calc(var(--ezco-mde-head-height, 40px) - 31px)',
     },
     // A tab's bar (its toolbar and indicators): laid out as the head's own
     // children, drawn only while its tab is shown (workspace.ts keeps an

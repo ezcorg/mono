@@ -252,6 +252,9 @@ export interface ToolbarHost {
     closeTab?(id: string): void;
     /** "+" pressed: the host adds a block to the group and opens its field. */
     addTab?(): void;
+    /** "+" stands after the strip, outside the box that scrolls (a host's
+     *  bar of tabs: tab-strip.ts), not after the last tab inside it. */
+    addAfterStrip?: boolean;
     /** The host opens a file in a new tab when asked (`openFile`'s
      *  `newTab`): ⌘/Ctrl with Enter or a click on a file's row asks so.
      *  Without it those are Enter and a click (a code window's tabs are
@@ -748,7 +751,7 @@ export class ToolbarCore {
         }), (start, left) => {
             if (this.dom.style.getPropertyValue("--cm-toolbar-tab-start") !== start) this.dom.style.setProperty("--cm-toolbar-tab-start", start);
             if (this.dom.style.getPropertyValue("--cm-toolbar-tab-left") !== left) this.dom.style.setProperty("--cm-toolbar-tab-left", left);
-        });
+        }, { addAfterStrip: !!host.addAfterStrip });
         this.strip = this.tabStrip.dom;
         this.tabsBefore = this.tabStrip.tabsBefore;
         this.tabsAfter = this.tabStrip.tabsAfter;

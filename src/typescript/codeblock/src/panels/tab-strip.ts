@@ -18,7 +18,18 @@
  *   tabs and the field; Enter or Space shows a tab; Delete closes it.
  * - The dirty dot, in the close button's place until pointed at.
  * - The scroll: the strip scrolls sideways when the tabs outgrow it (the
- *   wheel scrolls it), and the shown tab is brought into view.
+ *   wheel scrolls it), and the shown tab is brought into view. While it is
+ *   scrolled off an end, that end is marked (`cm-toolbar-strip-more-left`,
+ *   `-more-right`, physical sides) for the look to fade it.
+ * - The floors a host's look may shrink the tabs to (m8 C6): each tab's
+ *   label and the field's input publish their natural width
+ *   (`--cm-tab-natural`) and the rest of their tab's (`--cm-tab-rest`), so
+ *   a floor can be `min(natural, N ch)` and never widen a short name.
+ *   Measured when the tabs change, the strip resizes or the field is typed
+ *   in; never per frame.
+ * - Where "+" stands: after the last tab, inside the strip, or (a host's
+ *   bar, `addAfterStrip`) right after the strip, outside what scrolls, so
+ *   the tabs pass under the strip's edge and never under "+".
  * - Where the field stands, from the strip's inline-start edge, published
  *   as `--cm-toolbar-tab-start` for the dropdown to hang from (and the
  *   physical `--cm-toolbar-tab-left`).
@@ -61,6 +72,7 @@ export class TabStrip {
     private addButton: HTMLButtonElement | null = null;
     private observer: ResizeObserver | null = null;
     private settleTimer: ReturnType<typeof setTimeout> | null = null;
+    private readonly addAfterStrip: boolean;
 
     /**
      * `fieldStart` is the field's first part (where it starts: an icon
@@ -72,7 +84,9 @@ export class TabStrip {
         private readonly fieldBox: HTMLElement,
         private readonly host: () => TabStripHost,
         private readonly placed: (start: string, left: string) => void,
+        options: { addAfterStrip?: boolean } = {},
     ) {
+        this.addAfterStrip = !!options.addAfterStrip;
         this.dom = document.createElement("div");
         this.dom.className = "cm-toolbar-strip";
         this.tabsBefore = document.createElement("div");
@@ -95,7 +109,10 @@ export class TabStrip {
 
         // Scrolled: the dropdown follows the field. The wheel's vertical turn
         // scrolls the strip sideways, toward the inline end, as a tab bar's.
-        this.dom.addEventListener("scroll", () => this.place());
+        this.dom.addEventListener("scroll", () => {
+            this.place();
+            this.markEdges();
+        }, { passive: true });
         this.dom.addEventListener("wheel", (e) => {
             if (this.dom.scrollWidth <= this.dom.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
             e.preventDefault();
@@ -109,6 +126,8 @@ export class TabStrip {
             this.observer.observe(this.dom);
             this.observer.observe(fieldBox);
         }
+        // Typed in: the field's natural width changed (its floor with it).
+        fieldBox.addEventListener("input", () => this.settle());
         mountTabStripStyles();
     }
 
@@ -138,13 +157,22 @@ export class TabStrip {
                 drawn.set(tab.id, part);
                 (i < active ? before : after).push(part.button);
             });
-            after.push(this.add());
+            if (!this.addAfterStrip) after.push(this.add());
         }
         this.drawn = drawn;
         place(this.tabsBefore, before);
         place(this.tabsAfter, after);
+        this.placeAdd();
         this.place();
         this.settle();
+    }
+
+    /** "+" after the strip, outside it (`addAfterStrip`), shown with tabs. */
+    private placeAdd() {
+        if (!this.addAfterStrip) return;
+        const add = this.add();
+        add.hidden = !this.tabbed;
+        if (this.dom.parentElement && this.dom.nextElementSibling !== add) this.dom.after(add);
     }
 
     /** Once laid out, the shown tab brought into view: in the next frame and
@@ -154,13 +182,72 @@ export class TabStrip {
      *  against itself. */
     settle() {
         requestAnimationFrame(() => {
-            if (this.dom.isConnected) this.reveal();
+            if (!this.dom.isConnected) return;
+            this.placeAdd();
+            this.measure();
+            this.reveal();
+            this.markEdges();
         });
         if (this.settleTimer) clearTimeout(this.settleTimer);
         this.settleTimer = setTimeout(() => {
             this.settleTimer = null;
-            if (this.dom.isConnected) this.reveal();
+            if (!this.dom.isConnected) return;
+            this.measure();
+            this.reveal();
+            this.markEdges();
         }, 80);
+    }
+
+    /**
+     * Each tab's natural label width and the rest of the tab, and the
+     * field's, as custom properties (`--cm-tab-natural`, `--cm-tab-rest`)
+     * for the look's floors. A part not drawn (a hidden tab's bar) measures
+     * nothing and is left as it was. An inner part's `scrollWidth` is its
+     * whole text however narrow it is drawn (a floor is never wider than
+     * the natural width, so it never holds the part wider than its text).
+     */
+    private measure() {
+        const parts: [HTMLElement, HTMLElement][] = [];
+        for (const { button, label } of this.drawn.values()) parts.push([button, label]);
+        const input = this.fieldBox.querySelector<HTMLElement>("input");
+        if (input) parts.push([this.fieldBox, input]);
+        for (const [box, inner] of parts) {
+            if (!box.isConnected || box.getClientRects().length === 0) continue;
+            // A pixel over: `scrollWidth` is rounded, and a floor a fraction
+            // under the text's width cut its last letter for an ellipsis.
+            const natural = inner.scrollWidth + 1;
+            // The rest: the box's own edges and its other parts (icon,
+            // close button), summed, never the box less the text (a box
+            // held wider by its floor would hold itself wider still).
+            const cs = getComputedStyle(box);
+            let rest = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+            for (const child of box.children) {
+                if (child === inner || !(child instanceof HTMLElement)) continue;
+                const c = getComputedStyle(child);
+                if (c.display === "none" || c.position === "absolute") continue;
+                rest += child.getBoundingClientRect().width + parseFloat(c.marginLeft) + parseFloat(c.marginRight);
+            }
+            const ic = getComputedStyle(inner);
+            rest += parseFloat(ic.marginLeft) + parseFloat(ic.marginRight);
+            rest = Math.ceil(rest * 100) / 100;
+            const n = `${natural}px`;
+            const r = `${rest}px`;
+            if (box.style.getPropertyValue("--cm-tab-natural") !== n) box.style.setProperty("--cm-tab-natural", n);
+            if (box.style.getPropertyValue("--cm-tab-rest") !== r) box.style.setProperty("--cm-tab-rest", r);
+        }
+    }
+
+    /** The strip's ends marked while there is more past them (physical
+     *  sides, so a right-to-left strip needs nothing of its own). */
+    private markEdges() {
+        const strip = this.dom;
+        const max = strip.scrollWidth - strip.clientWidth;
+        // In a right-to-left strip `scrollLeft` runs from 0 down to -max.
+        const fromLeft = this.rtl() ? max + strip.scrollLeft : strip.scrollLeft;
+        const left = max > 0.5 && fromLeft > 0.5;
+        const right = max > 0.5 && fromLeft < max - 0.5;
+        if (strip.classList.contains("cm-toolbar-strip-more-left") !== left) strip.classList.toggle("cm-toolbar-strip-more-left", left);
+        if (strip.classList.contains("cm-toolbar-strip-more-right") !== right) strip.classList.toggle("cm-toolbar-strip-more-right", right);
     }
 
     /** Where the field starts, from the strip's panel's inline-start edge
@@ -180,6 +267,7 @@ export class TabStrip {
         this.observer?.disconnect();
         this.observer = null;
         if (this.settleTimer) clearTimeout(this.settleTimer);
+        if (this.addAfterStrip) this.addButton?.remove();
     }
 
     // -----------------------------------------------------------------------
@@ -198,7 +286,10 @@ export class TabStrip {
         const b = this.fieldBox.getBoundingClientRect();
         const left = Math.min(a.left, b.left);
         const right = Math.max(a.right, b.right);
-        const clear = 16;
+        // Clear of the edge by the fade's 16px where there is room; a field
+        // as wide as the strip (its floor, at a phone's width) as clear as
+        // it can be, never pushed past the other end.
+        const clear = Math.max(0, Math.min(16, (s.width - (right - left)) / 2));
         if (left < s.left + clear) strip.scrollLeft -= s.left + clear - left;
         else if (right > s.right - clear) strip.scrollLeft += right - (s.right - clear);
     }
@@ -250,6 +341,8 @@ export class TabStrip {
         add.setAttribute("aria-label", "Open a file in a new tab");
         add.addEventListener("mousedown", (e) => e.preventDefault());
         add.addEventListener("click", (e) => { e.stopPropagation(); this.host().add(); });
+        // Outside the strip, its keys are not the strip's own listener's.
+        if (this.addAfterStrip) add.addEventListener("keydown", (e) => this.onKey(e));
         this.addButton = add;
         return add;
     }
@@ -258,10 +351,10 @@ export class TabStrip {
     private onKey(e: KeyboardEvent) {
         const target = e.target as HTMLElement;
         const tab = target.closest?.<HTMLElement>(".cm-toolbar-tab");
-        if (!tab || !this.dom.contains(tab)) return;
+        if (!tab || !(this.dom.contains(tab) || tab === this.addButton)) return;
         const id = tab.dataset.tab;
         // The tabs in order, the field in the shown tab's place, "+" last.
-        const stops: HTMLElement[] = [...this.tabsBefore.children as HTMLCollectionOf<HTMLElement>, this.fieldBox.querySelector<HTMLElement>("input") ?? this.fieldBox, ...this.tabsAfter.children as HTMLCollectionOf<HTMLElement>];
+        const stops: HTMLElement[] = [...this.tabsBefore.children as HTMLCollectionOf<HTMLElement>, this.fieldBox.querySelector<HTMLElement>("input") ?? this.fieldBox, ...this.tabsAfter.children as HTMLCollectionOf<HTMLElement>, ...(this.addAfterStrip && this.addButton && !this.addButton.hidden ? [this.addButton] : [])];
         const at = stops.indexOf(tab);
         const forward = this.rtl() ? "ArrowLeft" : "ArrowRight";
         const back = this.rtl() ? "ArrowRight" : "ArrowLeft";
@@ -567,6 +660,20 @@ const TAB_BASE = {
         scrollbarWidth: 'none',
     },
     '.cm-toolbar-strip::-webkit-scrollbar': {
+        display: 'none',
+    },
+    // An end with more past it fades over 16px (TabStrip marks it; the
+    // mask's colour is only its alpha).
+    '.cm-toolbar-strip.cm-toolbar-strip-more-left': {
+        maskImage: 'linear-gradient(to right, transparent, currentColor 16px)',
+    },
+    '.cm-toolbar-strip.cm-toolbar-strip-more-right': {
+        maskImage: 'linear-gradient(to left, transparent, currentColor 16px)',
+    },
+    '.cm-toolbar-strip.cm-toolbar-strip-more-left.cm-toolbar-strip-more-right': {
+        maskImage: 'linear-gradient(to right, transparent, currentColor 16px, currentColor calc(100% - 16px), transparent)',
+    },
+    '.cm-toolbar-tab.cm-toolbar-tab-add[hidden]': {
         display: 'none',
     },
     '.cm-toolbar-tabs': {

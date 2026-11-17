@@ -762,6 +762,9 @@ function App() {
         // focused pane's.
         const ws = createWorkspace({
           element: workspaceElRef.current,
+          // The top panes' heads are the window's title bar (App.css sets
+          // the room the lights and the theme switch keep).
+          chrome: 'window',
           open: filepath ?? null,
           editor: () => optionsFor(false),
         });
