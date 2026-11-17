@@ -47,16 +47,18 @@ head of its list of videos, which YouTube's own page draws (a
 `messageRenderer` entry put into the feed data, the same way removals are
 made: no script and no markup of ours runs in the page). It speaks for the
 items of that response only: a notice in a continuation sits where those
-items begin, and a response that was filtered carries none. The five
+items begin, and a response that was filtered carries none. The
 sentences, fixed in the plugin (no text of icanhaz, the model or the page
 is ever part of one), the first that holds:
 
 | when | the page says |
 |---|---|
 | icanhaz could not be reached | `ytfilter is off: icanhaz is not reachable.` |
-| no annotator or no local storage is granted (without storage nothing new is ever asked), or the call or an item was denied or revoked | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
+| no annotator or no local storage is granted (without storage nothing new is ever asked), or the call was denied or revoked, or every item that came back was | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
 | the budget is spent, where icanhaz says so (today it does not: see below) | `ytfilter is off: today's budget is spent.` |
-| the provider failed, or its replies could not be used | `ytfilter is off: the model's replies could not be used.` |
+| the provider failed, or its replies could not be used, for every item that came back | `ytfilter is off: the model's replies could not be used.` |
+| some videos were filtered, others denied or revoked | `ytfilter: some videos here were not checked (its grant at icanhaz was refused or revoked).` |
+| some videos were filtered, the model's replies for others could not be used | `ytfilter: some videos here were not checked (the model's replies could not be used).` |
 | new videos were left unasked by `fresh-asks-per-minute` | `ytfilter: some new videos here were not checked (too many this minute).` |
 
 A spent budget currently reads as the second sentence: icanhaz reports it

@@ -534,16 +534,26 @@ pub enum Off {
     Budget,
     /// The provider failed, or its replies could not be used.
     Unusable,
+    /// Some asked items were decided, and others `denied` or
+    /// `unavailable`: the filter was in force for part of the response.
+    PartlyRefused,
+    /// Some asked items were decided, and others `failed`. An uploader
+    /// whose title makes the model skip its line can cause this one, for
+    /// as long as icanhaz keeps the item's failure (code critique 1), and
+    /// no "off" sentence.
+    PartlyUnusable,
     /// Fresh items were left unasked by `fresh-asks-per-minute`.
     AsksCap,
 }
 
 impl Off {
-    pub const ALL: [Off; 5] = [
+    pub const ALL: [Off; 7] = [
         Off::Unreachable,
         Off::Refused,
         Off::Budget,
         Off::Unusable,
+        Off::PartlyRefused,
+        Off::PartlyUnusable,
         Off::AsksCap,
     ];
 
@@ -555,6 +565,12 @@ impl Off {
             Off::Refused => "ytfilter is off: its grant at icanhaz was refused or revoked.",
             Off::Budget => "ytfilter is off: today's budget is spent.",
             Off::Unusable => "ytfilter is off: the model's replies could not be used.",
+            Off::PartlyRefused => {
+                "ytfilter: some videos here were not checked (its grant at icanhaz was refused or revoked)."
+            }
+            Off::PartlyUnusable => {
+                "ytfilter: some videos here were not checked (the model's replies could not be used)."
+            }
             Off::AsksCap => {
                 "ytfilter: some new videos here were not checked (too many this minute)."
             }
@@ -602,8 +618,11 @@ pub enum Call {
 /// `None` when the filter was in force: every item decided, or `pending`
 /// (the answer is on its way and the next load has it; a notice on every
 /// cold page would be noise). An item `denied` or `unavailable` is
-/// [`Off::Refused`] and one `failed` is [`Off::Unusable`] even when others
-/// were decided: some of the feed was not filtered, and the page says why.
+/// [`Off::Refused`] and one `failed` is [`Off::Unusable`] when no asked
+/// item was decided: the filter was off for the whole response. Beside a
+/// decided item they are [`Off::PartlyRefused`] and
+/// [`Off::PartlyUnusable`] (code critique 1, and seen live: five videos
+/// removed under "ytfilter is off"): one item's failure says "some".
 pub fn off<'a>(
     call: Call,
     outcomes: impl IntoIterator<Item = &'a Outcome>,
@@ -616,14 +635,29 @@ pub fn off<'a>(
         Call::Failed | Call::Unmatched => reasons.push(Off::Unusable),
         Call::NotMade => {}
         Call::Answered => {
+            let mut decided = false;
+            let (mut refused, mut unusable) = (false, false);
             for outcome in outcomes {
                 match outcome {
-                    Outcome::Decided { .. } | Outcome::Pending => {}
-                    Outcome::Kept(Kept::Denied | Kept::Unavailable, _) => {
-                        reasons.push(Off::Refused);
-                    }
-                    Outcome::Kept(Kept::Failed, _) => reasons.push(Off::Unusable),
+                    Outcome::Decided { .. } => decided = true,
+                    Outcome::Pending => {}
+                    Outcome::Kept(Kept::Denied | Kept::Unavailable, _) => refused = true,
+                    Outcome::Kept(Kept::Failed, _) => unusable = true,
                 }
+            }
+            if refused {
+                reasons.push(if decided {
+                    Off::PartlyRefused
+                } else {
+                    Off::Refused
+                });
+            }
+            if unusable {
+                reasons.push(if decided {
+                    Off::PartlyUnusable
+                } else {
+                    Off::Unusable
+                });
             }
         }
     }
@@ -1260,6 +1294,14 @@ mod tests {
                 "ytfilter is off: the model's replies could not be used.",
             ),
             (
+                Off::PartlyRefused,
+                "ytfilter: some videos here were not checked (its grant at icanhaz was refused or revoked).",
+            ),
+            (
+                Off::PartlyUnusable,
+                "ytfilter: some videos here were not checked (the model's replies could not be used).",
+            ),
+            (
                 Off::AsksCap,
                 "ytfilter: some new videos here were not checked (too many this minute).",
             ),
@@ -1311,12 +1353,34 @@ mod tests {
             (Call::Failed, vec![], true, Some(Off::Unusable)),
             (Call::Unmatched, vec![], false, Some(Off::Unusable)),
             (Call::Unmatched, vec![], true, Some(Off::Unusable)),
-            // Per item, also beside decided ones.
+            // Per item. With nothing decided the filter is off for the
+            // response; beside a decided item only part of it is (code
+            // critique 1: one uploader's title must not say "off").
             (
                 Call::Answered,
                 vec![&decided, &denied],
                 false,
+                Some(Off::PartlyRefused),
+            ),
+            (Call::Answered, vec![&denied], false, Some(Off::Refused)),
+            (
+                Call::Answered,
+                vec![&pending, &denied],
+                false,
                 Some(Off::Refused),
+            ),
+            (Call::Answered, vec![&failed], false, Some(Off::Unusable)),
+            (
+                Call::Answered,
+                vec![&decided, &unavailable],
+                true,
+                Some(Off::PartlyRefused),
+            ),
+            (
+                Call::Answered,
+                vec![&decided, &failed],
+                true,
+                Some(Off::PartlyUnusable),
             ),
             (
                 Call::Answered,
@@ -1328,7 +1392,7 @@ mod tests {
                 Call::Answered,
                 vec![&decided, &failed],
                 false,
-                Some(Off::Unusable),
+                Some(Off::PartlyUnusable),
             ),
             (Call::Answered, vec![&pending], true, Some(Off::AsksCap)),
             (Call::Answered, vec![&decided], true, Some(Off::AsksCap)),
@@ -1349,7 +1413,13 @@ mod tests {
                 Call::Answered,
                 vec![&unavailable, &failed, &decided],
                 false,
-                Some(Off::Refused),
+                Some(Off::PartlyRefused),
+            ),
+            (
+                Call::Answered,
+                vec![&failed, &decided, &pending],
+                false,
+                Some(Off::PartlyUnusable),
             ),
         ];
         for (call, outcomes, capped, want) in cases {

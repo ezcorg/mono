@@ -712,8 +712,14 @@ screenshot of each in `shots/`.
   the cap it could once exhaust is counted on the user's own requests.
 - **A hostile daemon or model** chooses among five fixed sentences at
   most; no byte of theirs reaches the page.
-- **A hostile uploader** cannot make a notice appear or disappear by a
-  title: reasons are outcomes of the call, not content.
+- **A hostile uploader** cannot make a notice disappear by a title, and
+  can make one appear only one way: a title that makes the model skip
+  its line gets that item `failed`, and every page the video is on then
+  says `ytfilter: some videos here were not checked (the model's replies
+  could not be used).`, for as long as icanhaz keeps the failure (ten
+  minutes). Never an "is off" sentence while other items are decided
+  (fix round B, code critique 1; this line said "cannot make a notice
+  appear" until then).
 
 ### As built (the plugin, mission 7)
 
@@ -737,8 +743,9 @@ screenshot of each in `shots/`.
 | `service-error.capability(denied)` or `capability(unavailable)` | `Refused` |
 | `service-error.failed` | `Unusable` |
 | outcomes not matching the items asked (`match_answers`) | `Unusable` |
-| an item `denied` or `unavailable` (also beside decided ones) | `Refused` |
-| an item `failed`, or `annotated` without an annotation | `Unusable` |
+| an item `denied` or `unavailable`, no item decided | `Refused` |
+| an item `failed`, or `annotated` without an annotation, no item decided | `Unusable` |
+| the same beside a decided item (fix round B) | `PartlyRefused`, `PartlyUnusable` |
 | an item `pending`, or every item decided | none |
 | a fresh item left unasked by the cap (also when no call was made) | `AsksCap` |
 
