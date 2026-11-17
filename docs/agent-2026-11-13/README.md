@@ -61,6 +61,63 @@ before and after, are in `/work/handoff/shots-8/`, named by item.
 |---|---|---|---|---|
 | A1 | **The release builds build.** The tray's Tauri npm packages are pinned to its crates (`@tauri-apps/api ~2.10.1`, the notification plugin `~2.3.3`: the npm side moved down, since moving the crates up to 2.12 would rewrite the lockfile it shares with eznote), so `tauri build` needs no flag. Mission 7's tray code compiled as written; the tray now honours `$ICANHAZ_DATA_DIR` through the one reader `icanhazd` uses (socket, identity, store and jail there; test failing first). eznote's `tauri build` and `tauri dev` build the workspace packages they import first (`turbo run build --filter "eznote^..."`; turbo passes the toolchain's variables through; iroh-web's Rust crate is a build input). `build-wasm.sh` maps the checkout, `$CARGO_HOME` and the toolchain's source path to fixed names, so the five committed fixtures are rebuilt byte for byte (proved from a second checkout at another path with another `CARGO_HOME`: 15 artifacts identical; the limit is the compiler: another rustc builds other bytes, and `rust-toolchain.toml` says `stable`). The gate: `src/scripts/check-release.sh`. | `988f981b`, `44841a91`, `2ce85565`, `e0182281`, `d12ed8de`, `473d669d`, `8fbfe10f`, `e1c832d9`, `0bc338bf` | From a clean clone, after `pnpm install --frozen-lockfile`: `src/scripts/check-release.sh` (on a NixOS host `--bundles deb,rpm`: the AppImage step needs FHS paths). It refuses a dirty tree, builds the wasm guests, `witm`, `icanhazd` and `icanhaz`, the tray and eznote in release by the commands a maintainer runs (its header lists them), starts each once (the two Tauri apps under the display, failing on a blank web view) and fails if `git status --porcelain` is not empty after. | landed; Opus-built; the gate passed from a fresh clone at another path (26 min warm, tree clean after) and in the worktree (19 min); `check-icanhaz.sh` (42, 27, 137, 26, 190; 21, 8, 5, 3, 3) and `check-witmproxy.sh` (540, 547 with `remote`, 10, packaged) pass on it. Here: deb and rpm bundles for both apps; AppImage fails on this NixOS VM for both (SESSION.md) |
 
+### B. icanhaz, the tray app
+
+Checked in the release tray under Xvfb (shots `B*`, before and after);
+the builder's note, with what is true about components (B3) and the
+list of what still says witmproxy (B6), is [tray.md](tray.md). Typing
+into the WebKit window does not work on this Xvfb, so the shots show
+values that were already stored.
+
+| # | what | commit | how to try it | state |
+|---|---|---|---|---|
+| B1 | Text of several lines in the settings. No new kind in the shared settings WIT (`ezco:ezcap/forms`): applications declare against that package and held grants name its digest, so a new case would have stopped them (W2's hazard). A field is marked `multiline` on the daemon's side, beside `private`; values stay plain text, so stored ones read as before; 64 KiB at most. Multi-line now: annotate's `labels`, `heuristics`, `rules`, `policy`, `goals`, and inference's `models` (one a line; commas still work). The tray draws a text area; the CLI takes `name=@file:PATH` and prints one value exactly with `--field`. | `1f37ef23`, `a99c958d`, `e97fc330` | `icanhaz capability configure annotate rubric labels=@file:labels.txt`, then `icanhaz capability settings annotate --field labels` (byte for byte, the last newline included); `B1-labels-{before,after}.png`, `B1-policy-after.png` | landed |
+| B2 | annotate shows that it relies on inference: read from data (its component imports inference's interface), so the capability list says "relies on" and, on inference's page, "used by", linked both ways. annotate's page names the model it will ask and the backend that serves it, by the annotator's own lookup, and says so in a warning colour when no backend serves it. A blank `model` is annotate's own default (`claude-haiku-5-5`), not inference's first: that is what the annotator does. | `45aacb72` | open annotate in the tray; `B2-annotate-{before,after}.png`, `B2-annotate-served-after.png`, `B2-inference-after.png` | landed |
+| B3 | **Capability or component: the answer is below.** Components are titled by what they provide (one function on the daemon's side, used wherever a component is named); each capability names its provider ("provided by inference (shipped with icanhaz)", "with a filesystem grant", or "no provider installed"); the two lists open with one plain sentence each. The lookup bug behind `watch` is fixed. | `ba281f7e`, `7104a40b` | `src/scripts/check-icanhaz.sh` (the table test over the seven shipped components); `B3-list-{before,after}[-2].png`, `B3-component-{before,after}.png`, `B3-watch-after.png` | landed |
+| B4 | "— consent" is gone from the window title, `index.html`, the heading, the tray's tooltip, both notification titles and the broker's fallback page. | `b0279ee1` | `B4-title-{before,after}.png` | landed |
+| B5 | **Models can be discovered, for Anthropic and OpenAI-compatible backends: the answer is below.** A "discover" button beside `models` and `icanhaz capability models <backend>`, the operator's only. | `dd614bbf`, `c84c00c1`, `43e547e5` | `icanhaz capability configure inference work kind=anthropic base_url=https://api.anthropic.com api_key=@env:ANTHROPIC_API_KEY models=claude-haiku-5-5`, then `icanhaz capability models work`; `B5-models-before.png`, `B5-discover-list.png`, `B5-discover-added.png` | landed; **the real endpoints were not called** (below) |
+| B6 | icanhaz speaks of applications. Mentions of "witm" under `src/apps/icanhaz` went from 639 in 84 files to 167 in 47: all UI text, messages, comments, docs and tests say "an application" (the tests' application is `proxy`). No code matched on the name; nothing on the wire was renamed. | `e2d1f1ca`, `fc579433` | `rg -ci witm src/apps/icanhaz`; tray.md lists what stays and why | landed; what stays: the `icanhaz witmproxy` subcommand, built from witmproxy's own WIT (question 16), one stub test reading the same WIT, doc comments in the daemon's WIT files and one in an applied migration (rewording either changes a hash that is checked), and `next.md`, the pairing's own roadmap |
+
+Also from B: `src/scripts/check-tray.sh` (typecheck, fmt, clippy and the
+tray crate's tests: the tray was in no gate) and `check-release.sh
+--only tray|eznote|witm|icanhaz` (`3c0e2e6b`). B's gates on its last
+commit: `check-icanhaz.sh` (43, 27, 139, 26, 202; 21, 8, 5, 3, 3),
+`check-tray.sh` (11), `check-release.sh --only tray --bundles deb,rpm`
+and `--only icanhaz` (tree clean after each), `check-witmproxy.sh`
+(540, 547 with `remote`, 10, packaged).
+
+**B3, what is true.** (1) Every component was titled "root" because
+that is the name the build toolchain gives a component's world; it says
+nothing about the component. (2) A capability is something that can be
+granted. Four of the listed ones are grant kinds the daemon enforces at
+a gate of its own (filesystem, process, terminal, inference); `watch`
+and `workspace` are not kinds but interfaces used with a filesystem
+grant; `annotate` is a capability provided wholly by a component, with
+the daemon's own settings (the tray had listed it under "from other
+hosts"). (3) A component is code (WebAssembly, kept by hash) that
+provides a capability's interface; adding one grants nothing. (4) The
+tray found a capability's provider by the gate a component imports, and
+there is no `gate-watch`: so `watch` and `workspace` showed none while
+filesystem listed all three. A lookup bug, fixed: a capability's
+provider is the component that exports its interface.
+
+**B5, can the list be discovered.** Yes where the provider lists its
+models: Anthropic (`GET /v1/models`, paged) and OpenAI-compatible
+backends (`GET <base>/models`); `echo` has none. Discovery runs at the
+operator's action only (the tray's button, the CLI on the daemon's own
+socket; a page, a peer, an application and a loopback TCP caller are
+refused before anything is asked), with the backend's stored key and
+URL through the daemon's HTTP client; it stores nothing; it stops at
+10 s, 5 pages, 500 ids or 1 MiB a page and drops an id with control
+characters, markup or spaces. The form is never blocked; ticked models
+are appended to what was typed, and a typed model the provider did not
+list is kept. **Tested against local fakes only**: this VM's egress
+proxy puts the real key on `POST /v1/messages` and nothing else, so a
+real `GET /v1/models` cannot authenticate from here. One thing to check
+with a real key: Anthropic's page now shows `Authorization: Bearer` and
+a newer API version; discovery sends what the messages call sends
+(`x-api-key`, `2023-06-01`).
+
 ### C. markdown-editor
 
 Each item: a "before" shot from the untouched tree, the change, a test
