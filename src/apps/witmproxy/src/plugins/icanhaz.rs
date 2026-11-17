@@ -134,7 +134,7 @@ pub struct Running {
 
 /// What tests set when they bring a daemon up through [`start`]: the store
 /// key, so no test touches the machine's keychain.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct StartOverrides {
     pub(crate) db_key: Option<String>,
     /// Variables a child gets beside what it inherits (tests: a provider
@@ -150,14 +150,30 @@ pub(crate) struct StartOverrides {
     /// [`daemons::START_DEADLINE`] (tests: a debug `icanhazd` on a loaded
     /// machine).
     pub(crate) start_deadline: Option<std::time::Duration>,
+    /// witmproxy's database, where the saved copy of the grants is: a
+    /// proxy's start that steps down from a daemon that is gone removes
+    /// that daemon's copy from it. Without it (a test that does not save a
+    /// copy) a gone daemon is an outage, as for a one-off command.
+    pub(crate) db: Option<crate::db::Db>,
 }
 
 /// Bring up what `--plugins-icanhaz` names: nothing for `off`, a client for
 /// a URL (connected on first use, so a daemon not running yet is not fatal
 /// here), or the daemon itself, with its data under `instance_root/icanhaz`
 /// unless `--plugins-icanhaz-dir` says otherwise.
-pub async fn start(options: &IcanhazOptions, instance_root: &Path) -> Result<Option<Running>> {
-    start_with(options, instance_root, &StartOverrides::default()).await
+///
+/// `db` is witmproxy's database: `auto` stepping down from a daemon that is
+/// no longer installed removes that daemon's saved grants from it.
+pub async fn start(
+    options: &IcanhazOptions,
+    instance_root: &Path,
+    db: &crate::db::Db,
+) -> Result<Option<Running>> {
+    let overrides = StartOverrides {
+        db: Some(db.clone()),
+        ..StartOverrides::default()
+    };
+    start_with(options, instance_root, &overrides).await
 }
 
 // ==============================================================================
@@ -323,6 +339,23 @@ impl PinFile {
         std::fs::rename(&aside, &self.path)
             .with_context(|| format!("replace {}", self.path.display()))?;
         Ok(())
+    }
+
+    /// Remove what is recorded for this address (the binding forgotten,
+    /// when `auto` steps down from a daemon that is gone). `false` when
+    /// nothing was.
+    pub fn forget(&self) -> Result<bool> {
+        let mut pins = self.all().context("read the pins to update them")?;
+        if pins.remove(&self.address).is_none() {
+            return Ok(false);
+        }
+        let text = serde_json::to_vec_pretty(&pins).context("encode the pins")?;
+        let aside = self.path.with_extension("json.new");
+        crate::util::fs_secure::write_secret(&aside, text)
+            .with_context(|| format!("write {}", aside.display()))?;
+        std::fs::rename(&aside, &self.path)
+            .with_context(|| format!("replace {}", self.path.display()))?;
+        Ok(true)
     }
 
     /// Trust `identity` for this session.
@@ -809,7 +842,7 @@ pub(crate) async fn start_with(
 /// (`witm plugin add`) must not, since the daemon routes each served
 /// interface to the last session to declare it, and a command's socket
 /// closes when it exits, leaving the running proxy's route pointing at it.
-async fn start_serving(
+pub(crate) async fn start_serving(
     options: &IcanhazOptions,
     instance_root: &Path,
     overrides: &StartOverrides,
@@ -951,6 +984,9 @@ async fn start_auto(
     let mut resolution = icanhaz_auto::resolve(&search)
         .await
         .context("resolve --plugins-icanhaz auto")?;
+    if let Some(gone) = resolution.gone.take() {
+        resolution = step_down(resolution, gone, instance_root, overrides, serve).await;
+    }
     // The user's daemon: the session under the pin (the recorded one, else
     // the identity file beside the socket; `connect_remote` resolves it as
     // for `unix:`). A daemon this data directory never bound to that
@@ -1039,6 +1075,85 @@ async fn start_auto(
             say(&resolution, "none");
             Ok(None)
         }
+    }
+}
+
+/// `auto` found the user's daemon this data directory bound to no longer
+/// installed (`modes.md`, "Mission 8: a daemon that is gone", "What
+/// stepping down does"): at a proxy's start, once, (1) said at warn, with
+/// why and what does not carry over; (2) the binding forgotten, the saved
+/// copy of that daemon's grants first and the pin last, so a failure
+/// between them leaves the pin and the next start tries again; (3) the
+/// rest of the table, already in `resolution`. The design's (4), the
+/// plugins' grants asked afresh of the child, is not what a start does:
+/// an installed plugin holds nothing there until it is added again, as
+/// after a step up (`modes.md`, "As built").
+///
+/// Not at a one-off command's start (`serve` false: `witm plugin add`
+/// beside a proxy that may be running), nor without the database: then it
+/// is an outage, said, and the proxy's next start steps down. Nor when
+/// forgetting fails: an outage, said with the reason.
+// TODO: re-ask an installed plugin's grants at a daemon that holds none of
+// them, once the lead decides whether a start may (a prompt at a tray for
+// each plugin; a child approving silently).
+async fn step_down(
+    resolution: icanhaz_auto::Resolution,
+    gone: icanhaz_auto::Gone,
+    instance_root: &Path,
+    overrides: &StartOverrides,
+    serve: bool,
+) -> icanhaz_auto::Resolution {
+    let outage = |why: String| icanhaz_auto::Resolution {
+        to: icanhaz_auto::Resolved::UserDaemon {
+            socket: gone.socket.clone(),
+            recorded: true,
+        },
+        reason: format!(
+            "this data directory bound to the user's daemon at {} before; it is no longer \
+             installed, but {why}: an outage",
+            gone.socket.display()
+        ),
+        warnings: vec![format!(
+            "icanhaz: the user's daemon at {} is no longer installed ({}), but {why}. Until \
+             then it is an outage: plugins keep what the saved copy of their grants holds",
+            gone.socket.display(),
+            gone.why
+        )],
+        identity: None,
+        gone: None,
+    };
+    let Some(db) = overrides.db.as_ref().filter(|_| serve) else {
+        return outage("this command does not step down; the proxy's next start does".into());
+    };
+    let pins = match PinFile::new(instance_root, &format!("unix:{}", gone.socket.display())) {
+        Ok(pins) => pins,
+        Err(err) => return outage(format!("its pin cannot be forgotten ({err:#})")),
+    };
+    if let Err(err) = crate::plugins::mirror::forget_saved(db).await {
+        return outage(format!(
+            "the saved copy of its grants cannot be removed ({err:#})"
+        ));
+    }
+    if let Err(err) = pins.forget() {
+        return outage(format!("its pin cannot be forgotten ({err:#})"));
+    }
+    let goes_to = match &resolution.to {
+        icanhaz_auto::Resolved::Child { .. } => "a child",
+        _ => "no icanhaz",
+    };
+    let mut warnings = vec![format!(
+        "icanhaz: the user's daemon this data directory bound to (at {}, identity {}) is no \
+         longer installed: {}. witmproxy goes back to {goes_to}; its pin and the saved copy of \
+         its grants are removed, and grants and revocations made at that daemon do not carry \
+         over: an installed plugin holds nothing until it is added again (`witm plugin add`)",
+        gone.socket.display(),
+        icanhaz_client::session::fingerprint(&gone.pinned),
+        gone.why
+    )];
+    warnings.extend(resolution.warnings);
+    icanhaz_auto::Resolution {
+        warnings,
+        ..resolution
     }
 }
 

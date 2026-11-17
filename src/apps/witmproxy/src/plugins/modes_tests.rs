@@ -130,6 +130,7 @@ pub(super) fn overrides() -> StartOverrides {
         // A debug `icanhazd` beside a loaded machine took over the shipped
         // 30 s to say it was ready (item 8's run 1).
         start_deadline: Some(EVENT_DEADLINE),
+        db: None,
     }
 }
 

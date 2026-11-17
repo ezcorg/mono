@@ -98,6 +98,14 @@ pub struct DaemonConfig {
     /// (`ICANHAZ_APPLICATION=<name>=<key>,remote`); every other one is
     /// local-only.
     pub remote_applications: Vec<String>,
+    /// Who this daemon is, when it is the user's daemon (`icanhazd` run by
+    /// a person or a unit, the tray: [`crate::install_record::ICANHAZD`],
+    /// [`crate::install_record::TRAY`]): it then writes the install record
+    /// beside its Unix socket each time it starts serving it
+    /// ([`crate::install_record`]). `None` for a child (witmproxy's own,
+    /// which lives and dies with its parent) and an in-memory daemon:
+    /// neither is an install.
+    pub install_record: Option<&'static str>,
 }
 
 /// One in-memory transport the daemon serves.
@@ -148,6 +156,7 @@ impl DaemonConfig {
             app_sessions: AppSessions::new(),
             applications: Vec::new(),
             remote_applications: Vec::new(),
+            install_record: None,
         }
     }
 }
@@ -907,6 +916,20 @@ pub async fn run(
         ),
         None => None,
     };
+    // The user's daemon says which program serves this socket, now that it
+    // does: written at every start (a moved or upgraded program is named
+    // afresh) and never removed (it has to outlive the run). A daemon that
+    // cannot write it still serves: an application that finds no record
+    // reads it as "cannot tell", an outage, which is the safe side.
+    #[cfg(unix)]
+    if let (Some(kind), Some(home)) = (
+        config.install_record,
+        config.ws_unix.as_deref().and_then(Path::parent),
+    ) {
+        if let Err(e) = crate::install_record::write(home, kind) {
+            tracing::warn!(error = %format!("{e:#}"), "could not write the install record");
+        }
+    }
     #[cfg(not(unix))]
     if let Some(path) = &config.ws_unix {
         anyhow::bail!(

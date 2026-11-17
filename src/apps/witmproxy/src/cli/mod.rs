@@ -1304,9 +1304,13 @@ impl ResolvedCli {
                 .map(|a| a.unwrap_or("127.0.0.1:0"))
                 .filter_map(|a| a.parse::<std::net::SocketAddr>().ok()),
             );
-            icanhaz = crate::plugins::icanhaz::start(&self.config.plugins.icanhaz(), &app_dir)
-                .await
-                .context("bring up icanhaz")?;
+            icanhaz = crate::plugins::icanhaz::start(
+                &self.config.plugins.icanhaz(),
+                &app_dir,
+                &registry.db,
+            )
+            .await
+            .context("bring up icanhaz")?;
             if let Some(running) = &icanhaz {
                 registry.set_icanhaz(Some(running.icanhaz.clone()));
             }

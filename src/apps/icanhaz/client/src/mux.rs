@@ -920,6 +920,21 @@ pub fn own_uid() -> std::io::Result<u32> {
     }
     let (ours, _theirs) = std::os::unix::net::UnixStream::pair()?;
     ours.set_nonblocking(true)?;
-    let uid = tokio::net::UnixStream::from_std(ours)?.peer_cred()?.uid();
+    // Tokio's socket needs a reactor to be registered with; a caller
+    // outside a runtime (a synchronous check such as
+    // `crate::home::installed`, a plain `#[test]`) gets a throwaway one.
+    let read = |ours| -> std::io::Result<u32> {
+        Ok(tokio::net::UnixStream::from_std(ours)?.peer_cred()?.uid())
+    };
+    let uid = match tokio::runtime::Handle::try_current() {
+        Ok(_) => read(ours)?,
+        Err(_) => {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_io()
+                .build()?;
+            let _entered = runtime.enter();
+            read(ours)?
+        }
+    };
     Ok(*UID.get_or_init(|| uid))
 }

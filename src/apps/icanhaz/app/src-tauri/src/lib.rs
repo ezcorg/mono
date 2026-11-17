@@ -110,6 +110,9 @@ fn daemon_config(data_dir: Option<&Path>) -> DaemonConfig {
         // window rather than crash.
         applications: Vec::new(),
         remote_applications: Vec::new(),
+        // The tray is the user's daemon: it says which program serves the
+        // socket (`icanhaz_host::install_record`).
+        install_record: Some(icanhaz_host::install_record::TRAY),
     }
 }
 

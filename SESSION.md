@@ -2657,3 +2657,14 @@ Store busy (`store-busy`), found while fixing:
   `component-info` has no such field (kept for the browser's stubs), so
   annotate reads `icanhaz:annotate/annotate` there and `annotate` in the
   tray.
+
+## Mission 8, A3 (found on the way)
+
+- `witm run --user` still writes `/var/lib/witmproxy/update_cache.json`
+  (the update check ignores the user instance's root); as root it creates
+  `/var/lib/witmproxy` for it.
+- `icanhazd`'s store `icanhaz.db` is `0644` in its `0700` home (the home
+  protects it; the file itself does not).
+- `witm icanhaz …` (`CommandDaemon`) resolves `auto` without stepping
+  down: with the user's daemon gone it names the child's socket, which
+  no child serves until the next `witm run`.

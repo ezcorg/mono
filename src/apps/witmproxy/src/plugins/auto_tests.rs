@@ -356,6 +356,15 @@ async fn a_pin_recorded_under_one_spelling_of_the_home_is_found_under_another() 
     let root = dir.path().join("witmproxy");
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).expect("home");
+    // A daemon's home as it leaves it (else, its identity file absent, the
+    // daemon would be gone and `auto` step down: `modes.md`, "Mission 8").
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        let identity = home.join(icanhaz_client::session::IDENTITY_FILE);
+        std::fs::write(&identity, "a daemon's key").expect("identity");
+        std::fs::set_permissions(&identity, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    }
     std::fs::create_dir_all(dir.path().join("x")).expect("x");
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(&home, &link).expect("symlink");
@@ -648,4 +657,436 @@ async fn the_probes_identity_is_the_pin() {
     let resolution = resolve(&home, &root, None).await;
     assert_eq!(resolution.identity, Some(daemon.ready().identity));
     daemon.stop().await;
+}
+
+// ==============================================================================
+// A daemon that is gone: `auto` steps down (`modes.md`, "Mission 8")
+// ==============================================================================
+
+/// [`at`], with witmproxy's database, as a proxy's start has it (where a
+/// step down removes the old daemon's saved grants).
+fn at_with(home: &Path, db: &crate::db::Db) -> StartOverrides {
+    StartOverrides {
+        db: Some(db.clone()),
+        ..at(home)
+    }
+}
+
+/// A user's daemon as a person runs it: `program` (a link to the built
+/// `icanhazd`, so the test can delete it) serving `home`, not tied to a
+/// parent, so it writes the install record.
+async fn installed_daemon(home: &Path, program: &Path) -> ChildDaemon {
+    ChildDaemon::start_with(
+        program,
+        home,
+        Some(ANY_LOOPBACK_PORT),
+        ConsentMode::Auto,
+        None,
+        &[
+            ("ICANHAZ_DB_KEY", DB_KEY.into()),
+            ("ICANHAZ_CONSENT", "auto".into()),
+            // Not a child: lives on its own, as `icanhazd` in a unit.
+            ("ICANHAZ_EXIT_WITH_PARENT", "0".into()),
+        ],
+        crate::test_utils::EVENT_DEADLINE,
+    )
+    .await
+    .expect("icanhazd starts")
+}
+
+/// `icanhazd` under a name of the test's own in `dir`: a hard link (a copy
+/// across file systems), which the test deletes as an uninstall would.
+fn own_program(dir: &Path) -> PathBuf {
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    let program = bin.join("icanhazd");
+    if std::fs::hard_link(icanhazd(), &program).is_err() {
+        std::fs::copy(icanhazd(), &program).expect("a copy of icanhazd");
+    }
+    program
+}
+
+/// How many grants witmproxy's saved copy holds.
+async fn saved_rows(db: &crate::db::Db) -> i64 {
+    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM icanhaz_mirror")
+        .fetch_one(&db.pool)
+        .await
+        .expect("count");
+    n
+}
+
+/// The pin recorded for `home`'s socket in `root`.
+fn pin_of(root: &Path, home: &Path) -> Option<ezcap::PublicKey> {
+    let url = format!("unix:{}", icanhaz_client::home::socket_in(home).display());
+    icanhaz::PinFile::new(root, &url)
+        .expect("pins")
+        .recorded()
+        .expect("readable")
+}
+
+/// A registry over `icanhaz` and `db`.
+fn registry_over(db: &crate::db::Db, icanhaz: Icanhaz) -> PluginRegistry {
+    let mut registry = PluginRegistry::new(db.clone(), Runtime::try_default().expect("runtime"))
+        .expect("registry");
+    registry.set_icanhaz(Some(icanhaz));
+    registry
+}
+
+/// Bound to the installed daemon in `home` (pin recorded, a plugin's
+/// grants held there and saved), then the daemon stopped. Returns the
+/// plugin's id and the daemon's identity.
+async fn bind_then_stop(
+    home: &Path,
+    root: &Path,
+    program: &Path,
+    db: &crate::db::Db,
+) -> (String, ezcap::PublicKey) {
+    let daemon = installed_daemon(home, program).await;
+    let identity = daemon.ready().identity;
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), root, &at_with(home, db))
+        .await
+        .expect("bound")
+        .expect("not none");
+    assert!(
+        matches!(
+            running.resolution.as_ref().map(|r| &r.to),
+            Some(Resolved::UserDaemon {
+                recorded: false,
+                ..
+            })
+        ),
+        "{:?}",
+        running.resolution
+    );
+    let registry = registry_over(db, running.icanhaz.clone());
+    let id = install(&registry, &test_component_path().expect("built"), false).await;
+    registry.mirror().expect("a mirror").save().await;
+    drop(registry);
+    drop(running);
+    daemon.stop().await;
+    assert_eq!(pin_of(root, home), Some(identity), "pinned");
+    assert!(saved_rows(db).await > 0, "its grants saved");
+    (id, identity)
+}
+
+/// `icanhazd` run on its own writes the install record when it starts
+/// serving (`0600`, naming the program it runs as) and rewrites it at the
+/// next start; a child (witmproxy's own, tied to its parent) writes none,
+/// in its directory or the home.
+#[cfg(unix)]
+#[tokio::test]
+async fn icanhazd_writes_the_install_record_and_a_child_does_not() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let program = own_program(dir.path());
+    let record_path = home.join(icanhaz_client::home::INSTALL_RECORD);
+    let mut started = Vec::new();
+    for _ in 0..2 {
+        let daemon = installed_daemon(&home, &program).await;
+        let record = icanhaz_client::home::read_install_record(&home)
+            .expect("believed")
+            .expect("written");
+        assert_eq!(record.kind, "icanhazd");
+        assert_eq!(record.programs.first(), Some(&program), "{record:?}");
+        let mode = std::fs::metadata(&record_path)
+            .expect("there")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        started.push(
+            std::fs::metadata(&record_path)
+                .expect("there")
+                .modified()
+                .expect("mtime"),
+        );
+        daemon.stop().await;
+        assert!(record_path.exists(), "kept after it exits");
+    }
+    assert!(started[1] >= started[0], "rewritten at the next start");
+    // A child, in a home of its own and in witmproxy's directory.
+    let other = dir.path().join("other-home");
+    let child_like = tray_daemon(&other).await;
+    assert!(!other.join(icanhaz_client::home::INSTALL_RECORD).exists());
+    child_like.stop().await;
+    let running = icanhaz::start_with(
+        &auto(Some(icanhazd())),
+        &root,
+        &at(&dir.path().join("no-home")),
+    )
+    .await
+    .expect("a child starts")
+    .expect("not none");
+    assert!(matches!(running.daemon, Some(Daemon::Child(_))));
+    assert!(
+        !root
+            .join("icanhaz")
+            .join(icanhaz_client::home::INSTALL_RECORD)
+            .exists()
+    );
+    running.daemon.expect("a child").stop().await;
+}
+
+/// Bound to a user's daemon, the daemon stopped, then gone: its program
+/// deleted, or its `identity.pub`. The next start steps down: the warning
+/// once (naming why), a child started, the pin and the saved copy removed.
+/// What the child holds for the installed plugin: nothing until it is
+/// asked again (the plugin installed again, here), which is how stepping
+/// up behaves too (the design's step 4 assumed a start re-asks; it does
+/// not: see `modes.md`, "As built").
+#[cfg(unix)]
+#[tokio::test]
+async fn a_daemon_that_is_gone_is_stepped_down_from_to_a_child() {
+    for case in ["program deleted", "identity deleted"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+        let program = own_program(dir.path());
+        let (db, _db_dir) = create_db().await;
+        let (id, _identity) = bind_then_stop(&home, &root, &program, &db).await;
+        let why = match case {
+            "program deleted" => {
+                std::fs::remove_file(&program).expect("uninstalled");
+                program.display().to_string()
+            }
+            _ => {
+                std::fs::remove_file(home.join(icanhaz_client::session::IDENTITY_FILE))
+                    .expect("removed");
+                "identity file".to_string()
+            }
+        };
+        let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at_with(&home, &db))
+            .await
+            .unwrap_or_else(|e| panic!("{case}: witm starts: {e:#}"))
+            .expect("not none");
+        let resolution = running.resolution.clone().expect("auto");
+        assert!(
+            matches!(resolution.to, Resolved::Child { bin: Some(_) }),
+            "{case}: {resolution:?}"
+        );
+        let stepped: Vec<&String> = resolution
+            .warnings
+            .iter()
+            .filter(|w| w.contains("no longer installed"))
+            .collect();
+        assert_eq!(stepped.len(), 1, "{case}: said once: {resolution:?}");
+        assert!(
+            stepped[0].contains(&why),
+            "{case}: says why: {}",
+            stepped[0]
+        );
+        assert!(stepped[0].contains("do not carry over"), "{}", stepped[0]);
+        assert!(matches!(running.daemon, Some(Daemon::Child(_))), "{case}");
+        assert_eq!(pin_of(&root, &home), None, "{case}: the pin forgotten");
+        assert_eq!(saved_rows(&db).await, 0, "{case}: the old copy removed");
+
+        // On the child: the plugin loads holding nothing of the old
+        // daemon's, and asked again (installed again) the child grants it.
+        let registry = registry_over(&db, running.icanhaz.clone());
+        registry.load_plugins().await.expect("loaded");
+        assert_eq!(registry.load_saved_grants().await.expect("loads"), 0);
+        crate::plugins::mirror::reconcile_once(
+            registry.mirror().expect("a mirror"),
+            &running.icanhaz,
+        )
+        .await
+        .expect("the child answers");
+        let subject = registry.plugins().get(&id).expect("installed").subject();
+        let mirror = registry.mirror().expect("a mirror");
+        assert!(
+            !mirror.enforces(&subject, &CapabilityKind::LocalStorage),
+            "{case}: nothing carried over"
+        );
+        install(&registry, &test_component_path().expect("built"), false).await;
+        assert!(
+            mirror.enforces(&subject, &CapabilityKind::LocalStorage),
+            "{case}: the child's grant"
+        );
+        drop(registry);
+        running.daemon.expect("a child").stop().await;
+    }
+}
+
+/// The rows that are an outage, not a removal: the record's program
+/// there; no record (a daemon from before it) with the identity there; a
+/// malformed record, a record with group access, a home writable by
+/// others (each said, once, with its reason). No child, the pin and the
+/// saved copy kept.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_daemon_that_is_only_stopped_or_in_doubt_is_an_outage() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let chmod = |path: &Path, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let program = own_program(dir.path());
+    let (db, _db_dir) = create_db().await;
+    let (_id, identity) = bind_then_stop(&home, &root, &program, &db).await;
+    let saved = saved_rows(&db).await;
+    let record_path = home.join(icanhaz_client::home::INSTALL_RECORD);
+    let record = std::fs::read(&record_path).expect("the record");
+    type Spoil = Box<dyn Fn()>;
+    let (rp, hp) = (record_path.clone(), home.clone());
+    let cases: Vec<(&str, Spoil, Option<&str>)> = vec![
+        ("the program there", Box::new(|| {}), None),
+        (
+            "no record",
+            Box::new({
+                let rp = rp.clone();
+                move || std::fs::remove_file(&rp).expect("rm")
+            }),
+            None,
+        ),
+        (
+            "a malformed record",
+            Box::new({
+                let rp = rp.clone();
+                move || std::fs::write(&rp, b"{ not a record").expect("w")
+            }),
+            Some("not an install record"),
+        ),
+        (
+            "a record with group access",
+            Box::new({
+                let rp = rp.clone();
+                move || chmod(&rp, 0o640)
+            }),
+            Some("group or others access"),
+        ),
+        (
+            "a home writable by others",
+            Box::new(move || chmod(&hp, 0o707)),
+            Some("writable by group or others"),
+        ),
+    ];
+    // The program deleted in every case but the first: only the doubt
+    // stands between the start and a step down.
+    for (n, (case, spoil, sentence)) in cases.into_iter().enumerate() {
+        std::fs::write(&record_path, &record).expect("the record back");
+        chmod(&record_path, 0o600);
+        chmod(&home, 0o700);
+        if n == 1 && program.exists() {
+            std::fs::remove_file(&program).expect("uninstalled");
+        }
+        spoil();
+        let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at_with(&home, &db))
+            .await
+            .unwrap_or_else(|e| panic!("{case}: witm starts: {e:#}"))
+            .expect("not none");
+        let resolution = running.resolution.clone().expect("auto");
+        assert!(
+            matches!(resolution.to, Resolved::UserDaemon { recorded: true, .. }),
+            "{case}: {resolution:?}"
+        );
+        match sentence {
+            None => assert!(resolution.warnings.is_empty(), "{case}: {resolution:?}"),
+            Some(sentence) => {
+                assert_eq!(resolution.warnings.len(), 1, "{case}: {resolution:?}");
+                assert!(
+                    resolution.warnings[0].contains(sentence)
+                        && resolution.warnings[0].contains("outage"),
+                    "{case}: {:?}",
+                    resolution.warnings
+                );
+            }
+        }
+        assert!(running.daemon.is_none(), "{case}: no child");
+        assert_eq!(pin_of(&root, &home), Some(identity), "{case}: pin kept");
+        assert_eq!(saved_rows(&db).await, saved, "{case}: copy kept");
+    }
+    chmod(&home, 0o700);
+}
+
+/// Gone with no `icanhazd` in reach: no icanhaz, said (the step down and
+/// the way out). Then the daemon installed and serving again: the next
+/// start steps up to it (found by the probe, pinned afresh), as to any
+/// daemon.
+#[cfg(unix)]
+#[tokio::test]
+async fn gone_with_no_icanhazd_is_none_and_a_daemon_back_is_stepped_up_to() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let program = own_program(dir.path());
+    let (db, _db_dir) = create_db().await;
+    let (_id, identity) = bind_then_stop(&home, &root, &program, &db).await;
+    std::fs::remove_file(&program).expect("uninstalled");
+    let running = icanhaz::start_with(&auto(None), &root, &at_with(&home, &db))
+        .await
+        .expect("witm starts");
+    assert!(running.is_none(), "as `off`");
+    let resolution = icanhaz_auto::resolve(&Search {
+        home: &home,
+        instance_root: &root,
+        child_dir: &root.join("icanhaz"),
+        bin: None,
+        path: Some(OsStr::new("")),
+    })
+    .await
+    .expect("resolves");
+    assert_eq!(
+        resolution.to,
+        Resolved::None,
+        "no record left: {resolution:?}"
+    );
+    assert_eq!(pin_of(&root, &home), None);
+    assert_eq!(saved_rows(&db).await, 0);
+
+    // Installed again: the same home, the same key in its store.
+    let program = own_program(dir.path());
+    let daemon = installed_daemon(&home, &program).await;
+    assert_eq!(daemon.ready().identity, identity);
+    let running = icanhaz::start_with(&auto(None), &root, &at_with(&home, &db))
+        .await
+        .expect("bound")
+        .expect("not none");
+    assert!(
+        matches!(
+            running.resolution.as_ref().map(|r| &r.to),
+            Some(Resolved::UserDaemon {
+                recorded: false,
+                ..
+            })
+        ),
+        "stepped up to: {:?}",
+        running.resolution
+    );
+    assert_eq!(pin_of(&root, &home), Some(identity), "pinned afresh");
+    drop(running);
+    daemon.stop().await;
+}
+
+/// A one-off command (`witm plugin add`, which serves nothing) does not
+/// step down: an outage, said, and the pin and the copy kept for the
+/// proxy's next start to decide.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_does_not_step_down() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let program = own_program(dir.path());
+    let (db, _db_dir) = create_db().await;
+    let (_id, identity) = bind_then_stop(&home, &root, &program, &db).await;
+    let saved = saved_rows(&db).await;
+    std::fs::remove_file(&program).expect("uninstalled");
+    let running =
+        icanhaz::start_serving(&auto(Some(icanhazd())), &root, &at_with(&home, &db), false)
+            .await
+            .expect("an outage is not a failed start")
+            .expect("not none");
+    let resolution = running.resolution.clone().expect("auto");
+    assert!(
+        matches!(resolution.to, Resolved::UserDaemon { recorded: true, .. }),
+        "{resolution:?}"
+    );
+    assert!(
+        resolution
+            .warnings
+            .iter()
+            .any(|w| w.contains("no longer installed") && w.contains("next start")),
+        "{resolution:?}"
+    );
+    assert!(running.daemon.is_none(), "no child");
+    assert_eq!(pin_of(&root, &home), Some(identity));
+    assert_eq!(saved_rows(&db).await, saved);
 }

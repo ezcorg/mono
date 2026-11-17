@@ -1692,6 +1692,26 @@ impl Mirror {
     }
 }
 
+/// Remove the copy of the daemon's grants saved in `db` (every token and
+/// what is known of whose it is), in one transaction: what `auto` does
+/// when it steps down from a daemon that is gone (`modes.md`, "Mission
+/// 8"), so no later daemon serves from that one's word, not even the same
+/// daemon reinstalled (which is asked again, as any daemon stepped up to).
+pub async fn forget_saved(db: &crate::db::Db) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    let mut tx = db.pool.begin().await.context("begin removing the copy")?;
+    sqlx::query("DELETE FROM icanhaz_mirror")
+        .execute(&mut *tx)
+        .await
+        .context("remove the saved tokens")?;
+    sqlx::query("DELETE FROM icanhaz_mirror_meta")
+        .execute(&mut *tx)
+        .await
+        .context("remove what is known of whose copy it was")?;
+    tx.commit().await.context("commit the removal")?;
+    Ok(())
+}
+
 // ==============================================================================
 // The feed
 // ==============================================================================

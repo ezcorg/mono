@@ -43,6 +43,8 @@ pub mod serve;
 pub mod daemon;
 /// Model discovery: which models a configured inference backend lists (B5).
 pub mod discover;
+/// The install record a user's daemon leaves in its home.
+pub mod install_record;
 
 /// Grant-scoped streaming — ends a capability's stream + releases its resource when
 /// the grant is revoked or expires. Shared by terminal / process / watch.

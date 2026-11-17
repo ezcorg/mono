@@ -24,6 +24,13 @@
 //! exists) or an `icanhazd` is found; else none. Up is allowed: a data
 //! directory that ran a child binds to the user's daemon at the first start
 //! that finds one (no record was made by the child, whose pin is fixed).
+//!
+//! **Down for a removal** (`modes.md`, "Mission 8: a daemon that is gone"):
+//! a recorded daemon whose socket does not answer and whose home shows it
+//! is no longer installed (no home, no `identity.pub`, or an install record
+//! none of whose programs exists: [`icanhaz_client::home::installed`]) is
+//! gone, and `auto` resolves as a data directory with no record does
+//! ([`Resolution::gone`]). Every doubt is an outage, said once.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -65,6 +72,23 @@ pub struct Resolution {
     /// session then pins. Read once: a file replaced between the probe and
     /// the connection is not believed.
     pub identity: Option<ezcap::PublicKey>,
+    /// The user's daemon this data directory bound to is no longer
+    /// installed, and `to` is the rest of the table (a child, or none):
+    /// the start steps down, or (a one-off command) treats it as an outage
+    /// and leaves the step to the proxy's next start.
+    pub gone: Option<Gone>,
+}
+
+/// A recorded user's daemon that is gone (`modes.md`, "Mission 8").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gone {
+    /// The well-known socket it served.
+    pub socket: PathBuf,
+    /// The identity this data directory pinned for it.
+    pub pinned: ezcap::PublicKey,
+    /// Why it is gone: the missing identity file, or the missing programs
+    /// by path ([`icanhaz_client::home::installed`]).
+    pub why: String,
 }
 
 /// Where `auto` looks, and with what (tests name a temporary home and a
@@ -107,6 +131,41 @@ pub async fn resolve(search: &Search<'_>) -> Result<Resolution> {
     let url = format!("unix:{}", socket.display());
     let pins = PinFile::new(search.instance_root, &url).context("open witmproxy's pins")?;
     if let Some(identity) = pins.recorded().context("read the recorded pin")? {
+        // Bound before: that daemon, running or not (an outage), unless it
+        // is no longer installed. Asked only when its socket does not
+        // answer (no socket, or a stale one), and decided by the home
+        // alone: only a definite "no such file" is gone; every doubt is an
+        // outage, said once.
+        let mut warnings = Vec::new();
+        if !answers(&socket).await {
+            match icanhaz_client::home::installed(search.home) {
+                icanhaz_client::home::Installed::Gone(why) => {
+                    let mut resolution = without_user_daemon(
+                        search,
+                        format!(
+                            "the user's daemon this data directory bound to at {} is no longer \
+                             installed ({why})",
+                            socket.display()
+                        ),
+                        Vec::new(),
+                    )?;
+                    resolution.gone = Some(Gone {
+                        socket: socket.clone(),
+                        pinned: identity,
+                        why,
+                    });
+                    return Ok(resolution);
+                }
+                icanhaz_client::home::Installed::Doubt(why) => warnings.push(format!(
+                    "icanhaz: the user's daemon at {} does not answer, and whether it is still \
+                     installed cannot be told ({why}): an outage, as when it is installed and \
+                     not running",
+                    socket.display()
+                )),
+                icanhaz_client::home::Installed::Present
+                | icanhaz_client::home::Installed::Unrecorded => {}
+            }
+        }
         return Ok(Resolution {
             to: Resolved::UserDaemon {
                 socket: socket.clone(),
@@ -118,8 +177,9 @@ pub async fn resolve(search: &Search<'_>) -> Result<Resolution> {
                 socket.display(),
                 icanhaz_client::session::fingerprint(&identity)
             ),
-            warnings: Vec::new(),
+            warnings,
             identity: None,
+            gone: None,
         });
     }
     let mut warnings = Vec::new();
@@ -135,6 +195,7 @@ pub async fn resolve(search: &Search<'_>) -> Result<Resolution> {
             ),
             warnings,
             identity: Some(identity),
+            gone: None,
         }),
         Probe::Absent(why) => without_user_daemon(search, why, warnings),
         Probe::Untrusted(why) => {
@@ -177,6 +238,7 @@ pub fn without_user_daemon(
             to: Resolved::Child { bin: Some(bin) },
             warnings,
             identity: None,
+            gone: None,
         });
     }
     if store.exists() {
@@ -193,6 +255,7 @@ pub fn without_user_daemon(
             to: Resolved::Child { bin: None },
             warnings,
             identity: None,
+            gone: None,
         });
     }
     warnings.push(format!(
@@ -206,6 +269,7 @@ pub fn without_user_daemon(
         to: Resolved::None,
         warnings,
         identity: None,
+        gone: None,
     })
 }
 
@@ -310,6 +374,28 @@ async fn probe(home: &Path, socket: &Path) -> Probe {
         )),
         Err(err) => Probe::Untrusted(format!("its peer cannot be identified ({err})")),
     }
+}
+
+/// Whether something accepts a connection on `socket` within
+/// [`ANSWER_DEADLINE`]. `false` only for no such socket and a stale one
+/// (connection refused): the two ways a daemon is plainly not there. A
+/// socket that is there and does not accept in time, or cannot be opened,
+/// is something there: not asked whether it is installed.
+#[cfg(unix)]
+async fn answers(socket: &Path) -> bool {
+    match tokio::time::timeout(ANSWER_DEADLINE, tokio::net::UnixStream::connect(socket)).await {
+        Ok(Err(err)) => !matches!(
+            err.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+        ),
+        Ok(Ok(_)) | Err(_) => true,
+    }
+}
+
+/// No Unix sockets here: no user's daemon is recorded, so never asked.
+#[cfg(not(unix))]
+async fn answers(_socket: &Path) -> bool {
+    true
 }
 
 /// No Unix sockets here: no user's daemon is found.

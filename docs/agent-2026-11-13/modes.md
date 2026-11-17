@@ -1010,7 +1010,8 @@ other builder's.
 
 ## Mission 8: a daemon that is gone (`auto` steps down)
 
-Status: design (2026-11-17), written before the code. The maintainer's
+Status: design (2026-11-17), written before the code; built (mission 8,
+A3): "As built" at the end. The maintainer's
 answer to question 12: a daemon that is installed but not running is an
 outage, as now. A daemon that is **no longer installed** is gone, and at
 its next start the proxy goes back to a child. Mission 7's "never down by
@@ -1127,3 +1128,111 @@ up to at the next start. `icanhazd` writes the record at start (`0600`,
 its own executable in `programs`) and rewrites it at the next; the tray
 writes it through the same function; a child and the in-memory daemon
 write none.
+
+### As built
+
+Steps 1 to 3 as designed; step 4 is not what the code does (below, for
+the lead).
+
+- **The record** (`icanhaz-host/src/install_record.rs`): written by
+  `daemon::run` right after the Unix socket is bound, into the socket's
+  directory, when `DaemonConfig::install_record` names who it is
+  (`icanhazd`, `tray`); `None` (the default of `DaemonConfig::embedded`)
+  writes none. `icanhazd` sets it unless started with
+  `ICANHAZ_EXIT_WITH_PARENT` (a daemon that lives and dies with its parent
+  is a child: witmproxy starts its own so), so no new variable. The tray
+  sets it in `daemon_config` (one line). A failure to write is a warning,
+  not a failed start (a missing record reads as an outage). Format as
+  designed, written aside (`create_new`, `0600`, a stale aside removed
+  first) and renamed.
+- **The table** (`icanhaz_client::home::installed`, beside `home()`):
+  the rows exactly, in order: the home (gone if absent; a doubt if
+  unreadable, another uid's, writable by group or others, or not a
+  directory); `identity.pub` (gone if absent); the record (none: no
+  word; anything else that cannot be believed: a doubt). The record is
+  read with E9's checks on the open file and stricter mode (no group or
+  other access at all), at most 64 KiB, version 1, at least one program,
+  all absolute. Programs are looked up following links (a profile's
+  dangling link is gone); a lookup that fails other than "no such file"
+  is a doubt.
+- **When it is asked** (`icanhaz_auto::resolve`): with a recorded pin, and
+  only when the socket does not answer (no socket, or connection refused
+  within 2 s; a socket that is there and slow is not asked). Gone:
+  the rest of the table, with `Resolution::gone` set. A doubt: the
+  user's daemon (the outage) and one warning with the reason.
+- **Stepping down** (`icanhaz::step_down`): only at a proxy's start
+  (`serve`, with witm's database, which `icanhaz::start` now takes); a
+  one-off command (`witm plugin add`) says it and stays at the outage,
+  leaving the step to the proxy. Then: the warning (the socket, the old
+  identity's fingerprint, why, what it goes back to, that grants and
+  revocations do not carry over); the saved copy removed
+  (`mirror::forget_saved`: both mirror tables, one transaction), then the
+  pin (`PinFile::forget`); a failure of either is an outage, said, and
+  the next start tries again. Copy first, pin last: a crash between them
+  leaves the pin, so the next start steps down again.
+- **Step 4 is not true of the code.** The design says witm "requests each
+  plugin's manifest afresh" on the child, "as stepping up asks them of the
+  human". Neither happens: a start loads installed plugins from the
+  database and the mirror says what is held; nothing asks a daemon for an
+  installed plugin's grants (`consent_for` runs at `witm plugin add` and
+  for `--plugin-dir` components only). So after a step down (and after a
+  step up, already) an installed plugin holds nothing at the new daemon
+  until it is added again (`witm plugin add`), when the child grants it as
+  an owned daemon does. The test shows exactly that. Not changed here:
+  re-asking at start is a design decision (a start that asks a human at
+  a tray for every plugin, or a child that approves silently) for the
+  lead.
+- **`own_uid` outside a runtime**: `installed` is synchronous, and
+  `icanhaz_client::own_uid` needed a Tokio reactor; it now makes a
+  throwaway current-thread one when there is none.
+
+Tests (`witmproxy/src/plugins/auto_tests.rs`, the "Mission 8" section;
+`icanhaz-client` `home::install_tests`; `icanhaz-host`
+`install_record::tests`): `icanhazd` writes the record (`0600`, its
+program first, kept after exit, rewritten), a child and witm's child
+none; bound, stopped, then the program deleted or `identity.pub` deleted
+(the warning once, a child, the pin and the copy gone, the installed
+plugin holding nothing until added again, then the child's grant); the
+program there, no record, a malformed record, one with group access, a
+home others can write (an outage, the doubts said, pin and copy kept);
+gone with no `icanhazd` (none; pin and copy gone), then the daemon back
+(stepped up to, pinned afresh); a command (an outage, said, nothing
+removed); every row of the table on its own. The step-down test failed
+before the change (the start resolved to the recorded daemon).
+Mission 7's spelling test wrote a pin with no `identity.pub` in the
+home, which is now "gone": it writes one.
+
+**How to try it** (run 2026-11-17 on the VM; scripts in the builder's
+`tmp/a3try2/`): a copy of `icanhazd` as the user's daemon of a temporary
+home, and `witm run --user` with `HOME` and `ICANHAZ_DATA_DIR` pointing
+at temporary directories (`--user`, or a root `witm` uses
+`/var/lib/witmproxy`):
+
+```sh
+cp target/debug/icanhazd bin/icanhazd
+ICANHAZ_DATA_DIR=$PWD/home ICANHAZ_CONSENT=auto ICANHAZ_DB_KEY=try \
+  ICANHAZ_WS_BIND=127.0.0.1:0 ICANHAZ_WT_BIND=none ICANHAZ_IROH=0 bin/icanhazd &
+cat home/daemon.json          # "programs": [".../bin/icanhazd"], "kind": "icanhazd"
+HOME=$PWD/h ICANHAZ_DATA_DIR=$PWD/home witm run --user   # then Ctrl-C
+#   auto resolved to the user's daemon: the user's daemon answers at .../home/icanhazd.sock
+kill %1                       # the daemon stopped
+HOME=$PWD/h ICANHAZ_DATA_DIR=$PWD/home witm run --user
+#   auto resolved to the user's daemon: this data directory bound to the user's daemon
+#   at .../icanhazd.sock before (its pin 44f6-… is recorded …): it is that daemon whether
+#   or not it runs now
+rm bin/icanhazd               # uninstalled
+HOME=$PWD/h ICANHAZ_DATA_DIR=$PWD/home witm run --user
+#   WARN icanhaz: the user's daemon this data directory bound to (at …/icanhazd.sock,
+#   identity 44f6-…) is no longer installed: the program that served it
+#   (…/bin/icanhazd) no longer exists. witmproxy goes back to a child; …
+#   INFO starting icanhazd bin=…/target/debug/icanhazd
+cat h/.local/state/witmproxy/icanhaz-pins.json   # {}
+```
+
+**Hostile parties, as built.** A plugin, a web page, a remote peer: no
+new listener, nothing they can delete; nothing. A local process of
+another uid: cannot write the `0700` home or the `0600` record; if the
+home is writable by others, that is a doubt (an outage), never a step
+down; tested (`a home writable by others`). The same uid is inside the
+boundary, as the design says.
+

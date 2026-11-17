@@ -275,12 +275,22 @@ needs nothing else.
 - else none, as `off`, said once at warn.
 
 A socket that fails a check is named with the check and its fix, and witm
-goes on as if there were no user's daemon. `auto` never steps down by
-itself: a revocation at the tray holds even when the tray is closed.
-`--plugins-icanhaz child` or `off` steps down on purpose (and says the
-recorded daemon is ignored). A daemon appearing while a child serves is
-used at the next start, where the plugins' grants are asked again of its
-human. A root `witm` finds root's daemon only; it reaches a user's tray with
+goes on as if there were no user's daemon. `auto` never steps down for an
+absence: a revocation at the tray holds even when the tray is closed. It
+steps down for a removal: at a proxy's start, a recorded daemon whose
+socket does not answer and that is **no longer installed** (its home or
+`identity.pub` gone, or every program its `<home>/daemon.json` names
+gone; the tray and `icanhazd` write that record when they start serving)
+is forgotten (its pin and the saved copy of its grants removed, said
+once at warn), and `auto` resolves as with no record: a child, else
+none. Every doubt (a malformed record, one with group access, a home
+others can write, an unreadable path) is an outage, said with its reason.
+A one-off command (`witm plugin add`) never steps down. On the child the
+installed plugins hold nothing of the old daemon's until they are added
+again. `--plugins-icanhaz child` or `off` steps down on purpose (and says
+the recorded daemon is ignored). A daemon appearing while a child serves
+is used at the next start, where the plugins' grants are asked again of
+its human (an installed plugin's, when it is added again). A root `witm` finds root's daemon only; it reaches a user's tray with
 `--plugins-icanhaz unix:<path>` and `--plugins-icanhaz-pin`.
 
 For a child (`child`, or `auto` resolved to one):
