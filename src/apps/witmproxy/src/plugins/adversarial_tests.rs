@@ -1156,26 +1156,71 @@ async fn a_body_arriving_past_the_timeout_is_relayed_whole() -> Result<()> {
     Ok(())
 }
 
-/// An upstream that stalls mid-body: nothing moves for longer than the
-/// timeout, so the relay is cut, and the event fails as a timeout does.
+/// An upstream that stalls mid-body, longer than the timeout: the guest is
+/// waiting on the upstream, which is not the plugin's time (host review
+/// m85, R1), so the event is not cut at `timeout_ms`; the stall is bounded
+/// by `RELAY_CAP` and the upstream client's read timeout instead. (It used
+/// to be cut, and under fail-open the page then went on unfiltered.)
 #[tokio::test]
-async fn an_upstream_stalling_mid_body_ends_the_event() -> Result<()> {
+async fn an_upstream_stalling_mid_body_is_waited_for() -> Result<()> {
     let (mut registry, _tmp) = create_plugin_registry().await?;
     registry.set_limits(ResolvedLimits {
-        timeout_ms: 500,
+        timeout_ms: 300,
         ..ResolvedLimits::DEFAULTS
     });
     crate::test_utils::register_test_component(&registry).await?;
-    let event = dribbled_content(2, Duration::from_millis(100), true)?;
+    let event = dribbled_content(2, Duration::from_millis(50), true)?;
     assert_plugin_will_run(&registry, &*event);
-    let started = Instant::now();
-    let result = registry.handle_event(event).await;
-    let elapsed = started.elapsed();
-    assert!(result.is_err(), "a stalled body ends the event");
+    let waited = tokio::time::timeout(Duration::from_secs(3), registry.handle_event(event)).await;
     assert!(
-        elapsed < Duration::from_secs(5),
-        "cut about the timeout after the last chunk: {elapsed:?}"
+        waited.is_err(),
+        "ten times the timeout later the plugin is still waiting on the upstream, not cut: {:?}",
+        waited.map(|r| r.map(|_| ()).map_err(|e| format!("{e:#}")))
     );
+    Ok(())
+}
+
+/// The bypass R1 closes: a site sends its page with pauses longer than
+/// `timeout_ms` between chunks; a fail-open content plugin must still
+/// filter it (here: the test component's comment is in the page), not be
+/// cut, recovered and skipped.
+#[tokio::test]
+async fn a_pause_longer_than_the_timeout_does_not_unfilter_the_page() -> Result<()> {
+    use http_body_util::BodyExt;
+    let (mut registry, _tmp) = create_plugin_registry().await?;
+    registry.set_limits(ResolvedLimits {
+        timeout_ms: 300,
+        recovery: RecoveryPolicy::FailOpen,
+        ..ResolvedLimits::DEFAULTS
+    });
+    crate::test_utils::register_test_component(&registry).await?;
+    let event = dribbled_content(3, Duration::from_millis(900), false)?;
+    assert_plugin_will_run(&registry, &*event);
+    let (event, mut store) = registry.handle_event(event).await?;
+    let crate::wasm::bindgen::Event::InboundContent(content) = event else {
+        panic!("a content event")
+    };
+    let body = store
+        .data_mut()
+        .table
+        .delete(content)?
+        .into_response()?
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?
+        .to_bytes();
+    let text = String::from_utf8_lossy(&body);
+    assert!(
+        text.contains("Processed by"),
+        "filtered, not skipped: {text}"
+    );
+    for i in 0..3 {
+        assert!(
+            text.contains(&format!("<p>chunk {i}</p>")),
+            "chunk {i}: {text}"
+        );
+    }
     Ok(())
 }
 

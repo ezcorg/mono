@@ -394,6 +394,13 @@ impl BodyStreamProducer {
         }
     }
 
+    /// The read ended without bytes (end, trailers, error).
+    fn read_over(&self) {
+        if let Some(progress) = &self.progress {
+            progress.not_waiting();
+        }
+    }
+
     /// The same producer, recording an upstream failure in `slot` (the
     /// content's: host review 11, finding 6). The guest still sees the
     /// stream end, as before; the content's response is what fails.
@@ -426,6 +433,13 @@ impl BodyStreamProducer {
             slice.copy_from_slice(&data);
         }
         direct.mark_written(n);
+    }
+}
+
+impl Drop for BodyStreamProducer {
+    // A guest that drops the stream mid-read is not waiting on it any more.
+    fn drop(&mut self) {
+        self.read_over();
     }
 }
 
@@ -501,11 +515,13 @@ where
                         }
                         Err(Ok(_trailers)) => {
                             // Trailers received - we're done with body data
+                            self.read_over();
                             return Poll::Ready(Ok(StreamResult::Dropped));
                         }
                         Err(Err(..)) => {
                             // Frame is neither data nor trailers - protocol error
                             self.record_failure("a frame that is neither data nor trailers".into());
+                            self.read_over();
                             return Poll::Ready(Ok(StreamResult::Dropped));
                         }
                     }
@@ -514,9 +530,13 @@ where
                 // to read); recorded, so the response still fails.
                 Poll::Ready(Some(Err(err))) => {
                     self.record_failure(format!("{err:?}"));
+                    self.read_over();
                     return Poll::Ready(Ok(StreamResult::Dropped));
                 }
-                Poll::Ready(None) => return Poll::Ready(Ok(StreamResult::Dropped)),
+                Poll::Ready(None) => {
+                    self.read_over();
+                    return Poll::Ready(Ok(StreamResult::Dropped));
+                }
                 Poll::Pending if finish => return Poll::Ready(Ok(StreamResult::Cancelled)),
                 Poll::Pending => {
                     // The guest asked and the upstream has nothing yet.
@@ -1026,6 +1046,13 @@ impl BodyProgress {
     /// The guest is waiting on the upstream for bytes.
     pub fn waiting_on_upstream(&self) {
         self.waiting.store(true, Ordering::Relaxed);
+    }
+
+    /// The guest's read is over without bytes moving: the body ended, ended
+    /// in trailers or in an error. Not waiting any more (critique 5 of the
+    /// second pass: left set, it excused whatever came after).
+    pub fn not_waiting(&self) {
+        self.waiting.store(false, Ordering::Relaxed);
     }
 
     /// Whether the guest is waiting on the upstream now.

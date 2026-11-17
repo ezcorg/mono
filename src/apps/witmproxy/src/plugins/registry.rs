@@ -1505,6 +1505,7 @@ impl PluginRegistry {
         // phase below).
         let progress = store.data().witmproxy_ctx.progress.clone();
         let progress_after = progress.clone();
+        let handle_progress = progress.clone();
 
         let guest = store.run_concurrent(async move |store| {
             let started = Instant::now();
@@ -1540,12 +1541,38 @@ impl PluginRegistry {
                     .await?;
                 Ok::<GuestReturn, anyhow::Error>(result)
             };
+            // `timeout_ms` is the plugin's own time, and the plugin's time
+            // does not run while the guest waits on the upstream for body
+            // bytes (host review m85, R1): a site that pauses before its
+            // last bytes would otherwise have the plugin cut, the event
+            // rebuilt and the unfiltered page sent on, uncounted. A deadline
+            // that falls while a read is pending is re-armed for a whole
+            // `timeout_ms` (the epoch deadline with it); the wait is bounded
+            // by `RELAY_CAP` and by the upstream client's own read timeout,
+            // whose expiry is the upstream's failure.
             let result = if timeout_ms > 0 {
-                tokio::time::timeout(Duration::from_millis(timeout_ms), handle)
-                    .await
-                    .map_err(|_elapsed| {
-                        anyhow::anyhow!("plugin execution exceeded timeout of {timeout_ms}ms")
-                    })??
+                let bound = Duration::from_millis(timeout_ms);
+                let cap_at = started + RELAY_CAP;
+                let mut handle = std::pin::pin!(handle);
+                loop {
+                    match tokio::time::timeout(bound, handle.as_mut()).await {
+                        Ok(done) => break done?,
+                        Err(_elapsed)
+                            if handle_progress.is_waiting_on_upstream()
+                                && Instant::now() < cap_at =>
+                        {
+                            store.with(|mut access| {
+                                use wasmtime::AsContextMut as _;
+                                access
+                                    .as_context_mut()
+                                    .set_epoch_deadline(crate::wasm::epoch_ticks(bound))
+                            });
+                        }
+                        Err(_elapsed) => {
+                            anyhow::bail!("plugin execution exceeded timeout of {timeout_ms}ms")
+                        }
+                    }
+                }
             } else {
                 handle.await?
             };
@@ -1598,17 +1625,26 @@ impl PluginRegistry {
                     let mut tasks = std::pin::pin!(tasks);
                     loop {
                         let idle = progress.idle();
-                        if idle >= idle_bound {
+                        let now = Instant::now();
+                        if now >= cap_at {
+                            anyhow::bail!("plugin's body relay ran past {RELAY_CAP:?}");
+                        }
+                        // Idle while the guest waits on the upstream is the
+                        // upstream's pace, not the plugin's time (R1): not cut
+                        // here; `RELAY_CAP` and the upstream client's read
+                        // timeout bound it. Idle otherwise is the plugin's.
+                        let waiting = progress.is_waiting_on_upstream();
+                        if idle >= idle_bound && !waiting {
                             anyhow::bail!(
                                 "plugin's body relay moved nothing for {timeout_ms}ms after \
                                  its handler returned"
                             );
                         }
-                        let now = Instant::now();
-                        if now >= cap_at {
-                            anyhow::bail!("plugin's body relay ran past {RELAY_CAP:?}");
-                        }
-                        let left = (idle_bound - idle).min(cap_at - now);
+                        let left = if waiting {
+                            idle_bound.min(cap_at - now)
+                        } else {
+                            (idle_bound - idle).min(cap_at - now)
+                        };
                         store.with(|mut access| {
                             use wasmtime::AsContextMut as _;
                             access
