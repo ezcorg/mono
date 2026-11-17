@@ -1301,7 +1301,10 @@ impl PluginRegistry {
                 )));
             };
             match crate::plugins::inputs::coerce_input(schema, raw) {
-                Ok(value) => typed.push((input.clone(), serde_json::to_string(&value)?)),
+                Ok(value) => typed.push((
+                    input.clone(),
+                    serde_json::to_string(&value).context("serialise the typed value")?,
+                )),
                 Err(e) => return Ok(Configured::Refused(format!("{id}: `{input}`: {e}"))),
             }
         }
@@ -1314,7 +1317,8 @@ impl PluginRegistry {
             .bind(input)
             .bind(value_json)
             .execute(&self.db.pool)
-            .await?;
+            .await
+            .context("write the plugin's configuration value")?;
         }
         let row = sqlx::query(
             "SELECT component, enabled, limits FROM plugins WHERE namespace = ? AND name = ?",
@@ -1322,7 +1326,8 @@ impl PluginRegistry {
         .bind(namespace)
         .bind(name)
         .fetch_one(&self.db.pool)
-        .await?;
+        .await
+        .context("read the plugin's row back")?;
         let mut db = self.db.clone();
         let reloaded = WitmPlugin::from_db_row(
             row,
