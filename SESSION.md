@@ -2520,3 +2520,18 @@ Store busy (`store-busy`), found while fixing:
 - A debug `icanhazd` took more than 30 s to say it was ready under load 50
   (it compiles every shipped component first); a release one on a busy
   laptop may come near the product's `START_DEADLINE` too.
+
+## Mission 7, item 7: plugin pages (found on the way)
+
+- noshorts answers `/__witm/noshorts/{agent,tick,score,blocked,status}`
+  on YouTube's origin (a same-origin iframe agent): the plugin-pages
+  design said it answers nothing there. It cannot become a plugin page
+  (bearer; `sandbox` forbids its script). Open question for the lead.
+- With `auth.enabled = false`, `jwt_auth` and `acl_check` pass everything
+  and CORS admits every origin: the whole admin API, plugin pages
+  included, is readable by any web page that reaches the web port.
+- `set_plugin_enabled` reloads the plugin from the database, so an
+  unsigned test fixture (the adversarial component) cannot be disabled
+  in a test; the disabled case of `deliver_page` is untested for that.
+- Pages run with the plugin's global configuration; a tenant's own
+  configuration of the plugin does not apply to a page it asks for.

@@ -488,6 +488,75 @@ installed meanwhile gets nothing, and plugins keep the settings they had.
 `--plugins-icanhaz embedded` is refused, naming `child`): a child or the
 user's daemon costs `witm` nothing.
 
+### Plugin pages
+
+A plugin can serve pages on witmproxy's own origin, for the operator
+(ytfilter's review page is one):
+
+```sh
+witm plugin page ezco/ytfilter review          # prints the page
+witm plugin page ezco/ytfilter review --open   # prints a URL for a browser
+```
+
+**How a plugin serves one.** It asks for a `handle-event(request)` grant
+whose scope admits `request.host() == 'pages.witm.invalid'` and its paths
+(an install consents to it, icanhaz can narrow or revoke it, like any
+event), and answers that request with a response. `pages.witm.invalid`
+is reserved: the proxy refuses any client's CONNECT, request or
+transparent connection for `witm.invalid` or a name under it (a fixed
+403, or the connection closed) before any plugin's scope is consulted,
+so every page request a plugin sees is one witmproxy built.
+
+**What the host does.** `GET /api/plugins/{namespace}/{name}/pages/{path}`
+is an admin route (the bearer: the local operator token or a login; the
+ACL reads it as reading the plugin). witmproxy builds `GET
+https://pages.witm.invalid/<path>[?query]` with one fixed header
+(`accept`) and none of the caller's (no `Authorization`, cookie, address
+or user agent), delivers it to the named plugin alone (not the chain:
+no other plugin sees it or the answer), and writes the response itself:
+
+- 200 only, with `content-type` `text/html`, `text/plain` or
+  `application/json` (sent as `…; charset=utf-8`; any other type or
+  charset is refused), and a body of at most 1 MiB;
+- every header of the plugin's dropped (no `Set-Cookie`, `Location`,
+  CSP or CORS of its own), and on every answer the host's own:
+  `Content-Security-Policy: sandbox; default-src 'none'; style-src
+  'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none';
+  frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, `Cache-Control: no-store`,
+  `Cross-Origin-Resource-Policy: same-origin`;
+- anything else is a fixed sentence: 404 (no such plugin, disabled, no
+  grant admitting the page, the request handed back or `none`, the
+  plugin's own 404, a path or query over 1024 bytes) or 502 (a redirect,
+  another status, a refused type, a body over the cap or unfinished, an
+  error, a trap, the timeout). Neither names the plugin or its error.
+
+A page run is a plugin run for the limits (its fuel, memory and
+`--timeout-ms`, the body included; 60 s when the timeout is `0`), always
+fail-closed whatever the plugin's recovery policy (there is nothing to
+fail open to), never counted toward a breaker and never stopped by a
+tripped one (it is the operator looking, not traffic). It runs with the
+plugin's global configuration.
+
+**In a browser.** `--open` asks for a ticket (`POST
+/api/plugins/{namespace}/{name}/pages/tickets {"path": …}`) and prints
+`https://<web origin>/plugin-pages/<ticket>`; it does not start a
+browser. The URL is the credential: one page of one plugin, five
+minutes, 256 random bits, at most 64 alive, never logged. Anyone with
+the URL can open that page until it expires. The `sandbox` CSP gives the
+page an opaque origin: no script runs, and it cannot reach the API or
+Swagger's stored token.
+
+**What a hostile plugin's page can do**: show text, inline-styled markup,
+`data:` images and links (a click leaves the page with no referrer), so
+it can lie and phish. **What it cannot**: run script, load, post or frame
+anything, set cookies, redirect, see the caller's token or headers, see
+or answer another plugin's page, serve more than 1 MiB or hold the
+request past its time. A web page elsewhere cannot read a page either:
+the route needs the bearer, which a browser never attaches by itself, so
+it gets the 401 whatever CORS allows. (With `auth.enabled = false` the
+whole admin API, pages included, is open to anything that reaches it.)
+
 ### Deploying plugins as files
 
 `witm run --plugin-dir <dir>` loads every component in a directory and

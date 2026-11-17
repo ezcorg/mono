@@ -791,7 +791,8 @@ screenshot of each in `shots/`.
 
 ## Mission 7: plugin pages on the proxy's own origin
 
-Status: design (2026-11-16), before the code.
+Status: design (2026-11-16); built (2026-11-17, item 7): "As built
+(plugin pages)" below.
 
 ### Problem
 
@@ -885,6 +886,55 @@ ticket; a per-plugin page session would be a cookie); `POST` to a
 plugin page (the review page is read-only); a page event kind of its own
 in the plugin WIT (cleaner than a reserved host, and a WIT bump that
 would stop every held `witmproxy:host` grant: W2).
+
+### As built (plugin pages)
+
+All five steps, tickets included. Where it differs from the design, and
+the bounds:
+
+- **The reserved name** (`proxy/reserved.rs`): a CONNECT, a plain
+  request (its target or its `Host`) or a transparent connection (its
+  SNI or `Host`) for `witm.invalid` or a name under it, in any case,
+  with a port or a trailing dot, is refused first: the explicit proxy
+  answers a fixed 403, the transparent one closes the connection. Inside
+  an intercepted connection the misdirected-request check (421) already
+  refuses any other host.
+- **Delivery** (`PluginRegistry::deliver_page`, `plugins/registry/page.rs`):
+  the named plugin alone, installed and enabled, its `request` grant's
+  scope admitting the event (through the mirror under icanhaz: no grant
+  and a grant held but unavailable are both the 404). Its limits and
+  `--timeout-ms` bound the whole answer, body included (60 s when the
+  timeout is `0`); always fail-closed; no breaker fed or consulted;
+  tenants do not apply (global configuration).
+- **The request**: one fixed header, `accept`; the host is the URI's
+  authority (`wasi:http` carries no `Host` header beside it), so the
+  design's "fixed header set" is that one.
+- **The answer**: as "Confined" says. A plugin's own 404, the request
+  handed back and `none` are the 404; any other status, a type or
+  charset outside the list, more than 1 MiB, a body that does not end in
+  time, an error, a trap or the timeout are the 502. Path and query: at
+  most 1024 bytes each (else the 404, no plugin asked).
+- **Tickets**: as designed. Reusable within their five minutes (a
+  reload), stored as SHA-256 digests and looked up by the presented
+  ticket's digest; the 65th alive is a 429 (not an eviction); the URL's
+  origin is the one the caller reached the server by. The ACL reads a
+  ticket request as reading the plugin, like the page.
+- **What moved**: ytfilter's `request` scope is `request.host() ==
+  'pages.witm.invalid' && request.path() == '/review'`, the guest checks
+  the host too (a scope widened at the tray still never answers on
+  YouTube's origin), the `sec-fetch` gate is gone; `witm plugin page
+  ezco/ytfilter review`. No log line named the page; none was added.
+- **noshorts is not "nothing to move"**: it answers
+  `/__witm/noshorts/{agent,tick,score,blocked,status}` on YouTube's
+  origin (its request scope is the managed hosts), by design: its agent
+  is a same-origin iframe in YouTube's page that posts to them. That
+  cannot become a plugin page (a page needs the bearer, and `sandbox`
+  forbids the agent's script). Left as it is; a finding for the lead.
+
+Tested (`plugins/pages_tests.rs`, `proxy/reserved.rs`, the ytfilter
+end-to-end test): the adversarial component's `page-*` modes, each
+asserting what reaches the client, and the reserved name refused
+through the explicit and the transparent proxy.
 
 ### The live run of the notice (2026-11-16, 23:20 to 23:30Z)
 
