@@ -12,14 +12,26 @@ const SCRIPT: &str = include_str!("measure.js");
 
 /// The instrument, with a variant's style (`EZNOTE_MEASURE_CSS`, rules
 /// added to the page to see what something of it costs) when one is given.
+/// With `EZNOTE_MEASURE_PX`, a distance: the report is made once the pane
+/// has scrolled that far (two ways of scrolling over one distance).
 pub fn script() -> String {
-    match std::env::var("EZNOTE_MEASURE_CSS") {
-        Ok(css) if !css.is_empty() => format!(
-            "window.__EZNOTE_MEASURE_CSS__ = {};\n{SCRIPT}",
-            serde_json::to_string(&css).expect("a string serializes")
-        ),
-        _ => SCRIPT.to_string(),
+    let mut out = String::new();
+    if let Ok(css) = std::env::var("EZNOTE_MEASURE_CSS") {
+        if !css.is_empty() {
+            out.push_str(&format!(
+                "window.__EZNOTE_MEASURE_CSS__ = {};\n",
+                serde_json::to_string(&css).expect("a string serializes")
+            ));
+        }
     }
+    if let Some(px) = std::env::var("EZNOTE_MEASURE_PX")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+    {
+        out.push_str(&format!("window.__EZNOTE_MEASURE_PX__ = {px};\n"));
+    }
+    out.push_str(SCRIPT);
+    out
 }
 
 /// Whether this run measures scrolling.

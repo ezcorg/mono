@@ -193,8 +193,9 @@ TypeScript server of ```` ```ts ```` fences starts on focus:
 
 Why wheel scrolling is laggier than in a browser, what was fixed, what is
 WebKitGTK's and what to try: `docs/scrolling.md`.
-`scripts/measure-scroll.sh <binary>` measures it in the web view the app
-runs in (`EZNOTE_MEASURE=scroll`: the page counts its frames, its main
+`scripts/measure-scroll.sh <binary> --compare` measures it in the web
+view the app runs in (the wheel with smooth scrolling on and off and the
+scrollbar dragged, over the same 3,000 px) (`EZNOTE_MEASURE=scroll`: the page counts its frames, its main
 thread's lateness and its scroll handlers, and the app prints the
 report); `scripts/scroll-chromium.mjs` does the same in Chromium through
 the DevTools protocol. `EZNOTE_WEBKIT_SMOOTH_SCROLLING=0` (or `=1`) turns

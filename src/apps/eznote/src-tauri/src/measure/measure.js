@@ -59,6 +59,10 @@
     return remove.call(this, type, timedOf.get(listener) ?? listener, options);
   };
 
+  // A distance to measure over (`EZNOTE_MEASURE_PX`): the report is made
+  // as soon as the pane has scrolled that far, so two ways of scrolling are
+  // compared over the same distance.
+  const target = window.__EZNOTE_MEASURE_PX__ || 0;
   let recording = false;
   let frames = [];
   let lateness = [];
@@ -68,7 +72,7 @@
   let from = 0;
   const start = (kind) => {
     lastInput = performance.now();
-    if (recording) return;
+    if (recording || done) return;
     recording = true;
     what = kind;
     scroller = document.querySelector(".ezco-mde-pane-body:not([hidden])");
@@ -86,8 +90,10 @@
       // thread is free.
       const asked = performance.now();
       setTimeout(() => lateness.push(performance.now() - asked), 0);
-      if (performance.now() - lastInput < 1500) requestAnimationFrame(tick);
-      else finish();
+      const far = target && scroller && Math.abs(scroller.scrollTop - from) >= target;
+      if (far) finish(true);
+      else if (performance.now() - lastInput < 1500) requestAnimationFrame(tick);
+      else finish(false);
     };
     requestAnimationFrame(tick);
   };
@@ -96,10 +102,13 @@
     const at = (q) => (s.length ? s[Math.min(s.length - 1, Math.floor(s.length * q))] : 0);
     return { n: s.length, median: +at(0.5).toFixed(1), p90: +at(0.9).toFixed(1), max: +at(1).toFixed(1) };
   };
-  const finish = () => {
+  let done = false;
+  const finish = (reached) => {
     recording = false;
-    // The idle tail (1.5 s with no input) is not the scroll's.
-    const busy = frames.slice(1, Math.max(2, frames.length - Math.round(1500 / 16)));
+    if (target) done = true;
+    // The idle tail (1.5 s with no input) is not the scroll's; a run ended
+    // at the distance has none.
+    const busy = reached ? frames.slice(1) : frames.slice(1, Math.max(2, frames.length - Math.round(1500 / 16)));
     const report = {
       what,
       css: window.__EZNOTE_MEASURE_CSS__ || "",
@@ -115,7 +124,17 @@
     if (invoke) invoke("measure_report", { report: JSON.stringify(report) });
   };
   original.call(window, "wheel", () => { wheelEvents++; start("wheel"); }, { passive: true, capture: true });
-  original.call(window, "scroll", () => { scrollEvents++; }, { passive: true, capture: true });
+  // A scroll begun by neither (the scrollbar dragged, where the page may
+  // hear no press) starts a run too.
+  // Only right after the pointer moved: the page's own scrolls while it
+  // loads (a note brought into view) start nothing.
+  let moved = -1e9;
+  original.call(window, "scroll", () => {
+    scrollEvents++;
+    if (recording) lastInput = performance.now();
+    else if (performance.now() - moved < 2000) start("scrollbar");
+  }, { passive: true, capture: true });
+  original.call(window, "mousemove", () => { moved = performance.now(); }, { passive: true, capture: true });
   original.call(window, "pointerdown", () => start("drag"), { passive: true, capture: true });
   original.call(window, "pointermove", (e) => { if (e.buttons) lastInput = performance.now(); }, { passive: true, capture: true });
 })();

@@ -2668,3 +2668,16 @@ Store busy (`store-busy`), found while fixing:
 - `witm icanhaz …` (`CommandDaemon`) resolves `auto` without stepping
   down: with the user's daemon gone it names the child's socket, which
   no child serves until the next `witm run`.
+
+## Mission 8, the C+D fix round (found on the way)
+
+- In `plain` mode (no frame) Tauri's undecorated resizing takes a press
+  within a few pixels of the window's edge, where the right-hand pane's
+  scrollbar is: a press on the scrollbar's outer pixels resizes the
+  window (the measure drags the thumb 8px in). Not changed.
+- In `client` mode under openbox with no compositor, the window could
+  not be resized by its edge (GTK draws its resize margins with the
+  shadow, which needs a compositor); a double click on the row did not
+  maximize under openbox in either mode (the first press's window move
+  takes its release), as it would not with Tauri's own drag region.
+  Both to check under mutter.

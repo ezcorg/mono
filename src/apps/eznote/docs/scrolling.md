@@ -6,33 +6,47 @@ smoother than scrolling."
 
 ## The answer, short
 
+**Not explained here, not fixed here.** What was measured on this
+machine (no GPU, Xvfb, no vsync) explains no drop in frame rate: the
+main thread's lateness while the wheel scrolls is a median of 3-5 ms
+and a 90th percentile of 7-9 ms per frame, against a 16.7 ms frame.
+One thing of ours that *could* matter on a desktop with a GPU was
+removed: a non-passive `wheel` listener on every code window's tab bar.
+The rest are hypotheses for the maintainer to test on his machine, with
+one command (section 5).
+
 - **What the page does per scrolled frame is small** (Chromium: under
   1 ms of scroll handlers and about 1.2 ms of style per frame, no forced
-  layout, no long task; WebKitGTK: about 0.2 ms of scroll handlers per
-  frame). Most of it is CodeMirror's: every code window on screen
-  measures itself on every scroll event (its own listeners on the window
-  and every scrolling ancestor), and the code windows are also what costs
-  most to draw: hiding them takes the main thread's lateness per frame
-  from 4 ms to 3 ms (median) and from 7-8 ms to 3-4 ms (90th percentile)
-  on the same instrument.
-- **One thing was ours and is fixed**: every code window's tab strip had
-  a non-passive `wheel` listener (to turn the wheel into its own sideways
-  scroll), so each code window's bar was a region where the page must see
-  every wheel event before anything scrolls, which keeps WebKit from
-  scrolling off the main thread there. A note with twenty fences had
-  twenty; it has none now (the listener is there only while a strip
-  overflows). Here this changes no frame time (this VM has no threaded
-  scrolling to win back); on a desktop with a GPU it is the precondition
-  for it.
-- **The rest is the platform's**: WebKitGTK's smooth scrolling animates
-  each wheel notch over several frames on the main thread, firing a
-  scroll event (and every handler above) and a repaint per step: 59
-  notches made about 120 scroll events and 4 ms of main-thread lateness
-  per frame, against 15 events and 1 ms with smooth scrolling off. A
-  pane's edge dragged makes no scroll events at all (0) and 1 ms of
-  lateness: the maintainer's "dragging is smoother" is that difference.
-  `EZNOTE_WEBKIT_SMOOTH_SCROLLING=0` turns WebKit's smooth scrolling off
-  for a run (below); whether that *feels* better is for his desktop.
+  layout, no long task; WebKitGTK: 0.1-0.3 ms of handlers per frame).
+  Most of it is CodeMirror's: every code window on screen measures
+  itself on every scroll event, and the code windows are also what costs
+  most to draw (hidden: 3 ms median lateness instead of 4).
+- **Removed**: the code windows' tab strips each held a non-passive
+  `wheel` listener; a note with twenty fences had twenty, now none. A
+  non-passive wheel listener keeps a browser from scrolling that region
+  off its main thread; whether WebKitGTK scrolls eznote's panes off the
+  main thread on his desktop at all (they are overflow boxes, and this
+  VM has no threaded scrolling to show) is not known here. It changes no
+  frame time here.
+- **Smooth scrolling**, compared over the same 3,000 px (the earlier
+  comparison was over 4,000 px against 1,107 px and overstated it): with
+  WebKitGTK's smooth scrolling on, 31 scroll events per 1,000 px and a
+  lateness of 4-5 / 8 ms (median / p90) per frame; off, 13 events per
+  1,000 px and 3-4 / 7-8 ms. Per frame, the same; per 1,000 px, about a
+  fifth less main-thread time and handler time. Whether it *feels*
+  better cannot be judged here.
+- **"Dragging is smoother"**: a hypothesis. The first measure dragged a
+  split's edge (no scroll at all), not the scrollbar. Dragging the pane's
+  scrollbar over the same 3,000 px: 23 scroll events per 1,000 px and a
+  lateness of 1 / 6-8 ms per frame, about half the main-thread time per
+  1,000 px of the wheel's; the drag moved fewer pixels per frame (about
+  16 against 30), so per frame it asks less of everything. That fits his
+  observation; it does not explain a lower frame rate on his desktop.
+
+The Chromium and WebKit figures below are not comparable with each
+other: Chromium's are 30 synthetic wheel events of 100 px through the
+DevTools protocol, WebKit's xdotool's wheel notches on X11 (WebKit's
+own step per notch).
 
 ## 1. What the app does per scrolled frame (Chromium)
 
@@ -101,6 +115,15 @@ split's edge dragged 210 px and back over the same time. WebKitGTK
 | wheel, `content-visibility: auto` on the note's blocks | 122-126 | | 4 / 9-10 ms | 104-152 ms |
 | wheel, smooth scrolling off (`EZNOTE_WEBKIT_SMOOTH_SCROLLING=0`) | 15 | 1,107 | 1 / 4 / 10 ms | 4-10 ms |
 
+Over one distance (`--compare 3000`: each run ends when the pane has
+scrolled 3,000 px; three passes, compositing off twice and on once):
+
+| run | px | frames | scroll events per 1,000 px | main thread median / p90 | main thread per 1,000 px | handlers per 1,000 px |
+|---|---|---|---|---|---|---|
+| wheel, smooth on | 3,016-3,028 | 99-104 | 31 | 4-5 / 7-8 ms | 133-163 ms | 8.2-9.5 ms |
+| wheel, smooth off | 3,028 | 96-105 | 13 | 3-4 / 7-8 ms | 103-126 ms | 5.9-7.2 ms |
+| scrollbar dragged | 3,031 | 183-190 | 23 | 1 / 6-8 ms | 60-62 ms | 7.5-11.8 ms |
+
 Frame times are 8-9 ms median in every run (Xvfb has no vsync: they
 measure nothing but the timer). Read across the rows:
 
@@ -109,13 +132,12 @@ measure nothing but the timer). Read across the rows:
   elements and shadows cost nothing measurable here, and
   `content-visibility` makes it worse (CodeMirror measures more as
   blocks come into view), so it is not used;
-- smooth scrolling is the platform's multiplier: it turns one notch into
-  a run of scroll events, each running every handler and a repaint on
-  the main thread. With it off, the same 59 notches moved the note
-  1,107 px, not about 4,000: at this rate WebKit applied fewer of them
-  (or smaller steps). So the row is fewer events *and* less scrolling;
-  per scrolled pixel it is still about half the main-thread work, but
-  the feel cannot be judged here.
+- smooth scrolling turns one notch into a run of scroll events, each
+  running every handler. The 59-notch row with it off moved the note
+  1,107 px, not about 4,000 (WebKit's step per notch is smaller without
+  it), so that row is not comparable; over one distance (the table
+  above) it costs per frame what smoothing off costs, and per 1,000 px
+  about a fifth more.
 
 **What cannot be concluded here**: no GPU (llvmpipe), Xvfb has no vsync
 and no compositor, so absolute frame rates mean nothing; only the
@@ -133,8 +155,9 @@ thread on the maintainer's desktop could not be seen.
 `pane-bar.test.ts` ("The wheel over the note") fails if a non-passive
 wheel listener is live inside a pane's scroller again (it failed first:
 two, for a note with one code group), and checks an overflowing strip
-still turns the wheel into its sideways scroll. The main thread's
-numbers above did not move (no threaded scrolling to win back here).
+still turns the wheel into its sideways scroll, and that the listener
+comes off when the strip stops overflowing. The main thread's numbers
+above did not move: no frame time is fixed by it here.
 
 Not changed: CodeMirror's per-scroll `measure()` of each visible view
 (its own; a code window that is wholly drawn would not need it, but
@@ -171,10 +194,14 @@ data (`WebKit2-4.1.gir`):
 
 ## 5. What to try on the desktop
 
-1. `eznote/scripts/measure-scroll.sh $(which eznote)` (X11; `jq`,
-   `xdotool`): the table above for his machine, accelerated.
+1. `src/apps/eznote/scripts/measure-scroll.sh $(which eznote) --compare`
+   (an X11 session, or GNOME on Wayland with `GDK_BACKEND=x11` so the
+   window is an X11 one xdotool can reach; needs `xdotool` and `jq`): the
+   wheel with smooth scrolling on and off and the scrollbar dragged, over
+   the same 3,000 px, per frame and per 1,000 px, on his GPU.
 2. `EZNOTE_WEBKIT_SMOOTH_SCROLLING=0 eznote`: smooth scrolling off; if
-   this feels better, it can become the default (or a setting).
+   this feels better, it can become the default (or a setting; it stays
+   on until he has tried it).
 3. `WEBKIT_DISABLE_COMPOSITING_MODE=1 eznote`: the software path; if
    scrolling is as smooth or better, accelerated compositing is not
    helping on his driver.
