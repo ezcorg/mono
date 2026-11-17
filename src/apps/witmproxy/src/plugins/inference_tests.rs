@@ -357,10 +357,19 @@ struct Proxied {
 }
 
 async fn proxied(icanhaz: &Icanhaz) -> Proxied {
+    proxied_limited(icanhaz, None).await
+}
+
+/// [`proxied`], the plugins under `limits` when given.
+async fn proxied_limited(
+    icanhaz: &Icanhaz,
+    limits: Option<crate::plugins::limits::ResolvedLimits>,
+) -> Proxied {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let (ca, config) = create_ca_and_config().await;
     let (db, db_dir) = create_db().await;
-    let (registry, mut proxy, feed) = witmproxy_over(icanhaz, db, &ca, config).await;
+    let (registry, mut proxy, feed) =
+        super::witmproxy_over_limited(icanhaz, db, &ca, config, limits).await;
     let _ = &mut proxy;
     let mirror = Arc::clone(registry.mirror().expect("a mirror"));
     let target = create_html_server("127.0.0.1", None, ca.clone(), Protocol::Http2).await;
@@ -1439,10 +1448,11 @@ async fn two_plugins_do_not_share_work_in_flight() {
         "held",
     )
     .await;
+    // The first plugin's work must still be in flight when the twin asks.
     let icanhaz = under
         .icanhaz
         .clone()
-        .with_inference_timeout(TEST_INFERENCE_TIMEOUT);
+        .with_inference_timeout(HELD_WORK_DEADLINE);
     let p = proxied(&icanhaz).await;
     let annotator = || {
         vec![wanted_capability(
@@ -1471,9 +1481,10 @@ async fn two_plugins_do_not_share_work_in_flight() {
     // Each plugin annotates the same item (no wait), one after the other;
     // the second's stored lookup is made while the first's work is held at
     // the model, which the daemon can be slow to answer (SESSION.md), so
-    // its wait (and with it the lookup's bound) is longer.
+    // its wait (and with it the lookup's bound) is longer, and a lookup not
+    // answered in time (it starts nothing) is asked again.
     for (who, wait) in [(ONE, "0"), (TWIN, "3000")] {
-        let now = ask(
+        let (now, _) = annotations_answered(
             &p.client,
             p.port,
             &[
@@ -1483,10 +1494,7 @@ async fn two_plugins_do_not_share_work_in_flight() {
             ],
         )
         .await;
-        assert!(
-            said(&now, "x-witm-annotations").starts_with("pending,"),
-            "{who}: {now:?}"
-        );
+        assert!(now.starts_with("pending,"), "{who}: {now:?}");
         // Each started its own work, each its own model call.
         within(stand_in.arrivals.recv(), "a model call").await;
     }
@@ -1534,11 +1542,23 @@ async fn a_plugin_flooding_gets_its_share_and_starves_nobody() {
     let under = under_child().await;
     let mut stand_in = stand_in().await;
     configure(&under.configure, &stand_in.base_url, "").await;
+    // The flood is held at the model for the whole test and must end `ok`
+    // when released: under `TEST_INFERENCE_TIMEOUT` (5 s) a loaded run's
+    // steps in between outlasted it and the held calls ended at their
+    // deadline. So the held calls' deadline, and the plugin's event timeout
+    // above it, are long here; what is timed is measured from its event.
     let icanhaz = under
         .icanhaz
         .clone()
-        .with_inference_timeout(TEST_INFERENCE_TIMEOUT);
-    let p = proxied(&icanhaz).await;
+        .with_inference_timeout(HELD_WORK_DEADLINE);
+    let p = proxied_limited(
+        &icanhaz,
+        Some(crate::plugins::limits::ResolvedLimits {
+            timeout_ms: u64::try_from(EVENT_DEADLINE.as_millis()).expect("a minute fits"),
+            ..crate::plugins::limits::ResolvedLimits::DEFAULTS
+        }),
+    )
+    .await;
     install_asking(
         &p.registry,
         vec![wanted_capability(CapabilityKind::Inference, "true")],
@@ -1549,6 +1569,23 @@ async fn a_plugin_flooding_gets_its_share_and_starves_nobody() {
         vec![wanted_capability(CapabilityKind::Inference, "true")],
     )
     .await;
+    // The twin warmed up (its first event instantiates it, and its first
+    // call opens its session): the bound below is on being answered beside
+    // a flood, not on a cold start.
+    let warm = ask(
+        &p.client,
+        p.port,
+        &[
+            ("x-witm-only", TWIN),
+            ("x-witm-infer", "warm"),
+            ("x-witm-max-tokens", "10"),
+        ],
+    )
+    .await;
+    assert!(
+        said(&warm, "x-witm-inference").ends_with(": warm"),
+        "{warm:?}"
+    );
     // Twelve held calls from the one plugin at once.
     let flood = [
         ("x-witm-only", ONE),
@@ -1603,8 +1640,10 @@ async fn a_plugin_flooding_gets_its_share_and_starves_nobody() {
         .mirror
         .served_token(&twin, &CapabilityKind::Inference)
         .expect("held");
-    let t = Instant::now();
+    // From the daemon's acknowledgement of the revoke, not from before the
+    // tray's call.
     under.grants.revoke(&token).await;
+    let t = Instant::now();
     wait_for(&p.mirror, "the revocation", || {
         p.mirror
             .served_token(&twin, &CapabilityKind::Inference)

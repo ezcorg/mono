@@ -1266,8 +1266,23 @@ pub(super) async fn witmproxy_over(
     ca: &crate::CertificateAuthority,
     config: crate::config::AppConfig,
 ) -> (Arc<PluginRegistry>, WitmProxy, tokio::task::JoinHandle<()>) {
+    witmproxy_over_limited(icanhaz, db, ca, config, None).await
+}
+
+/// [`witmproxy_over`], the plugins run under `limits` when given (a test
+/// whose held work must outlast the default event timeout).
+pub(super) async fn witmproxy_over_limited(
+    icanhaz: &Icanhaz,
+    db: crate::db::Db,
+    ca: &crate::CertificateAuthority,
+    config: crate::config::AppConfig,
+    limits: Option<crate::plugins::limits::ResolvedLimits>,
+) -> (Arc<PluginRegistry>, WitmProxy, tokio::task::JoinHandle<()>) {
     let mut registry =
         PluginRegistry::new(db, Runtime::try_default().expect("runtime")).expect("registry");
+    if let Some(limits) = limits {
+        registry.set_limits(limits);
+    }
     registry.set_icanhaz(Some(icanhaz.clone()));
     registry.load_plugins().await.expect("plugins load");
     let registry = Arc::new(registry);
