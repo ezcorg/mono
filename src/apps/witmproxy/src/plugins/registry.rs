@@ -228,8 +228,13 @@ enum GuestStep {
     Terminate,
 }
 
-/// How one plugin's run went, as the breaker reads it.
-#[derive(Clone, Copy, Debug, Default)]
+/// How one plugin's run went, as the breaker reads it. It starts as a
+/// failure and only an `Ok` outcome clears it (critique 8 of item 4's second
+/// pass): a run that failed before its outcome (a limit that could not be
+/// applied, an error handing the event over) was reported as a success,
+/// and a half-open probe then closed the breaker on an event that was
+/// refused.
+#[derive(Clone, Copy, Debug)]
 struct RunReport {
     /// The run failed (whatever was then done about it).
     failed: bool,
@@ -238,6 +243,16 @@ struct RunReport {
     /// The failure was the upstream's: the body under the plugin failed, or
     /// the relay was cut while the guest waited on the upstream.
     upstream: bool,
+}
+
+impl Default for RunReport {
+    fn default() -> Self {
+        Self {
+            failed: true,
+            recovered: false,
+            upstream: false,
+        }
+    }
 }
 
 /// What the guest's `handle` returns: either an event decision, or a
@@ -1820,8 +1835,8 @@ impl PluginRegistry {
         // Whose failure, for the breaker: the upstream's when the body under
         // the plugin failed, or when the relay was cut while the guest
         // waited on the upstream for bytes ("whose stall").
+        report.failed = outcome.is_err();
         if outcome.is_err() {
-            report.failed = true;
             report.upstream = upstream_slot
                 .as_ref()
                 .is_some_and(|slot| slot.get().is_some())
@@ -2474,10 +2489,7 @@ impl PluginRegistry {
             };
             // A failure before the plugin ran: not recovered (nothing was
             // handed to it), its own.
-            let failed_before = RunReport {
-                failed: true,
-                ..Default::default()
-            };
+            let failed_before = RunReport::default();
 
             // A scope that could not be evaluated for this event is the
             // plugin's failure, under its policy: the plugin is not run.
@@ -2792,6 +2804,14 @@ pub async fn change_stored_recovery(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Critique 8: a report nobody filled in is a failure, never a success
+    /// that would close a half-open breaker.
+    #[test]
+    fn an_unfilled_run_report_is_a_failure() {
+        let report = RunReport::default();
+        assert!(report.failed && !report.recovered && !report.upstream);
+    }
     use crate::test_utils::{create_plugin_registry, test_component_path};
     use crate::wasm::bindgen::ezco::ezcap::types::Scope;
     use crate::wasm::bindgen::witmproxy::plugin::capabilities::{CapabilityKind, EventKind};
