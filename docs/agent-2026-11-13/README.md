@@ -93,6 +93,61 @@ stream notes carry a "Reviews" table per item with the detail.
 | critique of 7 (13) and review 15 (m87: 6) | a plugin in the chain could forge a page request to another by rewriting a request's authority to the reserved name (both reviews); a userinfo bypass of the reserved-name check; plain `read` on a plugin read its page, and a tenant's principal read every tenant's removals; an ACL deny bypassed by percent-encoding (older than this item, every plugin route); the ticket cap exhausted by one caller; the ticket route under any-origin CORS; the page deadline not covering `handle` at timeout 0; plugin bytes to a terminal; noshorts' in-page endpoints answered any site | `0af61c1e`, `4c98619a`, `0141cd24` and `649eec6a`, `246db50d`, `2c0c218d`, `3bb5ba65`, `50b88aca`, `55744bf7`, `9a8ed964`, `98859d2a`, `2eb47d6b`, `123ffc92` | landed; four tests the critique asked for are not written (a non-reserved SNI in the transparent test, a table test of the content-type allowlist, a `true`-scoped plugin beside another's page, `..` and `%2f` in a page path): no product code |
 | critique of 8 (10) | three tests looser on their own subject than the rule allows (a retry hiding an unreachable lookup; the cap test's unasserted retries; a lease lapse no longer bounded); a `cfg(test)` constant in product code; `load.md`'s hashes from before a rebase | `c784013e`, `e09eb184`, `c8e7c0d2`, `a63150f9` | landed; no per-test timeout in the gate (plain `cargo test` has none) |
 
+### Mission 7: the last gates, the last live run, the final pass
+
+**The gates**, on the final code (`d00fa9d7`; gated as `b7c50ebf` before the last rebase, the same sources), under systemd units with
+no provider key in their environment: `check-icanhaz.sh` (42, 27, 137, 26 and 190 unit tests; 21, 8, 5, 3 and 3 across the integration suites), `check-witmproxy.sh` (540, 547 with `remote`, 10 in `fresh_install`, the packaged check), `check-ytfilter.sh` (61, 15, 1, 1), `check-noshorts.sh` (31, 14): all pass, first run. Two builders' gates ran side by side for these.
+
+Before that, on the merged tree at `4423168f`: witmproxy 536 and 543
+with `remote`, 8, the packaged check; ytfilter 61, 15, 1, 1; noshorts
+30, 13. Under load: item 8's three runs and their table are in
+[load.md](load.md) (run 1 failed and is said so).
+
+**The last live run** (04:27Z, the merged tree's binaries, an empty data
+directory, `plugin add` then `run`, no login, no icanhaz flag):
+[youtube.md, "The last live run"](youtube.md#the-last-live-run-2026-11-17-0427-to-0431z).
+Eight of a search's nineteen results removed, each confirmed alone; the
+review page read from the proxy's own origin; the grants and their spend
+read through `witm icanhaz`; the notice with the child stopped.
+
+**The final pass.** A fresh Opus subagent, which built none of this,
+followed the "how to try it" column and the READMEs' examples literally
+from empty data directories (no network, no model key, nothing edited),
+on the binaries of `4423168f`. Its notes are not in the repository; this
+is what it found and what was done.
+
+Worked as written: both orders of the fresh install with no login (the
+operator token `0600`, written at start, gone at stop); `auto` resolving
+to a child and saying so in one line, `embedded` refused naming `child`,
+`witm` alone with no `icanhazd` in reach starting and saying so once;
+`check-packaged.sh` in six seconds; on the child, `grants list`, `show`,
+`narrow` with `--check` and for real, `revoke`, their refusals, and
+`applications list`, both through `icanhaz --daemon unix:…` and through
+`witm icanhaz`; `capability configure` with a bare `kind=anthropic`,
+`@env:VAR` and stdin; every `witm plugin recovery` and `breaker reset`
+form, running and stopped, with zero and nonsense refused and the old
+flag name accepted; the annotate lines under `echo`; `witm plugin page`
+with and without `--raw`, a ticket fetched twice and a wrong one
+refused, the page's headers (the CSP with `sandbox`, no
+`Access-Control-Allow-Origin`), `plugin configure --set` reaching the
+running proxy, and `*.witm.invalid` refused through the proxy in six
+spellings; the single tests it ran (17, 8, 8, 5, 40 passed); every path,
+flag, subcommand and commit the tables name.
+
+| what did not work | what was done |
+|---|---|
+| **A bug**: a refused flag value was saved into `config.toml` before it was checked, so one `witm run --plugins-icanhaz embedded` (or `--plugin-breaker-failures 0`) on a fresh directory broke every later `witm run` there. | Fixed (`d27efb6d`): options are checked before the file is written; test failing first. |
+| `cargo test … -- auto_tests` ran no test (the module is `modes_tests::auto`); the fresh-install line named a `--config-dir` flag that does not exist; a commit hash in load.md from before a rebase; "(next.md)" naming no path. | Corrected where they stand. |
+| The icanhaz README's `capability configure inference default kind=anthropic api_key=@env:…` fails on a fresh daemon without `models=`; its `--subject @ezco/…` examples carry an `@` that matches nothing, silently; `applications remote` on a child is refused and the README did not say so. | Corrected; a filter that matches nothing now says so (`d00fa9d7`). |
+| `witm icanhaz`'s stderr said it was "starting" a child (it starts none); `witm --user icanhaz` is refused where `witm icanhaz --user` works; `plugin add --recovery bogus` listed `inherit`, which install refuses; a fresh `plugin add` warned of "another daemon's" saved grants with nothing saved. | Fixed (`7bb4724d`, `3a3c2cb3`, `ae5ad8f2`). |
+| Cosmetic: empty listings print nothing; `capability settings` prints a debug form; `icanhazd`'s banner names six capabilities, not annotate; `--set fresh-asks-per-minute=99999` is stored. | SESSION.md. |
+
+Not tried by the pass, by its brief: the live scripts and the real-model
+test (the lead ran the live ones: above); `measure-recovery.sh` (a
+release build; its table is in recovery.md); a breaker actually tripping
+and fail-open replay by hand (covered by `plugins/recovery_tests.rs`);
+iroh.
+
 ## What the branch contains
 
 | commit | what | why | how to try it | status |
@@ -481,6 +536,19 @@ From mission 7:
 - **A guest-streamed body's task has no observer** (the design critique's
   finding 13): a guest that traps while the client reads the body it
   streams cuts the response, as it should, and nothing logs which plugin.
+- **A first run's flags become the instance's defaults**: `witm run`
+  saves its whole resolved configuration to `config.toml` (a
+  `--proxy-bind-addr` given once is every later run's). Refused values
+  are no longer saved (the final pass's bug); the saving itself is older
+  than this mission and wider than it should be.
+- **Four tests the plugin-pages critique asked for are not written** (a
+  non-reserved SNI in the transparent test, a table test of the
+  content-type allowlist, a `true`-scoped plugin beside another's page,
+  `..` and `%2f` in a page path), and the transparent proxy does not
+  carry a CONNECT scope error into the connection as the explicit proxy
+  does (recovery.md, "Open").
+- **noshorts still answers on YouTube's origin** (its in-page agent);
+  since this mission only to requests the browser marks `same-origin`.
 - **One proxy per instance is not enforced**: a second `witm run` on the
   same instance with free ports takes over `services.json` and the
   operator token.
