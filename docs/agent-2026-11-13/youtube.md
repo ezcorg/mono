@@ -965,3 +965,17 @@ client name). Tests: natively, the recorded headers and each sign alone;
 end to end, the embed's request for a watch-next continuation comes back
 as the fixture with no annotate call, under the declared scope and under
 a scope widened past it.
+
+#### The rich grid, seen live (H6-2)
+
+The home feed and a channel's Videos tab are a `richGridRenderer` whose
+every element is a `richItemRenderer` cell, and so is a grid's `browse`
+continuation; they took no notice. Probed live like the other surfaces
+(`live/notice-probe.md`, "The rich grid"): no bare entry and no cell
+draws; a full-width `richSectionRenderer` row does, and of the rows only
+one holding a `backgroundPromoRenderer` draws on desktop and mobile
+alike (a `messageRenderer` row draws on desktop only). The feed layer
+now chooses the entry by the list: a `messageRenderer` beside items, that
+row in a grid (`NoticeShape`). On the fixtures, 17 of 20 take a notice
+(the four channel-grid responses added); the home pages (logged out: no
+items) and the player response take none.

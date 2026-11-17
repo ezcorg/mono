@@ -188,8 +188,9 @@ pub struct Feed {
     /// The notice to write at the head of a list ([`Feed::insert_notice`]):
     /// the list's path and the entry's JSON text.
     notice: Option<(Vec<u32>, String)>,
-    /// Where a notice would go, found at parse ([`notice_list`]).
-    notice_list: Option<Vec<u32>>,
+    /// Where a notice would go, and in which shape, found at parse
+    /// ([`notice_list`]).
+    notice_list: Option<(Vec<u32>, NoticeShape)>,
     changed: bool,
 }
 
@@ -477,12 +478,18 @@ impl Feed {
     /// one the probe saw draw the entry: `itemSectionRenderer.contents`
     /// (search pages, their continuations, the watch page's related
     /// videos) or `appendContinuationItemsAction.continuationItems` (the
-    /// watch page's flat `/next` continuation). Any other shape gets no
-    /// notice, and no error.
+    /// watch page's flat `/next` continuation). In a rich grid
+    /// (`richGridRenderer.contents`, a channel's Videos tab and the home
+    /// feed, and a grid's continuation of `richItemRenderer` cells) the
+    /// entry is instead a full-width row, the only shape that drew there on
+    /// desktop and mobile (host review H6-2):
     ///
-    /// TODO: the rich grid of the home and channel pages
-    /// (`richGridRenderer.contents`, and a channel grid's continuation of
-    /// `richItemRenderer`s) was not probed, so it gets none.
+    /// ```json
+    /// {"richSectionRenderer":{"content":{"backgroundPromoRenderer":
+    ///   {"title":{"runs":[{"text":"<sentence>"}]}}}}}
+    /// ```
+    ///
+    /// Any other shape gets no notice, and no error.
     ///
     /// Also none when the list already holds this exact entry (the plugin
     /// run again on its own output), or when one was put in already.
@@ -494,12 +501,19 @@ impl Feed {
         if self.notice.is_some() {
             return false;
         }
-        let Some(list) = self.notice_list.clone() else {
+        let Some((list, shape)) = self.notice_list.clone() else {
             return false;
         };
-        let mut entry = String::from(r#"{"messageRenderer":{"text":{"simpleText":""#);
-        json::escape_into(sentence, &mut entry);
-        entry.push_str(r#""}}}"#);
+        let mut text = String::new();
+        json::escape_into(sentence, &mut text);
+        let entry = match shape {
+            NoticeShape::Message => {
+                format!(r#"{{"messageRenderer":{{"text":{{"simpleText":"{text}"}}}}}}"#)
+            }
+            NoticeShape::GridRow => format!(
+                r#"{{"richSectionRenderer":{{"content":{{"backgroundPromoRenderer":{{"title":{{"runs":[{{"text":"{text}"}}]}}}}}}}}}}"#
+            ),
+        };
         let already = json::at(&self.root, &list).is_some_and(|node| match &node.kind {
             Kind::Array(elements) => elements
                 .iter()
@@ -640,15 +654,18 @@ impl Feed {
         }
         let notice_list = places
             .iter()
-            // Not in a Shorts shelf, and not wrapped in the rich grid's
-            // `richItemRenderer` (a channel grid's continuation is a
-            // `continuationItems` of those, which was not probed).
-            .filter(|place| {
-                place.shelf.is_none() && place.renderer.len() == place.element.len() + 1
-            })
+            .filter(|place| place.shelf.is_none())
             .find_map(|place| {
                 let (_, list) = place.element.split_last()?;
-                notice_list(&root, &json, list).then(|| list.to_vec())
+                // An item directly in its list, or a grid cell
+                // (`richItemRenderer.content.<renderer>`).
+                let wrapped = match place.renderer.len().checked_sub(place.element.len()) {
+                    Some(1) => false,
+                    Some(3) => true,
+                    _ => return None,
+                };
+                let shape = notice_list(&root, &json, list, wrapped)?;
+                Some((list.to_vec(), shape))
             });
         Some(Feed {
             source,
@@ -664,11 +681,12 @@ impl Feed {
     }
 }
 
-/// Whether the array at `list` is one a notice may head: the value of
-/// `contents` in an `itemSectionRenderer`, or of `continuationItems` in an
-/// `appendContinuationItemsAction` (the lists `notice-probe.md` saw draw
-/// it; [`Feed::insert_notice`]).
-fn notice_list(root: &Node, text: &str, list: &[u32]) -> bool {
+/// The entry the array at `list` takes, if a notice may head it: the
+/// value of `contents` in an `itemSectionRenderer` or `richGridRenderer`,
+/// or of `continuationItems` in an `appendContinuationItemsAction` (the
+/// lists `notice-probe.md` saw draw one; [`Feed::insert_notice`]).
+/// `wrapped`: the list's items are grid cells.
+fn notice_list(root: &Node, text: &str, list: &[u32], wrapped: bool) -> Option<NoticeShape> {
     // The key under which the value at `path` sits, and its object's path.
     let key_of = |path: &[u32]| -> Option<(Node, Vec<u32>)> {
         let (&member, object) = path.split_last()?;
@@ -679,15 +697,31 @@ fn notice_list(root: &Node, text: &str, list: &[u32]) -> bool {
             _ => None,
         }
     };
-    let Some((key, object)) = key_of(list) else {
-        return false;
-    };
-    let Some((parent, _)) = key_of(&object) else {
-        return false;
-    };
-    (key.str_eq(text, "contents") && parent.str_eq(text, "itemSectionRenderer"))
-        || (key.str_eq(text, "continuationItems")
-            && parent.str_eq(text, "appendContinuationItemsAction"))
+    let (key, object) = key_of(list)?;
+    let (parent, _) = key_of(&object)?;
+    let continuation = key.str_eq(text, "continuationItems")
+        && parent.str_eq(text, "appendContinuationItemsAction");
+    if wrapped {
+        // A rich grid (a channel's Videos tab, the home feed) or its
+        // continuation: its elements are all wrapped, and only a wrapped
+        // row drew there (`richSectionRenderer`; a `messageRenderer` in it
+        // drew on desktop only, a `backgroundPromoRenderer` on both).
+        let grid = key.str_eq(text, "contents") && parent.str_eq(text, "richGridRenderer");
+        (grid || continuation).then_some(NoticeShape::GridRow)
+    } else {
+        let section = key.str_eq(text, "contents") && parent.str_eq(text, "itemSectionRenderer");
+        (section || continuation).then_some(NoticeShape::Message)
+    }
+}
+
+/// The entry a list takes (`live/notice-probe.md`, the shapes that drew).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NoticeShape {
+    /// `{"messageRenderer":{"text":{"simpleText":…}}}`, beside the items.
+    Message,
+    /// `{"richSectionRenderer":{"content":{"backgroundPromoRenderer":
+    /// {"title":{"runs":[{"text":…}]}}}}}`, a full-width row of a grid.
+    GridRow,
 }
 
 /// Cut `s` to [`MAX_TEXT_BYTES`], on a character boundary.

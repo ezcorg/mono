@@ -480,9 +480,8 @@ fn every_fixture() -> Vec<String> {
 /// entry and the comma after it (every list it heads holds items), escaped
 /// as JSON, and then as mobile's `\x` string in a mobile page.
 fn inserted(name: &str, sentence: &str) -> String {
-    let mut entry = String::from(r#"{"messageRenderer":{"text":{"simpleText":""#);
-    json::escape_into(sentence, &mut entry);
-    entry.push_str(r#""}}},"#);
+    let mut entry = entry_for(name, sentence);
+    entry.push(',');
     if name.starts_with("mobile-") && name.ends_with(".html") {
         let mut literal = String::new();
         js_string::encode(&entry, &mut literal);
@@ -492,10 +491,26 @@ fn inserted(name: &str, sentence: &str) -> String {
     }
 }
 
-/// The surfaces whose lists `notice-probe.md` saw draw the entry. The
-/// home pages and channel grids (`richGridRenderer`) and the player
-/// response get none.
+/// The entry, as JSON, for a response of `name`: a `messageRenderer` in a
+/// list of items, a `backgroundPromoRenderer` row in a rich grid (the only
+/// shape `notice-probe.md` saw draw there, desktop and mobile: H6-2).
+fn entry_for(name: &str, sentence: &str) -> String {
+    let mut text = String::new();
+    json::escape_into(sentence, &mut text);
+    if name.contains("channel-videos") {
+        format!(
+            r#"{{"richSectionRenderer":{{"content":{{"backgroundPromoRenderer":{{"title":{{"runs":[{{"text":"{text}"}}]}}}}}}}}}}"#
+        )
+    } else {
+        format!(r#"{{"messageRenderer":{{"text":{{"simpleText":"{text}"}}}}}}"#)
+    }
+}
+
+/// The surfaces whose lists `notice-probe.md` saw draw an entry. The home
+/// pages (logged out, no items) and the player response get none.
 const NOTICED: &[&str] = &[
+    "desktop-channel-videos.continuation.json",
+    "desktop-channel-videos.html",
     "desktop-search-knife.continuation.json",
     "desktop-search-knife.html",
     "desktop-search-rust.continuation.json",
@@ -505,6 +520,8 @@ const NOTICED: &[&str] = &[
     "desktop-watch-next-live.continuation.json",
     "desktop-watch-next.continuation.json",
     "desktop-watch.html",
+    "mobile-channel-videos.continuation.json",
+    "mobile-channel-videos.html",
     "mobile-search-knife.continuation.json",
     "mobile-search-knife.html",
     "mobile-watch-next.continuation.json",
@@ -525,7 +542,7 @@ fn a_notice_heads_the_list_and_nothing_else_changes() {
             continue;
         }
         noticed.push(name.clone());
-        let list = feed.notice_list.clone().expect("a list");
+        let (list, _) = feed.notice_list.clone().expect("a list");
         let out = feed.encode_checked(content_type).expect("reads back");
         let again = parse(content_type, &out);
         assert_eq!(again.items(), &items[..], "{name}: the same items");
@@ -538,10 +555,7 @@ fn a_notice_heads_the_list_and_nothing_else_changes() {
             .map(|node| node.source(&again.json).to_string());
         assert_eq!(
             first.as_deref(),
-            Some(
-                format!(r#"{{"messageRenderer":{{"text":{{"simpleText":"{SENTENCE}"}}}}}}"#)
-                    .as_str()
-            ),
+            Some(entry_for(&name, SENTENCE).as_str()),
             "{name}"
         );
         // Byte for byte apart from the insertion.
@@ -585,6 +599,12 @@ fn a_shape_without_a_recognised_list_gets_no_notice() {
     assert_eq!(feed.items().len(), 1);
     assert!(!feed.insert_notice("ytfilter is off: icanhaz is not reachable."));
     assert!(feed.encode() == body.to_vec());
+    // Grid cells in a grid the probe never saw: none.
+    let grid = br#"{"contents":{"madeUpGridRenderer":{"contents":[
+      {"richItemRenderer":{"content":{"videoRenderer":{"videoId":"dQw4w9WgXcQ","title":{"runs":[{"text":"Never Gonna Give You Up"}]}}}}}]}}}"#;
+    let mut feed = parse("application/json", grid);
+    assert_eq!(feed.items().len(), 1);
+    assert!(!feed.insert_notice("ytfilter is off: icanhaz is not reachable."));
     // Only a Shorts shelf's list: none either (a notice is not a Short).
     let shelf = br#"{"onResponseReceivedCommands":[{"appendContinuationItemsAction":{"continuationItems":[
       {"reelShelfRenderer":{"items":[{"shortsLockupViewModel":{"onTap":{"innertubeCommand":{"reelWatchEndpoint":{"videoId":"dQw4w9WgXcQ"}}},

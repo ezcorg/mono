@@ -67,6 +67,44 @@ Notes for the code:
   found" entry to copy. Mobile ignores `showingResultsForRenderer` in
   the injected form, which is one more reason not to use it.
 
+## The rich grid (host review H6-2, 2026-11-17)
+
+A channel's Videos tab (`https://www.youtube.com/@NASA/videos` and
+`m.youtube.com`), the document and its first `youtubei/v1/browse`
+continuation, logged out (the home feed is empty then); surfaces
+`desktop-grid` and `mobile-grid`. The list is
+`…tabRenderer.content.richGridRenderer.contents` in the document and
+`onResponseReceivedActions[0].appendContinuationItemsAction.continuationItems`
+in the continuation, every element a `richItemRenderer` cell.
+
+| candidate, at index 0 of the grid's list | desktop grid: doc / cont | mobile grid: doc / cont |
+|---|---|---|
+| bare `messageRenderer` | ignored / ignored | ignored / ignored |
+| `richItemRenderer.content.messageRenderer` (a cell) | ignored / ignored | ignored / ignored |
+| `richSectionRenderer.content.messageRenderer` (a row) | drawn / drawn | **ignored** / **ignored** |
+| `richSectionRenderer.content.backgroundPromoRenderer` (title and body) | drawn / drawn | drawn / drawn |
+| **`richSectionRenderer.content.backgroundPromoRenderer` (title only)** | drawn / drawn | drawn / drawn |
+| `richItemRenderer.content.backgroundPromoRenderer` | ignored / ignored | ignored / ignored |
+| `richSectionRenderer.content.itemSectionRenderer` holding a `messageRenderer` | ignored / ignored | ignored / ignored |
+| `richSectionRenderer.content.richShelfRenderer` (a title, no contents) | drawn / drawn | ignored / ignored |
+| `richSectionRenderer.content.witmNoticeRendererThatDoesNotExist` | ignored / ignored | ignored / ignored |
+
+The grid's shape is therefore a full-width row holding a promo with a
+title only:
+
+    {"richSectionRenderer":{"content":{"backgroundPromoRenderer":{"title":{"runs":[{"text":"ytfilter is off: icanhaz is not reachable."}]}}}}}
+
+drawn as a line of text across the grid above the first row of videos
+(desktop: grey, centred; mobile: a band with a grey background).
+Screenshots: [desktop](../shots/notice-probe-grid-desktop.jpg),
+[desktop continuation](../shots/notice-probe-grid-desktop-continuation.jpg),
+[mobile](../shots/notice-probe-grid-mobile.jpg),
+[mobile continuation](../shots/notice-probe-grid-mobile-continuation.jpg).
+The made-up renderer in a row is skipped on all four, results intact
+(desktop 31/61 video links, mobile 30/60), no error text, no
+`pageerror`. Rerun: `node docs/agent-2026-11-13/live/notice-probe.mjs
+desktop-grid all` (or `mobile-grid`, and `grid-promo` or `unknown`).
+
 ## The made-up renderer
 
 `{"witmNoticeRendererThatDoesNotExist":{"text":{"runs":[{"text":"…"}]}}}`

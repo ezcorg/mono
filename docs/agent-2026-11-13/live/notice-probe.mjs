@@ -21,7 +21,9 @@
 //   env -u HTTPS_PROXY -u HTTP_PROXY -u https_proxy -u http_proxy \
 //     node docs/agent-2026-11-13/live/notice-probe.mjs <surface> <variant>
 //
-//   surface: desktop-search | watch-next | mobile-search | model
+//   surface: desktop-search | watch-next | mobile-search | desktop-grid |
+//            mobile-grid | model (the grids: a channel's Videos tab, host
+//            review H6-2, with the grid's own candidates)
 //   variant: all (every candidate, tagged) | unknown (the made-up renderer
 //            only) | none (nothing inserted: the console-error baseline) |
 //            <candidate name> (that one alone, for the screenshot)
@@ -51,6 +53,7 @@ const SHOTS = process.env.PROBE_SHOTS || path.join(HERE, '../shots');
 const QUERY = 'sourdough bread recipe';
 const QUERY2 = 'how to sharpen a kitchen knife';
 const WATCH_ID = '6avJHaC3C2U';
+const CHANNEL = '@NASA';
 fs.mkdirSync(OUT, { recursive: true });
 
 const DESKTOP_UA =
@@ -118,6 +121,57 @@ const CANDIDATES = [
     }),
   },
 ];
+// In a rich grid (a channel's Videos tab, the home feed) every element of
+// the list is wrapped: `richItemRenderer` for a cell, `richSectionRenderer`
+// for a full-width row. Which wrapper, if any, does the client draw a
+// message in? (Host review H6-2.)
+const GRID_CANDIDATES = [
+  { name: 'grid-msg', at: 'item', make: (t) => ({ messageRenderer: { text: { simpleText: said(t) } } }) },
+  {
+    name: 'grid-item-msg',
+    at: 'item',
+    make: (t) => ({ richItemRenderer: { content: { messageRenderer: { text: { simpleText: said(t) } } } } }),
+  },
+  {
+    name: 'grid-section-msg',
+    at: 'item',
+    make: (t) => ({ richSectionRenderer: { content: { messageRenderer: { text: { simpleText: said(t) } } } } }),
+  },
+  // What else draws text on mobile search, wrapped as a grid row or cell.
+  {
+    name: 'grid-section-promo',
+    at: 'item',
+    make: (t) => ({ richSectionRenderer: { content: { backgroundPromoRenderer: { title: runs(said(t)), bodyText: runs('(body)') } } } }),
+  },
+  // The shape chosen: the promo with a title only (no body line).
+  {
+    name: 'grid-promo',
+    at: 'item',
+    make: (t) => ({ richSectionRenderer: { content: { backgroundPromoRenderer: { title: runs(said(t)) } } } }),
+  },
+  {
+    name: 'grid-item-promo',
+    at: 'item',
+    make: (t) => ({ richItemRenderer: { content: { backgroundPromoRenderer: { title: runs(said(t)), bodyText: runs('(body)') } } } }),
+  },
+  {
+    name: 'grid-section-items',
+    at: 'item',
+    make: (t) => ({ richSectionRenderer: { content: { itemSectionRenderer: { contents: [{ messageRenderer: { text: runs(said(t)) } }] } } } }),
+  },
+  {
+    name: 'grid-section-shelf',
+    at: 'item',
+    make: (t) => ({ richSectionRenderer: { content: { richShelfRenderer: { title: runs(said(t)), contents: [] } } } }),
+  },
+];
+const GRID_UNKNOWN = {
+  name: 'grid-unknown',
+  at: 'item',
+  make: (t) => ({ richSectionRenderer: { content: { witmNoticeRendererThatDoesNotExist: { text: runs(said(t)) } } } }),
+};
+const GRID = SURFACE.endsWith('-grid');
+
 const UNKNOWN = {
   name: 'unknown',
   at: 'item',
@@ -125,11 +179,11 @@ const UNKNOWN = {
 };
 
 function chosen() {
-  if (VARIANT === 'all') return CANDIDATES;
-  if (VARIANT === 'unknown') return [UNKNOWN];
+  if (VARIANT === 'all') return GRID ? GRID_CANDIDATES : CANDIDATES;
+  if (VARIANT === 'unknown') return [GRID ? GRID_UNKNOWN : UNKNOWN];
   // `none`: nothing inserted, the baseline for console errors.
   if (VARIANT === 'none') return [];
-  const one = CANDIDATES.filter((c) => c.name === VARIANT);
+  const one = [...CANDIDATES, ...GRID_CANDIDATES].filter((c) => c.name === VARIANT);
   if (one.length === 0) throw new Error(`no candidate ${VARIANT}`);
   return one;
 }
@@ -310,13 +364,19 @@ async function check(page, label) {
 }
 
 // A screenshot of the viewport scrolled to the first drawn notice of the
-// given response (`doc`, `cont`, `nav`), JPEG if the PNG is over 400 KB.
+// given response (`doc`, `cont`, `nav`), JPEG if the PNG is over 400 KB
+// (and always on the grids).
 async function shoot(page, seen, where, name) {
   if (!name || ['all', 'unknown', 'none'].includes(VARIANT)) return;
   const hit = seen.hits.find((h) => h.visible && h.tag.startsWith(`${where}:`));
   if (!hit) return;
   await page.evaluate((y) => window.scrollTo(0, Math.max(0, y - 150)), hit.box[1]);
   await page.waitForTimeout(1500);
+  // The grids' shots are JPEG whatever their size (`notice-probe-grid-*.jpg`).
+  if (GRID) {
+    await page.screenshot({ path: path.join(SHOTS, `${name}.jpg`), type: 'jpeg', quality: 70 });
+    return;
+  }
   const png = path.join(SHOTS, `${name}.png`);
   await page.screenshot({ path: png });
   if (fs.statSync(png).size > 400 * 1024) {
@@ -339,7 +399,7 @@ async function consent(page) {
 async function routeAll(page, doc) {
   let n = 0;
   const where = () => (n++ === 0 && doc ? 'doc' : null);
-  await page.route(/youtube\.com\/(results|watch)\?/, async (route) => {
+  await page.route(/youtube\.com\/((results|watch)\?|@[\w.-]+\/videos)/, async (route) => {
     if (route.request().resourceType() !== 'document') return route.continue();
     const response = await route.fetch();
     const headers = response.headers();
@@ -463,6 +523,22 @@ async function mobileSearch(page) {
   } else console.log('mobile search: no continuation came');
 }
 
+// A channel's Videos tab (a rich grid), desktop or mobile: the document,
+// then the grid's first continuation (`youtubei/v1/browse`).
+async function grid(page, host, name) {
+  await routeAll(page, true);
+  await page.goto(`https://${host}/${CHANNEL}/videos`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await consent(page);
+  await page.waitForSelector('a[href*="/watch?v="]', { timeout: 30000 }).catch(() => {});
+  await page.waitForTimeout(4000);
+  const doc = await check(page, `${name}, document`);
+  await shoot(page, doc, 'doc', `notice-probe-${name}`);
+  if (await scrollForContinuation(page)) {
+    const cont = await check(page, `${name}, continuation`);
+    await shoot(page, cont, 'cont', `notice-probe-${name}-continuation`);
+  } else console.log(`${name}: no continuation came`);
+}
+
 // YouTube's own text-only entries, as models: a query with no results and a
 // misspelt one. Nothing is rewritten; the documents are kept in `OUT`.
 async function model(page) {
@@ -490,7 +566,14 @@ async function model(page) {
     const page = await ctx.newPage();
     page.on('console', (m) => m.type() === 'error' && record.console.push(`${m.text().slice(0, 200)} ${m.location().url?.split('?')[0] ?? ''}`));
     page.on('pageerror', (e) => record.console.push(`pageerror: ${e.message.slice(0, 300)}`));
-    const run = { 'desktop-search': desktopSearch, 'watch-next': watchNext, 'mobile-search': mobileSearch, model }[SURFACE];
+    const run = {
+      'desktop-search': desktopSearch,
+      'watch-next': watchNext,
+      'mobile-search': mobileSearch,
+      'desktop-grid': (page) => grid(page, 'www.youtube.com', 'grid-desktop'),
+      'mobile-grid': (page) => grid(page, 'm.youtube.com', 'grid-mobile'),
+      model,
+    }[SURFACE];
     if (!run) throw new Error(`no surface ${SURFACE}`);
     await run(page);
   } finally {

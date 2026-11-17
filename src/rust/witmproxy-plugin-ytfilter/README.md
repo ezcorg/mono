@@ -66,8 +66,8 @@ so long to arrive that the event had no time left to ask (the next load
 asks as usual), another site's request,
 a response with no feed, or `mode: mark` as such. The notice goes on
 search pages and their continuations, the watch page's related videos and
-their continuations, desktop and mobile; not yet on the home page or a
-channel's grid. When the host does not run the plugin at all (its breaker
+their continuations, and channel grids (a full-width row above the
+videos), desktop and mobile. When the host does not run the plugin at all (its breaker
 tripped), nothing is filtered and nothing is shown: `witm plugin list`
 says so.
 
