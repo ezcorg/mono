@@ -1174,9 +1174,13 @@ async fn answers_that_do_not_come_say_so(under: Under, mode: &str) {
     }
     let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
     assert_noticed(DESKTOP_JSON, &body, SLOW);
-    // The answers come; a decided item ends the streak.
+    // The answers come; a decided item ends the streak. With a wait again
+    // (a stored batch verdict that removes is confirmed alone first, which
+    // a 1 ms wait leaves `pending` on a loaded machine).
     within(t.served.idle(), "the background annotation").await;
-    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    set_plugin(&under, &t.registry, &t.subject, "remove", 6000.0).await;
+    let fallbacks = Fallbacks::default();
+    let body = fallbacks.filtered(&t, mode, DESKTOP_JSON).await;
     assert_filtered(
         DESKTOP_JSON,
         &body,
@@ -1188,6 +1192,7 @@ async fn answers_that_do_not_come_say_so(under: Under, mode: &str) {
             "3SnSzbb4jo8",
         ],
     );
+    set_plugin(&under, &t.registry, &t.subject, "remove", 1.0).await;
     let body = fetch(&t.client, t.port, "hostile.json").await;
     assert!(
         body == fixture("hostile.json"),
