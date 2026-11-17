@@ -185,7 +185,15 @@ pub const USER_CLAUSE: &str = "('sec-fetch-site' in request.headers() && \
      ('same-origin' in request.headers()['sec-fetch-site'] || \
       'none' in request.headers()['sec-fetch-site'] || \
       ('sec-fetch-mode' in request.headers() && 'navigate' in request.headers()['sec-fetch-mode'] && \
-       'sec-fetch-dest' in request.headers() && 'document' in request.headers()['sec-fetch-dest'])))";
+       'sec-fetch-dest' in request.headers() && 'document' in request.headers()['sec-fetch-dest'])) && \
+     !('sec-fetch-dest' in request.headers() && 'iframe' in request.headers()['sec-fetch-dest']) && \
+     !('x-youtube-client-name' in request.headers() && '56' in request.headers()['x-youtube-client-name']) && \
+     !('referer' in request.headers() && \
+       request.headers()['referer'].exists(r, r.matches('^[A-Za-z][A-Za-z0-9+.-]*://[^/]+/embed/'))))";
+
+/// The `x-youtube-client-name` of YouTube's embedded player
+/// (`WEB_EMBEDDED_PLAYER`), as `live/embed-probe.mjs` saw it.
+const EMBEDDED_CLIENT: &str = "56";
 
 /// Whether the request a response answers was made by the user's own
 /// YouTube page or by the user (host review m73, finding 1): a
@@ -196,17 +204,39 @@ pub const USER_CLAUSE: &str = "('sec-fetch-site' in request.headers() && \
 /// `fetch`, `<img>`, `<iframe>` or `no-cors` request, could be any page
 /// spending the user's annotate budget, and is not asked about.
 ///
+/// Nor is YouTube's embedded player (host review H6-1, seen live in
+/// Chromium: `youtube.md`, "The embedded player"): another site's
+/// `<iframe src="https://www.youtube.com/embed/…">` runs YouTube's own
+/// script, whose `/youtubei/v1/next` is `same-origin` (fetch metadata does
+/// not look at the frame's ancestors). It is told by its referer (a path
+/// under `/embed/`) or its client name (`56`), either one; and any
+/// document requested into a frame (`sec-fetch-dest: iframe`) is not the
+/// user's page either.
+///
 /// No `sec-fetch-site` at all (an old browser, a non-browser client): not
 /// asked about either. A client that does not say who is asking gets
 /// YouTube as it is; every browser of the last five years sends it.
 pub fn requested_by_user(header: impl Fn(&str) -> Option<String>) -> bool {
     let is =
         |name: &str, want: &str| header(name).is_some_and(|v| v.trim().eq_ignore_ascii_case(want));
-    is("sec-fetch-site", "same-origin")
+    let asked = is("sec-fetch-site", "same-origin")
         || is("sec-fetch-site", "none")
         || (header("sec-fetch-site").is_some()
             && is("sec-fetch-mode", "navigate")
-            && is("sec-fetch-dest", "document"))
+            && is("sec-fetch-dest", "document"));
+    let embedded = is("sec-fetch-dest", "iframe")
+        || is("x-youtube-client-name", EMBEDDED_CLIENT)
+        || header("referer").is_some_and(|r| referer_path(&r).starts_with("/embed/"));
+    asked && !embedded
+}
+
+/// The path of an absolute URL (`https://host/path?query`): everything from
+/// the first `/` after `://`; empty when there is none.
+fn referer_path(url: &str) -> &str {
+    let Some((_, rest)) = url.trim().split_once("://") else {
+        return "";
+    };
+    rest.find('/').and_then(|at| rest.get(at..)).unwrap_or_default()
 }
 
 /// `inbound-content`'s `when`: the hosts, who asked ([`USER_CLAUSE`]), and
@@ -1018,6 +1048,58 @@ mod tests {
             assert!(!requested_by_user(headers(not)), "{not:?}");
         }
         assert!(content_scope().contains(USER_CLAUSE));
+    }
+
+    /// Host review H6-1, seen live (`live/embed-probe.mjs`): YouTube's
+    /// embedded player, in another site's iframe, calls
+    /// `/youtubei/v1/next` as `sec-fetch-site: same-origin` (fetch metadata
+    /// does not look at the frame's ancestors), with the embed as its
+    /// referer and client 56. Not the user's YouTube page: not asked about.
+    #[test]
+    fn the_embedded_player_is_not_the_users_page() {
+        let embed_next = [
+            ("sec-fetch-site", "same-origin"),
+            ("sec-fetch-mode", "same-origin"),
+            ("sec-fetch-dest", "empty"),
+            ("referer", "https://www.youtube.com/embed/dQw4w9WgXcQ"),
+            ("x-youtube-client-name", "56"),
+        ];
+        assert!(!requested_by_user(headers(&embed_next)), "the embed's /next");
+        // Either sign alone is enough: the referer (a page may strip the
+        // client name) or the client name (a referrer policy may strip
+        // the path).
+        assert!(!requested_by_user(headers(&embed_next[..4])), "by referer");
+        let mut by_client = embed_next;
+        by_client[3] = ("referer", "https://www.youtube.com/");
+        assert!(!requested_by_user(headers(&by_client)), "by client name");
+        // A document framed anywhere, the user's own YouTube included.
+        let framed = [
+            ("sec-fetch-site", "same-origin"),
+            ("sec-fetch-mode", "navigate"),
+            ("sec-fetch-dest", "iframe"),
+        ];
+        assert!(!requested_by_user(headers(&framed)), "a framed document");
+        // The user's own page: a continuation from a search, and a watch
+        // page's `/next` (client 1, the desktop web client).
+        for page in [
+            &[
+                ("sec-fetch-site", "same-origin"),
+                ("sec-fetch-mode", "same-origin"),
+                ("sec-fetch-dest", "empty"),
+                ("referer", "https://www.youtube.com/results?search_query=embed"),
+                ("x-youtube-client-name", "1"),
+            ][..],
+            &[
+                ("sec-fetch-site", "same-origin"),
+                ("sec-fetch-mode", "same-origin"),
+                ("sec-fetch-dest", "empty"),
+                ("referer", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=/embed/"),
+            ][..],
+        ] {
+            assert!(requested_by_user(headers(page)), "{page:?}");
+        }
+        assert!(USER_CLAUSE.contains("/embed/") && USER_CLAUSE.contains("'56'"));
+        assert!(USER_CLAUSE.contains("'iframe'"));
     }
 
     #[test]

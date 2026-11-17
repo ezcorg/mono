@@ -933,3 +933,35 @@ Cost: 36 model calls, 66,551 tokens in and out together, at most 0.034
 USD (the daemon's settled figures, priced as output). `icanhaz grants
 list` on the child's socket showed the same spend against the grant:
 `day_tokens 37039` at the time it was read.
+
+### Fix round B on the notice (item 6)
+
+#### The embedded player, seen live (H6-1, 2026-11-17)
+
+`live/embed-probe.mjs`: headless Chromium, no proxy, a stand-in for a
+hostile site (`https://embedder.example/`, fulfilled by `page.route`)
+with three `www.youtube.com/embed/<id>` iframes, each player clicked;
+the headers as sent read from Chromium's net log (Playwright's own view
+lacks `sec-fetch-*`). Each embed made, besides `log_event`:
+
+| request | `sec-fetch-site` / `-mode` / `-dest` | `referer` | `x-youtube-client-name` | a feed? |
+|---|---|---|---|---|
+| `GET /embed/<id>` (the frame) | `cross-site` / `navigate` / `iframe` | the embedder | none | no |
+| `POST /youtubei/v1/navigation/resolve_url` | `same-origin` / `same-origin` / `empty` | `https://www.youtube.com/embed/<id>` | `56` | no |
+| `POST /youtubei/v1/player` | the same | the same | `56` | no |
+| `POST /youtubei/v1/next` | the same | the same | `56` | no item the plugin reads: 12 `endScreenVideoRenderer`s, chapters, overlays (97 KB) |
+
+So the reviewer was right on the headers: the embed's `/next` is
+`same-origin` and passed `requested_by_user`, and its path is in the
+content scope. Today its response holds no `ITEM_RENDERERS`, so it parsed
+as a feed of no items and cost nothing; one renderer added to that list,
+or YouTube moving the end screen to `lockupViewModel`, and every embed on
+any site would have spent the cap and the budget. Fixed: neither the
+scope (`USER_CLAUSE`) nor the guest (`requested_by_user`) acts on a
+request whose `referer` path starts with `/embed/`, whose
+`x-youtube-client-name` is `56`, or whose `sec-fetch-dest` is `iframe`
+(either sign suffices: a referrer policy can strip the path, a page the
+client name). Tests: natively, the recorded headers and each sign alone;
+end to end, the embed's request for a watch-next continuation comes back
+as the fixture with no annotate call, under the declared scope and under
+a scope widened past it.

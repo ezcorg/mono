@@ -443,6 +443,15 @@ const CROSS_SITE_IMAGE: &[(&str, &str)] = &[
     ("sec-fetch-mode", "no-cors"),
     ("sec-fetch-dest", "image"),
 ];
+/// YouTube's embedded player in another site's iframe, asking for its
+/// `/next` (H6-1, the headers as `live/embed-probe.mjs` saw them sent).
+const EMBEDDED_PLAYER: &[(&str, &str)] = &[
+    ("sec-fetch-site", "same-origin"),
+    ("sec-fetch-mode", "same-origin"),
+    ("sec-fetch-dest", "empty"),
+    ("referer", "https://www.youtube.com/embed/dQw4w9WgXcQ"),
+    ("x-youtube-client-name", "56"),
+];
 /// A link the user followed from another site.
 const CROSS_SITE_NAVIGATION: &[(&str, &str)] = &[
     ("sec-fetch-site", "cross-site"),
@@ -847,7 +856,13 @@ async fn the_fixtures_through_the_proxy(under: Under, mode: &str) {
         unsaid == fixture(DESKTOP_HTML),
         "no sec-fetch-site: untouched"
     );
-    assert_eq!(served.annotate_calls(), calls, "neither was asked about");
+    // The embedded player in another site's frame (H6-1): the same.
+    let embedded = fetch_as(&t.client, t.port, WATCH_NEXT, EMBEDDED_PLAYER).await;
+    assert!(
+        embedded == fixture(WATCH_NEXT),
+        "the embedded player: untouched"
+    );
+    assert_eq!(served.annotate_calls(), calls, "none was asked about");
     let followed = fetch_as(&t.client, t.port, DESKTOP_HTML, CROSS_SITE_NAVIGATION).await;
     assert_eq!(followed, body, "a cross-site navigation: filtered");
     assert_eq!(served.annotate_calls(), calls + 1);
@@ -1221,6 +1236,12 @@ async fn who_asks_the_cap_and_the_events_time(under: Under, mode: &str) {
     assert!(
         image == fixture(DESKTOP_JSON),
         "{mode}: a cross-site image: untouched"
+    );
+    // The embedded player (H6-1), the scope widened: the guest refuses.
+    let embedded = fetch_as(&t.client, t.port, WATCH_NEXT, EMBEDDED_PLAYER).await;
+    assert!(
+        embedded == fixture(WATCH_NEXT),
+        "{mode}: the embedded player: untouched"
     );
     assert_eq!(served.annotate_calls(), calls, "{mode}: not asked about");
 
