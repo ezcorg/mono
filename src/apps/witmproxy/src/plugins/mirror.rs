@@ -1543,13 +1543,22 @@ impl Mirror {
         use sqlx::Row as _;
         // A copy of another daemon's grants (another address, pin, or a
         // reset store) is not this one's word on anything: discarded.
-        let saved_origin: String =
+        let saved_origin: Option<String> =
             sqlx::query("SELECT value FROM icanhaz_mirror_meta WHERE key = 'identity'")
                 .fetch_optional(&db.pool)
                 .await
                 .context("read whose copy it is")?
-                .and_then(|row| row.try_get::<String, _>("value").ok())
-                .unwrap_or_default();
+                .and_then(|row| row.try_get::<String, _>("value").ok());
+        // No copy was ever saved here (a fresh database): nothing to
+        // restore, nothing to discard, nothing to say.
+        let (rows,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM icanhaz_mirror")
+            .fetch_one(&db.pool)
+            .await
+            .context("count the saved copy")?;
+        if saved_origin.is_none() && rows == 0 {
+            return Ok(0);
+        }
+        let saved_origin = saved_origin.unwrap_or_default();
         // Whose daemon this is cannot be said now (its identity file could
         // not be read): the copy is neither restored nor discarded. It may
         // well be this daemon's; deleting it on an unread file would lose

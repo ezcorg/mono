@@ -939,3 +939,34 @@ fn a_lapsed_lease_is_unavailable_only_where_a_grant_is_held() {
         Ok(crate::plugins::ScopeVerdict::NoMatch)
     );
 }
+
+/// A fresh database has no saved copy: loading says nothing (final pass,
+/// 4). It used to warn that "the saved copy of icanhaz grants is another
+/// daemon's; discarded" on every first `witm plugin add`.
+#[tokio::test]
+async fn no_saved_copy_is_no_warning() {
+    #[derive(Clone, Default)]
+    struct Lines(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Lines {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let lines = Lines::default();
+    let writer = lines.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::WARN)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let (db, _dir) = crate::test_utils::create_db().await;
+    let m = mirror();
+    m.of_daemon(Some("a-daemon".to_string()));
+    assert_eq!(m.load(&db).await.expect("loaded"), 0);
+    let said = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+    assert!(!said.contains("discarded"), "{said}");
+}
