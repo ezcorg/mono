@@ -43,7 +43,17 @@ use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tracing::{debug, info, warn};
 
 /// How long an owned daemon may take to say it is serving.
+#[cfg(not(test))]
 pub const START_DEADLINE: Duration = Duration::from_secs(30);
+
+/// The same, for this crate's tests: they start a debug `icanhazd`, which
+/// compiles the shipped components before it says it is ready, and on a
+/// loaded machine (load 50 on 12 cores, a release build beside the suite)
+/// took more than 30 s to. The outer bound on that event is generous, as
+/// `test_utils::EVENT_DEADLINE`; the product's value is unchanged, and
+/// `fresh_install.rs` and `check-packaged.sh` run it.
+#[cfg(test)]
+pub const START_DEADLINE: Duration = crate::test_utils::EVENT_DEADLINE;
 
 /// How long a child gets to exit once its stdin closed, before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(5);
