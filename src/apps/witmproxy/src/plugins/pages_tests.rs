@@ -37,6 +37,8 @@ struct Admin {
     client: reqwest::Client,
     base: String,
     token: String,
+    /// The web server's CA, as the CLI trusts the local daemon's.
+    root: reqwest::Certificate,
     _server: WebServer,
 }
 
@@ -66,6 +68,7 @@ async fn serve(registry: &Arc<PluginRegistry>) -> Admin {
     Group::add_permission(&pool, "p1", "g-admin", "grant", "plugins:*:read")
         .await
         .unwrap();
+    let root = reqwest::Certificate::from_der(&ca.get_root_certificate_der().unwrap()).unwrap();
     let mut server =
         WebServer::new(ca, Some(Arc::clone(registry)), config).with_db_pool(pool.clone());
     server.start().await.unwrap();
@@ -79,6 +82,7 @@ async fn serve(registry: &Arc<PluginRegistry>) -> Admin {
             .unwrap(),
         base,
         token: create_token(&claims, SECRET).unwrap(),
+        root,
         _server: server,
     }
 }
@@ -470,4 +474,44 @@ async fn a_tripped_breaker_does_not_stop_a_page() {
     let admin = serve(&registry).await;
     let got = admin.page("test/a", "/review").await;
     assert_eq!(got.status, 200, "{}", got.body);
+}
+
+/// `witm plugin page <id> [<path>]`'s request, through the CLI's
+/// `ApiClient` (which never goes through a proxy from the environment):
+/// the body as the plugin wrote it.
+#[tokio::test]
+async fn the_cli_fetches_a_page_through_its_api_client() {
+    use crate::cli::api_client::ApiClient;
+    use crate::cli::plugin::page_api_path;
+    let (registry, _dir) = registry().await;
+    register_adversarial_events(
+        &registry,
+        "a",
+        "page-echo",
+        LimitOverrides::default(),
+        &[(EventKind::Request, &pages_under("/"))],
+    )
+    .await
+    .unwrap();
+    let admin = serve(&registry).await;
+    let client = ApiClient::new(&admin.base, Some(&admin.token), Some(admin.root.clone())).unwrap();
+    for (path, line) in [
+        (
+            Some("review?since=1"),
+            "GET https://pages.witm.invalid/review?since=1\n",
+        ),
+        (Some("/review"), "GET https://pages.witm.invalid/review\n"),
+        (None, "GET https://pages.witm.invalid/\n"),
+    ] {
+        let resp = client.get(&page_api_path("test", "a", path)).await.unwrap();
+        assert_eq!(resp.status(), 200, "{path:?}");
+        let body = client.body(resp).await.unwrap();
+        assert!(body.starts_with(line), "{path:?}: {body}");
+    }
+    let resp = ApiClient::new(&admin.base, None, Some(admin.root.clone()))
+        .unwrap()
+        .get(&page_api_path("test", "a", Some("review")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401, "without a credential");
 }

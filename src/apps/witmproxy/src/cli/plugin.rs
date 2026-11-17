@@ -49,6 +49,10 @@ pub enum PluginCommands {
     /// [--host <host as listed>]`), at the running proxy
     #[conf(serde(rename = "config"))]
     Breaker(PluginBreakerArgs),
+    /// Print a page the plugin serves (`witm plugin page <id> [<path>]`),
+    /// fetched from the running proxy with this CLI's credential
+    #[conf(serde(rename = "config"))]
+    Page(PluginPageArgs),
 }
 
 impl PluginCommands {
@@ -62,6 +66,7 @@ impl PluginCommands {
             PluginCommands::Configure(a) => (&a.config, &a.globals),
             PluginCommands::Recovery(a) => (&a.config, &a.globals),
             PluginCommands::Breaker(a) => (&a.config, &a.globals),
+            PluginCommands::Page(a) => (&a.config, &a.globals),
         }
     }
 }
@@ -204,6 +209,32 @@ pub struct PluginBreakerArgs {
     pub host: Option<String>,
 }
 
+#[derive(Conf)]
+#[conf(serde(allow_unknown_fields))]
+pub struct PluginPageArgs {
+    #[conf(flatten)]
+    pub globals: GlobalArgs,
+    #[conf(flatten, serde(flatten))]
+    pub config: PluginScopedConfig,
+    #[conf(flatten)]
+    pub auth: DaemonAuthArgs,
+
+    /// Plugin namespace/name (e.g. "ezco/ytfilter")
+    #[arg(pos)]
+    pub plugin_name: String,
+    /// The page's path, with its query if it takes one (e.g. "review");
+    /// the plugin's root page when left out
+    #[arg(pos)]
+    pub path: Option<String>,
+}
+
+/// The admin API path of `path` (with its query, if any) of the plugin
+/// `namespace/name`'s pages.
+pub(crate) fn page_api_path(namespace: &str, name: &str, path: Option<&str>) -> String {
+    let path = path.unwrap_or_default().trim_start_matches('/');
+    format!("/api/plugins/{namespace}/{name}/pages/{path}")
+}
+
 impl PluginRecoveryArgs {
     fn words(&self) -> crate::plugins::limits::RecoveryWords<'_> {
         crate::plugins::limits::RecoveryWords {
@@ -303,6 +334,7 @@ impl PluginHandler {
             }
             PluginCommands::Recovery(a) => self.plugin_recovery(a).await,
             PluginCommands::Breaker(a) => self.plugin_breaker(a).await,
+            PluginCommands::Page(a) => self.plugin_page(a).await,
             PluginCommands::Remove(a) => self.remove_plugin(&a.plugin_name, &a.auth).await,
             PluginCommands::Configure(a) => {
                 self.configure_plugin(&a.plugin_name, &a.set_values).await
@@ -835,6 +867,35 @@ impl PluginHandler {
                     return Ok(());
                 }
                 not_running()
+            }
+        }
+    }
+
+    /// `witm plugin page`: the page from the running proxy (the only place
+    /// a plugin runs), printed as it came. The local operator token or a
+    /// login is the credential, as for every admin call; with no proxy
+    /// running there is no page, and it says so.
+    async fn plugin_page(&self, args: &PluginPageArgs) -> Result<()> {
+        let (namespace, name) = split_plugin_id(&args.plugin_name);
+        let not_running = || {
+            anyhow::anyhow!("no proxy is running: a plugin's pages are served by the running proxy")
+        };
+        let Some(client) = self.daemon_client(&args.auth)? else {
+            return Err(not_running());
+        };
+        let path = page_api_path(&namespace, &name, args.path.as_deref());
+        match client.get(&path).await {
+            Ok(resp) if resp.status().is_success() => {
+                let body = resp.text().await.context("read the page")?;
+                print!("{body}");
+                Ok(())
+            }
+            other => {
+                // A refusal, with its hint; or no proxy there.
+                if Self::daemon_outcome(&client, other, "Page fetched").await? {
+                    return Ok(());
+                }
+                Err(not_running())
             }
         }
     }
