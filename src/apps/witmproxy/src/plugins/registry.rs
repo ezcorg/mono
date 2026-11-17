@@ -2484,6 +2484,10 @@ fn parse_stored_overrides(plugin_id: &str, json: &str) -> LimitOverrides {
 }
 
 /// What [`change_stored_recovery`] did.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "returned once per operator command; a box would buy nothing"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoredChange {
     /// No such plugin is installed.

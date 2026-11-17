@@ -109,7 +109,7 @@ impl RecordingBudget {
                 let after = held.saturating_add(n);
                 (self.limit == 0 || after <= self.limit).then_some(after)
             })
-            .map_err(|_| Unrecoverable::Total)?;
+            .map_err(|_held| Unrecoverable::Total)?;
         tenants.insert(tenant.clone(), mine.saturating_add(n));
         Ok(())
     }

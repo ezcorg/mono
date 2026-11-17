@@ -635,8 +635,7 @@ async fn a_malformed_row_is_not_written_over_and_loads_fail_closed() -> Result<(
     let refused = handler
         .handle(&plugin::PluginCommands::Recovery(args(false)))
         .await
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(
         format!("{refused:#}").contains("--clear-limits"),
         "{refused:#}"

@@ -172,6 +172,103 @@ async fn an_upstream_reset_under_a_recovered_plugin_still_fails_the_response() -
     Ok(())
 }
 
+/// Finding 4, more cases: the error survives recovery for a request and a
+/// response event too, and when a later plugin of the chain is the one
+/// that fails and recovers.
+#[tokio::test]
+async fn an_upstream_reset_survives_recovery_for_every_event_and_a_later_plugin() -> Result<()> {
+    use wasmtime_wasi_http::WasiHttpView as _;
+    use wasmtime_wasi_http::p3::{Request as WasiRequest, Response as WasiResponse};
+    for kind in [EventKind::Request, EventKind::Response] {
+        let (mut registry, _tmp) = create_plugin_registry().await?;
+        registry.set_limits(ResolvedLimits {
+            recovery: RecoveryPolicy::FailOpen,
+            ..ResolvedLimits::DEFAULTS
+        });
+        register_adversarial_for(&registry, "panic", LimitOverrides::default(), kind).await?;
+        let body = frames(Bytes::from_static(b"half a body"), 2, true);
+        let event: Box<dyn Event> = if kind == EventKind::Request {
+            let req = hyper::Request::builder()
+                .method("POST")
+                .uri("https://example.com/upload")
+                .body(body)?;
+            Box::new(WasiRequest::from_http(wasmtime_wasi_http::default_hooks(), req).0)
+        } else {
+            let (res, _) = WasiResponse::from_http(
+                wasmtime_wasi_http::default_hooks(),
+                hyper::Response::new(body),
+            );
+            Box::new(crate::events::response::ContextualResponse {
+                request: test_request_context(),
+                response: res,
+            })
+        };
+        let (event, mut store) = registry.handle_event(event).await?;
+        assert_eq!(
+            store.data().witmproxy_ctx.breaches.plugin_id(),
+            "<event>",
+            "{kind:?}: recovered"
+        );
+        let collected = match event {
+            crate::wasm::bindgen::Event::Request(r) => {
+                let req = store.data_mut().http().table.delete(r)?;
+                let (req, _) = req
+                    .into_http(&mut store, async { Ok(()) })
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                req.into_body()
+                    .collect()
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| format!("{e:?}"))
+            }
+            crate::wasm::bindgen::Event::Response(r) => {
+                let res = store.data_mut().http().table.delete(r.response)?;
+                let res = res
+                    .into_http(&mut store, async { Ok(()) })
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                res.into_body()
+                    .collect()
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| format!("{e:?}"))
+            }
+            _ => anyhow::bail!("{kind:?} comes back as itself"),
+        };
+        assert!(collected.is_err(), "{kind:?}: the reset survives recovery");
+    }
+
+    // Two content plugins: one passes the body through, the other reads it
+    // and fails. Whatever the order, the response ends in the error.
+    let (mut registry, _tmp) = create_plugin_registry().await?;
+    registry.set_limits(ResolvedLimits {
+        recovery: RecoveryPolicy::FailOpen,
+        ..ResolvedLimits::DEFAULTS
+    });
+    super::adversarial_tests::register_adversarial_named(
+        &registry,
+        "first",
+        "passthrough",
+        LimitOverrides::default(),
+        EventKind::InboundContent,
+    )
+    .await?;
+    super::adversarial_tests::register_adversarial_named(
+        &registry,
+        "second",
+        "panic-mid-body",
+        LimitOverrides::default(),
+        EventKind::InboundContent,
+    )
+    .await?;
+    let event = content_over(frames(Bytes::from_static(b"<html>half"), 3, true))?;
+    let (body, _) = through(&registry, event).await?;
+    assert!(
+        body.is_err(),
+        "a later plugin's recovery keeps the reset: {body:?}"
+    );
+    Ok(())
+}
+
 /// Finding 9: recovery from the last plugin of a chain does not hand the
 /// failed plugin's store on. The store the registry returns (the one the
 /// proxy drives until the client has read the body) is the host's own,
@@ -309,11 +406,35 @@ async fn a_returned_error_fails_open_under_fail_open() -> Result<()> {
         .await?;
         let event = content_over(frames(Bytes::from_static(b"<p>page</p>"), 2, false))?;
         assert_plugin_will_run(&registry, &*event);
-        let (body, _) = through(&registry, event).await?;
+        let (body, store) = through(&registry, event).await?;
         assert_eq!(
             body.map_err(|e| anyhow::anyhow!("{e:?}"))?,
             Bytes::from("<p>page</p>".repeat(2)),
             "{mode}"
+        );
+        // The store handed back is the host's only after a recovery: the
+        // plugin ran and failed, it did not pass the page through.
+        assert_eq!(
+            store.data().witmproxy_ctx.breaches.plugin_id(),
+            "<event>",
+            "{mode}: the plugin failed and was recovered"
+        );
+
+        // Its fail-closed half: the same error refuses.
+        let (mut closed, _tmp) = create_plugin_registry().await?;
+        closed.set_limits(ResolvedLimits::DEFAULTS);
+        register_adversarial_for(
+            &closed,
+            mode,
+            LimitOverrides::default(),
+            EventKind::InboundContent,
+        )
+        .await?;
+        let event = content_over(frames(Bytes::from_static(b"<p>page</p>"), 2, false))?;
+        let error = closed.handle_event(event).await.err().expect("refused");
+        assert!(
+            format!("{error:#}").contains("could not handle"),
+            "{mode}: {error:#}"
         );
     }
     Ok(())
@@ -376,11 +497,6 @@ async fn a_plugin_that_reads_k_bytes_and_traps_leaves_the_decoded_original() -> 
     trailers.insert("x-digest", hyper::header::HeaderValue::from_static("d1"));
     let ks = [0, 1, 999, 1000, 1001, len - 1, len, len + 1];
 
-    let (mut registry, _tmp) = create_plugin_registry().await?;
-    registry.set_limits(ResolvedLimits {
-        recovery: RecoveryPolicy::FailOpen,
-        ..ResolvedLimits::DEFAULTS
-    });
     for k in ks {
         // One registry per k: the plugin's mode is its configuration.
         let (mut registry, _tmp) = create_plugin_registry().await?;
@@ -470,8 +586,13 @@ async fn a_plugin_that_reads_k_bytes_and_traps_leaves_the_decoded_original() -> 
             .map_err(|e| anyhow::anyhow!("gzip k {k}: {e:?}"))?
             .to_bytes();
         assert_eq!(body.as_ref(), data.as_slice(), "gzip k {k}");
+        // Per k, on the registry that ran it: every recording given back.
+        assert_eq!(registry.recording_budget().held(), 0, "k {k}");
+        assert!(
+            registry.recording_budget().started() > 0,
+            "k {k}: recorded at all"
+        );
     }
-    assert_eq!(registry.recording_budget().held(), 0);
     Ok(())
 }
 
