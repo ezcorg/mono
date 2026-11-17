@@ -834,10 +834,16 @@ function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => vo
       setError(String(e));
     }
   };
+  // A text of several lines reads as its name and line count in the row
+  // (the whole rubric made the row a wall); the form shows it whole.
   const summary = (inst: Instance) =>
     inst.values
       .filter((v) => v.value !== null && !(v.value && "boolean" in v.value) && text(v.value) !== "")
-      .map((v) => text(v.value))
+      .map((v) => {
+        if (!props.cfg.fields.find((f) => f.name === v.name)?.multiline) return text(v.value);
+        const lines = text(v.value).split("\n").filter((l) => l.trim() !== "").length;
+        return `${v.name}: ${lines} line${lines === 1 ? "" : "s"}`;
+      })
       .join(" · ");
 
   return (
