@@ -281,19 +281,25 @@ describe('The file tree’s own actions', () => {
 
     it('in an empty vault: the quiet line takes the focus, and ⇧F10 opens the vault’s menu, New folder made', async () => {
         const { editor, vault, container } = await openVault({ '.keep/x': '' }, { path: 'Untitled.md', autoSave: true, fileTree: {}, until: () => true })
-        editor.commands.focus()
+        // Mounted and focused before the key (Tiptap mounts a tick late;
+        // under a loaded suite much later).
+        await waitFor(() => {
+            editor.commands.focus()
+            return editor.view.hasFocus()
+        }, 30_000)
         await userEvent.keyboard(mod('{Shift>}e{/Shift}'))
-        await waitFor(() => !!container.querySelector('.ezco-mde-files-empty, .ezco-mde-files-item'), 3000)
+        await waitFor(() => !!container.querySelector('.ezco-mde-files-empty, .ezco-mde-files-item'), 30_000)
         const empty = container.querySelector<HTMLElement>('.ezco-mde-files-empty')
-        if (empty) await waitFor(() => document.activeElement === empty, 2000)
+        expect(empty).not.toBeNull()
+        await waitFor(() => document.activeElement === empty, 30_000)
         await userEvent.keyboard('{Shift>}{F10}{/Shift}')
-        await waitFor(() => !!vaultMenu(), 2000)
+        await waitFor(() => !!vaultMenu(), 30_000)
         expect(menuLabels(vaultMenu()!)).toEqual(['New note', 'New folder'])
         await userEvent.keyboard('{ArrowDown}{Enter}')
-        await waitFor(() => !!container.querySelector('.ezco-mde-files-rename'), 3000)
+        await waitFor(() => !!container.querySelector('.ezco-mde-files-rename'), 30_000)
         await userEvent.keyboard('Drafts{Enter}')
-        await waitFor(async () => await vault.fs.exists('Drafts'), 3000)
-    })
+        await waitFor(async () => await vault.fs.exists('Drafts'), 30_000)
+    }, 60_000)
 
     it('in a populated vault: a right click on the blank space opens the vault’s menu; one with nothing to offer leaves the browser’s menu alone', async () => {
         const { container } = await open()
