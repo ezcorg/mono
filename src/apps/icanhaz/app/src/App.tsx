@@ -57,7 +57,13 @@ type CapabilityView = {
   icon: string;
   description: string;
   interfaces: string[];
+  /** Its providers: the components exporting its interface, the shipped one first. */
   served_by: ComponentInfo[];
+  /** The grant kind it is used with when that is another (`watch`: filesystem). */
+  granted_as: string | null;
+  /** Capabilities its providers ask through (`annotate`: inference), and the reverse. */
+  relies_on: string[];
+  used_by: string[];
   configurable: boolean;
 };
 /** What the Capabilities tab is showing: the list, one native capability, one
@@ -112,6 +118,34 @@ type ComponentInfo = {
   /** Who besides you may see it: `private` (only you) or `shared` (pages,
    *  peers and applications too); null only before the store migrated it. */
   visibility: Visibility | null;
+  /** What it is read by (`components::title_of`): what it provides, never the toolchain's `root`. */
+  title: string;
+  /** The capabilities whose interface it exports, and those it wraps (imports and exports again). */
+  provides?: string[];
+  wraps?: string[];
+  /** One of the components built into the daemon. */
+  shipped?: boolean;
+};
+/** Where a component came from, in a few words. */
+const componentOrigin = (c: ComponentInfo): string =>
+  c.shipped
+    ? "shipped with icanhaz"
+    : c.provenance
+      ? `fetched from ${c.provenance.source}`
+      : `added ${new Date(c.added * 1000).toLocaleDateString()}`;
+/** The toolchain's default world name: shown only when an author chose another. */
+const DEFAULT_WORLD = "root";
+/** A component's title, from the daemon (one function there). */
+const titleOf = (c: ComponentInfo) => c.title || c.hash.slice(7, 19);
+/** What a component is for, in a few words: "provides inference", "wraps filesystem". */
+const roleOf = (c: ComponentInfo): string => {
+  const wraps = c.wraps ?? [];
+  const provides = (c.provides ?? []).filter((p) => !wraps.includes(p));
+  const parts = [
+    ...(provides.length > 0 ? [`provides ${provides.join(", ")}`] : []),
+    ...(wraps.length > 0 ? [`wraps ${wraps.join(", ")}`] : []),
+  ];
+  return parts.length > 0 ? parts.join(" · ") : `exports ${c.exports.map(shortIface).filter((e) => !e.endsWith("/types")).join(", ")}`;
 };
 type Visibility = "private" | "shared";
 /** The visibility choice, in the window's words. */
@@ -188,7 +222,10 @@ export function App() {
   const grantsOf = (key: string, subject: string) =>
     grants.filter((g) => holderKey(g) === key && (g.subject ?? "") === subject);
   /** A component by hash, by its name when the store knows it. */
-  const componentName = (hash: string) => components().find((c) => c.hash === hash)?.name ?? hash.slice(7, 19);
+  const componentName = (hash: string) => {
+    const c = components().find((c) => c.hash === hash);
+    return c ? titleOf(c) : hash.slice(7, 19);
+  };
 
   const refresh = async () => {
     try {
@@ -311,7 +348,7 @@ export function App() {
 
       <Show when={tab() === "capabilities"}>
         <Show when={page().view === "list"}>
-          <p class="dim intro">// what this host can grant. Open one for its interfaces, the components that provide it, and its settings; keys never leave this machine.</p>
+          <p class="intro">A capability is something that can be granted: a kind of permission, with its settings. Open one for who provides it and how it is used.</p>
           <For each={caps()} fallback={<p class="empty">No capabilities installed.</p>}>
             {(c) => (
               <button class="row nav" onClick={() => setPage({ view: "capability", id: c.id })}>
@@ -319,6 +356,7 @@ export function App() {
                 <div class="grow">
                   <div class="row-title">{c.id}</div>
                   <div class="desc dim">{c.description}</div>
+                  <ProviderLine c={c} />
                 </div>
                 <div class="row-meta">
                   <Show when={c.configurable}><span class="chip">settings</span></Show>
@@ -327,16 +365,16 @@ export function App() {
               </button>
             )}
           </For>
-          <div class="section-label">capability components</div>
-          <p class="dim intro">// code the daemon can link as a capability, kept by hash. Adding one grants nothing; linking it to a provider is a grant like any other.</p>
+          <div class="section-label">components</div>
+          <p class="intro">A component is code that provides a capability's interface: WebAssembly, kept by its hash. Adding one grants nothing.</p>
           <For each={components()} fallback={<p class="empty">No components in the store.</p>}>
             {(c) => (
               <button class="row nav" onClick={() => setPage({ view: "component", hash: c.hash })}>
                 <span class="ico">🧩</span>
                 <div class="grow">
-                  <div class="row-title">{c.name ?? c.hash.slice(7, 19)}</div>
+                  <div class="row-title">{titleOf(c)}</div>
                   <div class="desc dim">
-                    {servesKinds(c).length > 0 ? `${servesKinds(c).join(", ")} · ` : ""}exports {c.exports.map(shortIface).join(", ")}
+                    {roleOf(c)} · {componentOrigin(c)}
                     {(c.visibility ?? "private") === "shared" ? " · shared" : ""}
                   </div>
                 </div>
@@ -379,11 +417,17 @@ export function App() {
                 {(i) => <div class="row sub"><code class="grow">{i}</code></div>}
               </For>
               <div class="section-label">provided by</div>
-              <p class="dim small">// the components a {c().id} grant can be provided through; the shipped one by default, a wrapper when chosen at consent</p>
-              <For each={c().served_by} fallback={<p class="empty small">Nothing in the store provides it.</p>}>
+              <p class="dim small">
+                {c().granted_as
+                  ? `// used with a ${c().granted_as} grant: the daemon enforces it at the ${c().granted_as} gate, and these components offer this interface over it`
+                  : c().relies_on.length === 0 && c().served_by.length > 0 && !c().served_by[0]!.exports.some((e) => e.startsWith(`icanhaz:nocap/${c().id}@`))
+                    ? `// a component's own capability: a grant of it is used through the component below`
+                    : `// enforced by the daemon, offered through the components below; the shipped one by default, a wrapper when chosen at consent`}
+              </p>
+              <For each={c().served_by} fallback={<p class="empty small warn">No provider installed: a grant of {c().id} could be issued, but nothing could serve it.</p>}>
                 {(comp) => (
                   <button class="row sub nav" onClick={() => setPage({ view: "component", hash: comp.hash })}>
-                    <span class="grow"><b>{comp.name ?? comp.hash.slice(7, 19)}</b> <span class="dim">{origin(comp)}</span></span>
+                    <span class="grow"><b>{titleOf(comp)}</b> <span class="dim">{roleOf(comp)} · {componentOrigin(comp)}</span></span>
                     <span class="chev">›</span>
                   </button>
                 )}
@@ -408,16 +452,22 @@ export function App() {
               <div class="page-head">
                 <span class="ico big">🧩</span>
                 <div class="grow">
-                  <div class="page-title">{c().name ?? c().hash.slice(7, 19)}</div>
-                  <div class="dim">a capability component · {Math.round(c().size / 1024)} KB · added {new Date(c().added * 1000).toLocaleDateString()}</div>
+                  <div class="page-title">{titleOf(c())}</div>
+                  <Show when={c().name && c().name !== DEFAULT_WORLD && c().name !== titleOf(c())}>
+                    <div class="dim small">world {c().name}</div>
+                  </Show>
+                  <div class="dim">a component · {roleOf(c())} · {Math.round(c().size / 1024)} KB · {componentOrigin(c())}</div>
                 </div>
               </div>
               <div class="about">
                 <div><span class="dim">hash</span> <code>{c().hash}</code></div>
                 <div><span class="dim">from</span> {origin(c())}</div>
                 <Show when={c().provenance?.build}>{(b) => <div><span class="dim">built by</span> <code>{b()}</code></div>}</Show>
+                <Show when={(c().provides ?? []).length > 0}>
+                  <div><span class="dim">provides</span> {(c().provides ?? []).map((k) => `${capIcon(k)} ${k}`).join("  ")}</div>
+                </Show>
                 <Show when={servesKinds(c()).length > 0}>
-                  <div><span class="dim">provides</span> {servesKinds(c()).map((k) => `${capIcon(k)} ${k}`).join("  ")}</div>
+                  <div><span class="dim">consumes</span> the {servesKinds(c()).join(", ")} gate</div>
                 </Show>
               </div>
               <div class="section-label">visible to</div>
@@ -620,6 +670,26 @@ export function App() {
 
 // One declared configuration: its configured instances as rows, and a form
 // (generated from the `forms` schema) to add one or edit one in place.
+/** Under a capability in the list: who provides it, in one line (B3). */
+function ProviderLine(props: { c: CapabilityView }) {
+  const first = () => props.c.served_by[0];
+  return (
+    <Show
+      when={first()}
+      fallback={<div class="provider warn">no provider installed: a grant of it could not be served</div>}
+    >
+      {(p) => (
+        <div class="provider dim">
+          {props.c.granted_as ? `with a ${props.c.granted_as} grant · ` : ""}
+          provided by {titleOf(p())} ({componentOrigin(p())})
+          {props.c.served_by.length > 1 ? ` and ${props.c.served_by.length - 1} more` : ""}
+          {props.c.relies_on.length > 0 ? ` · relies on ${props.c.relies_on.join(", ")}` : ""}
+        </div>
+      )}
+    </Show>
+  );
+}
+
 function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => void }) {
   type Draft = Record<string, string | boolean>;
   const [editing, setEditing] = createSignal<string | null>(null); // instance name, "" = new
@@ -1110,7 +1180,7 @@ function RequestCard(props: { req: Pending; onResolved: () => void }) {
             {(c) => (
               <label class="toggle">
                 <input type="checkbox" checked={via().includes(c.hash)} onChange={(e) => toggleVia(c.hash, e.currentTarget.checked)} />
-                <span class="path">{c.name ?? c.hash.slice(7, 19)}</span>
+                <span class="path">{titleOf(c)}</span>
                 <span class="dim">{c.exports.map((x) => x.replace(/@.*$/, "")).join(", ")}</span>
                 <span class="dim small">{origin(c)}</span>
               </label>
@@ -1274,6 +1344,7 @@ const CSS = `
   --bg: Canvas;
   --accent: #3fb950;
   --danger: #f85149;
+  --warn: #d29922;
   --border: color-mix(in srgb, CanvasText 22%, transparent);
   --panel: color-mix(in srgb, CanvasText 5%, Canvas);
   --inset: color-mix(in srgb, CanvasText 9%, transparent);
@@ -1359,6 +1430,8 @@ p.small { font-size: .85em; margin: .2rem 0 .4rem; }
 .field input:not([type=checkbox]), .field select { width: 100%; font: inherit; padding: .3rem .45rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: inherit; }
 .field input[type=checkbox] { accent-color: var(--accent); justify-self: start; }
 .form-err { color: var(--danger); font-size: .9em; }
+.warn { color: var(--warn); opacity: 1; }
+.provider { font-size: .9em; }
 .form .actions { margin-top: .2rem; }
 @media (max-width: 30rem) { .field, .field.check { grid-template-columns: 1fr; } .field-desc { grid-column: 1; } }
 .row.top { align-items: flex-start; }

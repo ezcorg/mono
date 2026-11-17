@@ -920,10 +920,16 @@ fn print_info(info: &components::ComponentInfo, json: bool) -> anyhow::Result<()
         println!("{}", serde_json::to_string_pretty(info)?);
         return Ok(());
     }
+    // What it provides, not its world's name (`root` for nearly all).
+    let title = if info.title.is_empty() {
+        components::title_of(info, None)
+    } else {
+        info.title.clone()
+    };
     println!(
         "{}  {}  {} bytes  {}",
         info.hash,
-        info.name.as_deref().unwrap_or("-"),
+        title,
         info.size,
         info.visibility.unwrap_or_default().as_str()
     );
@@ -1572,6 +1578,13 @@ async fn main() -> anyhow::Result<()> {
                     }),
                     reproducible: c.reproducible,
                     visibility,
+                    // Not on the wire (`component-info` keeps its shape for
+                    // the browser's stubs): the same function, without the
+                    // shipped name only the daemon knows.
+                    title: String::new(),
+                    provides: Vec::new(),
+                    wraps: Vec::new(),
+                    shipped: false,
                 };
                 print_info(&info, json).context("print the component")?;
             }

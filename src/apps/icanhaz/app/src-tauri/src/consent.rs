@@ -571,15 +571,45 @@ pub struct CapabilityView {
     /// The interfaces a grant of this kind is used through, derived from the
     /// components in the store that consume its gate.
     pub interfaces: Vec<String>,
-    /// The store components that can provide a grant of this kind (the
-    /// shipped one, and any wrapper exporting one of its interfaces).
+    /// The components that provide it: those exporting its interface
+    /// (`icanhaz:nocap/<id>`, or a shipped component's own), the shipped
+    /// one first. Empty: no provider installed.
     pub served_by: Vec<icanhaz_host::components::ComponentInfo>,
+    /// The grant kind it is used with, when that is not itself: `watch`
+    /// and `workspace` are interfaces of a filesystem grant (their
+    /// components consume the filesystem gate), not kinds of their own.
+    pub granted_as: Option<String>,
+    /// Other capabilities its providers ask their questions through (an
+    /// import of their interface): `annotate` relies on `inference`.
+    pub relies_on: Vec<String>,
+    /// The reverse: capabilities whose providers rely on this one.
+    pub used_by: Vec<String>,
     /// Whether this capability declares configuration to fill in.
     pub configurable: bool,
 }
 
-/// The installed host capabilities, described in `lang` (else the host
-/// locale), with what the store knows about each.
+/// The capability ids whose interface (`icanhaz:nocap/<id>@`, or a shipped
+/// component's own export) `imports` names, other than `own`.
+fn relied_on(imports: &[String], own: &str, interfaces: &[(String, Vec<String>)]) -> Vec<String> {
+    interfaces
+        .iter()
+        .filter(|(id, _)| id != own)
+        .filter(|(_, ifaces)| {
+            ifaces.iter().any(|iface| {
+                imports
+                    .iter()
+                    .any(|i| i.split('@').next() == Some(iface.as_str()))
+            })
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// The installed capabilities, described in `lang` (else the host locale),
+/// with what the store knows about each: the registry's, then each
+/// capability a shipped component provides under a novel interface of its
+/// own (`annotate`), so its settings and its provider are shown with the
+/// others rather than as another host's.
 #[tauri::command]
 pub async fn list_capabilities(app: AppHandle, lang: Option<String>) -> Vec<CapabilityView> {
     let services = app.try_state::<Services>();
@@ -587,35 +617,115 @@ pub async fn list_capabilities(app: AppHandle, lang: Option<String>) -> Vec<Capa
         Some(s) => s.components.list().await,
         None => Vec::new(),
     };
-    let declared: Vec<String> = match &services {
-        Some(s) => s
-            .registry
-            .declared()
-            .await
-            .into_iter()
-            .map(|d| d.capability)
-            .collect(),
+    let declared = match &services {
+        Some(s) => s.registry.declared().await,
         None => Vec::new(),
     };
-    let mut out = Vec::new();
+    let unversioned = |e: &String| e.split('@').next().unwrap_or(e).to_string();
+    // (id, icon, description, the interfaces that are it, its providers)
+    let mut entries: Vec<(String, String, String, Vec<String>, Vec<_>)> = Vec::new();
     for c in icanhaz_host::capabilities::registry() {
-        let interfaces = match &services {
-            Some(s) => s.components.interfaces_of(c.id).await,
-            None => Vec::new(),
-        };
-        let served_by = components
+        let mut providers: Vec<_> = components
             .iter()
-            .filter(|info| info.exports.iter().any(|e| interfaces.contains(e)))
+            .filter(|info| info.provides.iter().any(|p| p == c.id))
             .cloned()
             .collect();
+        // The shipped one first: the default provider.
+        providers.sort_by_key(|info| info.title != c.id);
+        entries.push((
+            c.id.to_string(),
+            c.icon.to_string(),
+            c.describe(lang.as_deref()).to_string(),
+            vec![format!("icanhaz:nocap/{}", c.id)],
+            providers,
+        ));
+    }
+    for info in &components {
+        let novel: Vec<String> = info
+            .exports
+            .iter()
+            .filter(|e| !icanhaz_host::components::is_native_interface(e))
+            .map(unversioned)
+            .filter(|e| !e.ends_with("/types"))
+            .collect();
+        let shipped = services
+            .as_ref()
+            .and_then(|s| s.components.shipped_name(&info.hash));
+        let (Some(id), false) = (shipped, novel.is_empty()) else {
+            continue;
+        };
+        if entries.iter().any(|(e, ..)| *e == id) {
+            continue;
+        }
+        let description = declared
+            .iter()
+            .find(|d| d.capability == id)
+            .and_then(|d| d.description.clone())
+            .unwrap_or_else(|| {
+                format!(
+                    "Provided by a component shipped with icanhaz: {}.",
+                    novel.join(", ")
+                )
+            });
+        entries.push((id, "🏷️".to_string(), description, novel, vec![info.clone()]));
+    }
+    let interfaces: Vec<(String, Vec<String>)> = entries
+        .iter()
+        .map(|(id, _, _, ifaces, _)| (id.clone(), ifaces.clone()))
+        .collect();
+    let mut out = Vec::new();
+    for (id, icon, description, _, providers) in &entries {
+        let used_through = match &services {
+            Some(s) => s.components.interfaces_of(id).await,
+            None => Vec::new(),
+        };
+        // The gate its providers consume, when it is another kind's.
+        let granted_as = providers
+            .iter()
+            .flat_map(|p| p.imports.iter())
+            .find_map(|i| {
+                i.strip_prefix("icanhaz:nocap/gate-")
+                    .and_then(|rest| rest.split('@').next())
+            })
+            .filter(|kind| kind != id)
+            .map(str::to_string);
+        let mut relies_on = Vec::new();
+        for p in providers {
+            for r in relied_on(&p.imports, id, &interfaces) {
+                if !relies_on.contains(&r) {
+                    relies_on.push(r);
+                }
+            }
+        }
         out.push(CapabilityView {
-            id: c.id.to_string(),
-            icon: c.icon.to_string(),
-            description: c.describe(lang.as_deref()).to_string(),
-            interfaces,
-            served_by,
-            configurable: declared.iter().any(|d| d == c.id),
+            id: id.clone(),
+            icon: icon.clone(),
+            description: description.clone(),
+            interfaces: if used_through.is_empty() {
+                providers
+                    .iter()
+                    .flat_map(|p| p.exports.iter().cloned())
+                    .filter(|e| !e.split('@').next().unwrap_or(e).ends_with("/types"))
+                    .collect()
+            } else {
+                used_through
+            },
+            served_by: providers.clone(),
+            granted_as,
+            relies_on,
+            used_by: Vec::new(),
+            configurable: declared.iter().any(|d| d.capability == *id),
         });
+    }
+    // The reverse of `relies_on`.
+    let edges: Vec<(String, String)> = out
+        .iter()
+        .flat_map(|c| c.relies_on.iter().map(|r| (r.clone(), c.id.clone())))
+        .collect();
+    for (on, by) in edges {
+        if let Some(c) = out.iter_mut().find(|c| c.id == on) {
+            c.used_by.push(by);
+        }
     }
     out
 }

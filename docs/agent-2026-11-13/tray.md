@@ -4,6 +4,46 @@ The maintainer's six observations of the tray (`src/apps/icanhaz/app`),
 what was true behind each, and what changed. Shots are in
 `/work/handoff/shots-8/` (`B<n>-…-before.png`, `B<n>-…-after.png`).
 
+## B3: what is true
+
+- A component's `name` is the decoded world's name (`components::inspect`);
+  every component built the usual way (all seven shipped ones) calls its
+  world `root`. So the list read "root" seven times.
+- A registry "capability" (`capabilities::registry()`: filesystem,
+  terminal, process, watch, inference, workspace) is a row in a table of
+  ids, icons and descriptions. Four of them are grant kinds the daemon
+  enforces natively behind a gate (`icanhaz:nocap/gate-<kind>`:
+  filesystem, process, terminal, inference). `watch` and `workspace` are
+  not kinds: they are interfaces used *with a filesystem grant*, and
+  their components consume `gate-filesystem`.
+- What a component adds is the interface a grant is used through:
+  `icanhaz:nocap/<id>`. Each shipped component exports exactly its
+  capability's interface (`annotate` exports `icanhaz:annotate/annotate`
+  and its `types`); `shipped_name` is the capability's id.
+- Gate imports: filesystem, watch and workspace import `gate-filesystem`;
+  process, terminal and inference their own gate; annotate none (it
+  imports `icanhaz:nocap/inference`, the grant it is lent).
+- The tray asked `interfaces_of(<id>)` for providers: the exports of
+  components importing `gate-<id>`. No component imports a `gate-watch`
+  (there is none), so `watch` and `workspace` showed no provider, while
+  `filesystem` listed all three components. A bug in the lookup: a
+  capability's provider is the component exporting its interface. Fixed:
+  `components::capabilities_provided`, `ComponentInfo::provides`.
+- `annotate` is a capability (a grant kind, `component`, of a novel
+  interface the daemon ships a provider for, with the daemon's own
+  settings), but it was listed under "from other hosts on this machine"
+  with applications' declarations: the tray only knew the registry's
+  six. It is now listed with the others, from data (a shipped component
+  with a novel export).
+- Titles: `components::title_of` (the shipped name; else the
+  capabilities it provides; else its first non-`types` export; else a
+  world name an author chose, never `root`; else the hash), filled in by
+  `ComponentStore::list` with `provides`, `wraps` and `shipped`, so the
+  tray's lists, pages, a grant's "via" and the consent prompt all use it.
+  The wire's `component-info` is unchanged (the browser's stubs); the
+  command line's `capability list` calls the same function without the
+  shipped name (so annotate reads `icanhaz:annotate/annotate` there).
+
 ## B6: what still says witmproxy, and why
 
 icanhaz speaks of applications, never of one in particular. `grep -rci

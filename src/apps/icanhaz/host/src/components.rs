@@ -123,6 +123,115 @@ pub struct ComponentInfo {
     /// read as private meanwhile.
     #[serde(default)]
     pub visibility: Option<Visibility>,
+    /// What a person reads it by ([`title_of`]). Filled in by
+    /// [`ComponentStore::list`], never trusted from a stored row.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// The registry capabilities whose interface it exports
+    /// ([`capabilities_provided`]); filled in with `title`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provides: Vec<String>,
+    /// The registry capabilities whose interface it both imports and
+    /// exports: a wrapper in front of another provider
+    /// ([`capabilities_wrapped`]); filled in with `title`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wraps: Vec<String>,
+    /// Whether the daemon ships it (one of the seven built into it); filled
+    /// in with `title`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shipped: bool,
+}
+
+// ==============================================================================
+// What a component is called, and what it provides
+// ==============================================================================
+
+// A component's decoded world name is what its toolchain called the world
+// it was built against: `cargo component` and wit-bindgen's usual layouts
+// call it `root`, so every shipped component (and most a user brings) is
+// "root". That says nothing about what it is for. A person reads a
+// component by what it provides instead; the world name is shown only
+// when an author chose one.
+
+/// The world name a component built the usual way declares.
+pub const DEFAULT_WORLD: &str = "root";
+
+/// The interface a registry capability is used through:
+/// `icanhaz:nocap/<id>@…`. Every registry capability has one, served by a
+/// shipped component (for the grant kinds, behind the daemon's
+/// `gate-<kind>`; `watch` and `workspace` with a filesystem grant).
+fn capability_interface(id: &str) -> String {
+    format!("icanhaz:nocap/{id}@")
+}
+
+/// The registry capabilities `info` exports the interface of, in registry
+/// order.
+pub fn capabilities_provided(info: &ComponentInfo) -> Vec<String> {
+    crate::capabilities::registry()
+        .iter()
+        .filter(|c| {
+            let iface = capability_interface(c.id);
+            info.exports.iter().any(|e| e.starts_with(&iface))
+        })
+        .map(|c| c.id.to_string())
+        .collect()
+}
+
+/// The registry capabilities `info` wraps: it imports their interface (the
+/// provider it stands in front of) and exports it again, and consumes no
+/// gate itself. A provider may import its own interface too (the shipped
+/// `inference` does, for the interface's types), but it holds the gate.
+pub fn capabilities_wrapped(info: &ComponentInfo) -> Vec<String> {
+    if info
+        .imports
+        .iter()
+        .any(|i| i.starts_with("icanhaz:nocap/gate-"))
+    {
+        return Vec::new();
+    }
+    capabilities_provided(info)
+        .into_iter()
+        .filter(|id| {
+            let iface = capability_interface(id);
+            info.imports.iter().any(|i| i.starts_with(&iface))
+        })
+        .collect()
+}
+
+/// What a person reads `info` by, everywhere a component is named (the
+/// tray's lists, a grant's "via", the consent prompt's providers, the
+/// command line). In order: the name the daemon ships it under
+/// (`shipped`); else the capabilities whose interface it exports; else its
+/// first servable export, without the version (`icanhaz:annotate/annotate`);
+/// else the world name its author chose (never the toolchain's `root`);
+/// else the hash's first twelve digits.
+pub fn title_of(info: &ComponentInfo, shipped: Option<&str>) -> String {
+    if let Some(name) = shipped.filter(|n| !n.is_empty()) {
+        return name.to_string();
+    }
+    let provides = capabilities_provided(info);
+    if !provides.is_empty() {
+        return provides.join(", ");
+    }
+    // A `types` interface only carries the others' records: the one after
+    // it is what the component is for (`icanhaz:annotate/annotate`).
+    let servable = || info.exports.iter().filter(|e| is_servable_export(e));
+    let unversioned = |e: &String| e.split('@').next().unwrap_or(e).to_string();
+    if let Some(export) = servable()
+        .find(|e| !unversioned(e).ends_with("/types"))
+        .or_else(|| servable().next())
+    {
+        return unversioned(export);
+    }
+    match info.name.as_deref() {
+        Some(name) if !name.is_empty() && name != DEFAULT_WORLD => name.to_string(),
+        _ => info
+            .hash
+            .trim_start_matches("sha256:")
+            .chars()
+            .take(12)
+            .collect(),
+    }
 }
 
 fn package_of(interface: &str) -> &str {
@@ -249,6 +358,10 @@ pub fn validate(bytes: &[u8]) -> anyhow::Result<ComponentInfo> {
         provenance: None,
         reproducible: false,
         visibility: None,
+        title: String::new(),
+        provides: Vec::new(),
+        wraps: Vec::new(),
+        shipped: false,
     })
 }
 
@@ -380,6 +493,18 @@ impl ComponentStore {
         }
     }
 
+    /// `info` with its [`title_of`], `provides` and `wraps` filled in from
+    /// what it is now (a stored row's are not trusted: the daemon may ship
+    /// it under a name only this run knows).
+    pub fn described(&self, mut info: ComponentInfo) -> ComponentInfo {
+        let shipped = self.shipped_name(&info.hash);
+        info.shipped = shipped.is_some();
+        info.title = title_of(&info, shipped.as_deref());
+        info.provides = capabilities_provided(&info);
+        info.wraps = capabilities_wrapped(&info);
+        info
+    }
+
     /// The name the daemon ships the component `hash` under, if it does.
     pub fn shipped_name(&self, hash: &str) -> Option<String> {
         self.shipped_names
@@ -504,6 +629,7 @@ impl ComponentStore {
             Ok(rows) => rows
                 .into_iter()
                 .filter_map(|(_, bytes)| serde_json::from_slice(&bytes).ok())
+                .map(|info| self.described(info))
                 .collect(),
             Err(err) => {
                 tracing::warn!(?err, "could not list components");
@@ -1079,6 +1205,90 @@ impl ComponentStore {
                 component.exports.iter().any(|e| used_through.contains(e))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    /// One shipped component, as the daemon describes it.
+    fn shipped(name: &str) -> ComponentInfo {
+        let bytes =
+            crate::shipped::embedded(name).expect("build-wasm.sh built the shipped components");
+        validate(&bytes).expect("a shipped component validates")
+    }
+
+    /// B3's table: every shipped component's world is the toolchain's
+    /// `root`, its title is what it provides, and each registry capability
+    /// (`watch` and `workspace` included, though they are used through a
+    /// filesystem grant) has exactly its shipped component as provider.
+    #[test]
+    fn the_shipped_components_are_titled_by_what_they_provide() {
+        // (component, title without the shipped name, provides)
+        let table: [(&str, &str, &[&str]); 7] = [
+            ("filesystem", "filesystem", &["filesystem"]),
+            ("process", "process", &["process"]),
+            ("terminal", "terminal", &["terminal"]),
+            ("watch", "watch", &["watch"]),
+            ("workspace", "workspace", &["workspace"]),
+            ("inference", "inference", &["inference"]),
+            ("annotate", "icanhaz:annotate/annotate", &[]),
+        ];
+        let infos: Vec<(&str, ComponentInfo)> = table
+            .iter()
+            .map(|(name, _, _)| (*name, shipped(name)))
+            .collect();
+        for ((name, title, provides), (_, info)) in table.iter().zip(&infos) {
+            assert_eq!(info.name.as_deref(), Some(DEFAULT_WORLD), "{name}'s world");
+            assert_eq!(
+                title_of(info, Some(name)),
+                *name,
+                "{name} by its shipped name"
+            );
+            assert_eq!(title_of(info, None), *title, "{name} without one");
+            assert_eq!(capabilities_provided(info), *provides, "{name} provides");
+            assert!(
+                capabilities_wrapped(info).is_empty(),
+                "{name} wraps nothing"
+            );
+        }
+        // Each registry capability's provider, by its interface: one, the
+        // shipped component of the same name.
+        for capability in crate::capabilities::registry() {
+            let providers: Vec<&str> = infos
+                .iter()
+                .filter(|(_, info)| {
+                    capabilities_provided(info)
+                        .iter()
+                        .any(|p| p == capability.id)
+                })
+                .map(|(name, _)| *name)
+                .collect();
+            assert_eq!(providers, [capability.id], "{}'s providers", capability.id);
+        }
+    }
+
+    /// A component whose world is `root` is never titled `root`, even with
+    /// nothing else to go by; an author's own world name is used.
+    #[test]
+    fn a_root_world_is_never_a_title() {
+        let mut info = shipped("filesystem");
+        info.exports = vec!["wasi:cli/run@0.2.0".into()];
+        assert_eq!(
+            title_of(&info, None),
+            info.hash.trim_start_matches("sha256:")[..12]
+        );
+        info.name = Some("link-preview".into());
+        assert_eq!(title_of(&info, None), "link-preview");
+    }
+
+    /// A wrapper: imports a capability's interface and exports it again.
+    #[test]
+    fn a_wrapper_reads_as_wrapping() {
+        let mut info = shipped("filesystem");
+        info.imports = vec!["icanhaz:nocap/filesystem@0.1.0".into()];
+        assert_eq!(capabilities_wrapped(&info), ["filesystem"]);
     }
 }
 
