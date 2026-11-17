@@ -113,6 +113,64 @@ body {
   pointer-events: none !important;
 }
 
+/* The window's controls (Linux, `client`: m8 D4), as GTK's decoration
+   layout places them: 28px round targets in the chrome's language, the
+   menus' hover tint, close in the danger colour only while pointed at.
+   Their group takes no press of its own (a gap between two is a handle). */
+.window-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none !important;
+}
+.window-controls.is-empty {
+  display: none;
+}
+.window-chrome-start > .window-controls {
+  margin: 0 4px 0 10px;
+}
+.window-chrome-end > .window-controls {
+  margin-left: 12px;
+}
+.window-chrome-end:has(> .window-controls:not(.is-empty)) {
+  padding-right: 10px;
+}
+.window-control {
+  pointer-events: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ezco-mde-fg);
+  opacity: 0.72;
+  transition: background-color 120ms ease, opacity 120ms ease, color 120ms ease;
+}
+.window-control > svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.window-control:hover,
+.window-control:focus-visible {
+  opacity: 1;
+  outline: none;
+  background: var(--ezco-mde-context-menu-item-bg-hover);
+}
+.window-control-close:hover {
+  background: var(--ezco-mde-danger);
+  color: var(--ezco-mde-bg);
+}
+
 /* ──────────────────────────────────────────────────────────────
    Theme toggle (light / system / dark). Colours derive from the
    window's themed currentColor / --ezco-mde-bg so it reads on both

@@ -125,3 +125,93 @@ export function windowHandles(root: HTMLElement, window: { move: () => void; tog
   root.addEventListener("mousedown", onDown);
   return () => root.removeEventListener("mousedown", onDown);
 }
+
+// ==============================================================================
+// Window controls (Linux, the `client` mode: m8 D4)
+// ==============================================================================
+//
+// On a desktop whose apps draw their own header bars (GNOME and its
+// relatives, src-tauri/src/decorations.rs) the system draws no title bar,
+// and the row draws the window's controls: which ones and on which side as
+// GTK's `gtk-decoration-layout` says (read by the Rust side, given to the
+// page before it draws as `window.__EZNOTE_DECORATIONS__`, and again when
+// it changes). In the chrome's language: 28px round targets, the menus'
+// hover tint, close in the danger colour only while pointed at; maximize
+// shows restore while the window is maximized.
+
+export type WindowControl = "minimize" | "maximize" | "close";
+
+/** What the Rust side says of the decorations (decorations.rs). */
+export interface Decorations {
+  mode: "client" | "server";
+  layout: { start: WindowControl[]; end: WindowControl[] };
+}
+
+/** What the controls do (the Tauri window's methods, in the app). */
+export interface WindowActions {
+  minimize: () => void;
+  toggleMaximize: () => void;
+  close: () => void;
+}
+
+/** Each a function: a node is drawn once, and every button needs its own. */
+const ICONS: Record<WindowControl | "restore", () => JSX.Element> = {
+  minimize: () => (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M4 8.5h8" />
+    </svg>
+  ),
+  maximize: () => (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="4.5" y="4.5" width="7" height="7" rx="1" />
+    </svg>
+  ),
+  restore: () => (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="4" y="6" width="6" height="6" rx="1" />
+      <path d="M6.5 4h4.5a1 1 0 0 1 1 1v4.5" />
+    </svg>
+  ),
+  close: () => (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M5 5l6 6M11 5l-6 6" />
+    </svg>
+  ),
+};
+
+const LABELS: Record<WindowControl | "restore", string> = {
+  minimize: "Minimize",
+  maximize: "Maximize",
+  restore: "Restore",
+  close: "Close",
+};
+
+/** One side's controls, in the layout's order. */
+export function WindowControls(props: { controls: WindowControl[]; maximized: boolean; actions: WindowActions }) {
+  return (
+    <div class="window-controls" classList={{ "is-empty": props.controls.length === 0 }}>
+      <For each={props.controls}>
+        {(control) => {
+          const shown = () => (control === "maximize" && props.maximized ? "restore" : control);
+          return (
+            <button
+              type="button"
+              class={`window-control window-control-${control}`}
+              aria-label={LABELS[shown()]}
+              title={LABELS[shown()]}
+              onMouseDown={(e) => e.stopPropagation()}
+              onDblClick={(e) => e.stopPropagation()}
+              onClick={() => {
+                if (control === "minimize") props.actions.minimize();
+                else if (control === "maximize") props.actions.toggleMaximize();
+                else props.actions.close();
+              }}
+            >
+              {ICONS[shown()]()}
+            </button>
+          );
+        }}
+      </For>
+    </div>
+  );
+}

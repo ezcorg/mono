@@ -14,7 +14,15 @@ import { localHandle } from "./lib/identity";
 import { tauriTerminal } from "./lib/terminal";
 import { type VfsInterface } from "@joinezco/storage";
 import { Vault, newNoteId } from "@joinezco/vault";
-import { ThemeToggle, WindowChrome, isMac, windowHandles, type ThemeMode } from "./lib/window-chrome";
+import {
+  ThemeToggle,
+  WindowChrome,
+  WindowControls,
+  isMac,
+  windowHandles,
+  type Decorations,
+  type ThemeMode,
+} from "./lib/window-chrome";
 import "./App.css";
 // The comments work is behind the library's switch until it ships
 // (comments-feature.ts): eznote turns it on, as the demo does (m8 D1:
@@ -43,6 +51,15 @@ type Launch = {
  *  (src-tauri/src/windows.rs, `OPEN_NOTE`). */
 const OPEN_NOTE = "eznote://open-note";
 
+/** The event that says GTK's decoration layout changed
+ *  (src-tauri/src/decorations.rs, `LAYOUT_CHANGED`). */
+const LAYOUT_CHANGED = "eznote://decoration-layout";
+
+/** Linux: the title bar's mode and the controls, set by the Rust side
+ *  before the page runs (with the root's `is-linux-client` or
+ *  `is-linux-server`); absent elsewhere. */
+const DECORATIONS = (window as unknown as { __EZNOTE_DECORATIONS__?: Decorations }).__EZNOTE_DECORATIONS__;
+
 /** Whether `mode` should render dark right now. */
 function isDark(mode: ThemeMode): boolean {
   if (mode === "system") {
@@ -63,6 +80,17 @@ function App() {
   let fs: VfsInterface | null = null;
   let vault: Vault | null = null;
   let unlisten: (() => void) | null = null;
+
+  // The window's controls, when the app draws them (Linux, `client`).
+  const client = DECORATIONS?.mode === "client";
+  const [layout, setLayout] = createSignal<Decorations["layout"]>(DECORATIONS?.layout ?? { start: [], end: [] });
+  const [maximized, setMaximized] = createSignal(false);
+  const actions = {
+    minimize: () => void getCurrentWindow().minimize().catch(() => {}),
+    toggleMaximize: () => void getCurrentWindow().toggleMaximize().catch(() => {}),
+    close: () => void getCurrentWindow().close().catch(() => {}),
+  };
+  let unlistenWindow: (() => void)[] = [];
 
   const stored = (localStorage.getItem("eznote-theme") as ThemeMode | null) ?? "system";
   const [themeMode, setThemeMode] = createSignal<ThemeMode>(stored);
@@ -128,6 +156,14 @@ function App() {
       move: () => void win.startDragging().catch(() => {}),
       toggle: () => void win.toggleMaximize().catch(() => {}),
     });
+    if (client) {
+      // Maximize shows restore while the window is maximized; the layout
+      // follows GTK's (GNOME Tweaks).
+      const maximizedNow = () => void win.isMaximized().then(setMaximized, () => {});
+      maximizedNow();
+      unlistenWindow.push(await win.onResized(maximizedNow));
+      unlistenWindow.push(await getCurrentWebviewWindow().listen<Decorations["layout"]>(LAYOUT_CHANGED, (event) => setLayout(event.payload)));
+    }
 
     // Notes a later `eznote <note>` sends here open in a new tab. Listened
     // to before asking for the launch: the Rust side holds what arrives
@@ -249,6 +285,7 @@ function App() {
 
   onCleanup(() => {
     stopHandles?.();
+    for (const stop of unlistenWindow.splice(0)) stop();
     unlisten?.();
     unregister(SCRATCH_SHORTCUT).catch(() => {});
     workspace?.destroy();
@@ -264,8 +301,19 @@ function App() {
           lights' room and the theme toggle laid over their insets. */}
       <WindowChrome
         root={() => app}
-        start={isMac() ? <span class="window-chrome-lights" aria-hidden="true" /> : undefined}
-        end={<ThemeToggle mode={themeMode()} onChange={changeTheme} />}
+        start={
+          isMac() ? (
+            <span class="window-chrome-lights" aria-hidden="true" />
+          ) : client ? (
+            <WindowControls controls={layout().start} maximized={maximized()} actions={actions} />
+          ) : undefined
+        }
+        end={
+          <>
+            <ThemeToggle mode={themeMode()} onChange={changeTheme} />
+            {client && <WindowControls controls={layout().end} maximized={maximized()} actions={actions} />}
+          </>
+        }
       />
       {/* The panes take the whole window; each scrolls on its own, under
           its head of tabs. */}

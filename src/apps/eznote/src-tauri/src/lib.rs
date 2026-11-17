@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod cli;
+mod decorations;
 mod link_preview;
 // The terminal's PTY is desktop-only (portable-pty has no mobile backend).
 #[cfg(desktop)]
@@ -94,6 +95,16 @@ pub fn run() {
         ])
         .setup(move |app| {
             windows::set_verbose(app.handle(), args.verbose);
+            // GTK's decoration layout changed (GNOME Tweaks): every page
+            // told, for the controls it draws (src/decorations.rs).
+            #[cfg(target_os = "linux")]
+            {
+                use tauri::Emitter;
+                let handle = app.handle().clone();
+                decorations::on_layout_change(move |layout| {
+                    let _ = handle.emit(decorations::LAYOUT_CHANGED, layout);
+                });
+            }
             windows::open(app.handle(), launch)?;
             Ok(())
         })

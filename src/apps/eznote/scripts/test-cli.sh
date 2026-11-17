@@ -122,7 +122,7 @@ await_loaded notes/plan.md && pass "the page loaded plan.md (its version is kept
 echo "3. no PATH, while running: the default vault, in a new window"
 second
 [ "$status" -eq 0 ] && pass "handed over" || fail "status $status"
-await_windows '^eznote — eznote$' 1 && pass "window 'eznote — eznote'" || fail "no default vault window"
+await_windows '^eznote$' 1 && pass "window 'eznote' (the default vault, named once)" || fail "no default vault window"
 [ -d "$HOME/Documents/eznote" ] && pass "Documents/eznote made" || fail "default vault not made"
 
 echo "4. a missing note inside a vault: created (.md added), in the vault's window"

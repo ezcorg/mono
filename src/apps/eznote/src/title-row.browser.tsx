@@ -12,13 +12,14 @@ import { render } from "solid-js/web";
 import { memoryVfs } from "@joinezco/storage";
 import { Vault } from "@joinezco/vault";
 import { createWorkspace, type Workspace } from "@joinezco/markdown-editor";
-import { ThemeToggle, WindowChrome, windowHandles } from "./lib/window-chrome";
+import { ThemeToggle, WindowChrome, WindowControls, windowHandles, type WindowControl } from "./lib/window-chrome";
 import "./App.css";
 
 const LONG = "the quarterly planning notes for the editor team, with every decision we took and why we took it.md";
 const EIGHT = ["alpha.md", "beta notes.md", "gamma.ts", "delta.md", "epsilon readme.md", "zeta.css", "eta.md", "theta.md"];
 
 let cleanups: (() => void)[] = [];
+const NO_ACTIONS = { minimize: () => {}, toggleMaximize: () => {}, close: () => {} };
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
@@ -26,7 +27,7 @@ afterEach(() => {
 /** eznote's window at `width`: the row's parts as App.tsx draws them
  *  (`mac`: the lights' room at the start), a workspace with `tabs` open in
  *  one pane, or two side by side. */
-async function windowWith(width: number, panes: string[][], mac: boolean) {
+async function windowWith(width: number, panes: string[][], mac: boolean, controls?: { start: WindowControl[]; end: WindowControl[] }) {
   const files: Record<string, string> = {};
   for (const set of panes) for (const name of set) files[name] = `# ${name}\n`;
   const vault = await Vault.open(memoryVfs(files), { watch: false });
@@ -38,8 +39,19 @@ async function windowWith(width: number, panes: string[][], mac: boolean) {
     () => (
       <WindowChrome
         root={() => app}
-        start={mac ? <span class="window-chrome-lights" aria-hidden="true" /> : undefined}
-        end={<ThemeToggle mode="system" onChange={() => {}} />}
+        start={
+          mac ? (
+            <span class="window-chrome-lights" aria-hidden="true" />
+          ) : controls ? (
+            <WindowControls controls={controls.start} maximized={false} actions={NO_ACTIONS} />
+          ) : undefined
+        }
+        end={
+          <>
+            <ThemeToggle mode="system" onChange={() => {}} />
+            {controls && <WindowControls controls={controls.end} maximized={false} actions={NO_ACTIONS} />}
+          </>
+        }
       />
     ),
     app,
@@ -130,6 +142,11 @@ function problems(app: HTMLElement, where: string): string[] {
   if (Math.abs(inset("--ezco-mde-head-inset-start") - Math.ceil(start.getBoundingClientRect().width)) > EPS) say("the start inset is not the start's width");
   if (Math.abs(inset("--ezco-mde-head-inset-end") - Math.ceil(end.getBoundingClientRect().width)) > EPS) say("the end inset is not the end's width");
   const line = mid(toggle.getBoundingClientRect());
+  for (const control of app.querySelectorAll(".window-control")) {
+    const c = mid(control.getBoundingClientRect());
+    if (Math.abs(c - line) > EPS) say(`a window control off the toggle's line (${c.toFixed(2)})`);
+    if (meets(boxOf(control), boxOf(toggle))) say("a window control over the toggle");
+  }
   const reserved = [boxOf(start), boxOf(end)].filter((b) => b.right - b.left > EPS);
   for (const pane of app.querySelectorAll<HTMLElement>(".ezco-mde-pane")) {
     const b = bar(pane)!;
@@ -231,5 +248,49 @@ describe("eznote's title row", () => {
     const toggle = app.querySelector(".theme-toggle")!.getBoundingClientRect();
     const beside = document.elementFromPoint(toggle.left - 2, toggle.top + toggle.height / 2)!;
     expect(press(beside)).toEqual(["move"]);
+  });
+
+  // m8 D4: GTK's `gtk-decoration-layout`, as the Rust side reads it
+  // (decorations.rs, `parse_layout`, whose table test holds the strings),
+  // drawn by the page: those controls, on that side, in that order.
+  const LAYOUTS: [string, { start: WindowControl[]; end: WindowControl[] }][] = [
+    ["appmenu:close (GNOME)", { start: [], end: ["close"] }],
+    ["menu:minimize,maximize,close (Ubuntu)", { start: [], end: ["minimize", "maximize", "close"] }],
+    ["close,minimize,maximize: (at the start)", { start: ["close", "minimize", "maximize"], end: [] }],
+    [": (none)", { start: [], end: [] }],
+  ];
+  for (const [name, layout] of LAYOUTS) {
+    it(`draws the window controls of ${name}, nothing overlapping, on one line, at 900, 700 and 480`, async () => {
+      const found: string[] = [];
+      const { app } = await windowWith(900, [EIGHT], false, layout);
+      const drawn = (side: string) =>
+        [...app.querySelectorAll(`.window-chrome-${side} .window-control`)].map((b) => b.className.replace(/.*window-control-/, ""));
+      expect(drawn("start")).toEqual(layout.start);
+      expect(drawn("end")).toEqual(layout.end);
+      // At the end the controls come after the toggle.
+      const toggle = app.querySelector(".theme-toggle")!.getBoundingClientRect();
+      for (const control of app.querySelectorAll(".window-chrome-end .window-control")) expect(control.getBoundingClientRect().left).toBeGreaterThan(toggle.right);
+      for (const control of app.querySelectorAll(".window-control")) {
+        const r = control.getBoundingClientRect();
+        expect([r.width, r.height]).toEqual([28, 28]);
+      }
+      for (const width of [900, 700, 480]) {
+        app.style.width = `${width}px`;
+        await still(app);
+        found.push(...problems(app, `${name}, ${width}px`));
+      }
+      expect(found).toEqual([]);
+    });
+  }
+
+  it("shows restore in maximize's place while the window is maximized", async () => {
+    const app = document.createElement("div");
+    document.body.appendChild(app);
+    const dispose = render(() => <WindowControls controls={["minimize", "maximize", "close"]} maximized={true} actions={NO_ACTIONS} />, app);
+    cleanups.push(() => {
+      dispose();
+      app.remove();
+    });
+    expect([...app.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Minimize", "Restore", "Close"]);
   });
 });

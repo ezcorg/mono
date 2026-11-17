@@ -177,10 +177,16 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, launch: Launch) -> tauri::Result<()>
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| launch.vault.display().to_string());
-    config.title = format!(
-        "eznote — {name}{}",
-        if launch.read_only { " (read-only)" } else { "" }
-    );
+    config.title = window_title(&name, launch.read_only);
+    // Linux: the title bar's mode (src/decorations.rs), chosen before the
+    // window is built. A window the app decorates itself is built hidden,
+    // so GTK takes its empty title bar before it is first shown.
+    #[cfg(target_os = "linux")]
+    let decorations = page_decorations();
+    #[cfg(target_os = "linux")]
+    if decorations.mode == crate::decorations::Mode::Client {
+        config.visible = false;
+    }
     if registry.verbose {
         eprintln!(
             "eznote: running app: {} in a new window {label}",
@@ -221,13 +227,67 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, launch: Launch) -> tauri::Result<()>
                     Vec::<serde_json::Value>::new(),
                 ),
         )
-        .and_then(|()| WebviewWindowBuilder::from_config(app, &config)?.build());
+        .and_then(|()| {
+            let builder = WebviewWindowBuilder::from_config(app, &config)?;
+            // The page told its title bar's mode before it draws.
+            #[cfg(target_os = "linux")]
+            let builder = builder
+                .initialization_script(crate::decorations::initialization_script(&decorations));
+            let window = builder.build()?;
+            #[cfg(target_os = "linux")]
+            if decorations.mode == crate::decorations::Mode::Client {
+                decorate_by_app(&window)?;
+            }
+            Ok(window)
+        });
     if let Err(e) = made {
         // No window: its launch must not be found by the next one.
         forget(app, &label);
         return Err(e);
     }
     Ok(())
+}
+
+/// The window's title: the vault's name and eznote's, once each. The
+/// default vault is the folder `eznote`, whose window said "eznote —
+/// eznote" (the maintainer's "the 'eznote - eznote' title"): it says
+/// "eznote".
+fn window_title(vault: &str, read_only: bool) -> String {
+    let base = if vault == "eznote" {
+        "eznote".to_string()
+    } else {
+        format!("eznote — {vault}")
+    };
+    format!("{base}{}", if read_only { " (read-only)" } else { "" })
+}
+
+/// The decorations the page is told of: the mode for this desktop (or the
+/// override) and, when the app draws the controls, GTK's layout of them.
+#[cfg(target_os = "linux")]
+fn page_decorations() -> crate::decorations::PageDecorations {
+    use crate::decorations::{choose, current_layout, Layout, Mode, PageDecorations};
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+    let wanted = std::env::var("EZNOTE_DECORATIONS").ok();
+    let mode = choose(desktop.as_deref(), wanted.as_deref());
+    let layout = match mode {
+        Mode::Client => current_layout(),
+        Mode::Server => Layout::default(),
+    };
+    PageDecorations { mode, layout }
+}
+
+/// A window the app decorates (the `client` mode), built hidden: GTK given
+/// an empty title bar (it draws the frame, no title or buttons), then shown.
+/// Too late for that (the window realized already): no decorations at all,
+/// said on standard error (no shadow, and the resizing is the web view's).
+#[cfg(target_os = "linux")]
+fn decorate_by_app<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
+    let gtk_window = window.gtk_window()?;
+    if !crate::decorations::hide_titlebar(&gtk_window) {
+        eprintln!("eznote: the window was drawn before its title bar could be hidden: undecorated instead");
+        window.set_decorations(false)?;
+    }
+    window.show()
 }
 
 /// A folder's path as a glob pattern that matches only it: the scope's
@@ -283,5 +343,18 @@ pub fn second_launch<R: Runtime>(app: &AppHandle<R>, argv: Vec<String>, cwd: Str
             }
         }
         Err(refusal) => eprintln!("eznote: running app: {refusal}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::window_title;
+
+    #[test]
+    fn names_the_vault_and_eznote_once_each() {
+        assert_eq!(window_title("eznote", false), "eznote");
+        assert_eq!(window_title("eznote", true), "eznote (read-only)");
+        assert_eq!(window_title("notes", false), "eznote — notes");
+        assert_eq!(window_title("notes", true), "eznote — notes (read-only)");
     }
 }
