@@ -85,6 +85,12 @@ impl OwnListeners {
         own_destination(&bound, &resolved, port, &machine_addresses())
     }
 
+    /// Whether `peer`, an address a connection was made to, is this
+    /// proxy's own proxy listener.
+    pub fn is_own_proxy(&self, peer: SocketAddr) -> bool {
+        matches!(self.find_addr(peer), Some((OwnListener::Proxy, _)))
+    }
+
     /// [`Self::find`] for an address the kernel already gave (the
     /// transparent proxy's original destination): nothing to resolve.
     pub fn find_addr(&self, dest: SocketAddr) -> Option<(OwnListener, SocketAddr)> {
@@ -268,6 +274,20 @@ mod tests {
                 .map(|(which, _)| which),
             Some(OwnListener::Web)
         );
+    }
+
+    /// What a tunnel actually connected to is checked: the proxy port on
+    /// loopback is ours (refused), the web port is ours but not the proxy,
+    /// another port is not ours.
+    #[test]
+    fn a_connected_peer_on_the_proxy_port_is_refused() {
+        let own = OwnListeners::default();
+        own.set_proxy(addr("127.0.0.1:8080"));
+        own.set_web(addr("127.0.0.1:8443"));
+        assert!(own.is_own_proxy(addr("127.0.0.1:8080")));
+        assert!(own.is_own_proxy(addr("[::ffff:127.0.0.1]:8080")));
+        assert!(!own.is_own_proxy(addr("127.0.0.1:8443")));
+        assert!(!own.is_own_proxy(addr("127.0.0.1:9999")));
     }
 
     #[tokio::test]

@@ -434,12 +434,18 @@ async fn handle_transparent_connection(
         }
         other => other,
     };
-    // Bound for this witm itself (its admin API, its proxy): passed through
-    // to where it was going, never shown to a plugin.
-    let to_us = target
+    // Bound for this witm itself: its admin API is passed through to where
+    // it was going, never shown to a plugin; its proxy port is refused
+    // (critique 3 of item 4's second pass), as for a CONNECT: the inner
+    // connection would come from loopback and launder the client's tenant.
+    let own_target = target
         .zip(own.as_deref())
-        .and_then(|(t, own)| own.find_addr(t))
-        .is_some();
+        .and_then(|(t, own)| own.find_addr(t));
+    if let Some((crate::proxy::own::OwnListener::Proxy, _)) = own_target {
+        crate::proxy::refuse_self_proxy_once(Some(peer.ip()));
+        return Ok(());
+    }
+    let to_us = own_target.is_some();
 
     if peek_buf[0] == 22 {
         // TLS ClientHello -- peek enough to extract SNI. We use a single 16KB

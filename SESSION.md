@@ -2467,10 +2467,6 @@ Store busy (`store-busy`), found while fixing:
   failed once in a full `check-witmproxy.sh` (a continuation page came
   back with 34 of 44 items still `pending`: the annotator's deadline
   passed under load) and passed three times alone and in the next gate.
-- The transparent proxy still passes a connection addressed to witm's own
-  proxy port through blind (`proxy/transparent.rs`, `to_us`): the same
-  identity laundering T1 refused for CONNECT, if a transparent client can
-  reach that port.
 - One proxy per instance (lead's T3, not done): a second `witm run` on
   the same instance root with free ports takes over `services.json` and
   the operator token; `witm run` should hold an `flock` on `<instance

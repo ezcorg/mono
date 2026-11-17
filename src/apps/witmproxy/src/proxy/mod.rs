@@ -108,7 +108,7 @@ pub(crate) const SELF_PROXY_REFUSAL: &str =
 
 /// Say once per client (by peer address) that its tunnel to the proxy port
 /// was refused: a client that retries must not flood the log.
-fn refuse_self_proxy_once(peer: Option<std::net::IpAddr>) {
+pub(crate) fn refuse_self_proxy_once(peer: Option<std::net::IpAddr>) {
     static WARNED: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashSet<Option<std::net::IpAddr>>>,
     > = std::sync::OnceLock::new();
@@ -387,6 +387,17 @@ impl ProxyServer {
             Some(addrs) => egress::connect_any(&addrs).await?,
             None => self.egress.connect(&client, &host, port).await?,
         };
+        // The name was resolved for the own-listener check and again for
+        // the dial: a name that answers a public address first and loopback
+        // next would reach the proxy port from loopback here (critique 3 of
+        // item 4's second pass). What was actually connected is checked
+        // before a byte is relayed.
+        if let Ok(peer) = upstream.peer_addr()
+            && self.own.is_own_proxy(peer)
+        {
+            refuse_self_proxy_once(None);
+            return Ok(());
+        }
         debug!("Connected to upstream {}:{}", host, port);
 
         // Wrap the upgraded connection with TokioIo for compatibility
