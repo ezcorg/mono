@@ -104,6 +104,12 @@ function App() {
     if (mode === "system") root.removeAttribute("data-theme");
     else root.setAttribute("data-theme", mode);
     localStorage.setItem("eznote-theme", mode);
+    // The window's own theme too, so GTK's frame (the `client` mode's
+    // border and shadow) follows the app rather than the system (host
+    // review H6). `null`: the system's. Not in a browser (no Tauri).
+    if ((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
+      void getCurrentWindow().setTheme(mode === "system" ? null : mode).catch(() => {});
+    }
     // Every tab's editor (a pane keeps one per tab).
     for (const pane of workspace?.panes() ?? []) {
       for (const tabEditor of pane.editors()) {
