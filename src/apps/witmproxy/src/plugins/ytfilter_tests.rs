@@ -1254,6 +1254,17 @@ async fn an_old_decision_row_changes_nothing(under: Under, mode: &str) {
     set_cap(&under, &t.registry, &t.subject, 256.0).await;
     let body = Fallbacks::default().filtered(&t, mode, DESKTOP_JSON).await;
     assert!(ids(DESKTOP_JSON, &body).contains(&plain), "{mode}: kept");
+    // Decided under the new prefix, the old row is deleted (H6-5): it no
+    // longer holds a slot of the plugin's key quota.
+    assert!(
+        storage.get(&format!("d2/{rubric}/{plain}")).await.is_some(),
+        "{mode}: marked under d2/"
+    );
+    assert_eq!(
+        storage.get(&format!("d/{rubric}/{plain}")).await,
+        None,
+        "{mode}: the old row is gone"
+    );
     assert_filtered(
         DESKTOP_JSON,
         &body,

@@ -2408,9 +2408,10 @@ Store busy (`store-busy`), found while fixing:
 
 ## Mission 7, item 6 (found on the way)
 
-- ytfilter's pre-mission-7 `d/` rows (a verdict each) are now outside its
-  storage scope and never read, but nothing deletes them: local storage
-  has no listing, and witmproxy cannot drop keys outside a plugin's scope.
+- ytfilter's pre-mission-7 `d/` rows (a verdict each) are never read; each
+  is deleted when its video is next decided (fix round B, H6-5), but a
+  video never seen again keeps its row: local storage has no listing, and
+  witmproxy cannot drop keys outside a plugin's scope.
 - The plugin WIT reports a spent budget as `denied` with the gate's
   sentence, like any refusal, so ytfilter cannot say "budget"
   (`filter::Off::Budget` is never chosen).

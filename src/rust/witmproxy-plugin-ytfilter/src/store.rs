@@ -39,8 +39,8 @@ use crate::text;
 /// annotate confirmed a batch's removals alone, and some hold a
 /// `not-worth-it` from a batch it would not repeat. Nothing reads `d/`
 /// again, not even as "seen before", and the manifest's `local-storage`
-/// scope no longer allows it. TODO: delete the old rows (storage has no
-/// listing; witmproxy could drop keys outside a plugin's scope).
+/// scope allows nothing under it but `delete` ([`legacy_decision_key`]).
+/// A row of a video never seen again stays (storage has no listing).
 pub const DECISION_PREFIX: &str = "d2/";
 /// The value kept at a decision key: one byte, the smallest record that
 /// says "seen". (An empty value would do as well if every host kept empty
@@ -86,6 +86,14 @@ pub fn valid_rubric(version: &str) -> bool {
         && version
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+}
+
+/// Where a decision about `id` under `rubric` was kept before `d2/` (host
+/// review H6-5): deleted when the item is marked under `d2/`, so the old
+/// rows give back their slots of the plugin's key quota as the videos come
+/// round again. The manifest's scope allows `delete` alone under `d/`.
+pub fn legacy_decision_key(rubric: &str, id: &str) -> Option<String> {
+    (valid_rubric(rubric) && valid_video_id(id)).then(|| format!("d/{rubric}/{id}"))
 }
 
 /// The key a decision about `id` under `rubric` is kept at, when both have

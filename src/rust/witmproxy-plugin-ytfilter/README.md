@@ -165,7 +165,7 @@ What it asks for, each listed (and narrowable, revocable) at the tray:
 | `handle-event(inbound-content)` | those hosts; HTML at `/`, `/results`, `/watch`, channel pages; JSON at `/youtubei/v1/{browse,search,next}` |
 | `handle-event(request)` | those hosts, `/__witm/ytfilter/review` only |
 | `annotator` | `allow: state.day_tokens < 500000`: the budget of the inference grant held for it (it never gets a model of its own) |
-| `local-storage` | keys under `d2/` and `s/` only |
+| `local-storage` | keys under `d2/` and `s/` only, and `delete` alone under `d/` (to give back the slots of the rows versions before mission 7 kept there) |
 | `clock`, `logger` | |
 
 ## Settings
@@ -189,8 +189,9 @@ In the plugin's local storage at witmproxy:
   icanhaz's store, free) from a new one. Kept until witmproxy's key budget
   for the plugin (4,096 keys by default) is full; nothing deletes it but
   removing the plugin. (Versions before mission 7 kept the verdict, labels
-  and reason under `d/`; those rows are never read again, and stay until
-  the plugin is removed.)
+  and reason under `d/`; those rows are never read again, and each is
+  deleted when its video is next decided; a video never seen again keeps
+  its row until the plugin is removed.)
 - `s/removals`: the last 200 removals, newest first, each with the title,
   channel, labels, reason, surface and time: what the review page shows.
 - `s/rubric`, `s/asks`, `s/slow`: the rubric version last seen, this

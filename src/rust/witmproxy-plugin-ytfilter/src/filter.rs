@@ -262,10 +262,14 @@ pub fn request_scope() -> String {
     format!("{HOSTS_CLAUSE} && request.path() == '{REVIEW_PATH}'")
 }
 
-/// `local-storage`'s `allow`: the two prefixes ([`store`]).
+/// `local-storage`'s `allow`: the two prefixes ([`store`]), and `delete`
+/// alone under the old `d/` (host review H6-5: `call.method` names the
+/// storage function), so the plugin can give back the slots its old rows
+/// hold but never read one.
 pub fn storage_scope() -> String {
     format!(
-        "call.args.key.startsWith('{}') || call.args.key.startsWith('{}')",
+        "call.args.key.startsWith('{}') || call.args.key.startsWith('{}') || \
+         (call.method == 'delete' && call.args.key.startsWith('d/'))",
         store::DECISION_PREFIX,
         store::STATE_PREFIX
     )
@@ -1299,7 +1303,8 @@ mod tests {
         assert!(request_scope().ends_with("request.path() == '/__witm/ytfilter/review'"));
         assert_eq!(
             storage_scope(),
-            "call.args.key.startsWith('d2/') || call.args.key.startsWith('s/')"
+            "call.args.key.startsWith('d2/') || call.args.key.startsWith('s/') || \
+             (call.method == 'delete' && call.args.key.startsWith('d/'))"
         );
         assert_eq!(surface_of("/youtubei/v1/next"), "watch-next");
         assert_eq!(surface_of("/@veritasium/videos"), "channel");

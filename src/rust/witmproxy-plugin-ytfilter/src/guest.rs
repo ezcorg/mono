@@ -594,6 +594,16 @@ impl Instance {
                                     (&storage, decision_key(rubric, &item.id))
                             {
                                 set(s, &key, store::SEEN.to_vec(), log).await;
+                                // The row of before `d2/`, if any (H6-5).
+                                if let Some(old) = store::legacy_decision_key(rubric, &item.id)
+                                    && let Err(e) = s.delete(old).await
+                                {
+                                    log.once(
+                                        "storage",
+                                        format!("a delete was refused: {}", capability_error(&e)),
+                                    )
+                                    .await;
+                                }
                             }
                             if valid_rubric(rubric) {
                                 seen_rubric = Some(rubric.clone());
