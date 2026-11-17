@@ -431,7 +431,7 @@ impl PluginRegistry {
             .or_insert_with(|| Self::new_storage(subject))
             .clone();
         drop(map);
-        storage.update_limits(&self.limits_for(&plugin.limits));
+        storage.update_limits(&self.limits_for(&self.overrides_of(plugin)));
         Ok(storage)
     }
 
@@ -499,7 +499,6 @@ impl PluginRegistry {
             mirror.set_component(&plugin.subject(), &plugin.component_digest());
             mirror.set_proposals(&plugin.subject(), &plugin.capabilities);
         }
-        Self::lock_cache(&self.live_limits).remove(id);
         // A plugin update or removal closes its breakers: they predicted the
         // old code's failures. (Closing means the plugin runs again.)
         self.breakers.reset(id, None);
@@ -510,6 +509,10 @@ impl PluginRegistry {
                 None => map.remove(id),
             };
         });
+        // After the swap: a policy change racing this replacement either saw
+        // the new plugin and did not insert, or inserted for the old one and
+        // is cleared here (see `set_plugin_recovery`).
+        Self::lock_cache(&self.live_limits).remove(id);
         if let Some(old) = &outgoing {
             self.revoke_grants_of(old);
             // Another publisher's plugin under the id (or none): the old
@@ -1301,9 +1304,9 @@ impl PluginRegistry {
         change: &crate::plugins::limits::RecoveryChange,
     ) -> Result<Option<LimitOverrides>> {
         let id = format!("{namespace}/{name}");
-        if !self.plugins().contains_key(&id) {
+        let Some(before) = self.plugins().get(&id).cloned() else {
             return Ok(None);
-        }
+        };
         let Some(overrides) = change_stored_recovery(&self.db, namespace, name, change)
             .await
             .context("write the plugin's recovery settings")?
@@ -1312,7 +1315,19 @@ impl PluginRegistry {
         };
         // A change of the plugin's settings closes its breakers.
         self.breakers.reset(&id, None);
-        Self::lock_cache(&self.live_limits).insert(id, overrides);
+        // Live only for the plugin the change was made to: one installed
+        // meanwhile loaded its own limits, and must not get these
+        // (critique 12). Checked under the side map's lock, which
+        // `replace_plugin` takes after its swap, so a replacement either
+        // came first (and is seen here) or clears this entry after.
+        let mut live = Self::lock_cache(&self.live_limits);
+        if self
+            .plugins()
+            .get(&id)
+            .is_some_and(|now| Arc::ptr_eq(now, &before))
+        {
+            live.insert(id, overrides);
+        }
         Ok(Some(overrides))
     }
 
