@@ -419,6 +419,15 @@ class SelectionMenuView {
         this.btn.tabIndex = 0
     }
 
+    /** The menu opened from the keys (⇧F10, the menu key): the button
+     *  shown and focused, then its menu, its first item focused. False
+     *  when there is no selection to act on. */
+    openFromKeys(): boolean {
+        if (!this.focusButton()) return false
+        this.openMenu()
+        return this.isOpen
+    }
+
     private toggleMenu() {
         if (this.isOpen) {
             this.closeMenu({ restoreEditorFocus: true })
@@ -513,6 +522,18 @@ export const SelectionMenu = Extension.create<unknown, SelectionMenuStorage>({
                 },
                 props: {
                     handleKeyDown: (_view, event) => {
+                        // ⇧F10 or the menu key: the selection's menu, from
+                        // the keys alone (host review H1: in a list Tab
+                        // indents, so nothing else reached it there).
+                        // Nothing else in the note takes these keys.
+                        if ((event.key === 'F10' && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) || event.key === 'ContextMenu') {
+                            const menuView = storage.selectionMenuView
+                            if (menuView?.openFromKeys()) {
+                                event.preventDefault()
+                                return true
+                            }
+                            return false
+                        }
                         if (event.key !== 'Tab' || event.shiftKey) return false
                         const menuView = storage.selectionMenuView
                         if (!menuView) return false

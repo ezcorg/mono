@@ -4,6 +4,7 @@ import type { SlashCommand } from '../extensions/slash-commands'
 import { persistenceOf } from '../extensions/filesystem'
 import { settingsOf } from '../settings'
 import { foldsOf } from '../extensions/folding'
+import { nestedListActions } from '../extensions/block-actions'
 
 // ==============================================================================
 // The palette's editor actions
@@ -98,6 +99,19 @@ export function paletteCommands(): SlashCommand[] {
                 for (const fold of [...foldsOf(ed.state)].reverse()) ed.commands.unfold(fold.from)
             },
         },
+        // A nested list's kind, while the selection is in or over one (host
+        // review H1: the selection menu's, reached from the keys here too).
+        ...['bullets', 'dashes', 'numbers', 'letters', 'tasks'].map((kind): SlashCommand => {
+            const title = `Nested list to ${kind}`
+            const action = (editor: Editor) => nestedListActions(editor).find((a) => a.label === title)
+            return {
+                title,
+                description: 'Turn the nested list the selection is in into another kind, the list around it kept',
+                kind: 'action',
+                when: (editor) => !!action(editor as Editor),
+                command: ({ editor }) => action(editor as Editor)?.run(editor as Editor),
+            }
+        }),
         panel('Toggle files panel', 'Show or hide the vault’s files beside the note (⇧⌘E)', 'toggleFileTree'),
         panel('Toggle side panels', 'Fold or unfold the panels beside the note (⌥⌘B)', 'toggleRail'),
         panel('Toggle links panel', 'Show or hide the note’s links and backlinks (⇧⌘L)', 'toggleLinksPanel'),

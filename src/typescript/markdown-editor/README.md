@@ -385,12 +385,14 @@ folded sections reads as one. The ellipsis, the chevron, or the caret
 moving into what is hidden opens the fold; the first line stays the
 note's and can be edited. Folds are the view's, not the note's. A
 selection spanning blocks folds, or is commented on, together. The
-selection menu (the button at a selection's end, or Tab) is
+selection menu (the button at a selection's end, Tab outside a list, or
+⇧F10 / the menu key anywhere there is a selection) is
 divided the same way: the text's (its marks, a link, clearing them), the
 block's (what it can become), the list's (its depth; with the selection
 in or over a nested list, or a list inside a quote or a callout, "Nested
 list to bullets / dashes / numbers / letters / tasks", which retypes that
-list alone, its parent and its own sub-lists kept), the rest (a footnote
+list alone, its parent and its own sub-lists kept; the palette's Commands
+list them too while the selection is in such a list), the rest (a footnote
 of it, a comment, a model's rewrite).
 
 The outline lights the section being read as the note scrolls, and scrolls

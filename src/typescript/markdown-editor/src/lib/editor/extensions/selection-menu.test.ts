@@ -278,6 +278,36 @@ describe('Selection menu', () => {
             expect(getMarkdownContent(editor)).toBe('> 1. quoted\n> 2. item')
         })
 
+        // Host review H1: reachable without a pointer. ⇧F10 (or the menu
+        // key) opens the selection menu where there is a selection; the
+        // palette lists the conversions too.
+        it('opens by ⇧F10 with the keys alone, and converts', async () => {
+            const { editor } = await typed('* one{Enter}{Tab}two{Enter}three{Enter}{Shift>}{Tab}{/Shift}four')
+            await userEvent.keyboard('{ArrowUp}{ArrowUp}{End}{Shift>}{Home}{/Shift}')
+            await waitFor(() => !editor.state.selection.empty, 2000)
+            await userEvent.keyboard('{Shift>}{F10}{/Shift}')
+            await waitFor(() => !!menu() && focused() !== null, 2000)
+            for (let i = 0; i < 30 && focused() !== 'Nested list to numbers'; i++) await userEvent.keyboard('{ArrowDown}')
+            expect(focused()).toBe('Nested list to numbers')
+            await userEvent.keyboard('{Enter}')
+            await waitFor(() => !menu(), 2000)
+            expect(getMarkdownContent(editor)).toBe('* one\n  1. two\n  2. three\n* four')
+        })
+
+        it('is in the palette while the selection is in a nested list, and not elsewhere', async () => {
+            const { paletteCommands } = await import('../commands/palette')
+            const offered = (editor: MarkdownEditor) => paletteCommands().filter((c) => c.title.startsWith('Nested list to') && (!c.when || c.when(editor as never))).map((c) => c.title)
+            const { editor } = await typed('* one{Enter}{Tab}two{Enter}three')
+            await userEvent.keyboard('{Shift>}{Home}{/Shift}')
+            expect(offered(editor)).toEqual(['Nested list to dashes', 'Nested list to numbers', 'Nested list to letters', 'Nested list to tasks'])
+            await userEvent.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}{Home}')
+            expect(offered(editor)).toEqual([])
+            const run = paletteCommands().find((c) => c.title === 'Nested list to tasks')!
+            await userEvent.keyboard('{ArrowDown}{End}')
+            run.command({ editor } as never)
+            expect(getMarkdownContent(editor)).toBe('* one\n  * [ ] two\n  * [ ] three')
+        })
+
         it('is not offered in a top-level list, nor outside a list', async () => {
             const { container } = await typed('* one{Enter}two')
             await selectLine(container)
