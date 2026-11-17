@@ -94,15 +94,20 @@ pub enum Action {
     Delete,
     Configure,
     Manage,
+    /// A plugin's pages, and tickets for them: running the plugin for the
+    /// caller and reading what it shows (ytfilter's is built from every
+    /// tenant's traffic), which reading a plugin's metadata does not give.
+    Pages,
 }
 
 impl Action {
-    const ALL: [Action; 5] = [
+    const ALL: [Action; 6] = [
         Action::Read,
         Action::Write,
         Action::Delete,
         Action::Configure,
         Action::Manage,
+        Action::Pages,
     ];
 
     fn as_str(self) -> &'static str {
@@ -112,6 +117,7 @@ impl Action {
             Action::Delete => "delete",
             Action::Configure => "configure",
             Action::Manage => "manage",
+            Action::Pages => "pages",
         }
     }
 }
@@ -131,7 +137,7 @@ impl std::str::FromStr for Action {
             .find(|a| a.as_str() == s)
             .ok_or_else(|| {
                 InvalidResource(format!(
-                    "{s:?} is not an action (read, write, delete, configure, manage)"
+                    "{s:?} is not an action (read, write, delete, configure, manage, pages)"
                 ))
             })
     }

@@ -37,6 +37,10 @@ struct Admin {
     client: reqwest::Client,
     base: String,
     token: String,
+    /// A bearer for `t-reader` (`plugins:*:read`) and `t-denied`
+    /// (`plugins:*:pages`, denied `plugins:test/a:pages`).
+    reader: String,
+    denied: String,
     /// The web server's CA, as the CLI trusts the local daemon's.
     root: reqwest::Certificate,
     _server: WebServer,
@@ -65,9 +69,54 @@ async fn serve(registry: &Arc<PluginRegistry>) -> Admin {
     Group::add_member(&pool, "g-admin", "t-admin")
         .await
         .unwrap();
-    Group::add_permission(&pool, "p1", "g-admin", "grant", "plugins:*:read")
+    Group::add_permission(&pool, "p1", "g-admin", "grant", "plugins:*:pages")
         .await
-        .unwrap();
+        .expect("a permission");
+    // A reader of plugin metadata, which is not reading their pages.
+    Tenant::create(
+        &pool,
+        "t-reader",
+        "Reader",
+        Some("reader@test.com"),
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("a tenant");
+    Group::create(&pool, "g-reader", "readers", "")
+        .await
+        .expect("a group");
+    Group::add_member(&pool, "g-reader", "t-reader")
+        .await
+        .expect("a member");
+    Group::add_permission(&pool, "p2", "g-reader", "grant", "plugins:*:read")
+        .await
+        .expect("a permission");
+    // One allowed every page but test/a's.
+    Tenant::create(
+        &pool,
+        "t-denied",
+        "Denied",
+        Some("denied@test.com"),
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("a tenant");
+    Group::create(&pool, "g-denied", "denied", "")
+        .await
+        .expect("a group");
+    Group::add_member(&pool, "g-denied", "t-denied")
+        .await
+        .expect("a member");
+    Group::add_permission(&pool, "p3", "g-denied", "grant", "plugins:*:pages")
+        .await
+        .expect("a permission");
+    Group::add_permission(&pool, "p4", "g-denied", "deny", "plugins:test/a:pages")
+        .await
+        .expect("a permission");
     let root = reqwest::Certificate::from_der(&ca.get_root_certificate_der().unwrap()).unwrap();
     let mut server =
         WebServer::new(ca, Some(Arc::clone(registry)), config).with_db_pool(pool.clone());
@@ -82,6 +131,16 @@ async fn serve(registry: &Arc<PluginRegistry>) -> Admin {
             .unwrap(),
         base,
         token: create_token(&claims, SECRET).unwrap(),
+        reader: create_token(
+            &Claims::new("t-reader", Some("reader@test.com"), "witmproxy", 3600),
+            SECRET,
+        )
+        .expect("a token"),
+        denied: create_token(
+            &Claims::new("t-denied", Some("denied@test.com"), "witmproxy", 3600),
+            SECRET,
+        )
+        .expect("a token"),
         root,
         _server: server,
     }
@@ -712,4 +771,50 @@ async fn a_plugin_in_the_chain_cannot_forge_a_page_request() {
         );
         assert_eq!(runs(&registry, "test/pages"), 0);
     }
+}
+
+/// Critique finding 3: reading plugins' metadata (`plugins:*:read`, the
+/// documented group example) is not reading their pages or minting
+/// tickets; `pages` is.
+#[tokio::test]
+async fn a_page_needs_the_pages_action_not_read() {
+    let (registry, _dir) = registry().await;
+    register_adversarial_events(
+        &registry,
+        "a",
+        "page-echo",
+        LimitOverrides::default(),
+        &[(EventKind::Request, &pages_under("/"))],
+    )
+    .await
+    .expect("registers");
+    let admin = serve(&registry).await;
+    let page = format!("{}/api/plugins/test/a/pages/review", admin.base);
+    let tickets = format!("{}/api/plugins/test/a/pages/tickets", admin.base);
+    let resp = admin
+        .client
+        .get(&page)
+        .bearer_auth(&admin.reader)
+        .send()
+        .await
+        .expect("sent");
+    assert_eq!(resp.status(), 403, "read is not pages");
+    let resp = admin
+        .client
+        .post(&tickets)
+        .bearer_auth(&admin.reader)
+        .json(&serde_json::json!({"path": "review"}))
+        .send()
+        .await
+        .expect("sent");
+    assert_eq!(resp.status(), 403, "nor a ticket");
+    let resp = admin
+        .client
+        .get(&page)
+        .bearer_auth(&admin.token)
+        .send()
+        .await
+        .expect("sent");
+    assert_eq!(resp.status(), 200, "pages is");
+    assert_eq!(runs(&registry, "test/a"), 1, "the reader ran nothing");
 }
