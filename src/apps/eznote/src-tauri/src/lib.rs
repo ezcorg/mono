@@ -2,6 +2,7 @@
 mod cli;
 mod decorations;
 mod link_preview;
+mod measure;
 // The terminal's PTY is desktop-only (portable-pty has no mobile backend).
 #[cfg(desktop)]
 mod terminal;
@@ -91,7 +92,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             link_preview::link_preview,
             windows::launch,
-            windows::note_shown
+            windows::note_shown,
+            measure::measure_report
         ])
         .setup(move |app| {
             windows::set_verbose(app.handle(), args.verbose);

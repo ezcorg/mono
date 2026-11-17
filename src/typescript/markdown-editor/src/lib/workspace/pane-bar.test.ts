@@ -511,3 +511,65 @@ describe('The demo’s title bar', () => {
         expect(Math.max(...all) - Math.min(...all), JSON.stringify(line)).toBeLessThanOrEqual(0.5)
     })
 })
+
+// ==============================================================================
+// m8 D3: nothing over the note holds the wheel on the main thread
+// ==============================================================================
+//
+// A non-passive `wheel` listener makes its element a region whose wheel
+// events the page must see before anything scrolls: the browser cannot
+// scroll on its own thread there. Every code window's tab strip had one
+// (to turn the wheel into its sideways scroll), though a fence's strip
+// almost never overflows. It is there now only while its strip overflows.
+
+describe('The wheel over the note', () => {
+    /** Non-passive wheel listeners added and not removed, by element. */
+    function watchWheel() {
+        const live = new Map<EventTarget, number>()
+        const add = EventTarget.prototype.addEventListener
+        const remove = EventTarget.prototype.removeEventListener
+        const passive = (o: unknown) => typeof o === 'object' && o !== null && !!(o as AddEventListenerOptions).passive
+        EventTarget.prototype.addEventListener = function (type: string, listener: any, options?: any) {
+            if (type === 'wheel' && !passive(options)) live.set(this, (live.get(this) ?? 0) + 1)
+            return add.call(this, type, listener, options)
+        }
+        EventTarget.prototype.removeEventListener = function (type: string, listener: any, options?: any) {
+            if (type === 'wheel' && live.has(this)) live.set(this, Math.max(0, live.get(this)! - 1))
+            return remove.call(this, type, listener, options)
+        }
+        return {
+            within: (root: Element) => [...live].filter(([target, n]) => n > 0 && target instanceof Node && root.contains(target)).map(([target]) => (target as Element).className),
+            stop: () => {
+                EventTarget.prototype.addEventListener = add
+                EventTarget.prototype.removeEventListener = remove
+            },
+        }
+    }
+
+    it('has no non-passive wheel listener inside a pane’s scroller (code windows with tabs included); an overflowing strip still scrolls sideways by the wheel', async () => {
+        const watch = watchWheel()
+        try {
+            const many: Record<string, string> = { ...FILES }
+            for (let i = 0; i < 20; i++) many[`note ${i} with a longer name.md`] = `# ${i}\n`
+            const { workspace } = await open(many, 'a.md', { width: 700, height: 500 })
+            const pane = workspace.panes()[0]
+            await waitFor(() => !!pane.element.querySelector('.ezco-mde-pane-body:not([hidden]) .cm-editor[data-fence] .cm-toolbar-tabs-after .cm-toolbar-tab:not(.cm-toolbar-tab-add)'), 5000)
+            await frames(6)
+            await new Promise((r) => setTimeout(r, 150))
+            const body = pane.element.querySelector('.ezco-mde-pane-body:not([hidden])')!
+            expect(watch.within(body)).toEqual([])
+            // Twenty tabs: the head's strip overflows, and the wheel turns it.
+            for (const name of Object.keys(many).filter((n) => n.startsWith('note '))) pane.tabs.open(name, { newTab: true })
+            await waitFor(() => persistenceOf(pane.editor)?.options.filepath === 'note 19 with a longer name.md', 10000)
+            const strip = bar(pane.element)!.querySelector<HTMLElement>('.cm-toolbar-strip')!
+            await waitFor(() => strip.scrollWidth > strip.clientWidth && strip.classList.contains('cm-toolbar-strip-more-left'), 5000)
+            await frames(4)
+            const before = strip.scrollLeft
+            strip.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true }))
+            expect(strip.scrollLeft).toBeLessThan(before)
+            expect(watch.within(pane.element.querySelector('.ezco-mde-pane-head')!)).toContain('cm-toolbar-strip cm-toolbar-strip-more-left')
+        } finally {
+            watch.stop()
+        }
+    }, 60_000)
+})

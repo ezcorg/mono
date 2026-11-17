@@ -18,6 +18,7 @@ fn main() {
                 "link_preview",
                 "launch",
                 "note_shown",
+                "measure_report",
             ])),
     )
     .expect("the Tauri build step fails only on a broken tauri.conf.json or capability");

@@ -229,11 +229,19 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, launch: Launch) -> tauri::Result<()>
         )
         .and_then(|()| {
             let builder = WebviewWindowBuilder::from_config(app, &config)?;
+            // `EZNOTE_MEASURE=scroll`: the page's per-frame measure (D3).
+            let builder = if crate::measure::wanted() {
+                builder.initialization_script(crate::measure::script())
+            } else {
+                builder
+            };
             // The page told its title bar's mode before it draws.
             #[cfg(target_os = "linux")]
             let builder = builder
                 .initialization_script(crate::decorations::initialization_script(&decorations));
             let window = builder.build()?;
+            #[cfg(target_os = "linux")]
+            crate::measure::apply_webkit_settings(&window);
             #[cfg(target_os = "linux")]
             if decorations.mode == crate::decorations::Mode::Client {
                 decorate_by_app(&window)?;

@@ -59,6 +59,7 @@ nix = { version = "0.28", features = ["user"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+webkit2gtk = { version = "2", features = ["v2_40"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

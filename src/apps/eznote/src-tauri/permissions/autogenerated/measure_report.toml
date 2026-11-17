@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-measure-report"
+description = "Enables the measure_report command without any pre-configured scope."
+commands.allow = ["measure_report"]
+
+[[permission]]
+identifier = "deny-measure-report"
+description = "Denies the measure_report command without any pre-configured scope."
+commands.deny = ["measure_report"]

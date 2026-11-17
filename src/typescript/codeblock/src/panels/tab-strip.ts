@@ -77,6 +77,13 @@ export class TabStrip {
     private observer: ResizeObserver | null = null;
     private settleTimer: ReturnType<typeof setTimeout> | null = null;
     private readonly addAfterStrip: boolean;
+    /** The strip's wheel listener, while it overflows. */
+    private wheeling = false;
+    private readonly onWheel = (e: WheelEvent) => {
+        if (this.dom.scrollWidth <= this.dom.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        e.preventDefault();
+        this.dom.scrollLeft += this.rtl() ? -e.deltaY : e.deltaY;
+    };
 
     /**
      * `fieldStart` is the field's first part (where it starts: an icon
@@ -117,11 +124,12 @@ export class TabStrip {
             this.place();
             this.markEdges();
         }, { passive: true });
-        this.dom.addEventListener("wheel", (e) => {
-            if (this.dom.scrollWidth <= this.dom.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-            e.preventDefault();
-            this.dom.scrollLeft += this.rtl() ? -e.deltaY : e.deltaY;
-        }, { passive: false });
+        // The wheel's turn taken for the strip's own sideways scroll: a
+        // listener that cancels the wheel, so it is there only while the
+        // strip overflows (`markEdges`). Always there, every code window's
+        // tab bar was a region whose wheel events the page must see before
+        // anything scrolls (no scrolling off the main thread over it), for
+        // a strip that almost never overflows (m8 D3).
         this.dom.addEventListener("keydown", (e) => this.onKey(e));
         if (typeof ResizeObserver !== "undefined") {
             // The strip resized, or the field (grown to a name that arrived
@@ -261,10 +269,19 @@ export class TabStrip {
         const max = strip.scrollWidth - strip.clientWidth;
         // In a right-to-left strip `scrollLeft` runs from 0 down to -max.
         const fromLeft = this.rtl() ? max + strip.scrollLeft : strip.scrollLeft;
-        const left = max > 0.5 && fromLeft > 0.5;
-        const right = max > 0.5 && fromLeft < max - 0.5;
+        // A pixel of overflow is rounding (WebKit measured the strips of
+        // code windows a pixel over their content), not more to scroll to.
+        const left = max > 1 && fromLeft > 0.5;
+        const right = max > 1 && fromLeft < max - 0.5;
         if (strip.classList.contains("cm-toolbar-strip-more-left") !== left) strip.classList.toggle("cm-toolbar-strip-more-left", left);
         if (strip.classList.contains("cm-toolbar-strip-more-right") !== right) strip.classList.toggle("cm-toolbar-strip-more-right", right);
+        // The wheel turned into the sideways scroll only while there is one.
+        const overflows = max > 1;
+        if (overflows !== this.wheeling) {
+            this.wheeling = overflows;
+            if (overflows) strip.addEventListener("wheel", this.onWheel, { passive: false });
+            else strip.removeEventListener("wheel", this.onWheel);
+        }
     }
 
     /** Where the field starts, from the strip's panel's inline-start edge
@@ -281,6 +298,7 @@ export class TabStrip {
     }
 
     destroy() {
+        this.dom.removeEventListener("wheel", this.onWheel);
         this.observer?.disconnect();
         this.observer = null;
         if (this.settleTimer) clearTimeout(this.settleTimer);

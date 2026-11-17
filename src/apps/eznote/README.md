@@ -185,6 +185,17 @@ and PSS. `scripts/xvfb-run.sh <binary>` runs a build on a headless X server
 TypeScript server of ```` ```ts ```` fences starts on focus:
 `docs/agent-2026-10-26/m4-eznote.md`.
 
+## Scrolling
+
+Why wheel scrolling is laggier than in a browser, what was fixed, what is
+WebKitGTK's and what to try: `docs/scrolling.md`.
+`scripts/measure-scroll.sh <binary>` measures it in the web view the app
+runs in (`EZNOTE_MEASURE=scroll`: the page counts its frames, its main
+thread's lateness and its scroll handlers, and the app prints the
+report); `scripts/scroll-chromium.mjs` does the same in Chromium through
+the DevTools protocol. `EZNOTE_WEBKIT_SMOOTH_SCROLLING=0` (or `=1`) turns
+WebKitGTK's smooth scrolling off (on) for a run.
+
 ## Releases
 
 `.github/workflows/release-eznote.yml`: an `eznote-v<version>` tag (the
