@@ -53,6 +53,14 @@
             libxrandr libxrender libxcomposite libxdamage libxcursor libxinerama
             libxtst libxt libxshmfence
           ];
+          # What the Tauri apps (eznote, the icanhaz tray) link on Linux:
+          # WebKitGTK and its stack, found through pkg-config. The tray icon
+          # is dlopened at run time (libappindicator-sys), so that one library
+          # also goes on LD_LIBRARY_PATH below.
+          tauriLibs = with pkgs; [
+            webkitgtk_4_1 libsoup_3 gtk3 glib cairo pango gdk-pixbuf librsvg
+            harfbuzz at-spi2-atk openssl libayatana-appindicator
+          ];
         in {
           default = pkgs.mkShell {
             name = "mono";
@@ -72,16 +80,23 @@
               # the Nix store's. It brings its own zig.
               cargo-zigbuild
               perl             # openssl-src (vendored by sqlcipher) configures with perl
+              shellcheck       # AGENTS.md: every shell script goes through it
+              # iroh-web's build-wasm.sh wants wasm-bindgen-cli at exactly the
+              # version Cargo.lock pins for the `wasm-bindgen` crate, and
+              # markdown-editor (so eznote) builds on it. Move both together.
+              wasm-bindgen-cli_0_2_114
             ] ++ lib.optionals stdenv.isDarwin [ libiconv ]
               # Browser for the vitest browser tests; the Linux CI image also
               # exposes it as /usr/bin/google-chrome for configs that hardcode it.
               # dbus: ezdb's keyring reaches the Secret Service over D-Bus, and
               # libdbus-sys finds dbus-1 through pkg-config.
-              ++ lib.optionals stdenv.isLinux [ chromium dbus ];
+              ++ lib.optionals stdenv.isLinux ([ chromium dbus ] ++ tauriLibs);
             shellHook = ''
               export CARGO_NET_GIT_FETCH_WITH_CLI=true
-              # Tools the scripts `cargo install` on demand (wasmsign2).
-              export PATH="$HOME/.cargo/bin:$PATH"
+              # Tools the scripts `cargo install` on demand (wasmsign2). After
+              # the shell's own, so a rustup proxy or an older wasm-bindgen
+              # there does not shadow the pinned ones.
+              export PATH="$PATH:$HOME/.cargo/bin"
               # iroh-web (src/rust/iroh-web) builds `ring` for wasm32-unknown-unknown,
               # whose C only clang can target; gcc cannot. Unwrapped, so Nix's
               # cc-wrapper adds no host flags to a wasm compile, and only the wasm
@@ -91,6 +106,7 @@
             '' + lib.optionalString stdenv.isLinux ''
               # Read by src/scripts/pw-browser.sh (see playwrightLibs above).
               export PLAYWRIGHT_NIX_LD_LIBRARY_PATH=${lib.makeLibraryPath playwrightLibs}
+              export LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.libayatana-appindicator ]}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
             '';
           };
         });
