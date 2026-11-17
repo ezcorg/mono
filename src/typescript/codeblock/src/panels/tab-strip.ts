@@ -334,10 +334,16 @@ export function tabStripStyles(S: string, panel: string, { gutter }: { gutter: b
         // The strip the tabs stand in, on its bottom edge; the shown tab
         // reaches a pixel below it onto the surface's border, so the strip
         // (which clips, scrolling sideways) keeps that pixel inside itself.
+        // The same at its inline start: the shown tab's hairline stands a
+        // pixel before its icon column (where a tab's is), so a shown first
+        // tab's left edge lay outside the strip and was cut off. The strip
+        // reaches a pixel out and pads it back: nothing in it moves.
         [`${S} .cm-toolbar-strip`]: {
             'align-items': 'flex-end',
             'padding-bottom': '1px',
             'margin-bottom': '-1px',
+            'padding-inline-start': '1px',
+            'margin-inline-start': '-1px',
         },
         // The icon column over the shown tab's inline-start end.
         [`${S} .cm-toolbar-state-icon-container`]: {
