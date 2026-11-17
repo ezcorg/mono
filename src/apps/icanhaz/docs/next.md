@@ -157,6 +157,12 @@ repository root), not here.
 
 ## Small and known
 
+- witmproxy recovery (mission 7, fix round C), left open for time: the
+  transparent proxy does not carry CONNECT scope errors into the
+  connection; the rewritten-context breaker test needs a new adversarial
+  mode; a spinning guest is not cancelled by its caller until the epoch
+  deadline. Details in `docs/agent-2026-11-13/recovery.md`, "Open".
+
 - The tray's capability descriptors (`broker/src/capabilities.rs`: id,
   icon, descriptions) are presentation metadata kept in the source. Their
   identity is derived from the store; only the words are not.

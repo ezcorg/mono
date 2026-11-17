@@ -132,6 +132,13 @@ read some of it, the host must still hold what was read.
   lives while the body moves and at most ten minutes (`RELAY_CAP`): a
   plugin that reads the cap and then moves a byte every nine seconds
   holds its record that long. The total budget bounds what that costs.
+  The plugin's time does not run while the guest waits on the upstream
+  for body bytes (fix round C, R1): neither `handle`'s `--timeout-ms` nor
+  the relay's idle bound cuts a run that is waiting to read; such a wait
+  is bounded by `RELAY_CAP` and by the upstream client's own read timeout
+  (300 s), whose expiry is the upstream's failure. A stall therefore
+  delays the page instead of unfiltering it. Idle while *not* waiting is
+  the plugin's failure, as before.
 - **Past the cap** the plugin goes on running: the host drops the
   record, marks the event unrecoverable and logs it once. If the plugin
   then succeeds, nothing was lost. If it fails, **the request fails**,
@@ -227,10 +234,14 @@ attack:
   together in a two-second outage of the plugin's backend are one piece
   of evidence, not thirty. Five counted failures are therefore five in
   sequence.
-- *Whose stall.* A relay cut for idleness while the guest was waiting
-  to read from the upstream is the upstream's silence (a long poll, an
-  event stream), not the plugin's failure: the policy applies to that
-  event, and nothing is counted.
+- *Whose stall.* The upstream's silence (a long poll, an event stream)
+  is not the plugin's failure. Since fix round C (R1, R2) such a wait is
+  not cut at all by the plugin's time; a run cut while a read on the
+  upstream is pending (only `RELAY_CAP` can) is the upstream's, and so
+  is a body that failed under the plugin, for request and response
+  events too (their body is watched for both, under either policy). Any
+  other failure while a read is pending, a trap or an error, is the
+  plugin's and counts.
 
 **States.** Closed (the plugin runs; counted failures in a sliding
 window). Open after `failures` within `window`: covered events get the
@@ -331,9 +342,17 @@ timeout). Its manifest says nothing.
 - **A hostile proxy client** (a device of a tenant) can forge the
   request class and trip its own tenant's breakers. It is the user
   there. It cannot touch another tenant's.
-- **A slow upstream** is not blamed for its own silence; under fail-open
-  the client gets the original body at the upstream's pace, without the
-  failed plugin's store.
+- **A slow upstream** is not blamed for its own silence, and cannot use
+  it: a pause before the last bytes used to cut a fail-open plugin and
+  send the unfiltered page on (fix round C, R1); now the plugin waits
+  with the client, up to `RELAY_CAP` or the upstream client's read
+  timeout, after which the response fails.
+- **A browser that sends no `Sec-Fetch-Site`** (older ones): its
+  requests count, so for its users a site's cross-site navigations look
+  like their own and can trip a fail-open plugin's breaker for a host the
+  site does not own. `--plugin-breaker-count same-origin-only` stops
+  counting headerless requests (R7), at the price of non-browser clients'
+  failures not counting either.
 - **A local process without the admin credential** cannot set a
   plugin's recovery or reset a breaker; both are admin API calls.
 
@@ -474,11 +493,14 @@ plugin; the recording's costs; the breaker as a state machine.
   everything with authentication off), escaped. `witm plugin breaker
   reset <id> [--host]` and `POST .../breaker/reset`, scoped the same way;
   with no proxy, a sentence.
-- A scope error at CONNECT intercepts (the chain then applies the
-  policy); authority held but unavailable (a lapsed lease, a poisoned
-  copy, an expired slot) is a scope error, a refused or revoked grant
-  still a no-match. So with `--plugins-icanhaz-lease` and the daemon away
-  past it, a fail-closed plugin refuses its traffic.
+- A scope error at CONNECT intercepts when a fail-closed plugin's scope
+  errored, and those plugins are a scope error for every event of the
+  connection (fix round C, critique 1); authority held but unavailable
+  (a lapsed lease, a poisoned copy, an expired slot) is a scope error
+  only where the plugin's own proposed scope matches or errors, a
+  refused or revoked grant (no slot) a no-match (critique 2). So with
+  `--plugins-icanhaz-lease` and the daemon away past it, a fail-closed
+  plugin refuses the traffic it asked for, and nothing else.
 - The lead's additions: a CONNECT to witm's own proxy port is refused
   (403, warned once per client); a proxy variable naming witm's own
   listener is not passed to the child daemon.
@@ -523,8 +545,44 @@ builder). Not measured: many events in flight at once, where recordings
 live side by side up to the total and the per-tenant share; the design's
 "the record is not the dominant term" holds for one event, as here.
 
-**Not built.**
+**Fix round C (the code critique of the wiring, and the host review m85).**
 
+| # | finding | what changed |
+|---|---|---|
+| R1 | A pause of `--timeout-ms` before the last bytes unfiltered a fail-open content plugin's page | the plugin's time does not run while the guest waits on the upstream (handle deadline re-armed, relay not cut); bounded by `RELAY_CAP` and the upstream client's 300 s read timeout |
+| R2 | Only content events told the upstream's failure apart | request and response bodies watched under either policy (error slot, waiting mark, no bytes kept); "waiting" excuses only a cut for time while a read is pending |
+| R3 = 4 | Anonymous traffic shared one breaker party; a host-less request landed on the timers' key | the key's first part is the tenant, else the client's IP (1,024 tracked per plugin); a request with no host is a 400 before any plugin |
+| R4 | A policy change lost to a racing reload or install | one async lock per plugin id around policy writes, installs, toggles, configuration changes |
+| R5 = 7 | An update over a malformed row overwrote it | refused (409) unless `--clear-limits` / `?clear_limits=true` |
+| R6 = 10 | `inherit` at install silently kept the stored override | refused at install (CLI and API) with the sentence naming `witm plugin recovery` |
+| R7 | A request with no `Sec-Fetch-Site` counts | said under hostile parties; `--plugin-breaker-count same-origin-only\|headerless-too` |
+| R8 | Bare `?` on two queries | `.context()` |
+| 1 | A CONNECT scope error opened the host to the plugin's request scope | the plugins whose connect scope errored are carried into the connection and are a scope error for its every event; under fail-open an error alone does not intercept |
+| 2 | A lapsed lease erred on every event of every plugin | the slot is looked up first: no slot is a no-match; unavailable authority is an error only where the plugin's own proposal matches or errors (the proposal is now kept compiled under a mirror) |
+| 3 | The self-proxy 403 was bypassable by a re-resolving name, and the transparent path passed the proxy port | the blind tunnel checks the connected peer before relaying; the transparent path refuses the proxy port |
+| 5 | The waiting flag stuck | cleared at end, trailers, error, and when the guest drops the stream |
+| 6 | The child's proxy-variable check did nothing with the default bind | an unknown port (bind to 0) treats any address of this machine as ours |
+| 8 | A run that failed before its outcome was a success | the report starts as a failure |
+| 9 | A no-op recovery PUT reset every tenant's breakers | reset only when the resolved limits changed |
+| 11 | Tests that could not fail | a half-open probe and an abort during it through the chain; `expect` reasons in the proxy tests |
+| 12 | `measure-recovery.sh` hid failures | builds once, says which row failed, exits 1 |
+
+**Open** (not done in fix round C, with the reason):
+
+- The transparent proxy does not carry the plugins whose CONNECT scope
+  errored into the connection (critique 1): its decision returns a bool
+  through `transparent::should_intercept`; a fail-closed erroring scope
+  there intercepts and the request scope decides. Time.
+- `a_rewritten_context_does_not_move_the_key` with a plugin that really
+  rewrites the context (critique 11): needs a new adversarial mode (a
+  guest change and rebuild). Time.
+- No end-to-end tests for: a lapsed lease leaving another host untouched
+  through the proxy (critique 2, tested on the mirror); a name that
+  changes its answer between two lookups (critique 3, the peer check is
+  tested on the listener set); the 400 for a host-less request; a guest
+  reading a request or response body (R2: no fixture does).
+- A guest that spins without yielding cannot be cancelled by its caller
+  dropping the future until the epoch deadline (found writing the probe
+  test): a client that goes away then waits out `--timeout-ms`.
 - Finding 13 of the design critique (the guest-streamed body's task
-  result): in SESSION.md.
-- The lead's T3 (one proxy per instance, an `flock`): in SESSION.md.
+  result) and the lead's T3 (one proxy per instance): in SESSION.md.
