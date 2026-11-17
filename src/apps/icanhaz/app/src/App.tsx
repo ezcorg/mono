@@ -890,8 +890,11 @@ function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => vo
       .filter((v) => v.value !== null && !(v.value && "boolean" in v.value) && text(v.value) !== "")
       .map((v) => {
         if (!props.cfg.fields.find((f) => f.name === v.name)?.multiline) return text(v.value);
-        const lines = text(v.value).split("\n").filter((l) => l.trim() !== "").length;
-        return `${v.name}: ${lines} line${lines === 1 ? "" : "s"}`;
+        const lines = text(v.value).split("\n").map((l) => l.trim()).filter((l) => l !== "");
+        // A short list (a backend's models) reads whole; a long text by its size.
+        const joined = lines.join(", ");
+        if (joined.length <= 60) return joined;
+        return `${v.name}: ${lines.length} line${lines.length === 1 ? "" : "s"}`;
       })
       .join(" · ");
 
