@@ -126,6 +126,25 @@ pub struct Field {
     pub multiline: bool,
 }
 
+/// A value read whole from a file (`icanhaz capability configure
+/// name=@file:PATH`): a file of one line loses its last newline (`\n` or
+/// `\r\n`, which `echo … > file` adds), so a key given that way is the
+/// key; a file of several lines (a multi-line field's value) keeps every
+/// byte. The command line cannot tell the field (multi-line is not on the
+/// wire), so the rule is the file's shape, and the daemon refuses a line
+/// break where one does not belong.
+pub fn value_from_file(text: &str) -> &str {
+    let one = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text);
+    if one.contains('\n') {
+        text
+    } else {
+        one
+    }
+}
+
 /// The most bytes a multi-line text value may hold: a long label list or a
 /// policy fits in a few KiB; 64 KiB keeps one setting from being a store.
 pub const MAX_MULTILINE: usize = 64 * 1024;
@@ -325,6 +344,15 @@ impl Declared {
                 };
                 bail!(
                     "{shown} is not a valid value for `{}`{admitted}",
+                    field.name
+                );
+            }
+            // A secret or a single-line text with a line break in it is a
+            // mistake (a file's last newline): every call with such a key
+            // fails far from here. Said by name, never echoing the value.
+            if !field.multiline && input.value.text().is_some_and(|t| t.contains(['\n', '\r'])) {
+                bail!(
+                    "`{}` is one line, and the value given holds a line break (a file's last newline?)",
                     field.name
                 );
             }
@@ -762,6 +790,77 @@ mod tests {
         }))
         .expect("a field stored before `multiline`");
         assert!(!old.multiline);
+    }
+
+    /// Critique of B 2: a file given with `@file:` ends with a newline
+    /// (`echo sk-… > key`). A value of one line loses that one newline
+    /// (`\n` or `\r\n`); a value of several lines keeps every byte.
+    #[test]
+    fn a_file_value_of_one_line_drops_its_last_newline() {
+        assert_eq!(value_from_file("sk-test\n"), "sk-test");
+        assert_eq!(value_from_file("sk-test\r\n"), "sk-test");
+        assert_eq!(value_from_file("sk-test"), "sk-test");
+        assert_eq!(
+            value_from_file("sk-test\n\n"),
+            "sk-test\n\n",
+            "two lines (one empty) are kept"
+        );
+        let three = "a: x\nb: y\nc: z\n";
+        assert_eq!(value_from_file(three), three);
+    }
+
+    /// Critique of B 2: the daemon refuses a line break in a secret or a
+    /// single-line text, with a sentence that does not echo a secret; a
+    /// multi-line field takes one.
+    #[tokio::test]
+    async fn a_single_line_value_refuses_a_line_break() {
+        let (_dir, store) = store().await;
+        let schema = Declared::new(
+            "demo",
+            "thing",
+            vec![
+                Field::new("url", InputType::Str, "where"),
+                Field::new("key", InputType::Secret, "auth").optional(),
+                Field::new("notes", InputType::Str, "lines")
+                    .optional()
+                    .multiline(),
+            ],
+        );
+        let err = schema
+            .set(
+                &store,
+                "a",
+                &[input("url", Value::Str("http://x\n".into()))],
+            )
+            .await
+            .expect_err("a url of two lines");
+        assert!(err.to_string().contains("`url` is one line"), "{err}");
+        let err = schema
+            .set(
+                &store,
+                "a",
+                &[
+                    input("url", Value::Str("http://x".into())),
+                    input("key", Value::Secret("sk-secret\n".into())),
+                ],
+            )
+            .await
+            .expect_err("a key with a newline");
+        assert!(
+            err.to_string().contains("`key` is one line") && !err.to_string().contains("sk-secret"),
+            "{err}"
+        );
+        schema
+            .set(
+                &store,
+                "a",
+                &[
+                    input("url", Value::Str("http://x".into())),
+                    input("notes", Value::Str("one\ntwo\n".into())),
+                ],
+            )
+            .await
+            .expect("a multi-line field takes line breaks");
     }
 
     #[test]

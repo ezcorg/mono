@@ -499,8 +499,9 @@ icanhaz capability models work                                                 #
 ```
 
 Any value may be `name=@env:VAR` (from the command's environment),
-`name=-` (one line from stdin) or `name=@file:PATH` (the whole file, as
-it is). Give a secret that way: a value written on the command line stays
+`name=-` (one line from stdin) or `name=@file:PATH` (a file of several
+lines byte for byte; a file of one line, such as a key from `echo … >
+key`, without its last newline). Give a secret that way: a value written on the command line stays
 in the shell's history, and every local user can read it from the
 process list while the command runs.
 

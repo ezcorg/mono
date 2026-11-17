@@ -501,8 +501,9 @@ enum Capability {
     /// `name:secret=`, `name:boolean=`, `name:number=`, `name:select=`.
     /// Any value may instead be `name=@env:VAR` (read from this command's
     /// environment), `name=-` (one line from stdin) or `name=@file:PATH`
-    /// (the whole file, byte for byte: how a multi-line value such as
-    /// annotate's `labels` is given): give a secret that way, since a value
+    /// (a file of several lines byte for byte, how a multi-line value such
+    /// as annotate's `labels` is given; a file of one line without its
+    /// last newline): give a secret that way, since a value
     /// written on the command line stays in the shell's history and every
     /// local user can read it from the process list while the command runs.
     Configure {
@@ -715,7 +716,8 @@ async fn ws(daemon: Option<&str>) -> anyhow::Result<icanhaz_host::ws_client::Mux
 /// reference read: `name=@env:VAR` is `VAR` from this process's environment
 /// (refused when unset or not UTF-8), `name=-` the next line of `stdin`
 /// (each `-` reads one more; its line ending dropped), `name=@file:PATH` the
-/// whole file as it is. A secret given this
+/// file (`configuration::value_from_file`: one line without its newline,
+/// several lines as they are). A secret given this
 /// way is never in the shell's history or the process list, where a value
 /// on the command line is for every local user.
 ///
@@ -733,12 +735,13 @@ fn resolve_values(
             continue;
         };
         let value = if let Some(path) = value.strip_prefix("@file:") {
-            // The whole file, its last newline included: a multi-line value
-            // is stored as given, and `settings --field` prints it back the
-            // same way.
-            std::fs::read_to_string(path).with_context(|| {
+            // A file of several lines as it is (a multi-line value, given
+            // back the same by `settings --field`); a file of one line
+            // without its last newline (a key from `echo … > file`).
+            let text = std::fs::read_to_string(path).with_context(|| {
                 format!("read `{key}` from the file `{path}` (missing, or not UTF-8)")
-            })?
+            })?;
+            icanhaz_host::configuration::value_from_file(&text).to_string()
         } else if let Some(var) = value.strip_prefix("@env:") {
             std::env::var(var).with_context(|| {
                 format!("read `{key}` from the environment variable `{var}` (unset, or not UTF-8)")
