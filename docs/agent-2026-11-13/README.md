@@ -81,6 +81,40 @@ pass alone; two are `codeblock-shadow`'s stand-in cases, which fail on
 mission 7's tip too: SESSION.md); the tab and nested-list scenarios in
 Chromium and Firefox (68 of 68, 2 of 2 each).
 
+### D. eznote
+
+Checked in the release build under Xvfb (shots `D*`); the page's layout
+is measured in a new browser suite of eznote's own
+(`vitest.browser.config.ts`).
+
+| # | what | commit | how to try it | state |
+|---|---|---|---|---|
+| D1 | Every editor feature is on. Comments were off behind the library's switch: eznote calls `enableComments()` before any editor is made. Left off, with the reason, in the README's table: sharing and live mode (the Tauri shell has no transport to the peers) and prose actions (no model host). No CSP or fs-scope change was needed. | `226f48b4` | `src/apps/eznote/README.md`, the features table; `D1-comment-after.png`, `D1-history-after.png`, `D1-tree-after.png`, `D1-backlinks-after.png`, `D1-settings-after.png`, `D1-doodle-after.png` | landed; an embed's player was not loaded here (this network re-signs TLS) |
+| D2 | One title row, as in the demo: eznote's separate `.titlebar` is gone, the workspace takes `chrome: 'window'`, the macOS lights' room and the theme toggle lie over the top panes' insets. The window moves by a press on the row's empty part (one listener that decides by what was pressed; a tab, the field, "+" and the toggle never move it), a double press maximizes. | `d46e1e7d` | `cd src/apps/eznote && ../../typescript/markdown-editor/node_modules/.bin/vitest run --config vitest.browser.config.ts` (C6's rules and C2's centre line at 900, 700 and 480px); `D2-{before,after}[-dark].png` | landed; checked under openbox: a drag on the strip's empty part moved the window, a drag on a tab did not |
+| D3 | **Why wheel scrolling is laggier than the demo in a browser**: the answer below and in `src/apps/eznote/docs/scrolling.md`. One fix of ours: each code window's tab strip held a non-passive wheel listener (a 20-fence note had 20), now added only while a strip overflows. | `0eaf65e0` | `src/apps/eznote/scripts/measure-scroll.sh $(which eznote)` prints the table; `EZNOTE_WEBKIT_SMOOTH_SCROLLING=0 eznote` | landed; no frame time moved *here* (no GPU, no threaded scrolling to win back) |
+| D4 | On Linux the row of tabs is the title bar, in two modes chosen at start. `client` (when `XDG_CURRENT_DESKTOP` names GNOME, Unity, Budgie, Pantheon or COSMIC): no system title bar; the window gets an empty GTK title bar before it is first shown, so GTK keeps its frame, and the app draws the window controls in the order and on the side `gtk-decoration-layout` gives (re-sent when it changes). `server` (everything else): whatever the compositor draws, no controls of the app's. `EZNOTE_DECORATIONS=client|server` overrides. "eznote — eznote" was the title format "eznote — <vault>" with the default vault folder named `eznote`: each is named once now. macOS and Windows unchanged. | `c47fe069` | `EZNOTE_DECORATIONS=client eznote`, `EZNOTE_DECORATIONS=server eznote`; `D4-client-gnome-after.png`, `D4-client-ubuntu-after.png`, `D4-client-start-dark-after.png`, `D4-client-maximized-after.png`, `D4-server-after.png` (under openbox) | landed; **not seen here**: mutter's shadow and resize borders, the layout following GNOME Tweaks live, a Wayland session, a right-click window menu (not reachable through Tauri) |
+
+**D3, the answer.** (1) The page's own work per scrolled frame is small:
+in Chromium no forced layout and no long task, about 1 ms of handlers a
+frame; in WebKitGTK about 0.2 ms. Most of it is CodeMirror measuring
+each visible code window on every scroll event. (2) Ours, and fixed: a
+non-passive wheel listener on every code window's tab strip, which
+keeps a browser from scrolling off the main thread over it. (3) The
+platform's: WebKitGTK's smooth scrolling is on by default and neither
+wry nor Tauri changes it; one wheel notch becomes about two scroll
+events and frames, each handled on the main thread (59 notches: about
+120 scroll events and 4 ms of lateness a frame; with it off, 15 events
+and 1 ms, though WebKit then also scrolled a quarter of the distance, so
+per pixel the gain is about half). (4) Dragging a pane's edge fires no
+scroll event at all, which is why it feels smoother. (5) Not concluded
+here: absolute frame rates (llvmpipe, no vsync, no compositor) and
+whether WebKit scrolls the panes off the main thread on a real GPU. To
+try on the desktop: `scripts/measure-scroll.sh $(which eznote)`;
+`EZNOTE_WEBKIT_SMOOTH_SCROLLING=0 eznote`;
+`WEBKIT_DISABLE_COMPOSITING_MODE=1 eznote` (the software path, for
+comparison); `WEBKIT_DISABLE_DMABUF_RENDERER=1 eznote` (the NVIDIA
+workaround); the Web Inspector's timeline under `pnpm tauri dev`.
+
 ## Mission 7 (2026-11-16): the follow-up
 
 The maintainer read this document and decided eight things; mission 7
