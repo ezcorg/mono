@@ -2550,3 +2550,22 @@ Store busy (`store-busy`), found while fixing:
 - witm's shared flags belong to each subcommand: `witm --user icanhaz …`
   (and `witm --user plugin list`) is refused; they go after it.
 
+
+## Mission 7, the lead (found on the way)
+
+- A provider that answers an error (the live run's stand-in, HTTP 501)
+  still costs the grant its reservation's estimate in `state.tokens`:
+  `icanhaz grants list` then shows `tokens` well above `day_tokens`
+  (103,590 against 37,039 after some twenty failed calls). By design (a
+  stream that ends with no usage figure pays the estimate), but it reads
+  as spend that never happened; the listing could say "of which
+  estimated".
+- Two fix rounds that each compile alone met twice in one struct
+  (`BreakerKey` gained a field while a new test built one; `RunReport`
+  gained a `Default` and a field in different rounds): a rebase with no
+  textual conflict still needs a compile of the merged tree before it is
+  called landed. Done here by hand each time; a `cargo check` in the
+  landing script would make it a habit.
+- `witm plugin configure --set` accepts a number outside the range its
+  plugin documents (ytfilter's `fresh-asks-per-minute`): a declared
+  setting has no bounds the host could enforce.
