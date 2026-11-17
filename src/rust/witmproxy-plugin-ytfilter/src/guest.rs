@@ -454,8 +454,8 @@ impl Instance {
         // cost tokens, so at most `fresh-asks-per-minute` of them a minute
         // are asked about; seen ones always are (icanhaz answers them from
         // its store). Without storage the cap cannot be kept, and nothing
-        // fresh is asked (that is not the cap, and gets no notice: TODO, a
-        // reason of its own if a narrowed storage grant ever matters).
+        // fresh is asked; nothing is seen either, so nothing is asked at all
+        // and the page says the grant was refused (`Call::NoStorage`).
         let now = timer.now_seconds().await;
         let fresh = wanted
             .iter()
@@ -499,7 +499,18 @@ impl Instance {
             })
             .collect();
         if asked.is_empty() {
-            let off = off(Call::NotMade, [], capped);
+            let call = if storage.is_none() {
+                log.once(
+                    "no-storage",
+                    "no local storage is granted; nothing fresh is asked, passed through"
+                        .to_string(),
+                )
+                .await;
+                Call::NoStorage
+            } else {
+                Call::NotMade
+            };
+            let off = off(call, [], capped);
             return finish(feed, false, off, content_type, surface, body, log).await;
         }
 

@@ -623,14 +623,16 @@ maintainer's answer to question 7 of mission 6.
 | reason (`filter::Off`) | when | the sentence |
 |---|---|---|
 | `Unreachable` | the annotate call could not reach icanhaz | `ytfilter is off: icanhaz is not reachable.` |
-| `Refused` | no annotator was handed out, or the call or an item was denied or revoked | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
+| `Refused` | no annotator or no local storage was handed out (without storage nothing new is asked), or the call or an item was denied or revoked | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
 | `Budget` | denied for the budget, where the outcome says so (else it reads as `Refused`) | `ytfilter is off: today's budget is spent.` |
 | `Unusable` | the provider failed or its replies could not be used (`failed`) | `ytfilter is off: the model's replies could not be used.` |
 | `AsksCap` | fresh items were left unasked by `fresh-asks-per-minute` | `ytfilter: some new videos here were not checked (too many this minute).` |
 
   Precedence in that order when several hold. **Not a reason:** `pending`
   (the answer is still coming and the next load has it; a notice on every
-  cold page would be noise), a response with no feed in it, a request the
+  cold page would be noise), no time left in the event to ask (a body that
+  took most of it to arrive; the next load asks as usual), a response with
+  no feed in it, a request the
   plugin does not act on (another site's), and `mode: mark`.
 - What the plugin cannot say: when the host did not run it at all (its
   breaker tripped, or the host recovered from its failure: recovery.md).

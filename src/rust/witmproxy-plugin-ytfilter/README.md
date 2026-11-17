@@ -54,14 +54,16 @@ is ever part of one), the first that holds:
 | when | the page says |
 |---|---|
 | icanhaz could not be reached | `ytfilter is off: icanhaz is not reachable.` |
-| no annotator is granted, or the call or an item was denied or revoked | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
+| no annotator or no local storage is granted (without storage nothing new is ever asked), or the call or an item was denied or revoked | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
 | the budget is spent, where icanhaz says so (today it does not: see below) | `ytfilter is off: today's budget is spent.` |
 | the provider failed, or its replies could not be used | `ytfilter is off: the model's replies could not be used.` |
 | new videos were left unasked by `fresh-asks-per-minute` | `ytfilter: some new videos here were not checked (too many this minute).` |
 
 A spent budget currently reads as the second sentence: icanhaz reports it
 as a refusal, like any other, and the plugin does not parse its wording.
-No notice for an answer still coming (`pending`), another site's request,
+No notice for an answer still coming (`pending`), a response that took
+so long to arrive that the event had no time left to ask (the next load
+asks as usual), another site's request,
 a response with no feed, or `mode: mark` as such. The notice goes on
 search pages and their continuations, the watch page's related videos and
 their continuations, desktop and mobile; not yet on the home page or a

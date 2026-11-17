@@ -487,8 +487,8 @@ pub fn match_answers(
 pub enum Off {
     /// The annotate call could not reach icanhaz.
     Unreachable,
-    /// No annotator was handed out, or the call or an item was denied or
-    /// revoked.
+    /// No annotator or no local storage was handed out, or the call or an
+    /// item was denied or revoked.
     Refused,
     /// Denied for the budget, where the outcome says so. The plugin WIT
     /// (`witmproxy:plugin@0.0.9`) does not: a spent budget is `denied` (of
@@ -537,8 +537,15 @@ pub enum Call {
     /// `capability-provider.annotator` handed out none: not granted, or
     /// revoked.
     NoAnnotator,
+    /// `capability-provider.local-storage` handed out none: without it the
+    /// plugin cannot tell a fresh video from one icanhaz decided, nor keep
+    /// the fresh-asks cap, so nothing fresh is asked and the filter is off
+    /// for every new video. Said as a refusal: a grant the plugin needs was
+    /// refused or revoked.
+    NoStorage,
     /// No call was made: every item left to ask was fresh and kept back by
-    /// the cap, or the event had no time left to ask in.
+    /// the cap, or the event had no time left to ask in (a body that took
+    /// most of the event to arrive: no reason of its own, like `pending`).
     NotMade,
     /// `service-error.unreachable`: icanhaz could not be reached, or did
     /// not answer within the call's deadline.
@@ -572,7 +579,7 @@ pub fn off<'a>(
 ) -> Option<Off> {
     let mut reasons: Vec<Off> = Vec::new();
     match call {
-        Call::NoAnnotator | Call::Refused => reasons.push(Off::Refused),
+        Call::NoAnnotator | Call::NoStorage | Call::Refused => reasons.push(Off::Refused),
         Call::Unreachable => reasons.push(Off::Unreachable),
         Call::Failed | Call::Unmatched => reasons.push(Off::Unusable),
         Call::NotMade => {}
@@ -1191,6 +1198,9 @@ mod tests {
             // Nothing could be asked.
             (Call::NoAnnotator, vec![], false, Some(Off::Refused)),
             (Call::NoAnnotator, vec![], true, Some(Off::Refused)),
+            // No local-storage grant: nothing fresh is ever asked, so the
+            // filter is off for every new video, and the page says so.
+            (Call::NoStorage, vec![], false, Some(Off::Refused)),
             (Call::NotMade, vec![], true, Some(Off::AsksCap)),
             // The call failed before any item was judged; its outcomes,
             // were there any, are not read.
