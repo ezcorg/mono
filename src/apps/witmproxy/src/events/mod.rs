@@ -70,6 +70,14 @@ pub trait Event: Send {
         None
     }
 
+    /// The hosts the event names for its request (its authority, its
+    /// `Host` header, the request a response or content answers), as a
+    /// scope would read them: what [`crate::proxy::reserved`] checks for
+    /// the reserved name. Empty for events of no request (connect, timer).
+    fn requested_hosts(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Register event-specific variables and functions with the CEL environment
     fn register_cel_env<'a>(env: cel_cxx::EnvBuilder<'a>) -> Result<cel_cxx::EnvBuilder<'a>>
     where

@@ -639,3 +639,77 @@ fn tickets_expire_and_at_most_64_are_alive() {
     assert_eq!(tickets.redeem(&first, later), None);
     assert!(tickets.issue("test/a", "/review", None, later).is_some());
 }
+
+/// A request through the chain, as the proxy hands it in.
+fn youtube_request() -> Box<dyn crate::events::Event> {
+    let req = hyper::Request::builder()
+        .method(hyper::Method::GET)
+        .uri("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        .header("host", "www.youtube.com")
+        .body(http_body_util::Full::new(bytes::Bytes::new()))
+        .expect("a static request builds");
+    let (req, _io) =
+        wasmtime_wasi_http::p3::Request::from_http(wasmtime_wasi_http::default_hooks(), req);
+    Box::new(req)
+}
+
+/// Critique finding 1: a plugin in the chain rewrites a request to the
+/// reserved page host and passes it on. The page-serving plugin after it
+/// is never run (the chain matches no plugin to a page request), and the
+/// rewrite is the forger's failure: the fixed 502 under fail-closed, the
+/// request recovered without it under fail-open.
+#[tokio::test]
+async fn a_plugin_in_the_chain_cannot_forge_a_page_request() {
+    for policy in [RecoveryPolicy::FailClosed, RecoveryPolicy::FailOpen] {
+        let (registry, _dir) = registry().await;
+        register_adversarial_events(
+            &registry,
+            "forger",
+            "page-forge",
+            LimitOverrides {
+                recovery: Some(policy),
+                ..LimitOverrides::default()
+            },
+            &[(EventKind::Request, "true")],
+        )
+        .await
+        .expect("the forger registers");
+        register_adversarial_events(
+            &registry,
+            "pages",
+            "page-echo",
+            LimitOverrides::default(),
+            &[(EventKind::Request, &pages_under("/"))],
+        )
+        .await
+        .expect("the page plugin registers");
+        let handled = registry.handle_event(youtube_request()).await;
+        assert_eq!(
+            runs(&registry, "test/forger"),
+            1,
+            "{policy:?}: the forger ran"
+        );
+        assert_eq!(
+            runs(&registry, "test/pages"),
+            0,
+            "{policy:?}: no page was answered"
+        );
+        match policy {
+            RecoveryPolicy::FailClosed => assert!(handled.is_err(), "refused: the fixed 502"),
+            RecoveryPolicy::FailOpen => assert!(handled.is_ok(), "recovered, without the forger"),
+        }
+        // And an event that arrives naming the reserved host matches no
+        // plugin in the chain, even one whose scope is `true`.
+        let page = crate::web::plugin_pages::page_request("/review", None).expect("in bounds");
+        registry
+            .handle_event(Box::new(page))
+            .await
+            .expect("no plugin ran, nothing failed");
+        assert_eq!(
+            runs(&registry, "test/forger"),
+            1,
+            "{policy:?}: not run for a page"
+        );
+        assert_eq!(runs(&registry, "test/pages"), 0);
+    }
+}

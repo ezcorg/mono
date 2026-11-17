@@ -96,6 +96,19 @@ impl Event for WasiRequest {
         ))
     }
 
+    fn requested_hosts(&self) -> Vec<String> {
+        self.authority
+            .iter()
+            .map(|a| a.to_string())
+            .chain(
+                self.headers
+                    .get_all(hyper::header::HOST)
+                    .iter()
+                    .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned()),
+            )
+            .collect()
+    }
+
     fn register_cel_env<'a>(env: cel_cxx::EnvBuilder<'a>) -> Result<cel_cxx::EnvBuilder<'a>> {
         let env = env
             .declare_variable::<CelRequest>("request")?

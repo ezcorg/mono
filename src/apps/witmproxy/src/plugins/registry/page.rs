@@ -173,7 +173,10 @@ impl PluginRegistry {
                 .or_default() += 1;
         }
         // The report would feed a breaker; a page feeds none.
-        let mut report = RunReport::default();
+        let mut report = RunReport {
+            page: true,
+            ..RunReport::default()
+        };
         let (step, mut store) = self
             .run_plugin_in_store(
                 &plugin_id,
@@ -249,6 +252,19 @@ impl PluginRegistry {
             body,
         })
     }
+}
+
+/// `event`, as a plugin's run returned it, unless it names the reserved
+/// host outside a page run: a plugin in the chain that rewrote a request
+/// (or a response's request) to `pages.witm.invalid` is forging a page
+/// request for the plugins after it. The chain would not match it to any
+/// of them anyway (`verdict_for`); this makes it the forger's failure,
+/// under its policy, so the log names who did it.
+pub(super) fn not_forged(event: Box<dyn Event>, page_run: bool) -> Result<Box<dyn Event>> {
+    if !page_run && crate::proxy::reserved::is_reserved_event(&*event) {
+        anyhow::bail!("the plugin returned an event for the reserved page host");
+    }
+    Ok(event)
 }
 
 /// The whole of `body`, or an error once it passes `cap` bytes (read no

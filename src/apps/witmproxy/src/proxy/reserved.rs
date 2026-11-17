@@ -45,6 +45,16 @@ pub fn is_reserved(host: &str) -> bool {
     host == RESERVED || host.ends_with(&format!(".{RESERVED}"))
 }
 
+/// Whether `event` names the reserved name for its request. Such an event
+/// is a page request (`crate::web::plugin_pages`) and nothing else: the
+/// chain never matches it to a plugin (a plugin that rewrote a request to
+/// the reserved name cannot have the next plugin answer it as a page),
+/// and only [`crate::plugins::registry::PluginRegistry::deliver_page`]
+/// delivers one.
+pub fn is_reserved_event(event: &dyn crate::events::Event) -> bool {
+    event.requested_hosts().iter().any(|h| is_reserved(h))
+}
+
 /// Whether a client's request names the reserved name: in its target
 /// (the authority of a CONNECT or an absolute-form request) or in its
 /// `Host` header. Either is enough, so a request cannot pair a harmless

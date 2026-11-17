@@ -246,6 +246,8 @@ struct RunReport {
     /// The failure was the upstream's: the body under the plugin failed, or
     /// the relay was cut while the guest waited on the upstream.
     upstream: bool,
+    /// A page run (`registry/page.rs`), whose event is a page request.
+    page: bool,
 }
 
 impl Default for RunReport {
@@ -1865,6 +1867,7 @@ impl PluginRegistry {
             Ok(Some(new_event_data)) => kind
                 .validate_output(&new_event_data)
                 .and_then(|()| Self::wasm_event_into_boxed(&mut store, new_event_data))
+                .and_then(|event| page::not_forged(event, report.page))
                 .map(Some)
                 .map_err(|e| {
                     e.context(format!(
@@ -2103,6 +2106,10 @@ impl PluginRegistry {
         effective: Option<&HashSet<String>>,
         mirror: Option<&Mirror>,
     ) -> ScopeVerdict {
+        // A page request never matches in the chain (`proxy::reserved`).
+        if crate::proxy::reserved::is_reserved_event(event) {
+            return ScopeVerdict::NoMatch;
+        }
         let on = match effective {
             Some(set) => set.contains(&plugin.id()),
             None => plugin.enabled,

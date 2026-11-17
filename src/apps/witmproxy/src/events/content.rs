@@ -65,6 +65,10 @@ impl Event for InboundContent {
         Some(self.upstream_failure())
     }
 
+    fn requested_hosts(&self) -> Vec<String> {
+        vec![self.request.host.clone()]
+    }
+
     fn into_event_data_recoverable(
         mut self: Box<Self>,
         store: &mut Store<Host>,

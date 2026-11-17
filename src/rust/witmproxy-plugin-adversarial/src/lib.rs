@@ -128,6 +128,10 @@ enum PageMode {
     Stall,
     /// `200 text/plain` whose body never ends and never moves.
     StallBody,
+    /// Not a page: a request in the chain rewritten to the reserved page
+    /// host (`https://pages.witm.invalid/review`) and passed on, as a
+    /// plugin forging a page request to the next plugin would.
+    Forge,
 }
 
 impl Mode {
@@ -156,6 +160,7 @@ impl Mode {
             "page-utf7" => Self::Page(PageMode::Utf7),
             "page-stall" => Self::Page(PageMode::Stall),
             "page-stall-body" => Self::Page(PageMode::StallBody),
+            "page-forge" => Self::Page(PageMode::Forge),
             other => match other.strip_prefix("panic-after:").map(str::parse) {
                 Some(Ok(n)) => Self::PanicAfter(n),
                 _ => Self::Passthrough,
@@ -478,6 +483,11 @@ impl GuestPlugin for PluginInstance {
 
 /// The answer to a page request, as `how` says.
 async fn answer_page(how: PageMode, req: Request) -> Event {
+    if how == PageMode::Forge {
+        let _ = req.set_authority(Some("pages.witm.invalid"));
+        let _ = req.set_path_with_query(Some("/review"));
+        return Event::Request(req);
+    }
     let html = "text/html; charset=utf-8";
     let text = "text/plain; charset=utf-8";
     let (status, headers, body): (u16, Vec<(&str, String)>, Vec<u8>) = match how {
@@ -537,7 +547,9 @@ async fn answer_page(how: PageMode, req: Request) -> Event {
         PageMode::Stall => loop {
             wit_bindgen::yield_async().await;
         },
-        PageMode::StallBody => (200, vec![("content-type", text.into())], Vec::new()),
+        PageMode::StallBody | PageMode::Forge => {
+            (200, vec![("content-type", text.into())], Vec::new())
+        }
     };
 
     let fields = Fields::new();
