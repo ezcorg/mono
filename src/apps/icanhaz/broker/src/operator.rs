@@ -316,6 +316,22 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::ope
         Ok(operator_only(&cx, "listing applications").map(|()| Operator::applications(self)))
     }
 
+    async fn discover_models(
+        &self,
+        cx: C,
+        backend: String,
+    ) -> anyhow::Result<Result<Vec<String>, String>> {
+        // The backend's key is used and what its account can see is told:
+        // the operator's only, like everything here.
+        if let Err(e) = operator_only(&cx, "discovering a backend's models") {
+            return Ok(Err(e));
+        }
+        Ok(match self.apps.discovery() {
+            Some(discover) => discover(backend).await,
+            None => Err("this daemon has no inference backends to ask".to_string()),
+        })
+    }
+
     async fn set_application_remote(
         &self,
         cx: C,
@@ -326,5 +342,48 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::ope
             return Ok(Err(e));
         }
         Ok(self.apps.set_remote(&name, remote).await)
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    use crate::broker::{BrokerProvider, Consent, GrantStore, Pairings};
+    use crate::{AppSessions, ReqCtx};
+    use bindings::exports::icanhaz::nocap::operator::Handler as _;
+
+    fn operator() -> Operator {
+        let broker = BrokerProvider::new(GrantStore::shared(), Consent::AutoDeny, Pairings::shared());
+        Operator::new(Applications::new(broker, AppSessions::new()))
+    }
+
+    /// B5: `discover-models` uses a backend's key and tells what its account
+    /// sees: a page, a peer, an application and a loopback caller are each
+    /// refused before the daemon's discovery runs; the operator's socket
+    /// reaches it.
+    #[tokio::test]
+    async fn only_the_operator_discovers_models() {
+        let op = operator();
+        let asked = Arc::new(Mutex::new(0usize));
+        let count = asked.clone();
+        op.apps.set_discovery(Arc::new(move |backend: String| {
+            *count.lock().expect("not poisoned") += 1;
+            Box::pin(async move { Ok(vec![format!("{backend}-model")]) })
+        }));
+        let peer = ezcap::Keypair::generate().expect("randomness").public();
+        let refused = [
+            ReqCtx { origin: Some("https://page.example".into()), ..ReqCtx::default() },
+            ReqCtx { peer: Some(peer), ..ReqCtx::default() },
+            ReqCtx { app: Some("proxy".into()), operator: true, ..ReqCtx::default() },
+            ReqCtx::default(),
+        ];
+        for cx in refused {
+            let answer = op.discover_models(cx, "work".into()).await.expect("answered");
+            assert!(answer.expect_err("refused").contains("the operator's"));
+        }
+        assert_eq!(*asked.lock().expect("not poisoned"), 0, "nothing was asked for them");
+        let operator = ReqCtx { operator: true, ..ReqCtx::default() };
+        let answer = op.discover_models(operator, "work".into()).await.expect("answered");
+        assert_eq!(answer, Ok(vec!["work-model".to_string()]));
     }
 }

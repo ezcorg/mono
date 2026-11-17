@@ -10,9 +10,12 @@
 //!
 //! It stores nothing and changes no setting: the tray shows the list and
 //! the operator merges what they tick into the field, which saves as any
-//! edit does. Only the operator reaches it (the tray, in process): it
-//! spends nothing, but it uses the backend's key and tells what the
-//! account can see, so no page, plugin or application has a route to it.
+//! edit does. Only the operator reaches it (the tray, in process; the
+//! command line's `icanhaz capability models` through
+//! `icanhaz:nocap/operator`, refused on every connection but the daemon's
+//! own socket): it spends nothing, but it uses the backend's key and tells
+//! what the account can see, so no page, plugin or application has a
+//! route to it.
 //!
 //! Both providers' shapes were read from their documentation on
 //! 2026-11-17: Anthropic's `GET /v1/models` (`data[].id`, `has_more`,
@@ -464,17 +467,23 @@ mod tests {
     }
 
     /// Who may call it: the operator only. The tray calls it in process;
-    /// nothing on the wire does. No interface of the daemon's WIT (what a
-    /// page, a peer, a plugin or an application can reach) names it, so
-    /// none of them has a route to the key it uses.
+    /// on the wire only `icanhaz:nocap/operator` names it, whose every
+    /// function is refused to a page, a peer, an application and a
+    /// loopback caller (`operator::discovery_tests` in the broker).
     #[test]
-    fn no_wire_interface_reaches_discovery() {
+    fn only_the_operator_interface_reaches_discovery() {
         let wit = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../wit");
         for entry in std::fs::read_dir(&wit).expect("the daemon's WIT") {
             let path = entry.expect("a WIT entry").path();
             if path.extension().is_some_and(|e| e == "wit") {
                 let text = std::fs::read_to_string(&path).expect("readable WIT");
-                assert!(!text.contains("discover"), "{} exposes discovery", path.display());
+                let operator = path.file_name().is_some_and(|n| n == "operator.wit");
+                assert_eq!(
+                    text.contains("discover-models"),
+                    operator,
+                    "{} and discovery",
+                    path.display()
+                );
             }
         }
     }

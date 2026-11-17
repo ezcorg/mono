@@ -516,6 +516,19 @@ enum Capability {
         #[arg(long, env = "ICANHAZ_WS")]
         daemon: Option<String>,
     },
+    /// The models an inference backend lists, one per line, asked with its
+    /// stored key (Anthropic's and OpenAI-compatible backends have a
+    /// listing): `icanhaz capability models work`. Stores nothing; add
+    /// what you want to the backend's `models`. The operator's only: over
+    /// the daemon's Unix socket, as this user.
+    Models {
+        /// The backend's name (the instance of `inference`).
+        backend: String,
+        /// The daemon's address; by default its Unix socket in the data
+        /// directory, the operator's connection (anything else is refused).
+        #[arg(long, env = "ICANHAZ_WS")]
+        daemon: Option<String>,
+    },
     /// Remove one configured instance.
     Unconfigure {
         capability: String,
@@ -1512,6 +1525,17 @@ async fn main() -> anyhow::Result<()> {
                 Ok(true) => println!("removed {capability} {instance}"),
                 Ok(false) => println!("{capability} {instance} was not configured"),
                 Err(e) => bail!("{e}"),
+            }
+        }
+        Capability::Models { backend, daemon } => {
+            let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
+            let ids = answered(
+                "discover-models",
+                operator_client::discover_models(&client, (), &backend).await,
+            )
+            .with_context(|| format!("discover the models of backend `{backend}`"))?;
+            for id in ids {
+                println!("{id}");
             }
         }
         Capability::Settings {

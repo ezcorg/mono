@@ -421,6 +421,16 @@ pub struct Served {
 /// A hook that fails (the daemon could not serve the interface's functions)
 /// fails the `declare`, and the route it would have taken is dropped (host
 /// review of provided, item 10).
+/// Asks backend `name` which models it lists (`icanhaz_host::discover`).
+pub type DiscoveryHook = Arc<
+    dyn Fn(
+            String,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<Vec<String>, String>> + Send>,
+        > + Send
+        + Sync,
+>;
+
 pub type ServedHook =
     Arc<dyn Fn(Served) -> futures::future::BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
@@ -512,6 +522,8 @@ struct Inner {
     pending_ttl: Mutex<Duration>,
     /// [`Applications::on_served`]'s hooks.
     served_hooks: Mutex<Vec<ServedHook>>,
+    /// [`Applications::set_discovery`]'s: model discovery for the operator.
+    discovery: std::sync::OnceLock<DiscoveryHook>,
     #[cfg(test)]
     hooks: TestHooks,
 }
@@ -541,6 +553,7 @@ impl Applications {
                 registry: Arc::new(Mutex::new(Registry::default())),
                 pending_ttl: Mutex::new(PENDING_TTL),
                 served_hooks: Mutex::new(Vec::new()),
+                discovery: std::sync::OnceLock::new(),
                 #[cfg(test)]
                 hooks: TestHooks::default(),
             }),
@@ -1029,6 +1042,19 @@ impl Applications {
     /// dispatchers) is in place when the application hears its declaration
     /// stands; a caller right after cannot race it. Hooks accumulate, and run
     /// one after another in the order they were added.
+    /// Model discovery for the operator interface (`discover-models`): the
+    /// daemon's providers live in `icanhaz-host`, out of this crate's
+    /// reach, so the daemon hands it in once. Kept here because the
+    /// operator's handler is built over this registry on every transport.
+    pub fn set_discovery(&self, hook: DiscoveryHook) {
+        let _ = self.inner.discovery.set(hook);
+    }
+
+    /// See [`Applications::set_discovery`].
+    pub fn discovery(&self) -> Option<&DiscoveryHook> {
+        self.inner.discovery.get()
+    }
+
     pub fn on_served(&self, hook: ServedHook) {
         self.inner
             .served_hooks

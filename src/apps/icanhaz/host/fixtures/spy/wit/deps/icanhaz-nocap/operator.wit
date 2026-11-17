@@ -114,6 +114,12 @@ interface operator {
   /// tray's switch). A configured application's setting is its
   /// configuration's, and is refused.
   set-application-remote: func(name: string, remote: bool) -> result<_, string>;
+
+  /// The model ids inference backend `backend` lists, asked with its
+  /// stored key and base URL (a models listing: Anthropic's and
+  /// OpenAI-compatible ones). Stores nothing, sets nothing. One line on
+  /// failure.
+  discover-models: func(backend: string) -> result<list<string>, string>;
 }
 
 /// Loopback world for the native wRPC bridge (client stub + server Handler).

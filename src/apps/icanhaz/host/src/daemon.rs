@@ -854,6 +854,18 @@ pub async fn run(
     )
     .await;
     let _ = services.applications.set(applications.clone());
+    // The operator's `discover-models` (`icanhaz capability models`), with
+    // the same providers the tray's "discover" asks.
+    let asked = providers.clone();
+    applications.set_discovery(Arc::new(move |backend: String| {
+        let providers = asked.clone();
+        Box::pin(async move {
+            providers
+                .discover(&backend)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }));
 
     // TLS identity for WebTransport (when served): user-supplied cert/key,
     // else self-signed.
