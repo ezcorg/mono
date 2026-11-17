@@ -477,12 +477,38 @@ icanhaz capability configure inference default kind=anthropic api_key=@env:ANTHR
 icanhaz capability configure registries ghcr.io username=me password:secret=@env:GHCR_TOKEN # a credential for another registry
 icanhaz capability unconfigure registries ghcr.io
 icanhaz capability settings annotate                                            # a read grant: secrets and private values left out
+icanhaz capability configure annotate default labels=@file:labels.txt          # text of several lines, the whole file byte for byte
+icanhaz capability settings annotate --field labels > labels.txt               # one stored value exactly, no newline added
+icanhaz capability models work                                                 # the models backend `work` lists (the operator's only)
 ```
 
-Any value may be `name=@env:VAR` (from the command's environment) or
-`name=-` (one line from stdin). Give a secret that way: a value written on
-the command line stays in the shell's history, and every local user can
-read it from the process list while the command runs.
+Any value may be `name=@env:VAR` (from the command's environment),
+`name=-` (one line from stdin) or `name=@file:PATH` (the whole file, as
+it is). Give a secret that way: a value written on the command line stays
+in the shell's history, and every local user can read it from the
+process list while the command runs.
+
+Some fields are text of several lines (annotate's `labels`, `heuristics`,
+`rules`, `policy`, `goals`; inference's `models`, one per line, commas
+still accepted): the tray shows a text area and keeps the value exactly
+as typed, the last newline included; at most 64 KiB. They are `str`
+values like any other, so values stored before read the same.
+
+**Model discovery.** `icanhaz capability models <backend>`, and the
+tray's "discover" beside a backend's `models`, ask the backend which
+models its account lists, with its stored key and base URL: Anthropic's
+`GET /v1/models` (paginated) and an OpenAI-compatible backend's
+`GET <base>/models`; `echo` has none. Bounded (10 s, 5 pages, 500 ids,
+1 MiB a page, ids of plain characters only); it stores nothing. **The
+real endpoints were not called from the machine this was built on**:
+its egress proxy puts the real key on `POST
+api.anthropic.com/v1/messages` only, so the tests use a local fake of
+both shapes. To try it with your key, configure a backend and ask:
+
+```sh
+icanhaz capability configure inference work kind=anthropic base_url=https://api.anthropic.com api_key=@env:ANTHROPIC_API_KEY models=claude-haiku-5-5
+icanhaz capability models work
+```
 
 The `icanhaz` command talks to a daemon over its multiplexed WebSocket, the
 same framing a page uses.
