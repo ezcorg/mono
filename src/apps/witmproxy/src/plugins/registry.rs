@@ -1295,23 +1295,24 @@ impl PluginRegistry {
 
     /// Change one plugin's recovery settings: written to its row in the
     /// `limits` column, live at the plugin's next event, its grants
-    /// untouched. Returns the overrides now in force, or `None` when no such
-    /// plugin is installed.
+    /// untouched. Says what was written, or why nothing was.
     pub async fn set_plugin_recovery(
         &self,
         namespace: &str,
         name: &str,
         change: &crate::plugins::limits::RecoveryChange,
-    ) -> Result<Option<LimitOverrides>> {
+        clear: bool,
+    ) -> Result<StoredChange> {
         let id = format!("{namespace}/{name}");
         let Some(before) = self.plugins().get(&id).cloned() else {
-            return Ok(None);
+            return Ok(StoredChange::NoSuchPlugin);
         };
-        let Some(overrides) = change_stored_recovery(&self.db, namespace, name, change)
+        let overrides = match change_stored_recovery(&self.db, namespace, name, change, clear)
             .await
             .context("write the plugin's recovery settings")?
-        else {
-            return Ok(None);
+        {
+            StoredChange::Written(overrides) => overrides,
+            other => return Ok(other),
         };
         // A change of the plugin's settings closes its breakers.
         self.breakers.reset(&id, None);
@@ -1328,7 +1329,7 @@ impl PluginRegistry {
         {
             live.insert(id, overrides);
         }
-        Ok(Some(overrides))
+        Ok(StoredChange::Written(overrides))
     }
 
     pub async fn remove_plugin(&self, name: &str, namespace: Option<&str>) -> Result<Vec<String>> {
@@ -2476,18 +2477,21 @@ pub async fn stored_overrides(
     )))
 }
 
-/// A stored `limits` value, read; a malformed one is warned about and
-/// treated as empty.
+/// A stored `limits` value, read: see [`LimitOverrides::from_stored`].
 fn parse_stored_overrides(plugin_id: &str, json: &str) -> LimitOverrides {
-    serde_json::from_str(json).unwrap_or_else(|e| {
-        warn!(
-            target: "plugins::limits",
-            plugin_id = %plugin_id,
-            error = %e,
-            "stored per-plugin limit overrides are malformed; treating them as empty"
-        );
-        LimitOverrides::default()
-    })
+    LimitOverrides::from_stored(plugin_id, json)
+}
+
+/// What [`change_stored_recovery`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoredChange {
+    /// No such plugin is installed.
+    NoSuchPlugin,
+    /// Written: the overrides now stored.
+    Written(LimitOverrides),
+    /// The stored row does not parse, and the change was not written over
+    /// it: what it says, and how to clear it.
+    Malformed(String),
 }
 
 /// Apply `change` to a plugin's stored overrides and write them back; the
@@ -2503,12 +2507,33 @@ pub async fn change_stored_recovery(
     namespace: &str,
     name: &str,
     change: &crate::plugins::limits::RecoveryChange,
-) -> Result<Option<LimitOverrides>> {
-    let Some(mut overrides) = stored_overrides(db, namespace, name)
+    clear: bool,
+) -> Result<StoredChange> {
+    let row = sqlx::query("SELECT limits FROM plugins WHERE namespace = ? AND name = ?")
+        .bind(namespace)
+        .bind(name)
+        .fetch_optional(&db.pool)
         .await
-        .context("read the plugin's stored overrides")?
-    else {
-        return Ok(None);
+        .context("read the plugin's limits")?;
+    let Some(row) = row else {
+        return Ok(StoredChange::NoSuchPlugin);
+    };
+    let json: String = sqlx::Row::try_get(&row, "limits").context("read the limits column")?;
+    // A row that does not parse is not written over: the change would keep
+    // only its own fields and silently wipe whatever the row meant to say
+    // (critique 5). `clear` replaces it, saying so.
+    let mut overrides = match serde_json::from_str::<LimitOverrides>(&json) {
+        Ok(stored) if !clear => stored,
+        Ok(_) => LimitOverrides::default(),
+        Err(_) if clear => LimitOverrides::default(),
+        Err(e) => {
+            return Ok(StoredChange::Malformed(format!(
+                "the stored limits of {namespace}/{name} do not parse ({e}); nothing was \
+                 written. To replace them (every override, not only the recovery \
+                 settings) with this change alone: `witm plugin recovery \
+                 {namespace}/{name} --clear-limits ...` (the API: \"clear_limits\": true)"
+            )));
+        }
     };
     change.apply(&mut overrides);
     let json = serde_json::to_string(&overrides).context("serialise the overrides")?;
@@ -2519,7 +2544,7 @@ pub async fn change_stored_recovery(
         .execute(&db.pool)
         .await
         .context("write the plugin's limits")?;
-    Ok(Some(overrides))
+    Ok(StoredChange::Written(overrides))
 }
 
 #[cfg(test)]

@@ -311,6 +311,45 @@ impl LimitOverrides {
         *self == Self::default()
     }
 
+    /// What a stored row that does not parse resolves to: fail-closed, every
+    /// other limit inherited (critique 5). Defaulting to "inherit
+    /// everything" let a global fail-open make a plugin the operator had set
+    /// to fail closed fail open.
+    pub const MALFORMED: LimitOverrides = LimitOverrides {
+        max_fuel: None,
+        max_memory_mb: None,
+        timeout_ms: None,
+        max_table_elements: None,
+        max_instances: None,
+        max_local_storage_bytes: None,
+        max_local_storage_keys: None,
+        max_log_bytes_per_event: None,
+        max_log_messages_per_event: None,
+        max_response_body_bytes: None,
+        max_event_recovery_buffer_bytes: None,
+        recovery: Some(RecoveryPolicy::FailClosed),
+        breaker: None,
+        breaker_failures: None,
+        breaker_window_secs: None,
+        breaker_cooldown: None,
+    };
+
+    /// A stored `limits` value, read for running the plugin: a value that
+    /// does not parse is [`Self::MALFORMED`], with one warning naming the
+    /// plugin.
+    pub fn from_stored(plugin_id: &str, json: &str) -> Self {
+        serde_json::from_str(json).unwrap_or_else(|e| {
+            tracing::warn!(
+                target: "plugins::limits",
+                plugin_id = %plugin_id,
+                error = %e,
+                "the plugin's stored limits do not parse: it runs fail-closed with the global \
+                 limits until they are replaced (`witm plugin recovery <id> --clear-limits`)"
+            );
+            Self::MALFORMED
+        })
+    }
+
     /// These overrides, with `base`'s for every dimension these leave
     /// unset: what an install carrying `self` keeps of the stored `base`.
     pub fn over(&self, base: &LimitOverrides) -> LimitOverrides {

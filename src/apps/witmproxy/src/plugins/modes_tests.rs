@@ -1744,10 +1744,10 @@ async fn a_short_lease_fails_closed_and_a_returning_daemon_reconciles() {
                 ),
                 ..Default::default()
             },
+            false,
         )
         .await
-        .expect("set")
-        .expect("installed");
+        .expect("set");
     let p = probe(&client, port, "b").await;
     assert!(
         !p.response_ran && !p.content_ran && p.storage.is_none(),

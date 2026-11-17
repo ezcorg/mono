@@ -177,6 +177,10 @@ pub struct PluginRecoveryArgs {
     /// `manual` (until `witm plugin breaker reset`), or `inherit`
     #[arg(long)]
     pub breaker_cooldown_secs: Option<String>,
+    /// Replace every stored override with this change alone (for stored
+    /// limits that do not parse, which are otherwise not written over)
+    #[arg(long)]
+    pub clear_limits: bool,
 }
 
 #[derive(Conf)]
@@ -856,6 +860,7 @@ impl PluginHandler {
                 "breaker_failures": args.breaker_failures,
                 "breaker_window_secs": args.breaker_window_secs,
                 "breaker_cooldown_secs": args.breaker_cooldown_secs,
+                "clear_limits": args.clear_limits,
             });
             match client.put_json(&path, &body).await {
                 Ok(resp) if resp.status().is_success() => {
@@ -893,17 +898,32 @@ impl PluginHandler {
             .context("open the database")?;
         drop(db_password);
         db.migrate().await.context("migrate the database")?;
-        let overrides = if change.is_empty() {
-            crate::plugins::registry::stored_overrides(&db, &namespace, &name)
+        use crate::plugins::registry::StoredChange;
+        let changed = if change.is_empty() && !args.clear_limits {
+            match crate::plugins::registry::stored_overrides(&db, &namespace, &name)
                 .await
                 .context("read the plugin's stored overrides")?
+            {
+                Some(o) => StoredChange::Written(o),
+                None => StoredChange::NoSuchPlugin,
+            }
         } else {
-            crate::plugins::registry::change_stored_recovery(&db, &namespace, &name, &change)
-                .await
-                .context("write the plugin's recovery settings")?
+            crate::plugins::registry::change_stored_recovery(
+                &db,
+                &namespace,
+                &name,
+                &change,
+                args.clear_limits,
+            )
+            .await
+            .context("write the plugin's recovery settings")?
         };
-        let Some(overrides) = overrides else {
-            anyhow::bail!("no plugin {namespace}/{name} is installed");
+        let overrides = match changed {
+            StoredChange::Written(o) => o,
+            StoredChange::NoSuchPlugin => {
+                anyhow::bail!("no plugin {namespace}/{name} is installed")
+            }
+            StoredChange::Malformed(why) => anyhow::bail!("{why}"),
         };
         // Without a proxy there is no global configuration to resolve
         // against: what is set here is shown, the rest is the proxy's.

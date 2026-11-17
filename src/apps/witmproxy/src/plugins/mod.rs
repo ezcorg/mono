@@ -5,7 +5,7 @@ use anyhow::{Context as _, Result};
 use cel_cxx::Activation;
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Row, Sqlite, Transaction, query, sqlite::SqliteRow};
-use tracing::{error, warn};
+use tracing::error;
 use wasmtime::component::Component;
 
 use crate::events::Event;
@@ -285,19 +285,8 @@ impl WitmPlugin {
         let limits_json: String = plugin_row
             .try_get("limits")
             .unwrap_or_else(|_| "{}".to_string());
-        plugin.limits = match serde_json::from_str(&limits_json) {
-            Ok(limits) => limits,
-            Err(e) => {
-                warn!(
-                    target: "plugins::limits",
-                    plugin_id = %plugin.id(),
-                    error = %e,
-                    "stored per-plugin limit overrides are malformed; \
-                     falling back to the global limits for this plugin"
-                );
-                crate::plugins::limits::LimitOverrides::default()
-            }
-        };
+        plugin.limits =
+            crate::plugins::limits::LimitOverrides::from_stored(&plugin.id(), &limits_json);
         let capabilities = query(
             "
             SELECT capability, config, granted

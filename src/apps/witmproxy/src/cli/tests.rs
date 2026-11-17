@@ -546,6 +546,7 @@ async fn recovery_set_by_command_survives_a_restart() -> Result<()> {
                 breaker_failures: None,
                 breaker_window_secs: None,
                 breaker_cooldown_secs: Some("manual".into()),
+                clear_limits: false,
             },
         ))
         .await?;
@@ -572,9 +573,88 @@ async fn recovery_set_by_command_survives_a_restart() -> Result<()> {
                 breaker_failures: Some("0".into()),
                 breaker_window_secs: None,
                 breaker_cooldown_secs: None,
+                clear_limits: false,
             },
         ))
         .await;
     assert!(refused.is_err(), "zero failures is refused");
+    Ok(())
+}
+
+/// Critique 5: stored limits that do not parse are not written over by a
+/// change (which would keep only its own fields); the command says how to
+/// clear them, and `--clear-limits` does. At load the plugin runs
+/// fail-closed.
+#[tokio::test]
+async fn a_malformed_row_is_not_written_over_and_loads_fail_closed() -> Result<()> {
+    use crate::plugins::limits::RecoveryPolicy;
+    let temp_dir = tempdir()?;
+    let temp_path = temp_dir.path();
+    let handler =
+        plugin::PluginHandler::new(create_test_config(temp_path), Instance::default(), true);
+    handler
+        .handle(&plugin::PluginCommands::Add(plugin::PluginAddArgs {
+            globals: Default::default(),
+            config: Default::default(),
+            auth: Default::default(),
+            source: test_component_path()?,
+            public_key: None,
+            recovery: None,
+            breaker: None,
+        }))
+        .await?;
+    let db = Db::from_path(temp_path.join("test.db"), "test_password").await?;
+    sqlx::query("UPDATE plugins SET limits = '{\"recovery\":\"fail-sideways\"}'")
+        .execute(&db.pool)
+        .await?;
+    let mut load_db = db.clone();
+    let runtime = Runtime::try_default()?;
+    let loaded = WitmPlugin::all(
+        &mut load_db,
+        &runtime.engine,
+        create_static_cel_env()?,
+        &crate::plugins::grants::shared()?,
+    )
+    .await?;
+    let plugin = loaded.into_iter().next().expect("installed");
+    assert_eq!(plugin.limits.recovery, Some(RecoveryPolicy::FailClosed));
+
+    let args = |clear| plugin::PluginRecoveryArgs {
+        globals: Default::default(),
+        config: Default::default(),
+        auth: Default::default(),
+        plugin_name: plugin.id(),
+        mode: Some("fail-open".into()),
+        buffer_bytes: None,
+        breaker: None,
+        breaker_failures: None,
+        breaker_window_secs: None,
+        breaker_cooldown_secs: None,
+        clear_limits: clear,
+    };
+    let refused = handler
+        .handle(&plugin::PluginCommands::Recovery(args(false)))
+        .await
+        .err()
+        .expect("refused");
+    assert!(
+        format!("{refused:#}").contains("--clear-limits"),
+        "{refused:#}"
+    );
+    let (stored,): (String,) = sqlx::query_as("SELECT limits FROM plugins")
+        .fetch_one(&db.pool)
+        .await?;
+    assert!(
+        stored.contains("fail-sideways"),
+        "nothing written: {stored}"
+    );
+
+    handler
+        .handle(&plugin::PluginCommands::Recovery(args(true)))
+        .await?;
+    let stored = crate::plugins::registry::stored_overrides(&db, "ezco", "wasm-test-component")
+        .await?
+        .expect("a row");
+    assert_eq!(stored.recovery, Some(RecoveryPolicy::FailOpen));
     Ok(())
 }

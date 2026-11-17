@@ -786,6 +786,10 @@ pub(crate) struct SetPluginRecoveryBody {
     /// At least 1, `manual`, or `inherit`.
     #[serde(default, deserialize_with = "word")]
     breaker_cooldown_secs: Option<String>,
+    /// Replace the stored overrides with this change alone: for a stored
+    /// row that does not parse, which is otherwise not written over (409).
+    #[serde(default)]
+    clear_limits: Option<bool>,
 }
 
 /// A string, or a number read as its digits.
@@ -816,7 +820,7 @@ struct PluginRecoveryReply {
 /// PUT /api/plugins/{namespace}/{name}/recovery -- set what happens when
 /// the plugin fails (its recovery mode, recording cap and breaker). Live
 /// at the plugin's next event; the plugin's grants are untouched.
-#[endpoint(security(("bearer" = [])), status_codes(200, 400, 401, 403, 404, 500))]
+#[endpoint(security(("bearer" = [])), status_codes(200, 400, 401, 403, 404, 409, 500))]
 async fn set_plugin_recovery(
     namespace: PathParam<String>,
     name: PathParam<String>,
@@ -844,11 +848,17 @@ async fn set_plugin_recovery(
     .map_err(|why| salvo::http::StatusError::bad_request().brief(why))?;
     let ns = namespace.into_inner();
     let plugin_name = name.into_inner();
+    use crate::plugins::registry::StoredChange;
     match registry
-        .set_plugin_recovery(&ns, &plugin_name, &change)
+        .set_plugin_recovery(
+            &ns,
+            &plugin_name,
+            &change,
+            body.clear_limits.unwrap_or(false),
+        )
         .await
     {
-        Ok(Some(overrides)) => {
+        Ok(StoredChange::Written(overrides)) => {
             let fails_open =
                 overrides.resolve(registry.global_limits()).recovery == RecoveryPolicy::FailOpen;
             res.render(salvo::writing::Json(PluginRecoveryReply {
@@ -857,7 +867,10 @@ async fn set_plugin_recovery(
             }));
             Ok(())
         }
-        Ok(None) => Err(salvo::http::StatusError::not_found().brief("Plugin not found")),
+        Ok(StoredChange::NoSuchPlugin) => {
+            Err(salvo::http::StatusError::not_found().brief("Plugin not found"))
+        }
+        Ok(StoredChange::Malformed(why)) => Err(salvo::http::StatusError::conflict().brief(why)),
         Err(e) => Err(crate::web::internal_error(
             "Failed to update the plugin's recovery settings",
             e,
