@@ -981,6 +981,44 @@ impl PluginHandler {
             None => (plugin_name.to_string(), "default".to_string()),
         };
 
+        // A running proxy is told through its management API
+        // (`PUT /api/plugins/{ns}/{name}/config`): it types the values as
+        // the plugin declares them, writes the database, and its next event
+        // has them. Written here, the database changed under a running
+        // proxy that never read it again until a restart (the live run of
+        // the notice). Only when no proxy answers is the database written
+        // here, for the next start. The server comes from the stored login
+        // or the local daemon, as for `add` and `remove`; `WITM_SERVER` and
+        // `WITM_TOKEN` are read as those commands' flags read them.
+        // TODO: `--server`/`--token` flags on `configure` itself.
+        if !set_values.is_empty() {
+            let auth = DaemonAuthArgs {
+                server: std::env::var("WITM_SERVER").ok(),
+                token: std::env::var("WITM_TOKEN").ok(),
+            };
+            if let Some(client) = self.daemon_client(&auth)? {
+                let mut config = std::collections::HashMap::new();
+                for kv in set_values {
+                    let (key, value) = kv.split_once('=').ok_or_else(|| {
+                        anyhow::anyhow!("Invalid format '{}': expected key=value", kv)
+                    })?;
+                    config.insert(key.to_string(), value.to_string());
+                }
+                let sent = client
+                    .put_json(
+                        &format!("/api/plugins/{namespace}/{name}/config"),
+                        &serde_json::json!({ "config": config }),
+                    )
+                    .await;
+                if Self::daemon_outcome(&client, sent, "Configuration updated").await? {
+                    println!(
+                        "Configuration updated for {namespace}/{name}: the running proxy uses it from its next event."
+                    );
+                    return Ok(());
+                }
+            }
+        }
+
         let db_password = self.config.db.resolve_password(&self.instance)?;
         let db = Db::from_path(self.config.db.db_path.clone(), db_password.expose()).await?;
         drop(db_password);
@@ -1106,7 +1144,7 @@ impl PluginHandler {
                 );
             }
             println!(
-                "Configuration updated for {}/{}. Restart the daemon for changes to take effect.",
+                "Configuration updated for {}/{}. No proxy answered: it takes effect when the proxy starts.",
                 namespace, name
             );
         }
