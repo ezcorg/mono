@@ -2600,7 +2600,11 @@ Store busy (`store-busy`), found while fixing:
 - Three times a cargo build on this VM failed once with "could not
   execute process `rustc` (never executed): No such file or directory"
   (once as `rustc -` reading an unrelated `ls` error as its program);
-  each passed on retry. Cause not found; builders ran side by side.
+  each passed on retry. Cause found in B: `/dev/null` had become a
+  regular file (something removed the device; the next `> /dev/null`
+  created a file), so `rustc -` read whatever was last "discarded", and
+  a moment without it was ENOENT. Restored with `mknod -m 666
+  /dev/null.new c 1 3 && mv -f /dev/null.new /dev/null` (22:41Z).
 - A binary linked in the dev shell carries `<cwd>/outputs/out/lib` first
   in its RUNPATH (the Nix ld wrapper with `$out` unset): harmless here,
   odd in a package.
@@ -2634,3 +2638,22 @@ Store busy (`store-busy`), found while fixing:
   largest part of the page's per-frame scroll work in a note with many
   fences (docs/scrolling.md). Not ours to change; worth an upstream
   question (a view fully drawn needs no viewport update).
+## Mission 8, B (found on the way)
+
+- `/dev/null` on this VM was a regular file at 22:41Z (70 bytes of a
+  shell's discarded output): the cause of A1's "rustc never executed"
+  and stdin-garbage failures. Restored as the device; whoever removes it
+  (a cleanup's `rm -rf` over `/dev`? a sandbox?) will do it again.
+- The tray reads `max_output` blank in a backend's form though the
+  daemon stores 16,384 for it (a number default saved, not shown back).
+- `annotate` set up from the command line stores every field's default
+  (`model` included), so the tray then says "its `model` setting" for a
+  value the user never chose.
+- Typing into the WebKitGTK window with `xdotool key`/`type` fails on
+  Xvfb (`XGetInputFocus returned the focused window of 1`); clicks and
+  the wheel work. Text can only be entered in a shot through a value
+  already stored.
+- The command line's `capability list` cannot say "shipped": the wire's
+  `component-info` has no such field (kept for the browser's stubs), so
+  annotate reads `icanhaz:annotate/annotate` there and `annotate` in the
+  tray.
