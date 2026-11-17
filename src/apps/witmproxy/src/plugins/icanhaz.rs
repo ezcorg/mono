@@ -680,10 +680,13 @@ pub async fn daemon_for_command(
                     data_dir: socket.parent().map(Path::to_path_buf),
                     why: format!("auto: the user's daemon; {}", resolution.reason),
                 }),
-                icanhaz_auto::Resolved::Child { .. } => Ok(child(format!(
-                    "auto: this instance's child, not running now; {}",
-                    resolution.reason
-                ))),
+                // Not `resolution.reason`: that says what a start would do
+                // ("starting … as a child"), and this starts nothing.
+                icanhaz_auto::Resolved::Child { .. } => Ok(child(
+                    "auto: this instance's child's socket; no daemon is running for this \
+                     instance now (`witm run` starts one)"
+                        .to_string(),
+                )),
                 icanhaz_auto::Resolved::None => anyhow::bail!(
                     "--plugins-icanhaz auto resolves to none here ({}): there is no daemon to \
                      talk to",

@@ -293,7 +293,9 @@ For a child (`child`, or `auto` resolved to one):
   socket `<dir>/icanhazd.sock` (`0600`), the operator's connection (the
   daemon checks the peer's uid; the client checks the socket's owner):
   `icanhaz … --daemon unix:<dir>/icanhazd.sock`, or, with nothing to look
-  up, `witm icanhaz <args>` (`witm icanhaz grants list`), which runs the
+  up, `witm icanhaz <args>` (`witm icanhaz grants list`; for a `--user`
+  instance `witm icanhaz --user grants list`: witm's own flags go after
+  `icanhaz`, as after every witm subcommand), which runs the
   `icanhaz` beside `witm` (else on `PATH`) against whichever daemon this
   instance uses, starting none, and says which on stderr. Where there are
   no Unix sockets (Windows), a child listens on a free loopback port
