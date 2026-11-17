@@ -2617,3 +2617,20 @@ Store busy (`store-busy`), found while fixing:
 - `pnpm --filter eznote dev` (frontend only) still serves whatever the
   workspace packages last built; `tauri dev` and `tauri build` now
   build them first.
+
+## Mission 8, D (found on the way)
+
+- `test-cli.sh`'s `^eznote$` (the default vault's window, m8 D4) also
+  matches a 10px helper window each eznote process has, named after the
+  binary: the case passes as soon as the app runs. A window-size filter
+  in `windows()` would make it exact.
+- WebKit measured each code window's tab strip a pixel wider than its
+  content (scrollWidth - clientWidth = 1): the strip's edge marks and its
+  wheel listener now ignore a 1px overflow (tab-strip.ts).
+- In Chromium the demo's window has a non-passive capture `touchstart`
+  listener with no script URL (not the editor's): not looked into.
+- CodeMirror measures every visible code view synchronously on every
+  scroll event of any scrolling ancestor (`DOMObserver.onScroll`): the
+  largest part of the page's per-frame scroll work in a note with many
+  fences (docs/scrolling.md). Not ours to change; worth an upstream
+  question (a view fully drawn needs no viewport update).
