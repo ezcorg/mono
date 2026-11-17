@@ -669,6 +669,39 @@ pub struct DbConfig {
     // sentinel, actionable error when absent).
     #[arg(long = "db-password", env = "DB_PASSWORD", default_if_missing = "")]
     pub db_password: Option<Secret>,
+
+    /// Where a new database's key goes when no password is given: `auto`
+    /// (the default) the native keychain if it is reachable (it accepts a
+    /// write and reads it back within 2 s; on Linux the Secret Service on
+    /// the session bus), else a 0600 key file beside the database;
+    /// `keychain` (an error when not reachable); `file`. Decided once, by
+    /// whichever command creates the database, and recorded beside it; an
+    /// existing database always follows its record (`witm db key move`
+    /// changes it).
+    #[arg(long = "db-key-source", env = "DB_KEY_SOURCE")]
+    pub db_key_source: Option<String>,
+}
+
+/// `--db-key-source`: where a new database's key goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySourceChoice {
+    Auto,
+    Keychain,
+    File,
+}
+
+impl KeySourceChoice {
+    /// Parse the option's value (unset: `auto`).
+    pub fn parse(value: Option<&str>) -> Result<Self> {
+        match value.map(str::trim) {
+            None | Some("" | "auto") => Ok(Self::Auto),
+            Some("keychain") => Ok(Self::Keychain),
+            Some("file") => Ok(Self::File),
+            Some(other) => {
+                anyhow::bail!("--db-key-source {other}: not one of auto, keychain, file")
+            }
+        }
+    }
 }
 
 impl DbConfig {
@@ -683,10 +716,9 @@ impl DbConfig {
         match &self.db_password {
             Some(secret) if !secret.is_empty() => Ok(secret.clone()),
             Some(_) => crate::util::secret::prompt("Database password"),
-            // Nothing supplied: a key file beside the database (`0600`, in
-            // the `0700` instance root) for a new database; for one that
-            // exists, the source its marker records, the keychain included
-            // (see `key_plan`).
+            // Nothing supplied: the source this database's marker records,
+            // or, for a new database, the one `--db-key-source` chooses
+            // (see `resolve_key`).
             None => {
                 let dir = self
                     .db_path
@@ -700,71 +732,132 @@ impl DbConfig {
                     crate::util::fs_secure::create_dir_secure(&dir)
                         .context("create the database's directory")?;
                 }
-                let app = instance.keychain_app();
-                let marker = dir.join(format!("{app}.key-source"));
-                let ways_out = "Set the DB_PASSWORD environment variable, pass --db-password \
-                                <value>,\n  or pass a bare --db-password to be prompted.";
-                let found = match key_plan(marker.exists(), self.db_path.exists()) {
-                    KeyPlan::Recorded => {
-                        ezdb::KeySource::default_for(&app, &dir).resolve().map(Some)
-                    }
-                    KeyPlan::ExistingOnly => {
-                        ezdb::KeySource::default_for(&app, &dir).resolve_existing()
-                    }
-                    KeyPlan::NewInFile => ezdb::KeySource::Recorded {
-                        marker,
-                        sources: vec![ezdb::KeySource::File(dir.join(format!("{app}.key")))],
-                    }
-                    .resolve()
-                    .map(Some),
-                }
-                .map_err(|e| {
-                    anyhow::anyhow!(
-                        "no database password was given and no key source is available:\n{e}\n  \
-                         {ways_out}"
-                    )
-                })?;
-                let Some(key) = found else {
-                    anyhow::bail!(
-                        "the database at {} exists but no password was provided, and nothing \
-                         records where its key is (no {app}.key-source beside it, no key in the \
-                         keychain or the key file).\n  {ways_out}",
-                        self.db_path.display()
-                    );
-                };
+                let choice = KeySourceChoice::parse(self.db_key_source.as_deref())
+                    .context("read --db-key-source")?;
+                let key = resolve_key(&dir, &self.db_path, &instance.keychain_app(), choice)?;
                 Ok(Secret::from(key.expose()))
             }
         }
     }
 }
 
-/// Where a database's key is looked for when no password is given.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KeyPlan {
-    /// The marker beside the database says which source holds the key:
-    /// that one alone, the keychain included, so nothing already installed
-    /// moves.
-    Recorded,
-    /// A database with no marker: a key that already exists somewhere
-    /// (keychain or key file, from before markers existed) is used and
-    /// recorded; none is created, since a fresh key would be the wrong one
-    /// pinned to it.
-    ExistingOnly,
-    /// A new database: a fresh key in the key file, never the keychain,
-    /// whichever command (`witm run`, `service install`, the CLI) is first.
-    /// A service started at boot cannot reach a login keychain, and on
-    /// macOS a keychain item is tied to the binary that made it.
-    NewInFile,
+/// The key sources of the database `app` keeps in `dir`: its keychain item,
+/// its key file. The marker beside the database names one of them.
+pub(crate) fn key_sources(dir: &std::path::Path, app: &str) -> Vec<ezdb::KeySource> {
+    vec![
+        ezdb::KeySource::Keychain {
+            service: app.to_string(),
+            account: "database".to_string(),
+        },
+        ezdb::KeySource::File(dir.join(format!("{app}.key"))),
+    ]
 }
 
-/// The [`KeyPlan`] for a database directory: whether the key-source marker
-/// and the database file exist.
-pub(crate) fn key_plan(marker_exists: bool, db_exists: bool) -> KeyPlan {
-    match (marker_exists, db_exists) {
-        (true, _) => KeyPlan::Recorded,
-        (false, true) => KeyPlan::ExistingOnly,
-        (false, false) => KeyPlan::NewInFile,
+/// The marker beside the database that records its key's source.
+pub(crate) fn key_marker(dir: &std::path::Path, app: &str) -> std::path::PathBuf {
+    dir.join(format!("{app}.key-source"))
+}
+
+/// The one decision about a database's key when no password is given
+/// (`docs/agent-2026-11-13/install.md`, "Mission 8: the database key"),
+/// shared by every command that opens the database, so `witm run` and
+/// `witm plugin add` cannot disagree: taken under the marker's `flock`,
+/// the marker written before the database is first opened.
+///
+/// - The marker exists: its source, alone, never created in. A recorded
+///   keychain this process cannot reach is the one error that says whose
+///   keychain holds the key and how to move it.
+/// - No marker, the database there (from before markers): as mission 7, a
+///   key a source already holds, recorded; none created.
+/// - Neither: `choice` decides. `auto`: the keychain if
+///   [`ezdb::probe_keychain`] says it is reachable, else the key file;
+///   `keychain`: the keychain, or an error naming `--db-key-source file`;
+///   `file`: the key file. Said once at info, with why.
+pub(crate) fn resolve_key(
+    dir: &std::path::Path,
+    db_path: &std::path::Path,
+    app: &str,
+    choice: KeySourceChoice,
+) -> Result<ezdb::Key> {
+    let marker = key_marker(dir, app);
+    let sources = key_sources(dir, app);
+    let key_file = dir.join(format!("{app}.key"));
+    let ways_out = "Set the DB_PASSWORD environment variable, pass --db-password <value>,\n  \
+                    or pass a bare --db-password to be prompted.";
+    let resolved = ezdb::resolve_or_create(&marker, db_path, &sources, || {
+        let keychain = ezdb::KeySource::Keychain {
+            service: app.to_string(),
+            account: "database".to_string(),
+        };
+        let file = ezdb::KeySource::File(key_file.clone());
+        match choice {
+            KeySourceChoice::File => Ok((
+                file,
+                format!(
+                    "a key file at {}: chosen with --db-key-source file",
+                    key_file.display()
+                ),
+            )),
+            KeySourceChoice::Keychain => match ezdb::probe_keychain(app) {
+                Ok(()) => Ok((
+                    keychain,
+                    "the keychain: chosen with --db-key-source keychain".into(),
+                )),
+                Err(why) => Err(ezdb::KeyError::Exhausted(format!(
+                    "  - --db-key-source keychain: the keychain is not reachable: {why}. Use \
+                     --db-key-source file for a key file beside the database"
+                ))),
+            },
+            KeySourceChoice::Auto => match ezdb::probe_keychain(app) {
+                Ok(()) => Ok((keychain, "the keychain: reachable".into())),
+                Err(why) => Ok((file, format!("a key file at {}: {why}", key_file.display()))),
+            },
+        }
+    });
+    let recorded = std::fs::read_to_string(&marker)
+        .map(|m| m.trim().to_string())
+        .unwrap_or_default();
+    let resolved = match resolved {
+        Ok(resolved) => resolved,
+        // Rule 4: the key is in a keychain this process cannot reach (a
+        // service started at boot, a shell with no session): one error, no
+        // second key, nothing touched.
+        Err(e) if recorded == "keychain" => {
+            let why = ezdb::probe_keychain(app).err();
+            match why {
+                Some(why) => anyhow::bail!(
+                    "the database at {}'s key is in the keychain of the session that created it \
+                     (as {marker} records), and this process cannot reach a keychain: {why}. \
+                     Nothing was created or changed. In a desktop session of this user, run \
+                     `witm db key move --to file` (add the same --instance or --user) to keep \
+                     the key in a 0600 file beside the database instead; then this start works \
+                     without a keychain.",
+                    db_path.display(),
+                    marker = marker.display()
+                ),
+                None => anyhow::bail!(
+                    "no database password was given and the recorded key source fails:\n{e}\n  \
+                     {ways_out}"
+                ),
+            }
+        }
+        // A database with no marker and no key anywhere: none is made, a
+        // fresh key could never open it (mission 7, critique 3).
+        Err(_) if !marker.exists() && db_path.exists() => anyhow::bail!(
+            "the database at {} exists but no password was provided, and nothing records where \
+             its key is (no {app}.key-source beside it, no key in the keychain or the key \
+             file).\n  {ways_out}",
+            db_path.display()
+        ),
+        Err(e) => anyhow::bail!(
+            "no database password was given and no key source is available:\n{e}\n  {ways_out}"
+        ),
+    };
+    match &resolved.created {
+        Some(why) => tracing::info!("the database's key: {why}"),
+        None => tracing::debug!(source = resolved.label, "the database's key"),
     }
+    Ok(resolved.key)
 }
 
 #[derive(Conf, Clone, Deserialize, Serialize, Default, Debug)]
@@ -1804,6 +1897,10 @@ pub struct UpdateScopedConfig {
 // `AppConfig`. See `crate::cli`.
 
 #[cfg(test)]
+#[path = "db_key_tests.rs"]
+mod db_key_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1843,27 +1940,16 @@ mod tests {
         }
     }
 
-    /// Where a database's key goes (critique of item 1, 2): a new database's
-    /// key is created in the key file, never the keychain; an existing one
-    /// follows its recorded source, keychain included; one with neither a
-    /// marker nor a found key gets none created (3).
-    #[test]
-    fn a_new_databases_key_is_the_file_and_an_existing_one_keeps_its_source() {
-        assert_eq!(key_plan(false, false), KeyPlan::NewInFile);
-        assert_eq!(key_plan(true, false), KeyPlan::Recorded);
-        assert_eq!(key_plan(true, true), KeyPlan::Recorded);
-        assert_eq!(key_plan(false, true), KeyPlan::ExistingOnly);
-    }
-
     fn db_in(dir: &std::path::Path) -> DbConfig {
         DbConfig {
             db_path: dir.join("witmproxy.db"),
             db_password: None,
+            db_key_source: None,
         }
     }
 
-    /// A fresh directory: the key file and a marker naming it, whatever
-    /// keychain the machine has.
+    /// A fresh directory with no keychain reachable (this machine has no
+    /// session bus): the key file and a marker naming it.
     #[test]
     fn a_fresh_database_gets_its_key_in_the_key_file() {
         let dir = tempfile::tempdir().expect("tempdir");

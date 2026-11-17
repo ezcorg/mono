@@ -95,6 +95,9 @@ pub enum KeyError {
         recorded: String,
         detail: String,
     },
+    /// A step of moving the key failed ([`move_key`]).
+    #[error("moving the database key failed at {step:?}: {detail}")]
+    Move { step: MoveStep, detail: String },
 }
 
 /// How to obtain the key. `Keychain` and `File` create a fresh random key on
@@ -404,20 +407,472 @@ fn resolve_keychain(service: &str, account: &str, create: Create) -> Result<Key,
         account: account.to_string(),
         source,
     };
-    let entry = keyring::Entry::new(service, account).map_err(kc)?;
-    match entry.get_password() {
-        Ok(existing) => Ok(Key::from(existing)),
-        Err(keyring::Error::NoEntry) => {
+    let keychain = keychain();
+    match keychain.get(service, account).map_err(kc)? {
+        Some(existing) => Ok(Key::from(existing)),
+        None => {
             if create == Create::Never {
                 return Err(missing(format!(
                     "keychain item `{service}/{account}` does not exist"
                 )));
             }
             let key = Key::generate();
-            entry.set_password(key.expose()).map_err(kc)?;
+            keychain.set(service, account, key.expose()).map_err(kc)?;
             Ok(key)
         }
-        Err(e) => Err(kc(e)),
+    }
+}
+
+// ==============================================================================
+// The keychain, behind a seam
+// ==============================================================================
+//
+// Every keychain read and write of this crate goes through [`keychain()`]:
+// the platform's (`keyring`: macOS Keychain, Windows Credential Manager,
+// the Secret Service on Linux) unless a test put a fake in its place with
+// [`set_keychain`]. The real one is not reachable on a build machine (no
+// session bus), so a fake is how the keychain paths are tested at all.
+
+/// A keychain: items by service and account.
+pub trait Keychain: Send + Sync {
+    /// The item's secret; `None` when there is no such item.
+    fn get(&self, service: &str, account: &str) -> Result<Option<String>, keyring::Error>;
+    /// Create or replace the item.
+    fn set(&self, service: &str, account: &str, secret: &str) -> Result<(), keyring::Error>;
+    /// Remove the item; no such item is not an error.
+    fn delete(&self, service: &str, account: &str) -> Result<(), keyring::Error>;
+    /// Why this keychain cannot be reached without trying it, when that is
+    /// known (on Linux: no session bus to find a Secret Service on).
+    fn unreachable_reason(&self) -> Option<String> {
+        None
+    }
+}
+
+/// The platform's keychain, through `keyring`.
+pub struct PlatformKeychain;
+
+impl Keychain for PlatformKeychain {
+    fn get(&self, service: &str, account: &str) -> Result<Option<String>, keyring::Error> {
+        match keyring::Entry::new(service, account)?.get_password() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn set(&self, service: &str, account: &str, secret: &str) -> Result<(), keyring::Error> {
+        keyring::Entry::new(service, account)?.set_password(secret)
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<(), keyring::Error> {
+        match keyring::Entry::new(service, account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn unreachable_reason(&self) -> Option<String> {
+        // The Secret Service is found on the session bus; with no address
+        // for one, `keyring` would only fail after trying to autolaunch.
+        let linux = cfg!(all(unix, not(target_os = "macos")));
+        let no_bus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none_or(|a| a.is_empty());
+        (linux && no_bus).then(|| "no session bus (DBUS_SESSION_BUS_ADDRESS is unset)".to_string())
+    }
+}
+
+fn keychain_slot() -> &'static std::sync::RwLock<std::sync::Arc<dyn Keychain>> {
+    static SLOT: std::sync::OnceLock<std::sync::RwLock<std::sync::Arc<dyn Keychain>>> =
+        std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::RwLock::new(std::sync::Arc::new(PlatformKeychain)))
+}
+
+/// The keychain this process uses: the platform's, or a test's.
+pub fn keychain() -> std::sync::Arc<dyn Keychain> {
+    keychain_slot()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+/// Use `keychain` in place of the platform's, for the rest of the process
+/// (tests: [`MemoryKeychain`]).
+pub fn set_keychain(keychain: std::sync::Arc<dyn Keychain>) {
+    *keychain_slot()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = keychain;
+}
+
+/// An in-memory keychain for tests: every service unreachable (as on a
+/// machine with no keychain) until [`MemoryKeychain::reachable`] opens it,
+/// so tests that share the process-wide slot and expect no keychain still
+/// see none.
+#[derive(Default)]
+pub struct MemoryKeychain {
+    items: std::sync::Mutex<std::collections::HashMap<(String, String), String>>,
+    open: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Services whose `set` fails (a step of a move made to fail).
+    failing_writes: std::sync::Mutex<std::collections::HashSet<String>>,
+}
+
+impl MemoryKeychain {
+    /// Make `service` reachable (`true`) or not.
+    pub fn reachable(&self, service: &str, reachable: bool) {
+        let mut open = self
+            .open
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if reachable {
+            open.insert(service.to_string());
+        } else {
+            open.remove(service);
+        }
+    }
+
+    /// Make every `set` on `service` fail (`true`) or not.
+    pub fn fail_writes(&self, service: &str, fail: bool) {
+        let mut failing = self
+            .failing_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if fail {
+            failing.insert(service.to_string());
+        } else {
+            failing.remove(service);
+        }
+    }
+
+    /// The items of `service`, by account (tests: nothing left behind).
+    pub fn accounts(&self, service: &str) -> Vec<String> {
+        let items = self
+            .items
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut accounts: Vec<String> = items
+            .keys()
+            .filter(|(s, _)| s == service)
+            .map(|(_, a)| a.clone())
+            .collect();
+        accounts.sort();
+        accounts
+    }
+
+    fn check(&self, service: &str) -> Result<(), keyring::Error> {
+        let open = self
+            .open
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if open.contains(service) {
+            Ok(())
+        } else {
+            Err(keyring::Error::NoStorageAccess(
+                "the test's keychain is not reachable for this service".into(),
+            ))
+        }
+    }
+}
+
+impl Keychain for MemoryKeychain {
+    fn get(&self, service: &str, account: &str) -> Result<Option<String>, keyring::Error> {
+        self.check(service)?;
+        let items = self
+            .items
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(items
+            .get(&(service.to_string(), account.to_string()))
+            .cloned())
+    }
+
+    fn set(&self, service: &str, account: &str, secret: &str) -> Result<(), keyring::Error> {
+        self.check(service)?;
+        let failing = self
+            .failing_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(service);
+        if failing {
+            return Err(keyring::Error::PlatformFailure(
+                "a write made to fail".into(),
+            ));
+        }
+        self.items
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                (service.to_string(), account.to_string()),
+                secret.to_string(),
+            );
+        Ok(())
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<(), keyring::Error> {
+        self.check(service)?;
+        self.items
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&(service.to_string(), account.to_string()));
+        Ok(())
+    }
+}
+
+/// How long [`probe_keychain`] waits for the keychain.
+pub const PROBE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether the keychain accepts a write for `service` and reads it back,
+/// within [`PROBE_DEADLINE`]: `Err(why)` when not. The probe item (a fresh
+/// account under `service`) is removed again; one that cannot be removed
+/// makes the keychain count as not reachable. A keychain that would show a
+/// prompt (a locked collection) does not answer in time: not reachable, and
+/// the thread left waiting on it is abandoned, never joined.
+pub fn probe_keychain(service: &str) -> Result<(), String> {
+    let keychain = keychain();
+    if let Some(why) = keychain.unreachable_reason() {
+        return Err(why);
+    }
+    let service = service.to_string();
+    let account = format!(
+        "probe-{}",
+        Key::generate().expose().get(..16).unwrap_or("x")
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let secret = Key::generate();
+        let tried = (|| -> Result<(), String> {
+            keychain
+                .set(&service, &account, secret.expose())
+                .map_err(|e| format!("it refused a write ({e})"))?;
+            let read = keychain.get(&service, &account);
+            let removed = keychain.delete(&service, &account);
+            match read {
+                Ok(Some(back)) if back == secret.expose() => {}
+                Ok(_) => return Err("it did not read back what it was given".to_string()),
+                Err(e) => return Err(format!("it refused a read ({e})")),
+            }
+            removed.map_err(|e| format!("its probe item could not be removed ({e})"))
+        })();
+        let _ = tx.send(tried);
+    });
+    match rx.recv_timeout(PROBE_DEADLINE) {
+        Ok(tried) => tried,
+        Err(_) => Err(format!(
+            "it did not answer within {PROBE_DEADLINE:?} (a locked collection waiting on a prompt?)"
+        )),
+    }
+}
+
+// ==============================================================================
+// A new database's source, chosen under the lock
+// ==============================================================================
+
+/// What [`resolve_or_create`] found.
+#[derive(Debug)]
+pub struct Resolution {
+    pub key: Key,
+    /// The source that holds the key now (`keychain`, `file`).
+    pub label: &'static str,
+    /// `Some(why)` when this call created the key (and the marker), with
+    /// why that source was chosen; `None` when it opened what was there.
+    pub created: Option<String>,
+}
+
+/// The key of the database `db` whose marker is `marker`, every step under
+/// the marker's lock, so racing processes agree:
+///
+/// - a marker: the source it records, from `recorded`, alone, never
+///   created in;
+/// - no marker and the database there (from before markers): a key one of
+///   `recorded` already holds, recorded; none is created;
+/// - neither: `choose()` names the source to create in and why (a probe of
+///   the keychain may run here, under the lock), the key is created there,
+///   then the marker written, before anything opens the database.
+pub fn resolve_or_create(
+    marker: &std::path::Path,
+    db: &std::path::Path,
+    recorded: &[KeySource],
+    choose: impl FnOnce() -> Result<(KeySource, String), KeyError>,
+) -> Result<Resolution, KeyError> {
+    let marker_io = |source: std::io::Error| KeyError::Marker {
+        path: marker.to_path_buf(),
+        source,
+    };
+    let lock = lock_beside(marker).map_err(marker_io)?;
+    let marker_exists = marker.exists();
+    if marker_exists || db.exists() {
+        // As before: the marker decides, or what already holds a key.
+        drop(lock);
+        let source = KeySource::Recorded {
+            marker: marker.to_path_buf(),
+            sources: recorded.to_vec(),
+        };
+        let key = if marker_exists {
+            source.resolve()?
+        } else {
+            source.resolve_existing()?.ok_or_else(|| {
+                KeyError::Exhausted(
+                    "  - the database exists, no marker records its key's source, and no \
+                     source holds a key"
+                        .to_string(),
+                )
+            })?
+        };
+        let label = std::fs::read_to_string(marker)
+            .ok()
+            .and_then(|l| recorded.iter().find(|s| s.label() == l.trim()))
+            .map_or("recorded", KeySource::label);
+        return Ok(Resolution {
+            key,
+            label,
+            created: None,
+        });
+    }
+    let (source, why) = choose()?;
+    let key = source.resolve()?;
+    if let Some(parent) = marker.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(marker_io)?;
+    }
+    std::fs::write(marker, format!("{}\n", source.label())).map_err(marker_io)?;
+    drop(lock);
+    Ok(Resolution {
+        key,
+        label: source.label(),
+        created: Some(why),
+    })
+}
+
+// ==============================================================================
+// Moving a key between sources
+// ==============================================================================
+
+/// The steps of [`move_key`], in order; a test makes one fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveStep {
+    /// The key written to the other source.
+    Write,
+    /// The database opened with the key read back from it.
+    Verify,
+    /// The marker updated to name it.
+    Marker,
+    /// The old copy removed.
+    RemoveOld,
+}
+
+/// Move the key recorded in `marker` from its source in `sources` to the
+/// one labelled `to`, under the marker's lock (so no command reads the
+/// marker mid-move): read it from the recorded source; write it to `to`
+/// (a key file `0600`, created new; a keychain item); read it back from
+/// there and check it with `verify` (open the database with it); write the
+/// marker; remove the old copy last. Before the marker is written, any
+/// failure leaves the old source recorded and holding the key (the new
+/// copy is removed again when it can be); after, the new one is recorded
+/// and holds it. `fail_at` makes a step fail (tests). Returns the labels
+/// moved from and to.
+pub fn move_key(
+    marker: &std::path::Path,
+    sources: &[KeySource],
+    to: &str,
+    verify: impl FnOnce(&Key) -> Result<(), String>,
+    fail_at: Option<MoveStep>,
+) -> Result<(&'static str, &'static str), KeyError> {
+    let marker_io = |source: std::io::Error| KeyError::Marker {
+        path: marker.to_path_buf(),
+        source,
+    };
+    let failed = |step: MoveStep, detail: String| KeyError::Move { step, detail };
+    let _lock = lock_beside(marker).map_err(marker_io)?;
+    let recorded = std::fs::read_to_string(marker).map_err(marker_io)?;
+    let recorded = recorded.trim();
+    let from = sources
+        .iter()
+        .find(|s| s.label() == recorded)
+        .ok_or_else(|| KeyError::UnknownRecordedSource {
+            path: marker.to_path_buf(),
+            recorded: recorded.to_string(),
+        })?;
+    let target = sources.iter().find(|s| s.label() == to).ok_or_else(|| {
+        KeyError::UnknownRecordedSource {
+            path: marker.to_path_buf(),
+            recorded: to.to_string(),
+        }
+    })?;
+    if from.label() == target.label() {
+        return Err(failed(
+            MoveStep::Write,
+            format!("the key is already held by the {to}"),
+        ));
+    }
+    let key = from.lookup()?.ok_or_else(|| KeyError::RecordedKeyMissing {
+        path: marker.to_path_buf(),
+        recorded: recorded.to_string(),
+        detail: format!("{from:?} holds no key"),
+    })?;
+    // Undo a new copy that is not recorded (best effort: what is left of it
+    // holds the same key and is never consulted while the marker names the
+    // old source).
+    let undo = |target: &KeySource| {
+        let _ = remove(target);
+    };
+    let inject = |step: MoveStep| -> Result<(), KeyError> {
+        if fail_at == Some(step) {
+            return Err(failed(step, "made to fail".to_string()));
+        }
+        Ok(())
+    };
+    // 1. Write.
+    inject(MoveStep::Write)?;
+    if let Err(e) = store(target, &key) {
+        undo(target);
+        return Err(failed(MoveStep::Write, e.to_string()));
+    }
+    // 2. Verify with what reads back.
+    let verified = inject(MoveStep::Verify).and_then(|()| {
+        let back = target
+            .lookup()?
+            .ok_or_else(|| failed(MoveStep::Verify, "nothing reads back".to_string()))?;
+        verify(&back).map_err(|detail| failed(MoveStep::Verify, detail))
+    });
+    if let Err(e) = verified {
+        undo(target);
+        return Err(e);
+    }
+    // 3. The marker: from here the new source is the database's.
+    if let Err(e) = inject(MoveStep::Marker)
+        .and_then(|()| std::fs::write(marker, format!("{}\n", target.label())).map_err(marker_io))
+    {
+        undo(target);
+        return Err(e);
+    }
+    // 4. The old copy, last.
+    inject(MoveStep::RemoveOld)?;
+    remove(from).map_err(|e| failed(MoveStep::RemoveOld, e.to_string()))?;
+    Ok((from.label(), target.label()))
+}
+
+/// Write `key` to `source` (a key file created new, a keychain item).
+fn store(source: &KeySource, key: &Key) -> Result<(), String> {
+    match source {
+        KeySource::File(path) => write_private(path, key.expose())
+            .map_err(|e| format!("key file {}: {e}", path.display())),
+        KeySource::Keychain { service, account } => keychain()
+            .set(service, account, key.expose())
+            .map_err(|e| format!("keychain `{service}/{account}`: {e}")),
+        other => Err(format!("{} cannot be written to", other.label())),
+    }
+}
+
+/// Remove what `source` holds.
+fn remove(source: &KeySource) -> Result<(), String> {
+    match source {
+        KeySource::File(path) => match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("key file {}: {e}", path.display())),
+        },
+        KeySource::Keychain { service, account } => keychain()
+            .delete(service, account)
+            .map_err(|e| format!("keychain `{service}/{account}`: {e}")),
+        other => Err(format!("{} cannot be removed from", other.label())),
     }
 }
 

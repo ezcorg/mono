@@ -23,7 +23,10 @@ use anyhow::{Context as _, Result};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
-pub use key::{Key, KeyError, KeySource};
+pub use key::{
+    Key, KeyError, KeySource, Keychain, MemoryKeychain, MoveStep, Resolution, keychain, move_key,
+    probe_keychain, resolve_or_create, set_keychain,
+};
 
 /// A pool over one encrypted SQLite file.
 #[derive(Clone)]
