@@ -2580,3 +2580,40 @@ Store busy (`store-busy`), found while fixing:
   once run beside `workspace` and `layout`; it passes alone.
 - `codeblock-shadow.test.ts`'s two "stand-in's write fails" cases fail
   on the base (e86341a3) too, alone, every run here.
+## Mission 8, A1 (found on the way)
+
+- The `=2.10.1` pins in both Tauri apps' `Cargo.toml` say
+  `tauri-runtime-wry` lags on crates.io; it no longer does (2.12.4 beside
+  `tauri` 2.12.6 today). Moving both apps to 2.12 (crates and npm
+  together) is now possible, and rewrites much of `Cargo.lock`.
+- ezfilter (`src/apps/ezfilter`) has the tray's old mismatch:
+  `@tauri-apps/api ^2.11.1` against the workspace's `tauri` 2.10.3. No
+  gate builds it.
+- The tray reads `ICANHAZ_WS_BIND`/`ICANHAZ_WT_BIND` without `icanhazd`'s
+  `none`, and `expect`s on a malformed `ICANHAZ_WT_BIND`,
+  `ICANHAZ_REGISTRY_BIND` or `ICANHAZ_IROH_BIND`: a typo panics the tray
+  in `setup` instead of showing in its error banner.
+- AppImage bundles fail on this NixOS VM for both apps (deb and rpm
+  work): the tray's at copying libayatana-appindicator (a path built from
+  pkg-config output with `-L` flags left in it), eznote's at
+  `/usr/bin/xdg-open`. `check-release.sh --bundles deb,rpm` here.
+- Three times a cargo build on this VM failed once with "could not
+  execute process `rustc` (never executed): No such file or directory"
+  (once as `rustc -` reading an unrelated `ls` error as its program);
+  each passed on retry. Cause not found; builders ran side by side.
+- A binary linked in the dev shell carries `<cwd>/outputs/out/lib` first
+  in its RUNPATH (the Nix ld wrapper with `$out` unset): harmless here,
+  odd in a package.
+- `pnpm install` (not frozen) also reshuffles two unrelated `vitest`
+  peer snapshots and a lefthook `cpu` line in `pnpm-lock.yaml`.
+- The builder rules' worktree setup inits only the Rust submodules;
+  eznote needs the three TypeScript ones too, and `pnpm install
+  --frozen-lockfile` succeeds without them (the build fails later).
+- `check-icanhaz.sh` (so CI) runs `build-wasm.sh` without `--check`, so
+  a fixture left uncommitted is rebuilt in CI and never reported. With
+  the fixtures reproducible it could check, but `rust-toolchain.toml`
+  says `stable`, so CI's rustc moves ahead of the dev shell's and the
+  check would fail on every Rust release until the shell follows.
+- `pnpm --filter eznote dev` (frontend only) still serves whatever the
+  workspace packages last built; `tauri dev` and `tauri build` now
+  build them first.
