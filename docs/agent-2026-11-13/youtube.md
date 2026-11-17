@@ -936,6 +936,35 @@ the bounds:
   cannot become a plugin page (a page needs the bearer, and `sandbox`
   forbids the agent's script). Left as it is; a finding for the lead.
 
+**Code critique (fix round D).**
+
+| finding | what changed |
+|---|---|
+| 1 a chain plugin forges a page request | no plugin in the chain matches an event naming the reserved host (`verdict_for`); a run returning one outside a page run is the plugin's failure under its policy |
+| 2 userinfo bypasses the reserved check | the host is read after the last `@` |
+| 3 `plugins:*:read` reads pages | pages and tickets need the ACL action `pages` |
+| 8 ACL raw path vs router decoded path | a percent sign in a plugin, tenant or group segment makes the resource `Unknown` |
+| 4 one caller uses up the tickets | 8 alive per caller, its own oldest evicted; 64 in all |
+| 5 a leaked ticket is readable cross-origin, outlives its plugin | no CORS on `/plugin-pages/…`; a ticket records the plugin's subject and opens nothing for another publisher's plugin |
+| 12 no concurrency bound | 4 page runs per plugin at once; a fixed 503 past it |
+| 6 CLI prints plugin bytes to a terminal | controls but newline and tab shown as `\x..` on a terminal; `--raw` |
+| 7 the sandbox allows more than said | `X-DNS-Prefetch-Control: off`; the list below corrected |
+| 13 | `.context()`, `expect()` |
+| 9, 10, 11 (tests) | not done this round (see the report) |
+| N1 noshorts answers any site | not done this round |
+
+**What a hostile plugin's page can do (corrected):** show text,
+inline-styled markup, `data:` images and links; so it can lie and phish.
+In browsers that do not put them under CSP, `dns-prefetch`/`preconnect`
+hints may leak a lookup despite `X-DNS-Prefetch-Control: off`, and a
+`<meta http-equiv=refresh>` may navigate without a click where the
+browser honours it under `sandbox`. **What it cannot:** run script; load,
+post or frame anything; set or read cookies or storage of the web UI's
+origin; see the caller's token or headers; see or answer another
+plugin's page, or be handed one forged by a plugin in the chain; *send* a
+redirect; serve more than 1 MiB or hold the request past its time; run
+more than four at once; be reached through the proxy.
+
 Tested (`plugins/pages_tests.rs`, `proxy/reserved.rs`, the ytfilter
 end-to-end test): the adversarial component's `page-*` modes, each
 asserting what reaches the client, and the reserved name refused

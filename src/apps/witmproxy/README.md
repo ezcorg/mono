@@ -494,7 +494,7 @@ A plugin can serve pages on witmproxy's own origin, for the operator
 (ytfilter's review page is one):
 
 ```sh
-witm plugin page ezco/ytfilter review          # prints the page
+witm plugin page ezco/ytfilter review          # prints the page (controls shown as \x.. on a terminal; --raw as served)
 witm plugin page ezco/ytfilter review --open   # prints a URL for a browser
 ```
 
@@ -509,7 +509,8 @@ so every page request a plugin sees is one witmproxy built.
 
 **What the host does.** `GET /api/plugins/{namespace}/{name}/pages/{path}`
 is an admin route (the bearer: the local operator token or a login; the
-ACL reads it as reading the plugin). witmproxy builds `GET
+ACL action is `pages`, `plugins:<namespace>/<name>:pages`, not `read`:
+listing plugins does not read what they show). witmproxy builds `GET
 https://pages.witm.invalid/<path>[?query]` with one fixed header
 (`accept`) and none of the caller's (no `Authorization`, cookie, address
 or user agent), delivers it to the named plugin alone (not the chain:
@@ -524,7 +525,7 @@ no other plugin sees it or the answer), and writes the response itself:
   'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none';
   frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer`, `Cache-Control: no-store`,
-  `Cross-Origin-Resource-Policy: same-origin`;
+  `Cross-Origin-Resource-Policy: same-origin`, `X-DNS-Prefetch-Control: off`;
 - anything else is a fixed sentence: 404 (no such plugin, disabled, no
   grant admitting the page, the request handed back or `none`, the
   plugin's own 404, a path or query over 1024 bytes) or 502 (a redirect,
@@ -541,8 +542,10 @@ plugin's global configuration.
 **In a browser.** `--open` asks for a ticket (`POST
 /api/plugins/{namespace}/{name}/pages/tickets {"path": …}`) and prints
 `https://<web origin>/plugin-pages/<ticket>`; it does not start a
-browser. The URL is the credential: one page of one plugin, five
-minutes, 256 random bits, at most 64 alive, never logged. Anyone with
+browser. The URL is the credential: one page of one plugin (refused once
+another publisher's plugin is installed under the id), five minutes, 256
+random bits, 8 alive per caller (its oldest gives way) and 64 in all,
+never logged, and served without CORS headers. Anyone with
 the URL can open that page until it expires. The `sandbox` CSP gives the
 page an opaque origin: no script runs, and it cannot reach the API or
 Swagger's stored token.
@@ -550,9 +553,12 @@ Swagger's stored token.
 **What a hostile plugin's page can do**: show text, inline-styled markup,
 `data:` images and links (a click leaves the page with no referrer), so
 it can lie and phish. **What it cannot**: run script, load, post or frame
-anything, set cookies, redirect, see the caller's token or headers, see
-or answer another plugin's page, serve more than 1 MiB or hold the
-request past its time. A web page elsewhere cannot read a page either:
+anything, set cookies, send a redirect, see the caller's token or
+headers, see or answer another plugin's page (nor be handed one forged
+by a plugin in the chain), serve more than 1 MiB, hold the request past
+its time, or run more than four at once (a fixed 503). (A
+`<meta http-equiv=refresh>` may still navigate in a browser that honours
+it under `sandbox`, and DNS hints may leak a lookup where not under CSP.) A web page elsewhere cannot read a page either:
 the route needs the bearer, which a browser never attaches by itself, so
 it gets the 401 whatever CORS allows. (With `auth.enabled = false` the
 whole admin API, pages included, is open to anything that reaches it.)
