@@ -2400,8 +2400,7 @@ Store busy (`store-busy`), found while fixing:
 - `witm plugin configure` writes the database directly even when the proxy
   runs (no `ApiClient` path), so the running proxy does not see the change
   until a reload.
-- Not done in item 4 (recovery): the breaker's wiring into the chain, its
-  views, `witm plugin breaker reset`; the section 2 measurements; finding
+- Not done in item 4 (recovery): finding
   13: the task `proxy/mod.rs` spawns to drive a guest-streamed body
   (`keep_store_driven`, and the content path's `run_concurrent`) drops its
   result, so a guest that fails mid-body is not logged with the plugin's
@@ -2464,3 +2463,11 @@ Store busy (`store-busy`), found while fixing:
   proxy port through blind (`proxy/transparent.rs`, `to_us`): the same
   identity laundering T1 refused for CONNECT, if a transparent client can
   reach that port.
+- One proxy per instance (lead's T3, not done): a second `witm run` on
+  the same instance root with free ports takes over `services.json` and
+  the operator token; `witm run` should hold an `flock` on `<instance
+  root>/witm.lock` for its lifetime and a second one fail with "already
+  running (pid ...)".
+- The per-tenant recording share takes a small mutex per recorded frame
+  (`RecordingBudget::reserve`); fine for fail-open plugins' frames, but
+  a sharded counter would avoid it.

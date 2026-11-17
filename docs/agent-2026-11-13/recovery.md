@@ -447,20 +447,80 @@ plugin; the recording's costs; the breaker as a state machine.
 - A failure past the cap is logged by the breach recorder (capped at 32
   warnings a plugin, as every breach) and named in the refusal's error.
 
+**Second pass (the breaker wired, the code critique).**
+
+- The breaker acts. The proxy reads the origin (normalised host,
+  `Sec-Fetch-Site` class) once from the client's request and hands it
+  to the request, response and content chains (`handle_event_from`); the
+  key is (resolved tenant id, plugin, host), timers use the no-host key.
+  Admission comes before the scope-error and start branches; covered
+  traffic is skipped untouched (fail-open) or refused with the fixed 502
+  (fail-closed). The probe's guard spans the run. Counted: a failure on
+  a countable request that was not the upstream's (the body failed, or
+  the relay was cut while the guest waited on the upstream: the body
+  producer now stamps "waiting"), and under fail-open only a recovered
+  one; under fail-closed a scope error and a failure to start count too.
+  The brief's list says "any failure under fail-closed"; the design's
+  "nothing is counted" for the upstream's failure and stall is kept for
+  both policies, as it is the plugin's breaker, not the upstream's.
+  Breakers close on a recovery change, an update and a restart.
+- Views and reset: the plugin resource and `witm plugin list` show the
+  tripped breakers of the tenants the caller may read (its own; others
+  with `tenants:<id>:read`; the anonymous traffic's with `tenants:*:read`;
+  everything with authentication off), escaped. `witm plugin breaker
+  reset <id> [--host]` and `POST .../breaker/reset`, scoped the same way;
+  with no proxy, a sentence.
+- A scope error at CONNECT intercepts (the chain then applies the
+  policy); authority held but unavailable (a lapsed lease, a poisoned
+  copy, an expired slot) is a scope error, a refused or revoked grant
+  still a no-match. So with `--plugins-icanhaz-lease` and the daemon away
+  past it, a fail-closed plugin refuses its traffic.
+- The lead's additions: a CONNECT to witm's own proxy port is refused
+  (403, warned once per client); a proxy variable naming witm's own
+  listener is not passed to the child daemon.
+
+**Code critique (of the first pass).**
+
+| # | finding | what changed |
+|---|---|---|
+| 1 | An update without `?recovery=` ran with no overrides until a restart | the install merges the stored row's overrides for the same publisher; another publisher's are dropped and the install says so; the `COALESCE` is gone |
+| 2 | A CONNECT scope error tunnelled blind | it is in scope for interception; the chain applies the policy (proxy test: 502 where it was 200) |
+| 3 | Authority held but unavailable read as "no match" | `ScopeVerdict::Error` for a lapsed lease, a poisoned copy, an expired slot; the mission-6 lease test checks fail-closed (502) and fail-open (skipped) |
+| 4 | One recording budget for all tenants | a quarter of the total per tenant |
+| 5 | A malformed row reset the policy; the next change wiped it | it loads fail-closed with one warning; a change refuses to write over it (409) and `--clear-limits` replaces it |
+| 6 | No upper bound on the breaker's numbers | failures ≤ 1,000, window and cool-down ≤ 86,400 s, `checked_add`, the record trimmed to N |
+| 7 | Fail-open exits that refused with the tee already released | the returned event is validated and taken back before the release; an error there is a failure under the policy (in the wiring commit; no test of its own) |
+| 8, 9 | Tests that did not prove their claims | the budget per k; the returned error shown recovered and refused fail-closed; the reset for request, response and a later plugin |
+| 10 | Error text reached the client | fixed texts, the error logged (no test: needs a host-side conversion failure) |
+| 11 | The table leaked, logged under its lock, a stale failure in half-open | a table only on a counted failure; logs after the lock; a non-probe failure while tripped is ignored (the old "one at a time" rule already excluded it) |
+| 12 | Races around the side map | inserted only for the plugin still in the map, cleared after `replace_plugin`'s swap; storage through `overrides_of` (no deterministic race test) |
+| 13 | Conventions; a timeout read as unreachable; `--plugin-recovery` took any word | `.context()`; only a refused connection falls back to the database; the flag takes its two words |
+
+**Measured** (release build, `src/scripts/measure-recovery.sh`; one
+process per row; this VM, shared with another builder):
+
+| plugin | body | fail-closed req/s | fail-open req/s | fail-closed peak RSS | fail-open peak RSS |
+|---|---|---|---|---|---|
+| reads and rewrites | 64 KiB | 4,180 | 4,222 | 65.6 MiB | 66.6 MiB |
+| reads and rewrites | 1 MiB | 499 | 475 | 70.7 MiB | 68.5 MiB |
+| reads and rewrites | 16 MiB | 25.1 | 25.1 | 144.2 MiB | 143.8 MiB |
+| reads nothing | 64 KiB | 8,323 | 8,607 | 58.1 MiB | 58.6 MiB |
+| reads nothing | 1 MiB | 1,656 | 1,656 | 59.5 MiB | 59.9 MiB |
+| reads nothing | 16 MiB | 123 | 122 | 75.4 MiB | 74.6 MiB |
+
+Through the registry (`perf_tests::measure_recovery_costs`: a content
+event, the plugin, the client's body drained), one event at a time, for
+three seconds a row. Fail-open costs nothing measurable here: the record
+holds shared handles to frames the pipeline holds anyway while the
+plugin reads them, and is released when the run ends (before the first
+pass's fix it went on recording what the client pulled). The rows differ
+from each other within the machine's noise (load 3 to 7 from another
+builder). Not measured: many events in flight at once, where recordings
+live side by side up to the total and the per-tenant share; the design's
+"the record is not the dominant term" holds for one event, as here.
+
 **Not built.**
 
-- The breaker's wiring: an origin (normalised host, request class)
-  computed once by the proxy from the client's request and passed to the
-  registry for the request, response and content events; admission
-  before each plugin, the outcome after (with the "whose stall" filter,
-  which needs the body producer to stamp "waiting on the upstream" apart
-  from "moved"); the `breaker` view on the plugin resource and in `witm
-  plugin list`; `witm plugin breaker reset` and `POST
-  .../breaker/reset`; closing a plugin's breakers on a policy change or
-  an update. Until then `--plugin-breaker*` are validated and inert,
-  and no end-to-end breaker test exists (trip, covered traffic without a
-  guest call, other host unaffected, fail-closed never forwards, reset).
-- The measurements of section 2 (requests a second and peak RSS through
-  a body-reading plugin, 64 KiB / 1 MiB / 16 MiB, fail-closed against
-  fail-open, and a plugin that reads nothing): not taken.
-- Finding 13 (the guest-streamed body's task result): in SESSION.md.
+- Finding 13 of the design critique (the guest-streamed body's task
+  result): in SESSION.md.
+- The lead's T3 (one proxy per instance, an `flock`): in SESSION.md.
