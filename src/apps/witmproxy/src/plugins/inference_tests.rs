@@ -407,30 +407,45 @@ const TEST_INFERENCE_TIMEOUT: Duration = Duration::from_secs(5);
 /// this, so it still ends before the plugin's event timeout.
 const HELD_WORK_DEADLINE: Duration = Duration::from_secs(30);
 
-/// `ask` for an annotation, again while the call comes back `unreachable`:
-/// the daemon did not answer its stored lookup within the allowance (it is
-/// slow to while work of the same grant is held at the model, on a loaded
-/// machine: SESSION.md), and such a call starts nothing. What the plugin
-/// said once a lookup was answered, and how many were asked again.
+/// How many times, in all, a test asks again a call whose stored lookup
+/// came back `unreachable`. A loaded daemon holding work of the same grant
+/// at the model misses the lookup's allowance now and then (SESSION.md);
+/// missing it more often than this is the lookup slowing as a rule, which
+/// is a regression of its own and fails the test.
+const LOOKUP_RETRIES: usize = 5;
+
+/// `ask` for an annotation, again (at most `retries` times, a growing
+/// pause between tries: nothing on the served side says when a lookup
+/// would be answered) while the call comes back `unreachable`. Each
+/// `unreachable` call must have started no task: `served`'s count is the
+/// same after it as before, which holds because the caller makes no other
+/// call of that plugin meanwhile. The reply, and how many were asked again.
 async fn annotations_answered(
     client: &reqwest::Client,
     port: u16,
     headers: &[(&str, &str)],
+    served: &crate::wasm::Served,
+    retries: usize,
 ) -> (String, usize) {
-    within(
-        async {
-            let mut again = 0;
-            loop {
-                let now = said(&ask(client, port, headers).await, "x-witm-annotations");
-                if !now.starts_with("unreachable: ") {
-                    return (now, again);
-                }
-                again += 1;
-            }
-        },
-        "an annotate call whose stored lookup was answered",
-    )
-    .await
+    let mut last = String::new();
+    for again in 0..=retries {
+        let before = served.annotate_tasks_started();
+        last = said(&ask(client, port, headers).await, "x-witm-annotations");
+        if !last.starts_with("unreachable: ") {
+            return (last, again);
+        }
+        assert_eq!(
+            served.annotate_tasks_started(),
+            before,
+            "an `unreachable` call started a task: {last}"
+        );
+        let pause = 100 * u64::try_from(again + 1).expect("a handful");
+        tokio::time::sleep(Duration::from_millis(pause)).await;
+    }
+    panic!(
+        "still `unreachable` after {} tries; the last reply: {last}",
+        retries + 1
+    );
 }
 
 // ==============================================================================
@@ -948,33 +963,74 @@ async fn annotate_through_the_proxy(under: Under, mode: &str) {
     // items, none waiting; four start work, the fifth leaves its item
     // `pending` and starts nothing. At once, so every stored lookup is made
     // before the work is held at the model. A call whose lookup the daemon
-    // was too slow to answer (`unreachable`, SESSION.md) starts nothing and
-    // is asked again, so all five are answered and the count is the cap's:
-    // it used to accept `min(answered, 4)`, which proved nothing on a run
-    // where four or fewer were answered. The four held tasks outlast the
-    // retries (`HELD_WORK_DEADLINE`), so none frees its slot meanwhile.
+    // was too slow to answer (`unreachable`, SESSION.md) must start
+    // nothing; it is asked again, one at a time, so all five are answered
+    // and the count is the cap's (it used to accept `min(answered, 4)`,
+    // which proved nothing on a run where four or fewer were answered).
+    //
+    // The phase must end before any held task's deadline: a task ending
+    // frees its slot, and a fifth task would then read as a cap regression.
+    // Each task's deadline runs from its start, after the phase's, so the
+    // phase is bounded a margin below `HELD_WORK_DEADLINE`; past it the run
+    // is inconclusive and fails as that, not as the cap.
     stand_in.release.send_replace(false);
     let before = served.annotate_tasks_started();
-    let calls: Vec<_> = (0..5)
-        .map(|n| {
-            let (client, port) = (p.client.clone(), p.port);
-            tokio::spawn(async move {
-                let item = format!("https://example.com/cap/{n}|Item {n}");
-                annotations_answered(
-                    &client,
-                    port,
-                    &[("x-witm-annotate", &item), ("x-witm-wait-ms", "0")],
-                )
-                .await
+    let phase = HELD_WORK_DEADLINE - Duration::from_secs(5);
+    let again = tokio::time::timeout(phase, async {
+        let calls: Vec<_> = (0..5)
+            .map(|n| {
+                let (client, port) = (p.client.clone(), p.port);
+                tokio::spawn(async move {
+                    let item = format!("https://example.com/cap/{n}|Item {n}");
+                    let headers = [("x-witm-annotate", item.as_str()), ("x-witm-wait-ms", "0")];
+                    let now = said(&ask(&client, port, &headers).await, "x-witm-annotations");
+                    (item, now)
+                })
             })
-        })
-        .collect();
-    let mut again = 0;
-    for call in calls {
-        let (now, retried) = call.await.expect("ran");
-        assert_eq!(now, "pending,-,-,", "{mode}");
-        again += retried;
-    }
+            .collect();
+        let mut unanswered = Vec::new();
+        let mut answered = 0;
+        for call in calls {
+            let (item, now) = call.await.expect("ran");
+            if now.starts_with("unreachable: ") {
+                unanswered.push(item);
+            } else {
+                assert_eq!(now, "pending,-,-,", "{mode}");
+                answered += 1;
+            }
+        }
+        // A task needs an answered call: more tasks than answered calls is
+        // an `unreachable` call that started one.
+        let started = served.annotate_tasks_started() - before;
+        assert!(
+            started <= answered,
+            "{mode}: {started} tasks for {answered} answered calls"
+        );
+        // Every ask after an item's first counts against the tolerance.
+        let mut again = 0;
+        for item in unanswered {
+            assert!(
+                again < LOOKUP_RETRIES,
+                "{mode}: more than {LOOKUP_RETRIES} lookups to ask again"
+            );
+            let headers = [("x-witm-annotate", item.as_str()), ("x-witm-wait-ms", "0")];
+            let (now, retried) = annotations_answered(
+                &p.client,
+                p.port,
+                &headers,
+                &served,
+                LOOKUP_RETRIES - again - 1,
+            )
+            .await;
+            assert_eq!(now, "pending,-,-,", "{mode}");
+            again += retried + 1;
+        }
+        again
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!("{mode}: the cap phase outlasted {phase:?}, so the held work may have ended: inconclusive")
+    });
     let started = served.annotate_tasks_started() - before;
     assert_eq!(
         started,
@@ -1483,21 +1539,39 @@ async fn two_plugins_do_not_share_work_in_flight() {
     // the model, which the daemon can be slow to answer (SESSION.md), so
     // its wait (and with it the lookup's bound) is longer, and a lookup not
     // answered in time (it starts nothing) is asked again.
-    for (who, wait) in [(ONE, "0"), (TWIN, "3000")] {
-        let (now, _) = annotations_answered(
+    //
+    // Only the twin's ask is asked again: the first plugin's is made before
+    // any work is held, so an `unreachable` there is a failure.
+    let first = said(
+        &ask(
             &p.client,
             p.port,
             &[
-                ("x-witm-only", who),
+                ("x-witm-only", ONE),
                 ("x-witm-annotate", LECTURE),
-                ("x-witm-wait-ms", wait),
+                ("x-witm-wait-ms", "0"),
             ],
         )
-        .await;
-        assert!(now.starts_with("pending,"), "{who}: {now:?}");
-        // Each started its own work, each its own model call.
-        within(stand_in.arrivals.recv(), "a model call").await;
-    }
+        .await,
+        "x-witm-annotations",
+    );
+    assert!(first.starts_with("pending,"), "{ONE}: {first:?}");
+    // Each started its own work, each its own model call.
+    within(stand_in.arrivals.recv(), "the first plugin's model call").await;
+    let (twin_said, _) = annotations_answered(
+        &p.client,
+        p.port,
+        &[
+            ("x-witm-only", TWIN),
+            ("x-witm-annotate", LECTURE),
+            ("x-witm-wait-ms", "3000"),
+        ],
+        &b,
+        LOOKUP_RETRIES,
+    )
+    .await;
+    assert!(twin_said.starts_with("pending,"), "{TWIN}: {twin_said:?}");
+    within(stand_in.arrivals.recv(), "the twin's model call").await;
     assert_eq!(a.annotate_tasks_started(), 1);
     assert_eq!(b.annotate_tasks_started(), 1);
     stand_in.release.send_replace(true);
