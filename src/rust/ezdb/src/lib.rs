@@ -20,6 +20,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use anyhow::{Context as _, Result};
+use sqlx::ConnectOptions as _;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
@@ -72,7 +73,12 @@ impl Db {
         let options = SqliteConnectOptions::from_str(&url)
             .with_context(|| format!("database url {url}"))?
             .pragma("key", quoted_key)
-            .create_if_missing(true);
+            .create_if_missing(true)
+            // sqlx logs each statement at DEBUG, and the connection's first
+            // is `PRAGMA key = '<passphrase>'`: a `-v` would print the key
+            // (critique A 2). No statement of this connection is logged;
+            // slow ones neither (their text is the same log).
+            .disable_statement_logging();
         let pool = SqlitePool::connect_with(options)
             .await
             .with_context(|| format!("open database {db_path_str}"))?;
@@ -158,6 +164,54 @@ mod tests {
         // A different key does not open it (the header is ciphertext).
         let wrong = Db::from_path(&db_path, "not-the-key").await?;
         assert!(count(&wrong).await.is_err());
+        Ok(())
+    }
+
+    /// Critique A 2: sqlx logs every statement at DEBUG, the connection's
+    /// `PRAGMA key = '…'` included, so `witm … -v` printed the database's
+    /// key. With every log on (TRACE, every target, the global subscriber:
+    /// the SQLite worker logs from a thread of its own), opening, writing
+    /// and reading a database logs nothing that holds the key.
+    #[tokio::test]
+    async fn opening_a_database_never_logs_its_key() -> Result<()> {
+        use std::sync::{Arc, Mutex};
+        #[derive(Clone, Default)]
+        struct Captured(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Captured {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let captured = Captured::default();
+        let writer = captured.clone();
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(move || writer.clone())
+                .finish(),
+        )
+        .expect("the only global subscriber of this test binary");
+        let dir = tempfile::tempdir()?;
+        let key = "a-key-that-must-not-be-logged-0123456789";
+        let db = Db::from_path(dir.path().join("logged.db"), key).await?;
+        sqlx::query("CREATE TABLE t (x)").execute(&db.pool).await?;
+        sqlx::query("SELECT COUNT(*) FROM t").fetch_one(&db.pool).await?;
+        db.pool.close().await;
+        let text = String::from_utf8_lossy(
+            &captured
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+        .into_owned();
+        assert!(!text.contains(key), "the key is in the log:\n{text}");
         Ok(())
     }
 
