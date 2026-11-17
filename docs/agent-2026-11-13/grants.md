@@ -1226,7 +1226,7 @@ refusal is the gate's.
 | --- | --- | --- |
 | a local process of another uid (socket loosened) | nothing: `grants list` refused | `the_sockets_peer_and_owner_are_checked` (extended) |
 | a loopback TCP program (another account, a forward) | nothing: every function refused, the CLI over `ws://` told to use the socket | `only_the_operator_reaches_the_operator_interface` |
-| an application session (witmproxy included) | nothing: refused; it narrows or releases its own grants through `applications` as before | the same |
+| an application session (witmproxy included), on the Unix socket where an anonymous caller would be the operator | nothing: refused; it narrows or releases its own grants through `applications` as before | the same |
 | an iroh peer | nothing: refused | the same |
 | a web page | nothing: refused (an origin is never the operator) | the same |
 | the operator | list, narrow (never wider), revoke, the remote switch | `the_operator_lists_narrows_and_revokes_from_the_command_line` |
@@ -1249,3 +1249,28 @@ the declaration's field types (a masked field's default left out), and a
 bare `name=value` takes the field's type; a value the type does not admit
 is refused naming what it admits (`kind=nonsense`: "one of openai,
 anthropic, echo"). `a_bare_value_takes_its_declared_type` failed first.
+
+**Secrets off the command line.** Any value may be `name=@env:VAR` (from
+the command's environment) or `name=-` (one line from stdin), read before
+the daemon is asked for a grant; the help's `api_key` example uses
+`@env:`. A value written on the command line stays in the shell's history,
+and every local user reads it from the process list while the command
+runs (B7, `a_value_comes_from_the_environment_or_stdin`).
+
+**The remote switch cuts live sessions.** `applications remote <app> off`
+(and the tray's) unbinds every session the application bound over iroh:
+the connection is no one from its next call, its declared routes go, a
+new handshake over iroh is refused; its sessions on this machine stay
+(B4, `turning_remote_off_unbinds_a_live_iroh_session`).
+
+**Reviews** (host review 12 and the critique of items 2 and 3):
+
+| finding | what changed |
+|---|---|
+| H6 (A8): `$ICANHAZ_CAPABILITIES_DIR` was read with no owner or mode check | the directory, every directory down to an artifact, and the artifact must be this uid's (or root's) and writable by no group or others, no symlink out; a refused directory is said once and the embedded bytes serve (`shipped::load_all`); each component's hash was already logged at info |
+| H9: `answered(...)?` without `.context()` | every propagated error in `bin/icanhaz.rs` says what it was attempting |
+| B4: `remote off` left a live iroh session bound | it unbinds them (above) |
+| B9: the application-session refusal test could not fail (loopback TCP) | the session is bound on the Unix socket, and a page-like caller is tried there too; the test now fails with both application checks removed |
+| B7: secrets on the command line | `@env:VAR` and `-` (above) |
+| A14: a missing capability crate made `build.rs` rerun on every build | the capabilities directory is watched instead |
+| S1: the broker logged bearer tokens at warn (`rescope`, four in `restore_row`, the writer's row key) | the grant's handle instead (`no_log_line_names_a_token`) |

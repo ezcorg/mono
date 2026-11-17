@@ -2341,9 +2341,10 @@ Store busy (`store-busy`), found while fixing:
 
 ## Mission 7, item 3 (found on the way)
 
-- The broker logs bearer tokens in full at warn level: `rescope` ("a
+- ~~The broker logs bearer tokens in full at warn level: `rescope` ("a
   descendant could not be rescoped", `token = %t`) and `restore_row` (three
-  lines, `token`). `grant_handle(token)` is the form to log instead.
+  lines, `token`). `grant_handle(token)` is the form to log instead.~~
+  Fixed in fix round A (S1): the handle, and the writer's row key too.
 - witmproxy's `plugins::mirror::fingerprint` is `icanhaz_broker::broker::grant_handle`
   written again; it could call it, so the two can never drift.
 - `applications list` reads `connected: false` for an embedded
@@ -2412,3 +2413,17 @@ Store busy (`store-busy`), found while fixing:
 - The plugin WIT reports a spent budget as `denied` with the gate's
   sentence, like any refusal, so ytfilter cannot say "budget"
   (`filter::Off::Budget` is never chosen).
+
+## Mission 7, fix round A, icanhaz half (found on the way)
+
+- A batch answer may still read a hostile `context`; with `shared-store`
+  on, a kept (non-acting) record steered that way is every holder's.
+  Fail-open, documented in annotate.md; a `context`-free batch would end it.
+- `stopped_at_bound` is inferred from the usage frame: the provider's stop
+  reason (`stop_reason`, `finish_reason`) is dropped in `providers.rs` and
+  never reaches the frames.
+- ytfilter's "refused" sentence names icanhaz for a missing local-storage
+  grant, which is the host's grant, not icanhaz's.
+- `icanhaz_client::own_uid` needs a Tokio reactor (`UnixStream::from_std`);
+  `shipped::own_uid` works around it. `mux.rs` could use `peer_cred` on a
+  std pair, or `rustix::process::geteuid`.

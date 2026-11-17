@@ -502,10 +502,20 @@ item is kept with the solo labels.
   on the usage frame, under the lent grant's clauses); no new way to spend.
 - **Fails toward keeping.** Past the bound, or when a confirmation fails,
   has no answer, or is refused (a budget), the item's outcome is `pending`,
-  `failed` or `denied`: no annotation, no verdict, nothing stored that
-  acts. A later call asks again (the failed mark holds an item the model
-  gave no answer for ten minutes, as for a batch). The WIT witmproxy's
-  plugins see is unchanged: no new status.
+  `failed` or `denied`: no annotation, no verdict. What is stored for it is
+  the batch's answer as a batch answer (`batch=N`, host review 12, H4),
+  which `must_confirm` never returns as a verdict: `pending` under `mode:
+  stored`, judged alone under `complete`, so the next call costs one solo
+  call, not a batch slot again. No stored or returned verdict acts unless
+  the item was judged alone. (The failed mark holds an item the model gave
+  no answer for ten minutes, as for a batch.) The WIT witmproxy's plugins
+  see is unchanged: no new status.
+- **Stored before the confirmations.** The rules' answers and every batch
+  answer (with the batch's failed marks) are written right after the
+  batches, the confirmations' answers in a second write (H3): a caller's
+  deadline (witmproxy's background `complete`, sixty seconds) that drops
+  the call during the confirmations loses only those, never what the
+  batches paid for.
 - **Without `context`.** A call of one item (a confirmation, or a batch of
   one) is asked with the item as the digest covers it and no `context`
   (`annotate_core::prompt::alone_line`; template `t3`). The store key leaves
@@ -571,19 +581,37 @@ where it passes, in the raw completion under an annotate grant: when the
 component's parser finds fewer answers than items asked, or the provider
 sent an error frame, one line at **debug** (`icanhaz_host::annotate`, "annotate
 could not use a model reply") with the items asked, the answers parsed, the
-reply's length and at most its first 300 bytes with control characters
-escaped. Never the prompt, never at info or above.
+reply's length, the output bound asked, the output tokens the usage frame
+reported and `stopped_at_bound` (those at or over the bound: the provider
+stopped there, L1), and at most its first 300 bytes with control
+characters, line and paragraph separators, bidi controls, zero-width
+characters and every whitespace but a space escaped (item 9). Never the
+prompt, never at info or above.
 
 **Tests** (`host/src/annotate_tests.rs`, last section; all failed against
 the previous component first): calls and tokens under `echo` for 0, 2 and
 5 acting and for a single item; the injected batch (neighbours kept with
 the solo record stored, the hostile item judged by its own solo answer);
-past the bound (`pending`, nothing stored, a later call confirms); a policy
-change (`stored` is `pending`, `complete` confirms with one call, a change
-under which nothing new acts calls nothing); an old row with no `batch`; a
-confirmation the backend fails and one the budget refuses (no verdict,
-nothing stored); confirmations concurrent (a barrier only all three reach
-together); the debug line, produced and bounded.
+past the bound (`pending`, the batch row stored and held back, a later
+call confirms with one call each); a policy change (`stored` is `pending`,
+`complete` confirms with one call, a change under which nothing new acts
+calls nothing); an old row with no `batch`; a confirmation the backend
+fails and one the budget refuses (no verdict, the batch row held back);
+confirmations concurrent (a barrier only all three reach together); the
+batch's answers in the store while a confirmation is held (H3); a solo
+reply cut at the bound (L1); a hostile `context` against the shared store
+(item 5); the debug line, produced and bounded.
+
+**Reviews** (host review 12; the critique of items 1 and 5; the live run):
+
+| finding | what changed |
+|---|---|
+| H3: a deadline in the solo round lost the batch's paid answers | the rules' and batch answers are stored before the confirmations (`the_batch_answers_are_stored_before_the_confirmations_run`) |
+| H4: overflow and failed confirmations paid the batch again on every call | the batch answer is stored with its `batch=N` and held back by `must_confirm`; the next call is one solo call |
+| L1 (found by the live run): a one-item call had 1,280 output tokens and a thinking model was cut inside its `reason` | `max-tokens` = min(16384, 2048 + 256 per item); the debug line says `stopped_at_bound` |
+| 5: another holder could poison the shared store through `context` | a call of one item is asked without `context` (template `t3`) |
+| 7: `batch` is self-asserted | a doc line and `TODO(sharing)`: strip it on import |
+| 9: the debug excerpt escaped only control characters | separators, bidi controls, zero-width characters and non-space whitespace too |
 
 ## Proof
 
