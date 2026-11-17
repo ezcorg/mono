@@ -29,6 +29,9 @@ pub const RESERVED_REFUSAL: &str =
 /// dot, in any case) is the reserved name or a name under it.
 pub fn is_reserved(host: &str) -> bool {
     let host = host.trim();
+    // Userinfo is not the host: everything up to the last `@` goes
+    // (critique finding 2: `u:p@pages.witm.invalid:80` was read whole).
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
     // A port, when there is one: an IPv6 literal has colons of its own
     // but is never reserved, so only a name's last `:` is a port.
     let host = match host.rsplit_once(':') {
@@ -94,6 +97,10 @@ mod tests {
             "pages.witm.invalid:443",
             "a.b.pages.witm.invalid:80",
             " pages.witm.invalid ",
+            // Userinfo is not the host (critique finding 2).
+            "u@pages.witm.invalid",
+            "u:p@pages.witm.invalid:80",
+            "a@b@witm.invalid",
         ] {
             assert!(is_reserved(host), "{host}");
         }
@@ -104,6 +111,7 @@ mod tests {
             "www.youtube.com",
             "127.0.0.1:9443",
             "[::1]:443",
+            "pages.witm.invalid@example.com",
             "",
         ] {
             assert!(!is_reserved(host), "{host}");
