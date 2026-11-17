@@ -935,3 +935,67 @@ mod breaker {
         Ok(())
     }
 }
+
+/// Host review m85, R4: a recovery change that lands while an enable
+/// toggle has read the plugin's row but not yet swapped the reloaded
+/// plugin in is not wiped. The toggle is held at that point by a gate; the
+/// change is sent then; both finish; the change is what runs.
+#[tokio::test]
+async fn a_recovery_change_racing_a_reload_is_not_lost() -> Result<()> {
+    let (registry, _tmp) = create_plugin_registry().await?;
+    let registry = std::sync::Arc::new(registry);
+    crate::test_utils::register_test_component(&registry).await?;
+    let id = "ezco/wasm-test-component";
+    let gate = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
+    *registry.reload_gate.lock().expect("unpoisoned") = Some(std::sync::Arc::clone(&gate));
+
+    let toggle = tokio::spawn({
+        let registry = std::sync::Arc::clone(&registry);
+        async move {
+            registry
+                .set_plugin_enabled("ezco", "wasm-test-component", true)
+                .await
+        }
+    });
+    // The toggle has read the row and is about to swap.
+    tokio::time::timeout(std::time::Duration::from_secs(30), gate.0.notified()).await?;
+    *registry.reload_gate.lock().expect("unpoisoned") = None;
+    let change = tokio::spawn({
+        let registry = std::sync::Arc::clone(&registry);
+        async move {
+            registry
+                .set_plugin_recovery(
+                    "ezco",
+                    "wasm-test-component",
+                    &crate::plugins::limits::RecoveryChange {
+                        mode: crate::plugins::limits::Setting::Set(RecoveryPolicy::FailOpen),
+                        ..Default::default()
+                    },
+                    false,
+                )
+                .await
+        }
+    });
+    // Let the change run as far as it can before the toggle goes on: without
+    // the lock it writes and goes live within this second; with it, it
+    // waits for the toggle.
+    let mut change = change;
+    let early = tokio::time::timeout(std::time::Duration::from_secs(1), &mut change).await;
+    gate.1.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(30), toggle).await???;
+    match early {
+        Ok(done) => {
+            done??;
+        }
+        Err(_waiting) => {
+            tokio::time::timeout(std::time::Duration::from_secs(30), change).await???;
+        }
+    }
+    let plugin = registry.plugins().get(id).cloned().expect("installed");
+    assert_eq!(
+        registry.overrides_of(&plugin).recovery,
+        Some(RecoveryPolicy::FailOpen),
+        "the change survives the reload"
+    );
+    Ok(())
+}

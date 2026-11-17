@@ -127,6 +127,16 @@ pub struct PluginRegistry {
     /// What all fail-open recordings hold together, against
     /// `--plugin-recovery-total-bytes`.
     recording_budget: Arc<crate::events::recovery::RecordingBudget>,
+    /// One async lock per plugin id, held around everything that reads a
+    /// plugin's row and then swaps the plugin or writes its policy (an
+    /// install, an enable toggle, a configuration change, a recovery
+    /// change): a `PUT .../recovery` landing between another's read and swap
+    /// was wiped (host review m85, R4).
+    policy_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Run by `set_plugin_enabled` between reading the row and swapping the
+    /// plugin (tests: a recovery change forced in between).
+    #[cfg(test)]
+    pub(crate) reload_gate: Mutex<Option<Arc<(tokio::sync::Notify, tokio::sync::Notify)>>>,
     /// Every plugin's breakers, in memory ([`crate::plugins::breaker`]).
     breakers: Arc<crate::plugins::breaker::Breakers>,
     /// Plugin runs started, by id (tests: covered traffic runs no guest).
@@ -263,6 +273,9 @@ impl PluginRegistry {
             recording_budget: crate::events::recovery::RecordingBudget::new(
                 DEFAULT_RECOVERY_TOTAL_BYTES,
             ),
+            policy_locks: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            reload_gate: Mutex::new(None),
             breakers: crate::plugins::breaker::Breakers::new(),
             #[cfg(test)]
             runs: Mutex::new(HashMap::new()),
@@ -1104,6 +1117,8 @@ impl PluginRegistry {
     }
 
     async fn register_installing(&self, mut plugin: WitmPlugin) -> Result<Installed> {
+        let lock = self.policy_lock(&plugin.id());
+        let _held = lock.lock().await;
         let mut installed = Installed::default();
         let stored =
             sqlx::query("SELECT limits, publickey FROM plugins WHERE namespace = ? AND name = ?")
@@ -1194,6 +1209,8 @@ impl PluginRegistry {
         values: &[(String, String)],
     ) -> Result<Configured> {
         let id = format!("{namespace}/{name}");
+        let lock = self.policy_lock(&id);
+        let _held = lock.lock().await;
         let Some(plugin) = self.plugins().get(&id).cloned() else {
             return Ok(Configured::NoSuchPlugin);
         };
@@ -1261,12 +1278,15 @@ impl PluginRegistry {
         name: &str,
         enabled: bool,
     ) -> Result<bool> {
+        let lock = self.policy_lock(&format!("{namespace}/{name}"));
+        let _held = lock.lock().await;
         let result = sqlx::query("UPDATE plugins SET enabled = ? WHERE namespace = ? AND name = ?")
             .bind(enabled)
             .bind(namespace)
             .bind(name)
             .execute(&self.db.pool)
-            .await?;
+            .await
+            .context("write the plugin's enabled flag")?;
         if result.rows_affected() == 0 {
             return Ok(false);
         }
@@ -1276,7 +1296,16 @@ impl PluginRegistry {
         .bind(namespace)
         .bind(name)
         .fetch_one(&self.db.pool)
-        .await?;
+        .await
+        .context("read the plugin's row back")?;
+        #[cfg(test)]
+        {
+            let gate = Self::lock_cache(&self.reload_gate).clone();
+            if let Some(gate) = gate {
+                gate.0.notify_one();
+                gate.1.notified().await;
+            }
+        }
         let mut db = self.db.clone();
         let plugin = WitmPlugin::from_db_row(
             row,
@@ -1307,6 +1336,8 @@ impl PluginRegistry {
         clear: bool,
     ) -> Result<StoredChange> {
         let id = format!("{namespace}/{name}");
+        let lock = self.policy_lock(&id);
+        let _held = lock.lock().await;
         let Some(before) = self.plugins().get(&id).cloned() else {
             return Ok(StoredChange::NoSuchPlugin);
         };
@@ -1455,6 +1486,16 @@ impl PluginRegistry {
     /// the global baseline.
     fn limits_for(&self, overrides: &LimitOverrides) -> ResolvedLimits {
         overrides.resolve(&self.runtime.limits)
+    }
+
+    /// The lock that serialises policy writes, installs and reloads of the
+    /// plugin `id` (see `policy_locks`).
+    fn policy_lock(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(
+            Self::lock_cache(&self.policy_locks)
+                .entry(id.to_string())
+                .or_default(),
+        )
     }
 
     /// The overrides `plugin` runs with now: a change made since it was
