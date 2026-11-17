@@ -839,3 +839,75 @@ for sessions, deadlines and errors, which the two share.
   checked before sending: `failed` with the reason.
 - `annotation-status.unavailable`: background work that met a revoked
   annotator grant reads as the synchronous call would.
+
+## Mission 8: `budget` and `unreachable`
+
+Status: design (2026-11-17), written before the code; it lands after
+provided.md's "Mission 8" (W2), which is what makes a plugin WIT bump
+cheap.
+
+**The problem.** On YouTube a spent budget reads as "refused or revoked"
+and a provider's error as "the model's replies could not be used". The
+plugin cannot say better: its `annotation-status` has `annotated`,
+`pending`, `denied`, `failed`, `unavailable`.
+
+**The plugin WIT** (`witmproxy:plugin@0.0.10`) gains two cases:
+
+| case | means | the notice says |
+|---|---|---|
+| `budget` | the grant's own scope refused the item, and would have admitted it had nothing been spent: a clause over what the grant has used (`state.tokens`, `state.day_tokens`, `state.calls`, …) | the budget is spent |
+| `unreachable` | no answer could be had from the model: the provider answered an error or did not answer, or the host's call to icanhaz ended without one | the model cannot be reached |
+
+`denied` keeps every other refusal (no grant, revoked, another clause);
+`failed` keeps "the model answered and the answer could not be used".
+Browsing is unaffected, as now: every case but `annotated` keeps the
+item.
+
+**How the daemon knows a budget.** Not by reading the scope's text. When
+the gate refuses a call as out of scope, it evaluates the same scope
+once more with the grant's `state.*` counters at zero. If that admits,
+the refusal is the spend's: `Denied::OutOfScope` carries `spent: true`.
+A request that would be refused with nothing spent (too large by
+itself, a model the scope does not allow) is not a budget. One more
+evaluation, on the refusal path only.
+
+**How it travels.** The daemon's own annotate interface
+(`icanhaz:annotate@0.1.0`: `annotated`, `pending`, `denied`, `failed`,
+with a `detail` string) is not bumped: a new case there is a new
+version, and a new version asks every held annotator grant again, at
+every tray. Instead two fixed prefixes of `detail`, constants in the one
+module that already holds the gate's words (`refusal.rs`), part of the
+0.1 contract and tested as such:
+
+- a `denied` whose detail starts with the spent tag is a budget (the
+  gate's text for `spent: true` begins with it, after the existing
+  out-of-scope prefix, so every existing reader still reads a refusal);
+- a `failed` whose detail starts with the provider tag is a provider
+  error: the annotator sets it when inference ends in an error frame
+  (which it knows structurally: the frame's kind), never when a reply
+  came and could not be parsed.
+
+witmproxy maps them to the plugin's cases in one place
+(`from_wire_outcome`), and a background task that lost icanhaz ends
+`unreachable` instead of staying `pending` for ever. A TODO at the WIT:
+make both real cases when `icanhaz:annotate` next takes a version for
+its own reasons. **A question for the maintainer**, since he asked for
+cases: this is the cheaper half-step on the daemon's side; say if the
+cases should be in `icanhaz:annotate` now, at the price of one consent
+round per holder.
+
+**ytfilter.** `Off::Budget` (its sentence exists and was never chosen)
+is chosen for `budget`; a new reason for `unreachable` with its own
+sentence, and their "some videos here were not checked" forms, in the
+table of youtube.md. The order when a page mixes reasons follows the
+table's existing rule. `a_spent_budget_says_so` (both variants) asserts
+the budget sentence; a provider that answers 500 asserts the unreachable
+one; in each the feed's bytes are the upstream's apart from the notice.
+
+**Hostile parties.** A plugin learns one bit more about its own grant
+(spent, rather than refused), which the operator's listing already
+shows and which the plugin could count for itself. `detail` was already
+the daemon's text; a provider cannot forge the spent tag (it is put by
+the gate, and a provider's text arrives only under the provider tag or
+in a `failed` without one). A plugin compiled for 0.0.9: what the
+0.0.8 to 0.0.9 bump did (inference.md) is done again, and said.

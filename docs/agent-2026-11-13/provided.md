@@ -787,3 +787,115 @@ fix, one commit each, on `wip/m73-provided`.
 | 6 | An upstream body error reached the browser as a clean, truncated 200 behind a rewriting plugin. | Yes: the test plugin's rewritten page arrived complete-looking. | Built in the host's content plumbing, no WIT change: the body producer records the failure on the content it was read from, and the content's response ends in an error after whatever the guest wrote. Test: a stand-in upstream failing mid-body behind the buffering test plugin fails the client's read; without a plugin, as before (a 200, then the body fails). The guest still sees only an end (`next.md`). |
 | conv. | Bare `?` in `bench_calls.rs`. | Yes. | `.context()` before every `?` in the file. |
 
+
+## Mission 8: several current declarations per application (W2)
+
+Status: design (2026-11-17), written before the code. The limit said
+plainly above ("a change under `wit/` stops every held storage grant")
+is removed, so that the plugin WIT can gain two cases (annotate.md,
+"Mission 8") without stopping what other programs hold.
+
+### What is true today
+
+A declaration is a WIT world, encoded; its digest is the SHA-256 of
+those bytes. The daemon keeps an application's declarations by digest
+and calls one of them current: the one declared last
+(`State::current`). A kind is checked against the current declaration
+(`request_for`), an interface is served only by the current declaration
+(`serving`, `provider`), and a call is forwarded only when the grant's
+recorded digest is the digest served now (`provided_serve::gate`).
+witmproxy declares one world that imports its plugin capabilities and
+exports `witmproxy:host`, so one digest stands for both.
+
+### The rule
+
+**An application has one current declaration per world.** The world is
+the declaration's own: the qualified name of the world the bytes encode
+(`witmproxy:declaration/host`), its version left out. No wire change:
+`declare` takes what it took and returns the digest.
+
+- Declaring a world again (other bytes) replaces that world's current
+  declaration and no other's. A declaration of another world stands
+  beside it.
+- A kind, or a served interface, belongs to the current declaration that
+  names it. If two current declarations of one application name the
+  same one, it belongs to the one declared last, and the daemon says so
+  once at warn (an application reorganising its worlds, as witmproxy
+  does once below; nothing is refused, so nothing depends on the order
+  two declares arrive in).
+- Withdrawing is what it was: declare the same world without the kind
+  or the export. The older declaration of that world is then not
+  current for anything.
+- A declaration that is not current is kept, as now, only while a live
+  grant names it, and admits for that grant as now.
+- Bounds: the existing bound on declarations per application stands; at
+  most 8 current worlds per application, the ninth refused.
+- A stored row has no world written in it: the world is read from the
+  row's own bytes at restore, so rows from before this mission load and
+  land in their world. Bytes that encode no world, or more than one in
+  the declaration's package, take the package's name alone as their
+  world (they are their own slot; none is known to exist).
+
+**The gate does not move.** A call is forwarded only when the grant's
+recorded digest equals the digest of the declaration serving that
+interface now. What changed is only which declaration that is: the
+current one *of the world that names the interface*, not the
+application's last declare. `request_for`, `serving`, `provider` and the
+host's `(interface, digest)` routes all ask one function,
+`current_for(app, name)`.
+
+### witmproxy
+
+Two worlds, built by `build.rs` as two encodings:
+
+| world | bytes | names | moves when |
+|---|---|---|---|
+| `witmproxy:declaration/declaration` (the name the combined one had) | `wit/` (the plugin world) | the capability kinds and the opaque event kinds | the plugin WIT moves |
+| `witmproxy:declaration/host` | `wit/host/` alone | `witmproxy:host/plugin-storage`, `witmproxy:host/plugins`, served | `host.wit` moves |
+
+Keeping the old name for the plugin half means the upgraded proxy's
+first declare replaces the combined declaration in its own slot; the
+host world is new beside it. Every connection that declared the one
+declares the two, the plugin world first; one-off commands and iroh
+sessions, which serve nothing, declare only the plugin world.
+
+**The switch, once.** A grant another program holds on `witmproxy:host`
+from before the upgrade recorded the combined digest; the host world's
+digest is another, so that grant stops at its first call after the
+upgrade, as any did at every plugin WIT change before, and is asked
+again. From then on a plugin WIT bump does not touch it. witmproxy's own
+plugins' grants are not forwarded calls and keep admitting, as before.
+
+Not solved by this: the bytes are `wit-component`'s encoding, so a
+toolchain bump that changes the encoding moves both digests. Said in
+next.md.
+
+### Hostile parties
+
+- **An application** can still only declare under its own name, and a
+  second world gives it nothing a second declare did not: kinds and
+  interfaces are still its own, pins and consent are per grant. It can
+  move one of its own names between its own worlds; the daemon says so.
+- **Another application** cannot name a world of this one (declarations
+  are kept per registered application, as before).
+- **A holder of an old grant** gets no call forwarded against WIT it was
+  not checked against: the gate's equality is unchanged, and the test
+  below is a property over arbitrary declare orders.
+
+### What tests must show
+
+On the daemon: two worlds current at once, each replaced alone; a kind
+asked for after the *other* world moved names the unchanged digest; a
+held grant on an interface of world B forwards before and after world A
+is declared with other bytes (failing first: today it stops); a later
+declaration of B that does not serve the interface leaves no provider
+(as now); a name in two current worlds goes to the later; the ninth
+world refused; rows written by mission 7 load, and a restart keeps both
+worlds current. A property test: for any sequence of declares by one
+application (worlds, bytes, serve lists drawn at random), a grant's call
+is forwarded if and only if its digest is that of the latest declare of
+the world that last named its interface and that declare serves it.
+Through witmproxy: `icanhaz witmproxy storage get` holds a grant, the
+proxy restarts declaring a plugin world with other bytes (a test build
+of the declaration), the grant still reads; and the one-time stop at
+the switch from the combined declaration.
