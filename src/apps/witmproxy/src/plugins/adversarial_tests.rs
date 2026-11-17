@@ -585,10 +585,15 @@ async fn log_flood_is_contained() -> Result<()> {
             "mode {mode}: a log flood must be contained, not fail the event"
         );
         // The messages past the cap were dropped, and that was recorded
-        // (once, at the transition: the report is not a flood either).
-        assert!(
-            registry.breaches_for_test("test/adversarial").count() >= 1,
-            "mode {mode}: the dropped messages are recorded as a breach"
+        // once, at the transition (the report is not a flood either). Once
+        // for `logger-rebind` too: the budget is the event's, built with
+        // the provider and shared by every handle the guest acquires, so a
+        // fresh handle per message neither resets it nor records again.
+        // (A fresh registry per mode: the recorder counts across events.)
+        assert_eq!(
+            registry.breaches_for_test("test/adversarial").count(),
+            1,
+            "mode {mode}: the dropped messages are recorded as one breach"
         );
     }
     Ok(())
