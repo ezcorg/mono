@@ -550,15 +550,22 @@ async fn memory_bomb_is_contained() -> Result<()> {
     Ok(())
 }
 
-/// The log-flood and logger-rebind modes must both terminate within the event
-/// budget rather than writing 100k lines to the operator's disk.
+/// The log-flood and logger-rebind modes must both complete rather than
+/// writing 100k lines to the operator's disk, and the operator is told.
+///
+/// The event timeout is not the subject: the flood is 100,000 host calls,
+/// about four seconds of a debug build alone, and the 5 s timeout this had
+/// was passed once on a loaded machine, failing the event for a reason the
+/// test is not about. It is generous now; the subject is asserted directly
+/// (the event completes, and the cap's breach was recorded).
 #[tokio::test]
 async fn log_flood_is_contained() -> Result<()> {
     for mode in ["log-flood", "logger-rebind"] {
         let (mut registry, _tmp) = create_plugin_registry().await?;
         registry.set_limits(ResolvedLimits {
             max_log_messages_per_event: 16,
-            timeout_ms: 5_000,
+            timeout_ms: u64::try_from(crate::test_utils::EVENT_DEADLINE.as_millis())
+                .expect("a minute fits"),
             ..ResolvedLimits::DEFAULTS
         });
         register_adversarial(&registry, mode, LimitOverrides::default()).await?;
@@ -576,6 +583,12 @@ async fn log_flood_is_contained() -> Result<()> {
         assert!(
             result.is_ok(),
             "mode {mode}: a log flood must be contained, not fail the event"
+        );
+        // The messages past the cap were dropped, and that was recorded
+        // (once, at the transition: the report is not a flood either).
+        assert!(
+            registry.breaches_for_test("test/adversarial").count() >= 1,
+            "mode {mode}: the dropped messages are recorded as a breach"
         );
     }
     Ok(())

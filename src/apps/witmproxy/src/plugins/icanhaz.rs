@@ -3298,8 +3298,12 @@ mod tests {
         daemon.task.abort();
         let dead: std::net::SocketAddr = "127.0.0.1:1".parse().expect("addr");
 
-        // The same daemon, its copy aged 5 s under a 6 s lease: trusted,
-        // for one second more.
+        // The same daemon, its copy aged 5 s under a 60 s lease: trusted,
+        // and its age carried over (not restarted at zero). The lease is
+        // long so that nothing after the ageing competes with it: it was
+        // 6 s, and one second for the loads below failed on a loaded
+        // machine. That a copy older than its lease is not trusted is
+        // `a_start_with_the_daemon_away_serves_from_the_saved_copy`'s.
         sqlx::query("UPDATE icanhaz_mirror_meta SET value = ? WHERE key = 'answered_unix'")
             .bind((super::super::mirror::unix_now_for_test() - 5).to_string())
             .execute(&db.pool)
@@ -3309,7 +3313,7 @@ mod tests {
             db.clone(),
             Icanhaz::tcp(dead)
                 .with_identity(&one)
-                .with_lease(std::time::Duration::from_secs(6)),
+                .with_lease(std::time::Duration::from_secs(60)),
         );
         same.load_plugins().await.expect("loaded");
         assert!(same.load_saved_grants().await.expect("loaded") > 0);
