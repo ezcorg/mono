@@ -439,6 +439,11 @@ pub const FAIL_OPEN_NOTICE: &str = "fail-open: when this plugin fails, its traff
      without it. That includes the plugin returning an error: a plugin that blocks a request \
      by returning an error stops blocking (to block, a plugin answers the request).";
 
+/// Why `inherit` is refused at install.
+pub const INHERIT_AT_INSTALL: &str = "at install `--recovery` takes `fail-open` or \
+     `fail-closed` and `--breaker` takes `on` or `off`; `inherit` is `witm plugin recovery`'s \
+     word (`witm plugin recovery <id> --mode inherit`)";
+
 /// A change to one setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Setting<T> {
@@ -540,6 +545,17 @@ impl RecoveryChange {
             )?,
             breaker_cooldown: Setting::parse_with(words.breaker_cooldown_secs, Cooldown::parse)?,
         })
+    }
+
+    /// Refuse what an install cannot take: `inherit` is `witm plugin
+    /// recovery`'s word (at install there is nothing to go back to; read
+    /// as "unset" it silently kept the stored override). Critique 10 of item
+    /// 4's second pass, the host review's R6.
+    pub fn for_install(self) -> Result<Self, String> {
+        if matches!(self.mode, Setting::Inherit) || matches!(self.breaker, Setting::Inherit) {
+            return Err(INHERIT_AT_INSTALL.to_string());
+        }
+        Ok(self)
     }
 
     /// Whether the change asks for nothing.
@@ -947,6 +963,28 @@ mod tests {
 
     /// The command line's and the API's words: `inherit` clears, zero is
     /// refused for the breaker's numbers, unknown words are refused.
+    /// R6: `inherit` is refused at install, with the sentence that names
+    /// `witm plugin recovery`.
+    #[test]
+    fn inherit_is_refused_at_install() {
+        let inherit = RecoveryChange::parse(&RecoveryWords {
+            mode: Some("inherit"),
+            ..Default::default()
+        })
+        .expect("a word");
+        assert_eq!(
+            inherit.for_install().err().as_deref(),
+            Some(INHERIT_AT_INSTALL)
+        );
+        let open = RecoveryChange::parse(&RecoveryWords {
+            mode: Some("fail-open"),
+            breaker: Some("on"),
+            ..Default::default()
+        })
+        .expect("words");
+        assert!(open.for_install().is_ok());
+    }
+
     #[test]
     fn recovery_words_parse_and_apply() {
         let change = RecoveryChange::parse(&RecoveryWords {

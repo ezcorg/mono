@@ -508,11 +508,12 @@ async fn list_plugins(depot: &mut Depot, res: &mut salvo::Response) {
 /// component. `recovery` (`fail-open`, `fail-closed`) and `breaker` (`on`,
 /// `off`) set its recovery policy from the start, over whatever it had
 /// (an update keeps its other settings).
-#[endpoint(security(("bearer" = [])), status_codes(200, 400, 401, 403, 500))]
+#[endpoint(security(("bearer" = [])), status_codes(200, 400, 401, 403, 409, 500))]
 async fn upsert_plugin(
     file: FormFile,
     recovery: QueryParam<String, false>,
     breaker: QueryParam<String, false>,
+    clear_limits: QueryParam<bool, false>,
     req: &mut salvo::Request,
     depot: &mut Depot,
     res: &mut salvo::Response,
@@ -523,7 +524,9 @@ async fn upsert_plugin(
             breaker: breaker.as_deref(),
             ..Default::default()
         },
-    ) {
+    )
+    .and_then(crate::plugins::limits::RecoveryChange::for_install)
+    {
         Ok(change) => change,
         Err(why) => {
             res.status_code(salvo::http::StatusCode::BAD_REQUEST);
@@ -607,7 +610,8 @@ async fn upsert_plugin(
     // What was granted, said (m70): in a daemon witmproxy owns the install
     // is the consent, so the operator sees what that consent was.
     let decided = crate::plugins::decisions::decision_lines(&plugin, registry.mirror().is_some());
-    let result = registry.register_plugin_reporting(plugin).await;
+    let clear_limits = clear_limits.into_inner().unwrap_or(false);
+    let result = registry.register_plugin_with(plugin, clear_limits).await;
     match result {
         Ok(installed) => {
             let mut said = format!("Plugin added/updated successfully\n{}", decided.join("\n"));
@@ -630,6 +634,13 @@ async fn upsert_plugin(
             res.render(salvo::writing::Text::Plain(said));
         }
         Err(e) => {
+            if let Some(malformed) =
+                e.downcast_ref::<crate::plugins::registry::MalformedStoredLimits>()
+            {
+                res.status_code(salvo::http::StatusCode::CONFLICT);
+                res.render(salvo::writing::Text::Plain(malformed.0.clone()));
+                return;
+            }
             warn!("Failed to add/update plugin: {e:#}");
             res.status_code(salvo::http::StatusCode::INTERNAL_SERVER_ERROR);
             res.render(salvo::writing::Text::Plain("Failed to add/update plugin"));

@@ -145,6 +145,10 @@ pub struct PluginAddArgs {
     /// `--plugin-breaker`.
     #[arg(long)]
     pub breaker: Option<String>,
+    /// Replace the stored limits of an earlier install that do not parse
+    /// (an update over them is otherwise refused)
+    #[arg(long)]
+    pub clear_limits: bool,
 }
 
 #[derive(Conf)]
@@ -326,16 +330,16 @@ impl PluginHandler {
                         ..Default::default()
                     },
                 )
+                .and_then(crate::plugins::limits::RecoveryChange::for_install)
                 .map_err(|why| anyhow::anyhow!("{why}"))?;
-                if matches!(change.mode, crate::plugins::limits::Setting::Inherit)
-                    || matches!(change.breaker, crate::plugins::limits::Setting::Inherit)
-                {
-                    anyhow::bail!(
-                        "`inherit` is for `witm plugin recovery`; leave the flag out at install"
-                    );
-                }
-                self.add_plugin(&a.source, a.public_key.as_deref(), &a.auth, &change)
-                    .await
+                self.add_plugin(
+                    &a.source,
+                    a.public_key.as_deref(),
+                    &a.auth,
+                    &change,
+                    a.clear_limits,
+                )
+                .await
             }
             PluginCommands::Recovery(a) => self.plugin_recovery(a).await,
             PluginCommands::Breaker(a) => self.plugin_breaker(a).await,
@@ -714,6 +718,7 @@ impl PluginHandler {
         public_key_path: Option<&Path>,
         auth: &DaemonAuthArgs,
         recovery: &crate::plugins::limits::RecoveryChange,
+        clear_limits: bool,
     ) -> Result<()> {
         use crate::plugins::limits::{RecoveryPolicy, Setting};
         // The words again, for the API's query (already validated). Only
@@ -728,6 +733,9 @@ impl PluginHandler {
             Setting::Set(true) => query.push(("breaker", "on")),
             Setting::Set(false) => query.push(("breaker", "off")),
             _ => {}
+        }
+        if clear_limits {
+            query.push(("clear_limits", "true"));
         }
         let component_bytes = self.read_wasm_source(source).await?;
 
@@ -806,7 +814,7 @@ impl PluginHandler {
         let decided = granted_report(&plugin, registry.mirror().is_some());
         // Register the plugin
         let installed = registry
-            .register_plugin_reporting(plugin)
+            .register_plugin_with(plugin, clear_limits)
             .await
             .context("register the plugin")?;
         let mut notice = Vec::new();

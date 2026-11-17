@@ -69,6 +69,19 @@ pub struct ConnectDecision {
     pub errored: HashSet<String>,
 }
 
+/// An install refused because the stored row of the same publisher's
+/// plugin does not parse: what it says and how to clear it.
+#[derive(Debug)]
+pub struct MalformedStoredLimits(pub String);
+
+impl std::fmt::Display for MalformedStoredLimits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for MalformedStoredLimits {}
+
 /// What an install did beyond installing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Installed {
@@ -1113,8 +1126,19 @@ impl PluginRegistry {
     /// plugin takes the id the stored overrides are dropped, as its storage
     /// and consent are: an operator's policy was for that publisher's code.
     pub async fn register_plugin_reporting(&self, plugin: WitmPlugin) -> Result<Installed> {
+        self.register_plugin_with(plugin, false).await
+    }
+
+    /// [`PluginRegistry::register_plugin_reporting`]; `clear_limits`
+    /// replaces a stored row of the same publisher's that does not parse
+    /// (which is otherwise refused: [`MalformedStoredLimits`]).
+    pub async fn register_plugin_with(
+        &self,
+        plugin: WitmPlugin,
+        clear_limits: bool,
+    ) -> Result<Installed> {
         let subject = plugin.subject();
-        let registered = self.register_installing(plugin).await;
+        let registered = self.register_installing(plugin, clear_limits).await;
         // In the database now (or not installed at all): either way no
         // longer an install in progress.
         if let Some(mirror) = &self.mirror {
@@ -1123,7 +1147,11 @@ impl PluginRegistry {
         registered
     }
 
-    async fn register_installing(&self, mut plugin: WitmPlugin) -> Result<Installed> {
+    async fn register_installing(
+        &self,
+        mut plugin: WitmPlugin,
+        clear_limits: bool,
+    ) -> Result<Installed> {
         let lock = self.policy_lock(&plugin.id());
         let _held = lock.lock().await;
         let mut installed = Installed::default();
@@ -1139,10 +1167,29 @@ impl PluginRegistry {
                 sqlx::Row::try_get(&row, "publickey").context("read the stored publisher key")?;
             let json: String =
                 sqlx::Row::try_get(&row, "limits").context("read the stored limits")?;
-            let base = parse_stored_overrides(&plugin.id(), &json);
-            if crate::plugins::subject_of(&plugin.namespace, &plugin.name, &publickey)
-                == plugin.subject()
-            {
+            let same_publisher =
+                crate::plugins::subject_of(&plugin.namespace, &plugin.name, &publickey)
+                    == plugin.subject();
+            // An update over a row that does not parse is refused: merging
+            // over it would write the install's fields and wipe whatever the
+            // row meant (critique 7 of item 4's second pass, the host
+            // review's R5). `clear_limits` replaces it.
+            let parsed = serde_json::from_str::<LimitOverrides>(&json);
+            let base = match parsed {
+                Ok(base) if !clear_limits => base,
+                Ok(_) => LimitOverrides::default(),
+                Err(_) if clear_limits || !same_publisher => LimitOverrides::default(),
+                Err(e) => {
+                    self.revoke_grants_of(&plugin);
+                    return Err(anyhow::Error::new(MalformedStoredLimits(format!(
+                        "the stored limits of {} do not parse ({e}); the update was not \
+                         installed. To replace them (every override) with this install's: \
+                         `witm plugin add --clear-limits ...` (the API: `?clear_limits=true`)",
+                        plugin.id()
+                    ))));
+                }
+            };
+            if same_publisher {
                 plugin.limits = plugin.limits.over(&base);
             } else if !base.is_empty() {
                 installed.dropped_overrides = true;
