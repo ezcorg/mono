@@ -234,6 +234,12 @@ impl Entry {
     }
 }
 
+/// What a state change says in the log.
+enum Said {
+    Opened { failures: usize },
+    Closed,
+}
+
 /// One tenant's and plugin's hosts.
 type Table = HashMap<Option<String>, Entry>;
 
@@ -336,32 +342,66 @@ impl Breakers {
         now: Instant,
         probe: bool,
     ) {
+        // The line to log, emitted after the lock is released: a log sink
+        // that blocks must not hold up every event's admission.
+        let said = self.apply_locked(key, settings, outcome, now, probe);
+        match said {
+            Some(Said::Opened { failures }) => warn!(
+                target: "plugins::breaker",
+                tenant = %shown_tenant(key.tenant.as_deref()),
+                plugin_id = %key.plugin,
+                host = %shown_host(key.host.as_deref()),
+                failures,
+                window_secs = settings.window.as_secs(),
+                cooldown = %settings.cooldown,
+                covered_traffic_gets = match settings.policy {
+                    RecoveryPolicy::FailOpen => "the plugin skipped",
+                    RecoveryPolicy::FailClosed => "a 502, without running the plugin",
+                },
+                "the plugin's breaker opened for this host; reset with \
+                 `witm plugin breaker reset {} --host <host>`",
+                key.plugin
+            ),
+            Some(Said::Closed) => info!(
+                target: "plugins::breaker",
+                tenant = %shown_tenant(key.tenant.as_deref()),
+                plugin_id = %key.plugin,
+                host = %shown_host(key.host.as_deref()),
+                "the plugin's breaker closed: its probe succeeded"
+            ),
+            None => {}
+        }
+    }
+
+    fn apply_locked(
+        &self,
+        key: &BreakerKey,
+        settings: &BreakerSettings,
+        outcome: Outcome,
+        now: Instant,
+        probe: bool,
+    ) -> Option<Said> {
         let mut tables = self.lock();
-        let table = tables
-            .entry((key.tenant.clone(), key.plugin.clone()))
-            .or_default();
+        let table_key = (key.tenant.clone(), key.plugin.clone());
         match outcome {
-            Outcome::Success => {
-                if probe && let Some(entry) = table.get_mut(&key.host) {
+            Outcome::Success | Outcome::UncountedFailure => {
+                // Never creates a table: only a counted failure is tracked.
+                let entry = tables.get_mut(&table_key)?.get_mut(&key.host)?;
+                if !probe {
+                    return None;
+                }
+                if outcome == Outcome::Success {
                     entry.state = State::Closed;
                     entry.counted.clear();
                     entry.covered = 0;
-                    info!(
-                        target: "plugins::breaker",
-                        tenant = ?key.tenant,
-                        plugin_id = %key.plugin,
-                        host = %shown_host(key.host.as_deref()),
-                        "the plugin's breaker closed: its probe succeeded"
-                    );
+                    return Some(Said::Closed);
                 }
-            }
-            Outcome::UncountedFailure => {
-                if probe && let Some(entry) = table.get_mut(&key.host) {
-                    // Not evidence either way: the slot goes back.
-                    entry.state = State::HalfOpen { probing: false };
-                }
+                // Not evidence either way: the slot goes back.
+                entry.state = State::HalfOpen { probing: false };
+                None
             }
             Outcome::CountedFailure { began } => {
+                let table = tables.entry(table_key).or_default();
                 if !table.contains_key(&key.host) {
                     make_room(table);
                     table.insert(
@@ -375,10 +415,16 @@ impl Breakers {
                         },
                     );
                 }
-                let Some(entry) = table.get_mut(&key.host) else {
-                    return;
-                };
+                let entry = table.get_mut(&key.host)?;
                 entry.last_failure = now;
+                // A run that is not the probe while the breaker is tripped was
+                // admitted before the trip: its failure is old news, and must
+                // not move `last_counted_end` past the probe's start (which
+                // would make the probe's own failure look overlapping and be
+                // dropped, leaving the breaker half-open).
+                if !probe && entry.tripped() {
+                    return None;
+                }
                 // One at a time: thirty requests of one page load failing
                 // together in one outage of the plugin's backend are one
                 // piece of evidence, not thirty.
@@ -386,7 +432,7 @@ impl Breakers {
                     if probe {
                         entry.state = State::HalfOpen { probing: false };
                     }
-                    return;
+                    return None;
                 }
                 entry.last_counted_end = Some(now);
                 entry.counted.push_back(now);
@@ -405,33 +451,20 @@ impl Breakers {
                 let trips = probe
                     || (entry.state == State::Closed
                         && entry.counted.len() as u64 >= settings.failures);
-                if trips {
-                    // A cool-down past what the clock can hold reads as
-                    // `manual` (open until reset): never a panic, never
-                    // shorter than asked.
-                    let until = match settings.cooldown {
-                        Cooldown::Secs(s) => now.checked_add(Duration::from_secs(s)),
-                        Cooldown::Manual => None,
-                    };
-                    entry.state = State::Open { since: now, until };
-                    entry.covered = 0;
-                    warn!(
-                        target: "plugins::breaker",
-                        tenant = ?key.tenant,
-                        plugin_id = %key.plugin,
-                        host = %shown_host(key.host.as_deref()),
-                        failures = entry.counted.len(),
-                        window_secs = settings.window.as_secs(),
-                        cooldown = %settings.cooldown,
-                        covered_traffic_gets = match settings.policy {
-                            RecoveryPolicy::FailOpen => "the plugin skipped",
-                            RecoveryPolicy::FailClosed => "a 502, without running the plugin",
-                        },
-                        "the plugin's breaker opened for this host; reset with \
-                         `witm plugin breaker reset {} --host <host>`",
-                        key.plugin
-                    );
+                if !trips {
+                    return None;
                 }
+                // A cool-down past what the clock can hold reads as `manual`
+                // (open until reset): never a panic, never shorter than asked.
+                let until = match settings.cooldown {
+                    Cooldown::Secs(s) => now.checked_add(Duration::from_secs(s)),
+                    Cooldown::Manual => None,
+                };
+                entry.state = State::Open { since: now, until };
+                entry.covered = 0;
+                Some(Said::Opened {
+                    failures: entry.counted.len(),
+                })
             }
         }
     }
@@ -508,6 +541,12 @@ impl Breakers {
             .collect();
         out.sort_by(|a, b| (&a.tenant, &a.host).cmp(&(&b.tenant, &b.host)));
         out
+    }
+
+    /// Tables (tenant and plugin pairs) tracked (tests: no leak).
+    #[cfg(test)]
+    fn tables(&self) -> usize {
+        self.lock().len()
     }
 
     /// Hosts tracked for one tenant and plugin (tests: the bound).
@@ -802,6 +841,52 @@ mod tests {
         }
         assert_eq!(admitted(&b, &k, t0, 200), "run");
         assert_eq!(b.tracked(None, PLUGIN), 0, "nothing tracked either");
+        for i in 0..100 {
+            b.record(
+                &key(Some(&format!("t{i}")), "x.example"),
+                &s,
+                Outcome::Success,
+                t0,
+            );
+        }
+        assert_eq!(
+            b.tables(),
+            0,
+            "successes and uncounted failures create no table"
+        );
+    }
+
+    /// A run admitted before the trip that fails while the breaker is
+    /// half-open is old news: the probe's own failure still reopens it.
+    #[test]
+    fn a_stale_failure_does_not_swallow_the_probes() {
+        let t0 = Instant::now();
+        let s = BreakerSettings {
+            failures: 1,
+            ..settings(Cooldown::Secs(100))
+        };
+        let b = Breakers::new();
+        let k = key(None, "a.example");
+        fail(&b, &k, &s, t0, 0, 1);
+        let Admission::Probe(probe) =
+            b.admit(&k, RequestClass::Countable, t0 + Duration::from_secs(200))
+        else {
+            panic!("half-open: a probe")
+        };
+        // Began before the trip, ends after the probe started.
+        fail(&b, &k, &s, t0, 0, 210);
+        probe.finish(
+            &s,
+            Outcome::CountedFailure {
+                began: t0 + Duration::from_secs(200),
+            },
+            t0 + Duration::from_secs(220),
+        );
+        assert_eq!(
+            admitted(&b, &k, t0, 230),
+            "covered",
+            "the probe's failure reopened it"
+        );
     }
 
     /// `manual` stays open until a reset; a reset by host closes that
