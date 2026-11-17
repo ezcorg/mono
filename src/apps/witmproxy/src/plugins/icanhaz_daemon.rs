@@ -45,7 +45,7 @@ use tracing::{debug, info, warn};
 /// How long an owned daemon may take to say it is serving. Tests that
 /// start a debug `icanhazd` beside a loaded machine give it longer
 /// (`StartOverrides::start_deadline`, the `deadline` of
-/// [`ChildDaemon::start_with`]).
+/// `ChildDaemon::start_with`).
 pub const START_DEADLINE: Duration = Duration::from_secs(30);
 
 /// How long a child gets to exit once its stdin closed, before it is killed.
