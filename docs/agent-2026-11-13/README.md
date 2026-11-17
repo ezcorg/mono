@@ -51,6 +51,33 @@ Builders' commits carry the trailer of the model that wrote them (Opus
 | 7 | plugin pages on the proxy's own origin ([youtube.md](youtube.md#mission-7-plugin-pages-on-the-proxys-own-origin)) | design `84bc3d7b` | | designed |
 | 8 | load-sensitive tests | | | not started |
 
+### Mission 7's reviews, and where each finding went
+
+Every item's code had one critique by a fresh Opus reviewer (items 1 and
+5 shared one, items 2 and 3 another); the operator's independent
+reviewer read the landed items on the host twice so far (review 12:
+m81, m82; review 13: m83). Each finding was verified first, got a test
+failing first where one could fail, and landed as its own commit. The
+stream notes carry a "Reviews" table per item with the detail.
+
+| finding | what | commit | state |
+|---|---|---|---|
+| H1 (review 12) | the CLI could send the operator token through witm's own proxy, where plugins would see it | `3dcfdabc` (the CLI's client never uses the environment's proxy), `4af27481` (m82: traffic to the proxy's own listeners is tunnelled blind, never intercepted, never shown to a plugin) | landed; the proxy port as a destination is being closed again in item 4's second pass (a tenant's client could launder its address through it: found by the fix's builder) |
+| H2 | first-use key creation and the migrations raced between two processes | `cadea147` (an `flock` around both; four processes at once, six rounds) | landed |
+| H3, H4 | a deadline in the solo round threw away the paid batch answers; overflow and failed confirmations re-paid the batch | `d457ec11`, `57bd8e47` (batch answers stored before the confirmations, an acting one as an unconfirmed batch record that is never returned as a verdict) | landed |
+| H5 (= critique) | a failed second `witm run` deleted the live proxy's token | `65289b7b` | landed |
+| H6 | `$ICANHAZ_CAPABILITIES_DIR` read with no owner or mode check, and passed to a child | `61d10389`, `9781fe35` | landed |
+| H7 | ytfilter's remembered decisions predate the re-judge | `b53f635f`-equivalent on the branch (the `d2/` namespace; with item 6) | landed |
+| H8, H9 | `check-packaged.sh` used `/tmp`, leaked its daemons (and, found while fixing, never killed any: `$!` was a subshell's); a log literal; bare `?` | `e21285a2`, `e44065ef`, `6217c3e4` | landed |
+| critique of 1 | the token checked by path after opening; no token off Unix; a stored login suppressed the token; a new database's key (the lead's decision: the key file, never the keychain, for a new database; an existing one follows its marker); an existing database with no known key got a fresh wrong one; a SIGKILL test | `8271e24c`, `3e3070c9`, `470ac800`, `1c978a26`, `c5fa5139`, `a93f32b3` | landed |
+| critique of 2 | a missing `--plugins-icanhaz-bin` silently meant "none"; "never down" depended on how the socket path was spelled; an unreadable identity deleted the saved grants; a test read the developer's home; the never-down rows untested; the probe's identity not the pin | `4f49fcca`, `00d3968d`, `d5b72ec2`, `ad084fba`, `c632b230`, `b4c7be82` | landed; the scaffold's WIT is still read from the source tree (Unfinished) |
+| critique of 3 | `applications remote off` left a live iroh session bound; the application-session refusal test could not fail; secrets on the command line; the broker logged bearer tokens at warn (seven sites) | `fa4d513c`, `eec5f93d`, `74a61ae8` (`name=@env:VAR`, `name=-`), `81962552` | landed |
+| critique of 5 | another holder could steer a shared acting record through `context`; the `batch` marker is self-asserted; the debug excerpt's escaping | `47d356b4` (a one-item call carries no `context`; the template is `t3`), a TODO for sharing, `527e8b33` | landed |
+| L1 (the live run) | a solo confirmation's output bound (1,280 tokens, thinking included) cut the reply inside its reason; the item read as failed | `b47ae653` (`2048 + 256n`, capped as before) | landed; very likely mission 6's unexplained "unusable reply" |
+| item 3's last line | `witm`'s own way to the daemon it uses | `60d200b2`: `witm icanhaz grants list` | landed |
+| critique of 4 (13) | an update dropped a plugin's policy until restart; a scope error at CONNECT tunnelled; authority held but unavailable read as "no match"; one recording budget across tenants; a malformed row; unbounded breaker numbers; and the rest | item 4's second pass | building |
+| review 13 (m83) and the critique of 6 (8), the live run (3) | the embedded player passes for the user; no notice on grids; a slow provider is silent for ever; one failed item makes a filtered page say "off" | item 6's fix round | building |
+
 ## What the branch contains
 
 | commit | what | why | how to try it | status |
