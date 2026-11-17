@@ -221,7 +221,7 @@ async fn a_connect_scope_that_errors_intercepts_and_the_policy_refuses() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let (ca, mut config) = create_ca_and_config().await;
     let server = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http1).await;
-    let (registry, _temp_dir) = create_plugin_registry().await.unwrap();
+    let (registry, _temp_dir) = create_plugin_registry().await.expect("a registry");
     // A lookup of the host in an empty map: an error for every host.
     let errs = r#"{"a": 1}[connect.host()] == 1"#;
     let errs_too = r#"{"a": 1}[request.host()] == 1"#;
@@ -233,13 +233,14 @@ async fn a_connect_scope_that_errors_intercepts_and_the_policy_refuses() {
         &[(EventKind::Connect, errs), (EventKind::Request, errs_too)],
     )
     .await
-    .unwrap();
+    .expect("registered");
     config.proxy.proxy_bind_addr = Some("127.0.0.1:0".to_string());
-    let mut proxy = ProxyServer::new(ca.clone(), Some(Arc::new(registry)), config).unwrap();
-    proxy.start().await.unwrap();
+    let mut proxy = ProxyServer::new(ca.clone(), Some(Arc::new(registry)), config)
+        .expect("a proxy from a test config");
+    proxy.start().await.expect("the proxy binds loopback");
     let client = create_client(
         ca,
-        &format!("http://{}", proxy.listen_addr().unwrap()),
+        &format!("http://{}", proxy.listen_addr().expect("started")),
         Protocol::Http1,
     )
     .await;
@@ -247,9 +248,9 @@ async fn a_connect_scope_that_errors_intercepts_and_the_policy_refuses() {
         .get(format!("https://127.0.0.1:{}", server.listen_addr().port()))
         .send()
         .await
-        .unwrap();
+        .expect("the proxy answers");
     let status = resp.status();
-    let body = resp.text().await.unwrap();
+    let body = resp.text().await.expect("a body");
     assert_eq!(status, 502, "{body}");
     assert_eq!(body, crate::proxy::PLUGIN_REFUSAL_BODY);
     proxy.shutdown().await;
@@ -267,7 +268,7 @@ async fn the_proxy_feeds_the_breaker_from_the_clients_request() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let (ca, mut config) = create_ca_and_config().await;
     let server = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http1).await;
-    let (registry, _temp_dir) = create_plugin_registry().await.unwrap();
+    let (registry, _temp_dir) = create_plugin_registry().await.expect("a registry");
     crate::plugins::adversarial_tests::register_adversarial_events(
         &registry,
         "adversarial",
@@ -281,14 +282,15 @@ async fn the_proxy_feeds_the_breaker_from_the_clients_request() {
         &[(EventKind::Connect, "true"), (EventKind::Request, "true")],
     )
     .await
-    .unwrap();
+    .expect("registered");
     let registry = Arc::new(registry);
     config.proxy.proxy_bind_addr = Some("127.0.0.1:0".to_string());
-    let mut proxy = ProxyServer::new(ca.clone(), Some(Arc::clone(&registry)), config).unwrap();
-    proxy.start().await.unwrap();
+    let mut proxy = ProxyServer::new(ca.clone(), Some(Arc::clone(&registry)), config)
+        .expect("a proxy from a test config");
+    proxy.start().await.expect("the proxy binds loopback");
     let client = create_client(
         ca,
-        &format!("http://{}", proxy.listen_addr().unwrap()),
+        &format!("http://{}", proxy.listen_addr().expect("started")),
         Protocol::Http1,
     )
     .await;
@@ -306,18 +308,26 @@ async fn the_proxy_feeds_the_breaker_from_the_clients_request() {
             .header("sec-fetch-site", "cross-site")
             .send()
             .await
-            .unwrap();
+            .expect("the proxy answers");
         assert_eq!(resp.status(), 502);
     }
     assert_eq!(runs(), 3, "cross-site: run every time, never counted");
     for _ in 0..2 {
-        assert_eq!(client.get(&url).send().await.unwrap().status(), 502);
+        assert_eq!(
+            client
+                .get(&url)
+                .send()
+                .await
+                .expect("the proxy answers")
+                .status(),
+            502
+        );
     }
     assert_eq!(runs(), 5);
-    let resp = client.get(&url).send().await.unwrap();
+    let resp = client.get(&url).send().await.expect("the proxy answers");
     assert_eq!(resp.status(), 502);
     assert_eq!(
-        resp.text().await.unwrap(),
+        resp.text().await.expect("a body"),
         crate::proxy::PLUGIN_REFUSAL_BODY
     );
     assert_eq!(runs(), 5, "covered: refused without a guest call");

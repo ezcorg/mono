@@ -1002,6 +1002,75 @@ mod breaker {
         Ok(())
     }
 
+    /// Critique 11: half-open through the chain. After the cool-down the
+    /// next countable event runs the plugin as the probe; a client that goes
+    /// away during the probe (the event's future dropped) gives the slot
+    /// back, so the next event probes again rather than staying covered.
+    #[tokio::test]
+    async fn a_probe_through_the_chain_and_an_abort_during_it() -> Result<()> {
+        use crate::plugins::limits::Cooldown;
+        let (mut registry, _tmp) = create_plugin_registry().await?;
+        registry.set_limits(ResolvedLimits {
+            timeout_ms: 1_000,
+            ..ResolvedLimits::DEFAULTS
+        });
+        register_adversarial_for(
+            &registry,
+            // Holds its body's writer and yields for ever: cut (a recovered
+            // failure) at the timeout, and abortable by a caller meanwhile.
+            "stall-body",
+            LimitOverrides {
+                recovery: Some(RecoveryPolicy::FailOpen),
+                breaker_failures: Some(1),
+                breaker_cooldown: Some(Cooldown::Secs(1)),
+                ..Default::default()
+            },
+            EventKind::InboundContent,
+        )
+        .await?;
+        let victim = origin("www.youtube.com", RequestClass::Countable);
+        let anon = tenant(None);
+        // Trip it: one recovered failure (the relay cut at the timeout).
+        registry
+            .handle_event_from(page("www.youtube.com")?, &anon, Some(&victim))
+            .await?;
+        assert_eq!(
+            registry
+                .breakers()
+                .tripped(PLUGIN, std::time::Instant::now())
+                .len(),
+            1
+        );
+        let ran = runs(&registry);
+        // Wait out the cool-down: events are covered (no run) until it ends.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let probe_started = loop {
+            let before = runs(&registry);
+            // The client goes away 300 ms into whatever runs.
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_millis(300),
+                registry.handle_event_from(page("www.youtube.com")?, &anon, Some(&victim)),
+            )
+            .await;
+            if runs(&registry) > before {
+                break true;
+            }
+            if std::time::Instant::now() > deadline {
+                break false;
+            }
+        };
+        assert!(probe_started, "after the cool-down an event probes");
+        assert_eq!(runs(&registry), ran + 1);
+        // The aborted probe gave its slot back: the next event probes again.
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_millis(300),
+            registry.handle_event_from(page("www.youtube.com")?, &anon, Some(&victim)),
+        )
+        .await;
+        assert_eq!(runs(&registry), ran + 2, "the slot came back");
+        Ok(())
+    }
+
     /// The default (fail-closed, `fail-open-only`) never trips.
     #[tokio::test]
     async fn the_fail_closed_default_never_trips() -> Result<()> {
