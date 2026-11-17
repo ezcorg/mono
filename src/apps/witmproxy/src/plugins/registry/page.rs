@@ -284,16 +284,23 @@ impl PluginRegistry {
         // been read (or given up on), then dropped with the guest's tasks.
         let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
         let driver = tokio::spawn(async move {
-            let _ = store
+            store
                 .run_concurrent(async move |_| {
                     let _ = done_rx.await;
                 })
-                .await;
+                .await
         });
         let left = deadline.saturating_sub(started.elapsed());
         let read = tokio::time::timeout(left, read_capped(body, body_cap)).await;
         drop(done_tx);
-        driver.abort();
+        // A guest whose body writer was stopped (a trap, the epoch
+        // deadline) ends its stream as if the body were complete: the
+        // store's driver says so, and such a body is the plugin's failure,
+        // not a short page.
+        let driven = tokio::time::timeout(Duration::from_secs(1), driver).await;
+        if matches!(driven, Ok(Ok(Err(_))) | Ok(Err(_))) {
+            anyhow::bail!("the plugin stopped while writing the page's body");
+        }
         let body = match read {
             Err(_elapsed) => anyhow::bail!("the page's body did not end within {deadline:?}"),
             Ok(Err(why)) => return Err(why.context("read the page's body")),
