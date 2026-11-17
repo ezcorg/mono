@@ -1578,8 +1578,8 @@ pub struct GrantView {
 /// SHA-256. Sixty-four bits tell a store's grants apart (a collision among
 /// a million live grants is a one-in-thirty-million event, and the
 /// operator interface refuses an ambiguous handle rather than guess) and
-/// say nothing about the token. an application's log should name tokens the same way
-/// (`plugins::mirror::fingerprint`), so the two logs and the listing agree.
+/// say nothing about the token. An application that logs a grant should
+/// name it the same way, so its log, the daemon's and the listing agree.
 pub fn grant_handle(token: &str) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(token.as_bytes())
@@ -6234,8 +6234,8 @@ mod tests {
         }
     }
 
-    /// S1: a bearer token is a credential, and no log line names one (the
-    /// rule mission 6 made for proxy). The broker's warnings name the
+    /// S1: a bearer token is a credential, and no log line names one. The
+    /// broker's warnings name the
     /// grant by its handle instead: here a rescope whose descendant cannot
     /// be rescoped (its instance gone) and the restore of a persisted row
     /// that can no longer be admitted. As found, both logged the token.

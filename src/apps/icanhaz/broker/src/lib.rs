@@ -10,8 +10,8 @@
 //!
 //!   - [`broker`]: the grant store, consent, pairings, hosts, certificates,
 //!     the wRPC broker handler and client stubs.
-//!   - [`applications`]: `icanhaz:nocap/applications`, native programs
-//!     (applications) that register a key, prove it per connection, declare
+//!   - [`applications`]: `icanhaz:nocap/applications`, the native
+//!     applications that register a key, prove it per connection, declare
 //!     the kinds they provide, and hold their grants here.
 //!   - [`approve`]: the consent surface (notification + loopback approval page).
 //!   - [`store`]: the durable store (encrypted SQLite): declared configuration
