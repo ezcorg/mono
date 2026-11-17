@@ -204,3 +204,51 @@ fn racing_commands_agree_under_each_source() {
         }
     }
 }
+
+/// Critique A 1: a keychain that never answers a read (waiting on a
+/// prompt, as a login keychain read by a service at boot can) is the one
+/// error within the bound, not a start that hangs.
+#[test]
+fn a_keychain_read_that_never_answers_is_the_one_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (instance, app) = instance_of("dbkey-stalled-read", true);
+    db(dir.path(), Some("keychain"))
+        .resolve_password(&instance)
+        .expect("a key");
+    std::fs::write(dir.path().join("witmproxy.db"), b"the database").expect("a db");
+    fake().stall_reads(&app, true);
+    let started = std::time::Instant::now();
+    let err = db(dir.path(), None)
+        .resolve_password(&instance)
+        .expect_err("refused");
+    fake().stall_reads(&app, false);
+    assert!(started.elapsed() < std::time::Duration::from_secs(30), "bounded");
+    let err = format!("{err:#}");
+    assert!(err.contains("keychain of the session that created it"), "{err}");
+    assert!(err.contains("did not answer"), "{err}");
+}
+
+/// Critique A 1: `witm service install` provisions in the installing
+/// session, which may reach a keychain the service at boot cannot: it
+/// creates a new database's key in the file unless `--db-key-source`
+/// says otherwise.
+#[test]
+fn a_service_install_creates_the_key_in_the_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (instance, app) = instance_of("dbkey-service-install", true);
+    let mut config = crate::config::AppConfig {
+        db: db(dir.path(), None),
+        ..Default::default()
+    };
+    assert!(crate::cli::service::for_a_service(&mut config), "said: the file");
+    config.db.resolve_password(&instance).expect("a key");
+    assert_eq!(marker(dir.path(), &app).as_deref(), Some("file"));
+    assert_eq!(item(&app), None, "not the keychain");
+    // An explicit choice stands.
+    let mut config = crate::config::AppConfig {
+        db: db(dir.path(), Some("keychain")),
+        ..Default::default()
+    };
+    assert!(!crate::cli::service::for_a_service(&mut config));
+    assert_eq!(config.db.db_key_source.as_deref(), Some("keychain"));
+}

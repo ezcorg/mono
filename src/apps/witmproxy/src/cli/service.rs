@@ -547,7 +547,19 @@ impl ServiceHandler {
         // could not show a generated admin password to anyone. This also
         // generates + persists the db key and JWT secret up front, so the
         // daemon just opens an already-provisioned database.
-        let provisioned = super::provision(&config_to_save, &config_path, &self.instance, true)
+        // The key is created here, in the installing session, for a
+        // service that starts at boot with no session (critique A 1): a new
+        // database's key goes to the file unless `--db-key-source` named a
+        // source. Not saved in the configuration: from now on the marker
+        // beside the database decides.
+        let mut provisioning = config_to_save.clone();
+        if for_a_service(&mut provisioning) {
+            info!(
+                "a new database's key goes to the key file beside it (a service started at boot \
+                 has no keychain); --db-key-source keychain chooses the keychain"
+            );
+        }
+        let provisioned = super::provision(&provisioning, &config_path, &self.instance, true)
             .await
             .context("Failed to provision database and admin account")?;
         if let Some(password) = &provisioned.generated_admin_password {
@@ -1637,4 +1649,15 @@ mod tests {
             assert!(line.contains(expected_path), "missing path: {}", line);
         }
     }
+}
+
+/// The key source a service's provisioning creates a new database's key
+/// in: `file` unless `--db-key-source` was given (critique A 1). Whether it
+/// set `file`, to say so.
+pub(crate) fn for_a_service(config: &mut AppConfig) -> bool {
+    if config.db.db_key_source.is_some() {
+        return false;
+    }
+    config.db.db_key_source = Some("file".to_string());
+    true
 }

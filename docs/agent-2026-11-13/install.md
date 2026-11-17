@@ -203,3 +203,15 @@ uid: cannot read the `0600` key file in the `0700` root, nor this user's
 keychain; cannot take the marker's lock file (`0600`) to stall a start.
 The probe's item is this user's, removed at once. The same uid could read
 the key already (file or keychain).
+
+## After the critique (mission 8, fix round A)
+
+- **2: `-v` printed the key.** sqlx logged the connection's `PRAGMA key`
+  at DEBUG; ezdb's connections log no statement now.
+- **1: `witm service install` put the key in the keychain** of the
+  installing session, which the service at boot cannot read, and that
+  read had no bound. `service install` provisions with `file` unless
+  `--db-key-source` is given (said at info); every keychain read is
+  bounded by the probe's 2 s, past which it is "not reachable" and a
+  recorded-`keychain` database gets the one error.
+

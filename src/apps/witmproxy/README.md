@@ -152,8 +152,11 @@ database (`witmproxy.key-source`); every later command follows that
 record. `--db-key-source auto` (the default, also `DB_KEY_SOURCE`): the
 native keychain if it is reachable (it accepts a write and reads it back
 within 2 s; on Linux the Secret Service on the session bus; a prompt is
-never waited for), else `witmproxy.key` (`0600`) beside the database,
-which is what a service started at boot with no session gets.
+never waited for), else `witmproxy.key` (`0600`) beside the database.
+`witm service install` creates a new database's key in the file unless
+`--db-key-source` names another (it provisions in your session, but the
+service starts at boot with no keychain). Every keychain read is bounded
+the same way: one that does not answer in 2 s is "not reachable".
 `--db-key-source keychain` fails if there is none; `file` always takes
 the file. The creator logs the choice and why once. A database recorded
 as `keychain` that is opened with no keychain fails with one error that

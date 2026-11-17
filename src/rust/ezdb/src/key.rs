@@ -408,7 +408,7 @@ fn resolve_keychain(service: &str, account: &str, create: Create) -> Result<Key,
         source,
     };
     let keychain = keychain();
-    match keychain.get(service, account).map_err(kc)? {
+    match bounded_get(service, account).map_err(kc)? {
         Some(existing) => Ok(Key::from(existing)),
         None => {
             if create == Create::Never {
@@ -420,6 +420,25 @@ fn resolve_keychain(service: &str, account: &str, create: Create) -> Result<Key,
             keychain.set(service, account, key.expose()).map_err(kc)?;
             Ok(key)
         }
+    }
+}
+
+/// [`Keychain::get`] within [`PROBE_DEADLINE`] (critique A 1): a keychain
+/// that would wait on a prompt (a locked collection; a service started at
+/// boot reading a login keychain) is "not reachable" after 2 s, never a
+/// start that hangs. The thread left waiting is abandoned, never joined.
+fn bounded_get(service: &str, account: &str) -> Result<Option<String>, keyring::Error> {
+    let keychain = keychain();
+    let (service, account) = (service.to_string(), account.to_string());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(keychain.get(&service, &account));
+    });
+    match rx.recv_timeout(PROBE_DEADLINE) {
+        Ok(read) => read,
+        Err(_) => Err(keyring::Error::NoStorageAccess(
+            format!("the keychain did not answer within {PROBE_DEADLINE:?}").into(),
+        )),
     }
 }
 
@@ -512,6 +531,9 @@ pub struct MemoryKeychain {
     open: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Services whose `set` fails (a step of a move made to fail).
     failing_writes: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Services whose `get` does not return while they are in it (a
+    /// keychain waiting on a prompt).
+    stalled: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl MemoryKeychain {
@@ -525,6 +547,16 @@ impl MemoryKeychain {
             open.insert(service.to_string());
         } else {
             open.remove(service);
+        }
+    }
+
+    /// Make every `get` on `service` wait (`true`) until released (`false`).
+    pub fn stall_reads(&self, service: &str, stall: bool) {
+        let mut stalled = self.stalled.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if stall {
+            stalled.insert(service.to_string());
+        } else {
+            stalled.remove(service);
         }
     }
 
@@ -574,6 +606,15 @@ impl MemoryKeychain {
 impl Keychain for MemoryKeychain {
     fn get(&self, service: &str, account: &str) -> Result<Option<String>, keyring::Error> {
         self.check(service)?;
+        // A prompt nobody answers: held until the test releases it.
+        while self
+            .stalled
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(service)
+        {
+            std::thread::park_timeout(std::time::Duration::from_millis(20));
+        }
         let items = self
             .items
             .lock()
