@@ -217,17 +217,34 @@ impl Frame {
 /// A native store that yields certificates but none valid makes the builder
 /// fail; the daemon then warns and keeps the bundled roots alone rather than
 /// serve no inference at all.
+///
+/// Redirects are not followed (critique of B, 1): reqwest drops only
+/// `Authorization` and cookies when a redirect changes host, so a base
+/// answering `302` to another host (or from https to http) would take an
+/// Anthropic `x-api-key` with it. No provider needs one: a base URL is
+/// the API's own; a wrong one now fails with the status
+/// ([`redirect_refused`]) instead of being followed.
 pub fn http_client() -> reqwest::Client {
-    match reqwest::Client::builder().build() {
+    let builder = || reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    match builder().build() {
         Ok(client) => client,
         Err(e) => {
             tracing::warn!(error = %e, "the native certificate store is unusable; trusting the bundled roots only");
-            reqwest::Client::builder()
+            builder()
                 .tls_built_in_native_certs(false)
                 .build()
                 .expect("a client over the bundled roots alone builds: they are compiled in")
         }
     }
+}
+
+/// The one line for a provider that answered a redirect: the status, and
+/// never the `Location` or the body (a provider's own strings).
+pub fn redirect_refused(name: &str, status: reqwest::StatusCode) -> String {
+    format!(
+        "{name}: HTTP {}: the backend redirected, and icanhaz does not follow redirects (its key would go along): check base_url",
+        status.as_u16()
+    )
 }
 
 /// The configured providers, an HTTP client, and what each provider has
@@ -879,6 +896,9 @@ mod openai {
             .send()
             .await
             .map_err(|e| format!("{}: {e}", provider.name))?;
+        if resp.status().is_redirection() {
+            return Err(super::redirect_refused(&provider.name, resp.status()));
+        }
         if !resp.status().is_success() {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
@@ -1134,6 +1154,9 @@ mod anthropic {
             .send()
             .await
             .map_err(|e| format!("{}: {e}", provider.name))?;
+        if resp.status().is_redirection() {
+            return Err(super::redirect_refused(&provider.name, resp.status()));
+        }
         if !resp.status().is_success() {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
@@ -1610,5 +1633,127 @@ mod destination_tests {
             .await
             .unwrap();
         assert_eq!(stored_key(&registry).await, None);
+    }
+}
+
+/// Critique of B, 1: a provider's base answering a redirect to another
+/// host must not take the key there. reqwest follows redirects by
+/// default and drops only `Authorization` and cookies on a host change,
+/// so an Anthropic `x-api-key` went along (and from https to http).
+#[cfg(test)]
+mod redirect_tests {
+    use super::*;
+    use futures::StreamExt as _;
+    use std::sync::Mutex as StdMutex;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    /// A fake answering every request with `response(<the other's address>)`
+    /// and recording each request's head.
+    async fn fake(
+        response: impl Fn() -> String + Send + Sync + 'static,
+    ) -> (String, Arc<StdMutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a free port");
+        let base = format!("http://{}", listener.local_addr().expect("bound"));
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let log = seen.clone();
+        let response = Arc::new(response);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let (log, response) = (log.clone(), response.clone());
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") {
+                        if socket.read(&mut byte).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        head.push(byte[0]);
+                    }
+                    log.lock()
+                        .expect("not poisoned")
+                        .push(String::from_utf8_lossy(&head).to_string());
+                    let _ = socket.write_all(response().as_bytes()).await;
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    /// The redirecting base, and the host it points to (which must see
+    /// nothing).
+    async fn redirecting() -> (String, Arc<StdMutex<Vec<String>>>) {
+        let (elsewhere, seen) = fake(|| {
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"data\":[]}".to_string()
+        })
+        .await;
+        let target = format!("{elsewhere}/v1/models");
+        let (base, _) = fake(move || {
+            format!("HTTP/1.1 302 Found\r\nlocation: {target}\r\ncontent-length: 12\r\nconnection: close\r\n\r\nsecret-body!")
+        })
+        .await;
+        (base, seen)
+    }
+
+    fn providers(kind: ProviderKind, base: &str) -> Providers {
+        Providers::new(
+            vec![ProviderConfig {
+                name: "work".into(),
+                kind,
+                base_url: base.into(),
+                api_key: "stand-in-key".into(),
+                models: vec!["m".into()],
+                max_output: DEFAULT_MAX_OUTPUT,
+            }],
+            None,
+        )
+    }
+
+    #[tokio::test]
+    async fn discovery_does_not_follow_a_redirect() {
+        for kind in [ProviderKind::Anthropic, ProviderKind::OpenAi] {
+            let (base, elsewhere) = redirecting().await;
+            let answer = providers(kind, &base).discover("work").await;
+            assert!(answer.is_err(), "{kind:?}: {answer:?}");
+            let line = answer.expect_err("refused").to_string();
+            assert!(
+                line.contains("302") && !line.contains("secret-body"),
+                "{line}"
+            );
+            assert!(
+                elsewhere.lock().expect("not poisoned").is_empty(),
+                "{kind:?}: the key went elsewhere"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_does_not_follow_a_redirect() {
+        for kind in [ProviderKind::Anthropic, ProviderKind::OpenAi] {
+            let (base, elsewhere) = redirecting().await;
+            let providers = providers(kind, &base);
+            let provider = providers.resolve("m").expect("configured");
+            let request = Request {
+                model: "m".into(),
+                messages: vec![Message::new("user", "hi")],
+                ..Default::default()
+            };
+            let frames: Vec<Frame> = providers
+                .complete(&provider, request, Arc::new(Progress::default()))
+                .collect()
+                .await;
+            let Some(Frame::Error(line)) = frames.last() else {
+                panic!("{kind:?}: no error frame: {frames:?}");
+            };
+            assert!(
+                line.contains("302") && !line.contains("secret-body"),
+                "{line}"
+            );
+            assert!(
+                elsewhere.lock().expect("not poisoned").is_empty(),
+                "{kind:?}: the key went elsewhere"
+            );
+        }
     }
 }

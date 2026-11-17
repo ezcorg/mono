@@ -79,6 +79,10 @@ impl std::fmt::Display for DiscoverError {
             Self::NotFound => f.write_str("this provider has no models listing"),
             Self::Timeout => write!(f, "no answer within {} s", DEADLINE.as_secs()),
             Self::Malformed(why) => write!(f, "the answer was not a models list ({why})"),
+            Self::Status(code @ 300..=399) => write!(
+                f,
+                "the backend redirected (HTTP {code}), and icanhaz does not follow redirects: check base_url"
+            ),
             Self::Status(code) => write!(f, "the backend answered HTTP {code}"),
             Self::Unreachable(why) => write!(f, "could not reach the backend ({why})"),
         }
@@ -172,6 +176,9 @@ async fn list(
             200..=299 => {}
             401 | 403 => return Err(DiscoverError::Unauthorized),
             404 => return Err(DiscoverError::NotFound),
+            // Not followed (the daemon's client never does): the key would go
+            // along to wherever it points.
+            300..=399 => return Err(DiscoverError::Status(response.status().as_u16())),
             code => return Err(DiscoverError::Status(code)),
         }
         // The body, read a chunk at a time and refused past the cap: a
