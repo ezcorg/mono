@@ -47,7 +47,7 @@
 #             and failed if a shipped component is "not shipped in this build"
 #   the tray, eznote
 #             started for a few seconds on the display ($DISPLAY, else an
-#             Xvfb of its own with WebKitGTK's software-rendering settings),
+#             Xvfb of its own), with WebKitGTK's software-rendering settings,
 #             a window of the process present (xdotool), and no panic on
 #             stderr. Each gets a scratch HOME, so neither touches yours
 #             (the tray with its own ICANHAZ_DATA_DIR and database key, not
@@ -204,11 +204,24 @@ smoke_icanhazd() {
 }
 
 # A display for the two Tauri apps: the caller's, else an Xvfb of our own.
-# WebKitGTK on Xvfb (no GPU, no DRM device) aborts on EGL unless it is kept
-# off the DMA-BUF renderer and on Mesa's software renderer, with
-# compositing off (as src/apps/eznote/scripts/xvfb-run.sh does).
+#
+# WebKitGTK with no GPU (Xvfb, a VM) aborts on EGL unless it is kept off
+# the DMA-BUF renderer and on Mesa's software renderer, with compositing
+# off (as src/apps/eznote/scripts/xvfb-run.sh does). The smoke sets these
+# on any display, the caller's too: a host's own display can be an Xvfb
+# (this repository's VM exports DISPLAY=:1, one), and on a desktop they
+# only make a few seconds of drawing slower; what is checked is that the
+# app starts, not how it draws.
 xvfb_pid=
-display_env=()
+display_env=(WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1)
+# Without a GL driver installed system-wide (NixOS without
+# hardware.graphics), libglvnd finds no EGL vendor and WebKit's web
+# process aborts ("Could not create default EGL display"): the window
+# opens, blank. The store has Mesa all the same.
+if [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ] && [ ! -d /run/opengl-driver ] && [ -d /nix/store ]; then
+  mesa=$(find /nix/store -maxdepth 6 -path '*mesa*' -name 50_mesa.json 2> /dev/null | head -n1 || true)
+  [ -z "$mesa" ] || display_env+=(__EGL_VENDOR_LIBRARY_FILENAMES="$mesa")
+fi
 ensure_display() {
   if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then return; fi
   command -v Xvfb > /dev/null || fail "no display and no Xvfb (run with --no-smoke, or install Xvfb)"
@@ -223,16 +236,7 @@ ensure_display() {
     [ "$SECONDS" -lt "$deadline" ] || fail "Xvfb :$n not up in 30 s"
     sleep 0.2
   done
-  display_env=(DISPLAY=":$n" WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1)
-  # Without a GL driver installed system-wide (NixOS without
-  # hardware.graphics), libglvnd finds no EGL vendor and WebKit's web
-  # process aborts ("Could not create default EGL display"): the window
-  # opens, blank. The store has Mesa all the same.
-  if [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ] && [ ! -d /run/opengl-driver ] && [ -d /nix/store ]; then
-    local mesa
-    mesa=$(find /nix/store -maxdepth 6 -path '*mesa*' -name 50_mesa.json 2> /dev/null | head -n1 || true)
-    [ -z "$mesa" ] || display_env+=(__EGL_VENDOR_LIBRARY_FILENAMES="$mesa")
-  fi
+  display_env+=(DISPLAY=":$n")
 }
 
 # One Tauri app: up, a window of its own process within the deadline, still
