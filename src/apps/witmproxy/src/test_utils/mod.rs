@@ -6,7 +6,12 @@
 //! abort the test at the point of failure rather than thread a `Result` that
 //! every call site would immediately unwrap anyway. The lints stay in force
 //! for the daemon and proxy paths, where a panic takes down live traffic.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic
+)]
 
 use crate::db::Migrate as _;
 use std::net::SocketAddr;
@@ -81,6 +86,28 @@ pub struct EchoResponse {
     pub headers: std::collections::HashMap<String, String>,
     pub body: Option<String>,
     pub body_error: Option<String>,
+}
+
+// ==============================================================================
+// Waiting for events on a loaded machine
+// ==============================================================================
+
+/// How long a test waits for an *event* it depends on but is not about: a
+/// daemon's reply, a model call arriving at a stand-in, a grant feed's
+/// change, a component's first instantiation. Real processes start and
+/// wasm compiles slowly when the machine is busy (a release build beside
+/// the suite takes a debug `icanhazd` past ten seconds for things it does
+/// in milliseconds alone), so this is generous: it only turns a hang into a
+/// failure. What a test is *about* gets its own tight bound, measured from
+/// the event, not from the start of the test.
+pub const EVENT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// `fut`, or a failure naming `what` after [`EVENT_DEADLINE`]: a state the
+/// test waits on that never comes fails the test rather than hanging it.
+pub async fn within<T>(fut: impl std::future::Future<Output = T>, what: &str) -> T {
+    tokio::time::timeout(EVENT_DEADLINE, fut)
+        .await
+        .unwrap_or_else(|_| panic!("never came within {EVENT_DEADLINE:?}: {what}"))
 }
 
 pub async fn create_plugin_registry() -> Result<(PluginRegistry, tempfile::TempDir)> {

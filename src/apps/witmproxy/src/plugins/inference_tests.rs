@@ -29,16 +29,13 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{mpsc, watch};
 
 use crate::plugins::capabilities::Capability as PluginCapability;
+// What the tests wait on (a model call arriving, work ending) gets the
+// shared generous deadline: ten seconds was seen to pass under load
+// ("never came: a model call") while a debug `icanhazd` instantiated its
+// annotate component.
+use crate::test_utils::within;
 use crate::wasm::bindgen::ezco::ezcap::types::Scope as ScopeWire;
 use crate::wasm::bindgen::witmproxy::plugin::capabilities::Capability as WitCapability;
-
-/// `fut`, or a failure naming `what` after ten seconds: a state the test
-/// waits on that never comes fails the test rather than hanging it.
-async fn within<T>(fut: impl std::future::Future<Output = T>, what: &str) -> T {
-    tokio::time::timeout(Duration::from_secs(10), fut)
-        .await
-        .unwrap_or_else(|_| panic!("never came: {what}"))
-}
 
 // ==============================================================================
 // The stand-in backend
@@ -259,7 +256,7 @@ async fn configure_with(configure: &Configure, stand_in: &str, rules: &str, mode
                     write: true,
                 });
                 let grant = Client::call(
-                    CONTROL_DEADLINE,
+                    EVENT_DEADLINE,
                     icanhaz_client::broker::request(operator, (), &want, "the test", None),
                 )
                 .await
@@ -267,7 +264,7 @@ async fn configure_with(configure: &Configure, stand_in: &str, rules: &str, mode
                 .expect("a configuration grant")
                 .token;
                 let set = Client::call(
-                    CONTROL_DEADLINE,
+                    EVENT_DEADLINE,
                     configuration_editor::set(operator, (), &grant, instance, &inputs),
                 )
                 .await
@@ -391,6 +388,41 @@ async fn proxied(icanhaz: &Icanhaz) -> Proxied {
 /// timeout (ten seconds), so a call whose transport stalls is seen to end as
 /// `unreachable` at the deadline rather than as the event's timeout.
 const TEST_INFERENCE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The deadline for the annotate tests that hold work at the model on
+/// purpose (`held`): a held task must outlast everything the test does
+/// while it is held, which on a loaded machine was more than
+/// [`TEST_INFERENCE_TIMEOUT`] (a task that ends at its deadline frees its
+/// slot, and a cap counted then counts the machine). The synchronous part
+/// of an annotate call is bounded by its wait and `STORED_ALLOWANCE`, not by
+/// this, so it still ends before the plugin's event timeout.
+const HELD_WORK_DEADLINE: Duration = Duration::from_secs(30);
+
+/// `ask` for an annotation, again while the call comes back `unreachable`:
+/// the daemon did not answer its stored lookup within the allowance (it is
+/// slow to while work of the same grant is held at the model, on a loaded
+/// machine: SESSION.md), and such a call starts nothing. What the plugin
+/// said once a lookup was answered, and how many were asked again.
+async fn annotations_answered(
+    client: &reqwest::Client,
+    port: u16,
+    headers: &[(&str, &str)],
+) -> (String, usize) {
+    within(
+        async {
+            let mut again = 0;
+            loop {
+                let now = said(&ask(client, port, headers).await, "x-witm-annotations");
+                if !now.starts_with("unreachable: ") {
+                    return (now, again);
+                }
+                again += 1;
+            }
+        },
+        "an annotate call whose stored lookup was answered",
+    )
+    .await
+}
 
 // ==============================================================================
 // inference
@@ -740,7 +772,7 @@ async fn annotate_through_the_proxy(under: Under, mode: &str) {
     let icanhaz = under
         .icanhaz
         .clone()
-        .with_inference_timeout(TEST_INFERENCE_TIMEOUT);
+        .with_inference_timeout(HELD_WORK_DEADLINE);
     let p = proxied(&icanhaz).await;
     let subject = install_asking(
         &p.registry,
@@ -905,9 +937,13 @@ async fn annotate_through_the_proxy(under: Under, mode: &str) {
 
     // At most four tasks per plugin: five calls at once for five unseen
     // items, none waiting; four start work, the fifth leaves its item
-    // `pending`. At once, so every stored lookup is made before the work is
-    // held at the model: a daemon holding calls of this grant at the model
-    // answers further lookups slowly (SESSION.md).
+    // `pending` and starts nothing. At once, so every stored lookup is made
+    // before the work is held at the model. A call whose lookup the daemon
+    // was too slow to answer (`unreachable`, SESSION.md) starts nothing and
+    // is asked again, so all five are answered and the count is the cap's:
+    // it used to accept `min(answered, 4)`, which proved nothing on a run
+    // where four or fewer were answered. The four held tasks outlast the
+    // retries (`HELD_WORK_DEADLINE`), so none frees its slot meanwhile.
     stand_in.release.send_replace(false);
     let before = served.annotate_tasks_started();
     let calls: Vec<_> = (0..5)
@@ -915,37 +951,29 @@ async fn annotate_through_the_proxy(under: Under, mode: &str) {
             let (client, port) = (p.client.clone(), p.port);
             tokio::spawn(async move {
                 let item = format!("https://example.com/cap/{n}|Item {n}");
-                said(
-                    &ask(
-                        &client,
-                        port,
-                        &[("x-witm-annotate", &item), ("x-witm-wait-ms", "0")],
-                    )
-                    .await,
-                    "x-witm-annotations",
+                annotations_answered(
+                    &client,
+                    port,
+                    &[("x-witm-annotate", &item), ("x-witm-wait-ms", "0")],
                 )
+                .await
             })
         })
         .collect();
-    // Each call whose stored lookup was answered is `pending`; one the
-    // daemon was too slow to answer is `unreachable` and starts nothing.
-    let mut answered = 0;
+    let mut again = 0;
     for call in calls {
-        let now = call.await.expect("ran");
-        if now == "pending,-,-,"[..] {
-            answered += 1;
-        } else {
-            assert!(now.starts_with("unreachable: "), "{mode}: {now}");
-        }
+        let (now, retried) = call.await.expect("ran");
+        assert_eq!(now, "pending,-,-,", "{mode}");
+        again += retried;
     }
     let started = served.annotate_tasks_started() - before;
     assert_eq!(
         started,
-        answered.min(crate::wasm::served::MAX_ANNOTATE_TASKS as u64),
-        "{mode}: {answered} answered, the cap is {}",
+        crate::wasm::served::MAX_ANNOTATE_TASKS as u64,
+        "{mode}: five answered, the cap is {}",
         crate::wasm::served::MAX_ANNOTATE_TASKS
     );
-    println!("{mode}: the cap: {answered} of five calls answered, {started} tasks started");
+    println!("{mode}: the cap: {started} tasks of five calls, {again} lookups asked again");
     stand_in.release.send_replace(true);
     within(served.idle(), "the four tasks ending").await;
     let mut model_calls = 0;
