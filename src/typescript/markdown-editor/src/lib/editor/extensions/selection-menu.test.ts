@@ -300,11 +300,20 @@ describe('Selection menu', () => {
             const { editor } = await typed('* one{Enter}{Tab}two{Enter}three')
             await userEvent.keyboard('{Shift>}{Home}{/Shift}')
             expect(offered(editor)).toEqual(['Nested list to dashes', 'Nested list to numbers', 'Nested list to letters', 'Nested list to tasks'])
-            await userEvent.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}{Home}')
-            await waitFor(() => editor.state.selection.empty && editor.state.selection.$from.parent.textContent === 'one', 2000)
+            // The caret in the top-level item: nothing offered (set, not
+            // keyed: what is tested is the palette's `when`).
+            let one = -1
+            editor.state.doc.descendants((node, pos) => {
+                if (one < 0 && node.isText && node.text === 'one') one = pos
+            })
+            editor.commands.setTextSelection(one + 1)
             expect(offered(editor)).toEqual([])
             const run = paletteCommands().find((c) => c.title === 'Nested list to tasks')!
-            await userEvent.keyboard('{ArrowDown}{End}')
+            let three = -1
+            editor.state.doc.descendants((node, pos) => {
+                if (three < 0 && node.isText && node.text === 'three') three = pos
+            })
+            editor.commands.setTextSelection(three + 1)
             run.command({ editor } as never)
             expect(getMarkdownContent(editor)).toBe('* one\n  * [ ] two\n  * [ ] three')
         })
