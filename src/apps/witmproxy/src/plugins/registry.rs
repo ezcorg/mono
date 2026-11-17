@@ -256,6 +256,7 @@ impl Default for RunReport {
             failed: true,
             recovered: false,
             upstream: false,
+            page: false,
         }
     }
 }
