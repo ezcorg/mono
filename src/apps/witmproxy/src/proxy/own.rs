@@ -108,9 +108,10 @@ impl OwnListeners {
 static CONFIGURED: OnceLock<Vec<SocketAddr>> = OnceLock::new();
 
 /// Record the configured listener addresses (the first call wins). A port
-/// of `0` names nothing yet and is left out.
+/// of `0` (the default: chosen at bind) stands for "this listener, port not
+/// known yet" (critique 6 of item 4's second pass).
 pub fn set_configured(addrs: impl IntoIterator<Item = SocketAddr>) {
-    let _ = CONFIGURED.set(addrs.into_iter().filter(|a| a.port() != 0).collect());
+    let _ = CONFIGURED.set(addrs.into_iter().collect());
 }
 
 /// The configured listener addresses, if recorded.
@@ -144,9 +145,21 @@ pub fn url_names_own_listener(url: &str, listeners: &[SocketAddr]) -> bool {
             .map(|addrs| addrs.map(|a| a.ip()).collect())
             .unwrap_or_default(),
     };
-    let bound: Vec<(OwnListener, SocketAddr)> =
-        listeners.iter().map(|a| (OwnListener::Proxy, *a)).collect();
-    own_destination(&bound, &resolved, port, &machine_addresses()).is_some()
+    let machine = machine_addresses();
+    // A listener whose port is not known yet (bound later, to port 0): any
+    // address of this machine may be it, so a proxy URL naming this machine
+    // is taken as ours whatever its port.
+    if listeners.iter().any(|a| a.port() == 0)
+        && resolved.iter().any(|ip| is_this_machine(*ip, &machine))
+    {
+        return true;
+    }
+    let bound: Vec<(OwnListener, SocketAddr)> = listeners
+        .iter()
+        .filter(|a| a.port() != 0)
+        .map(|a| (OwnListener::Proxy, *a))
+        .collect();
+    own_destination(&bound, &resolved, port, &machine).is_some()
 }
 
 /// The addresses of this machine's interfaces now. A failure to list them
@@ -279,6 +292,20 @@ mod tests {
     /// What a tunnel actually connected to is checked: the proxy port on
     /// loopback is ours (refused), the web port is ours but not the proxy,
     /// another port is not ours.
+    /// Critique 6: while a listener's port is not known (the default bind,
+    /// port 0), a proxy URL naming this machine is taken as ours at any port;
+    /// with the port known, only that port; another machine never.
+    #[test]
+    fn a_proxy_url_naming_this_machine_is_ours_while_the_port_is_unknown() {
+        let unknown = [addr("127.0.0.1:0")];
+        assert!(url_names_own_listener("http://127.0.0.1:3128", &unknown));
+        assert!(url_names_own_listener("http://localhost:8080", &unknown));
+        assert!(!url_names_own_listener("http://192.0.2.7:3128", &unknown));
+        let known = [addr("127.0.0.1:8080")];
+        assert!(url_names_own_listener("http://127.0.0.1:8080", &known));
+        assert!(!url_names_own_listener("http://127.0.0.1:3128", &known));
+    }
+
     #[test]
     fn a_connected_peer_on_the_proxy_port_is_refused() {
         let own = OwnListeners::default();

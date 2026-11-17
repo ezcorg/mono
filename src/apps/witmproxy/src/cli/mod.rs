@@ -1289,12 +1289,14 @@ impl ResolvedCli {
             // What witm's own listeners will be, for the child daemon's
             // environment: a proxy variable naming them is not passed.
             crate::proxy::own::set_configured(
+                // Unset is the default bind, loopback with a port chosen at
+                // bind time: recorded with port 0, "not known yet".
                 [
                     self.config.proxy.proxy_bind_addr.as_deref(),
                     self.config.web.web_bind_addr.as_deref(),
                 ]
                 .into_iter()
-                .flatten()
+                .map(|a| a.unwrap_or("127.0.0.1:0"))
                 .filter_map(|a| a.parse::<std::net::SocketAddr>().ok()),
             );
             icanhaz = crate::plugins::icanhaz::start(&self.config.plugins.icanhaz(), &app_dir)
