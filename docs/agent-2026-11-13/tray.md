@@ -116,7 +116,7 @@ README's two commands.
 
 icanhaz speaks of applications, never of one in particular. `grep -rci
 witm src/apps/icanhaz` (node_modules and target excluded): **639
-mentions in 84 files before, 168 in 48 files after.** What was reworded:
+mentions in 84 files before, 167 in 47 files after.** What was reworded:
 every UI string (the Hosts tab's "programs registered with their own
 key", the "from other hosts" intro), every comment and doc line that used
 witmproxy as *the* application (now "an application", "a plugin host's",
