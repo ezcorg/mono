@@ -950,8 +950,11 @@ the bounds:
 | 6 CLI prints plugin bytes to a terminal | controls but newline and tab shown as `\x..` on a terminal; `--raw` |
 | 7 the sandbox allows more than said | `X-DNS-Prefetch-Control: off`; the list below corrected |
 | 13 | `.context()`, `expect()` |
-| 9, 10, 11 (tests) | not done this round (see the report) |
-| N1 noshorts answers any site | not done this round |
+| 9, 10, 11 (tests) | not done (rounds D and D2) |
+| N1 noshorts answers any site | (D2) its agent endpoints need `sec-fetch-site: same-origin`, in the request scope and the guest |
+| H7-2 (host review) pages show other tenants' data | a page and a ticket need, besides `pages`, `tenants:*:read` or the local operator token: a page is plugin-wide, so it is the whole proxy's operator's to read |
+| H7-4 (host review) the deadline does not cover `handle` | one timeout around the whole page run; with `--timeout-ms 0` the 60 s page deadline is also the run's own, so the epoch deadline cuts a guest that never yields |
+| H7-c | `.context()` on the page command's `?` |
 
 **What a hostile plugin's page can do (corrected):** show text,
 inline-styled markup, `data:` images and links; so it can lie and phish.

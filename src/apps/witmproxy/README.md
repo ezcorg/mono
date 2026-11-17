@@ -510,7 +510,10 @@ so every page request a plugin sees is one witmproxy built.
 **What the host does.** `GET /api/plugins/{namespace}/{name}/pages/{path}`
 is an admin route (the bearer: the local operator token or a login; the
 ACL action is `pages`, `plugins:<namespace>/<name>:pages`, not `read`:
-listing plugins does not read what they show). witmproxy builds `GET
+listing plugins does not read what they show; and since a page is
+plugin-wide, built from every tenant's traffic, it also needs read on
+every tenant, `tenants:*:read`, or the local operator token: a principal
+scoped to one tenant gets 403). witmproxy builds `GET
 https://pages.witm.invalid/<path>[?query]` with one fixed header
 (`accept`) and none of the caller's (no `Authorization`, cookie, address
 or user agent), delivers it to the named plugin alone (not the chain:
@@ -533,7 +536,9 @@ no other plugin sees it or the answer), and writes the response itself:
   error, a trap, the timeout). Neither names the plugin or its error.
 
 A page run is a plugin run for the limits (its fuel, memory and
-`--timeout-ms`, the body included; 60 s when the timeout is `0`), always
+`--timeout-ms`, one deadline for `handle` and the body together; when
+the timeout is `0`, 60 s, armed as the run's own so a guest that never
+yields is cut too), always
 fail-closed whatever the plugin's recovery policy (there is nothing to
 fail open to), never counted toward a breaker and never stopped by a
 tripped one (it is the operator looking, not traffic). It runs with the
