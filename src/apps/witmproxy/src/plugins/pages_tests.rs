@@ -462,6 +462,7 @@ async fn a_tripped_breaker_does_not_stop_a_page() {
         registry.breakers().record(
             &BreakerKey {
                 tenant: None,
+                client: None,
                 plugin: "test/a".into(),
                 host,
             },
