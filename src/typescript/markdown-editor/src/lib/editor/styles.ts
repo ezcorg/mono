@@ -1788,7 +1788,10 @@ export const styleModule: StyleModule = new StyleModule({
         // width less "+"'s room, a length, so the strip's own measure of
         // itself counts it; a percentage of the strip was left out of it,
         // and the strip came out a fraction narrower than its tabs).
-        'min-width': 'min(calc(100cqi - var(--cm-tab-add-room, 32px)), calc(var(--cm-tab-rest, 52px) + min(var(--cm-tab-natural, 100vw), var(--cm-tab-pad) + var(--cm-tab-floor))))',
+        // And less the two fades' 16px each (host review H2): at a phone's
+        // width a field as wide as the strip stood under the start's fade
+        // once the strip scrolled, its left hairline faded out (C1 again).
+        'min-width': 'min(calc(100cqi - var(--cm-tab-add-room, 32px) - 32px), calc(var(--cm-tab-rest, 52px) + min(var(--cm-tab-natural, 100vw), var(--cm-tab-pad) + var(--cm-tab-floor))))',
     },
     [`${PANE_HEAD} .cm-toolbar-strip > .cm-toolbar-input-container > .cm-toolbar-input`]: {
         'box-sizing': 'border-box',

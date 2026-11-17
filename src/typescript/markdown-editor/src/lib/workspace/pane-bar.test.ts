@@ -341,7 +341,8 @@ function problemsIn(element: HTMLElement, insets: { start: number; end: number }
             if (label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow !== 'ellipsis') say(`${tab.title} cut without an ellipsis`)
         }
         const fn = natural(field, input)
-        const fieldFloor = Math.min(fn.width, fn.rest + fn.pad + chars(input, 14), strip.getBoundingClientRect().width - parseFloat(getComputedStyle(strip).paddingLeft) - parseFloat(getComputedStyle(strip).paddingRight))
+        // Capped at the strip less its two fades (H2).
+        const fieldFloor = Math.min(fn.width, fn.rest + fn.pad + chars(input, 14), strip.getBoundingClientRect().width - parseFloat(getComputedStyle(strip).paddingLeft) - parseFloat(getComputedStyle(strip).paddingRight) - 32)
         const fw = field.getBoundingClientRect().width
         if (fw < fieldFloor - EPS) say(`the field under its floor (${fw} < ${fieldFloor})`)
         if (fw > fieldFloor + 1.5) {
@@ -572,4 +573,31 @@ describe('The wheel over the note', () => {
             watch.stop()
         }
     }, 60_000)
+})
+
+// Host review H2: at a phone's width the shown tab was as wide as the
+// strip, the reveal kept no room for the fade, and the start's fade drew
+// over the shown tab's left hairline (C1's defect back at 360px). The
+// shown tab is never under a fade: its hairline painted at 360 and 480.
+describe('The shown tab at narrow widths', () => {
+    for (const width of [360, 480]) {
+        it(`keeps its left hairline painted, clear of the fades, at ${width}px`, async () => {
+            const { workspace, element } = await openWith([['test.md', 'a short one.md', 'example of a longer name.ts']], (n: number) => n - 1, width, DEMO_INSETS)
+            const pane = workspace.panes()[0]
+            const b = bar(pane.element)!
+            const strip = b.querySelector<HTMLElement>('.cm-toolbar-strip')!
+            expect(strip.scrollWidth).toBeGreaterThan(strip.clientWidth)
+            const field = b.querySelector<HTMLElement>('.cm-toolbar-input-container')!
+            const f = field.getBoundingClientRect()
+            const s = strip.getBoundingClientRect()
+            // Clear of a fade at either end that is on.
+            if (strip.classList.contains('cm-toolbar-strip-more-left')) expect(f.left).toBeGreaterThanOrEqual(s.left + 16 - 0.5)
+            if (strip.classList.contains('cm-toolbar-strip-more-right')) expect(f.right).toBeLessThanOrEqual(s.right - 16 + 0.5)
+            const head = pane.element.querySelector<HTMLElement>('.ezco-mde-pane-head')!
+            const line = await pixelAt(head, f.left + 0.5, f.top + 12)
+            const inside = await pixelAt(head, f.left + 3.5, f.top + 12)
+            expect(line.some((c, i) => Math.abs(c - inside[i]) > 6), `hairline ${line} vs surface ${inside}`).toBe(true)
+            void element
+        }, 60_000)
+    }
 })
