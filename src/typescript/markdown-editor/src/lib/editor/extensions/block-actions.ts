@@ -470,9 +470,28 @@ function nestedListAt(editor: Editor, side: 'from' | 'to'): { pos: number; node:
     return lists >= 2 || (held && lists >= 1) ? inner : null
 }
 
-/** The nested list the selection is in or over: its start's, else its end's. */
-function nestedListOfSelection(editor: Editor): { pos: number; node: PMNode } | null {
-    return nestedListAt(editor, 'from') ?? nestedListAt(editor, 'to')
+/**
+ * The nested lists the selection is in or over: the one at its start, else
+ * at its end; else (critique C+D 10: a selection from a parent's item to a
+ * later one runs *over* the nested lists between) every nested list it
+ * covers wholly, the outermost of each (a covered list's own sub-lists are
+ * its, kept as they are). Over two or more, a kind chosen converts each.
+ */
+function nestedListsOfSelection(editor: Editor): { pos: number; node: PMNode }[] {
+    const at = nestedListAt(editor, 'from') ?? nestedListAt(editor, 'to')
+    if (at) return [at]
+    const { from, to } = editor.state.selection
+    const covered: { pos: number; node: PMNode }[] = []
+    editor.state.doc.nodesBetween(from, to, (node, pos, parent) => {
+        if (!isListType(node.type.name)) return true
+        const nested = !!parent && (parent.type.name === 'listItem' || parent.type.name === 'taskItem' || parent.type.name === 'blockquote' || parent.type.name === 'callout')
+        if (nested && pos >= from && pos + node.nodeSize <= to) {
+            covered.push({ pos, node })
+            return false
+        }
+        return true
+    })
+    return covered
 }
 
 /** The kinds a nested list may be turned into, less its own. */
@@ -492,20 +511,26 @@ function listKinds(node: PMNode): Array<{ label: string; icon: string; type: Lis
  *  or over (none when it is in none): the other kinds, each found again at
  *  the press (the menu may stand a while). */
 export function nestedListActions(editor: Editor): Array<{ label: string; icon: string; run: (editor: Editor) => void }> {
-    const nested = nestedListOfSelection(editor)
-    if (!nested) return []
-    return listKinds(nested.node).map((kind) => ({
+    const lists = nestedListsOfSelection(editor)
+    if (!lists.length) return []
+    // The kinds none of them already is (over two of one kind, not that).
+    const offered = new Set(lists.map((l) => listKinds(l.node).map((k) => k.label)).reduce((a, b) => a.filter((label) => b.includes(label))))
+    return listKinds(lists[0].node).filter((kind) => offered.has(kind.label)).map((kind) => ({
         label: kind.label,
         icon: kind.icon,
         run: (editor: Editor) => {
-            const now = nestedListOfSelection(editor)
-            if (!now) return
-            // A numbered list keeps its start and delimiter when it only
-            // changes counting; any other kind starts afresh.
-            const attrs = kind.type === 'orderedList' && now.node.type.name === 'orderedList' ? { ...now.node.attrs, ...kind.attrs, ...(kind.attrs.type ? {} : { type: null }) } : kind.attrs
-            // The list itself, its own sub-lists kept (the lead: "without
-            // converting the parent" reads both ways).
-            convertList(editor, now.pos, now.node, kind.type, attrs, false)
+            // Found again at the press, and converted from the last back,
+            // so each one's position holds while the ones after it change.
+            for (const now of nestedListsOfSelection(editor).reverse()) {
+                const current = editor.state.doc.nodeAt(now.pos)
+                if (!current || !isListType(current.type.name)) continue
+                // A numbered list keeps its start and delimiter when it only
+                // changes counting; any other kind starts afresh.
+                const attrs = kind.type === 'orderedList' && current.type.name === 'orderedList' ? { ...current.attrs, ...kind.attrs, ...(kind.attrs.type ? {} : { type: null }) } : kind.attrs
+                // The list itself, its own sub-lists kept (the lead: "without
+                // converting the parent" reads both ways).
+                convertList(editor, now.pos, current, kind.type, attrs, false)
+            }
             editor.commands.focus()
         },
     }))

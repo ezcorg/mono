@@ -301,11 +301,35 @@ describe('Selection menu', () => {
             await userEvent.keyboard('{Shift>}{Home}{/Shift}')
             expect(offered(editor)).toEqual(['Nested list to dashes', 'Nested list to numbers', 'Nested list to letters', 'Nested list to tasks'])
             await userEvent.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}{Home}')
+            await waitFor(() => editor.state.selection.empty && editor.state.selection.$from.parent.textContent === 'one', 2000)
             expect(offered(editor)).toEqual([])
             const run = paletteCommands().find((c) => c.title === 'Nested list to tasks')!
             await userEvent.keyboard('{ArrowDown}{End}')
             run.command({ editor } as never)
             expect(getMarkdownContent(editor)).toBe('* one\n  * [ ] two\n  * [ ] three')
+        })
+
+        // Critique C+D 10: "in or over": a selection from a parent's item
+        // to a later one runs over the nested list between them.
+        it('is offered for a selection over a nested list from the parent’s items; over two, it converts both', async () => {
+            const one = await make('* one\n  * two\n  * three\n* four')
+            const at = (editor: MarkdownEditor, text: string) => {
+                let pos = -1
+                editor.state.doc.descendants((node, p) => {
+                    if (pos < 0 && node.isText && node.text === text) pos = p
+                })
+                return pos
+            }
+            await select(one.editor, one.container, at(one.editor, 'one'), at(one.editor, 'four') + 4)
+            let open = await openMenu(one.container)
+            expect(menuLabels(open)).toContain('Nested list to numbers')
+            await choose('Nested list to numbers')
+            expect(getMarkdownContent(one.editor)).toBe('* one\n  1. two\n  2. three\n* four')
+            const two = await make('* a\n  * b\n* c\n  * d\n* e')
+            await select(two.editor, two.container, at(two.editor, 'a'), at(two.editor, 'e') + 1)
+            open = await openMenu(two.container)
+            await choose('Nested list to tasks')
+            expect(getMarkdownContent(two.editor)).toBe('* a\n  * [ ] b\n* c\n  * [ ] d\n* e')
         })
 
         it('is not offered in a top-level list, nor outside a list', async () => {

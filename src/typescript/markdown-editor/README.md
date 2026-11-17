@@ -391,7 +391,8 @@ divided the same way: the text's (its marks, a link, clearing them), the
 block's (what it can become), the list's (its depth; with the selection
 in or over a nested list, or a list inside a quote or a callout, "Nested
 list to bullets / dashes / numbers / letters / tasks", which retypes that
-list alone, its parent and its own sub-lists kept; the palette's Commands
+list alone, its parent and its own sub-lists kept (a selection from a
+parent's item to a later one retypes every nested list it covers); the palette's Commands
 list them too while the selection is in such a list), the rest (a footnote
 of it, a comment, a model's rewrite).
 
