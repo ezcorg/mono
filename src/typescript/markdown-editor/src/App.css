@@ -397,6 +397,12 @@
   z-index: 4;
   background: transparent;
   pointer-events: none;
+  /* The lights and the switch on the tabs' centre line (m8 C2): the
+     tabs stand on the bar's floor, their names centred 15px above it
+     (the library's `chrome: 'window'`), 25px down the 40px bar; the bar's
+     content box is the lower 30px, centred there. */
+  box-sizing: border-box;
+  padding-top: 10px;
 }
 .mac-window--tabs > .mac-titlebar > .mac-lights,
 .mac-window--tabs > .mac-titlebar > .theme-toggle {

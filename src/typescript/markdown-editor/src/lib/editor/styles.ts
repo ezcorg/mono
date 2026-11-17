@@ -1695,6 +1695,9 @@ export const styleModule: StyleModule = new StyleModule({
         'min-height': '30px',
         padding: 0,
         top: 'auto',
+        // It fills the bar whatever its tabs: the field's cap (m8 C6) reads
+        // its width (`cqi`).
+        'container-type': 'inline-size',
     },
     // The field as a tab: the pill's own field rule gives it a padding and
     // ink of its own; the strip's rules (above) set the tab's.
@@ -1772,7 +1775,11 @@ export const styleModule: StyleModule = new StyleModule({
         'font-family': 'var(--cm-font-family)',
         'font-size': 'var(--cm-toolbar-font-size, var(--cm-font-size, 16px))',
         flex: '0 0.0001 auto',
-        'min-width': 'min(100%, calc(var(--cm-tab-rest, 0px) + min(var(--cm-tab-natural, 0px), var(--cm-tab-pad) + var(--cm-tab-floor))))',
+        // Never wider than the bar leaves the strip (`cqi`: the panel's
+        // width less "+"'s room, a length, so the strip's own measure of
+        // itself counts it; a percentage of the strip was left out of it,
+        // and the strip came out a fraction narrower than its tabs).
+        'min-width': 'min(calc(100cqi - var(--cm-tab-add-room, 32px)), calc(var(--cm-tab-rest, 0px) + min(var(--cm-tab-natural, 0px), var(--cm-tab-pad) + var(--cm-tab-floor))))',
     },
     [`${PANE_HEAD} .cm-toolbar-strip > .cm-toolbar-input-container > .cm-toolbar-input`]: {
         'box-sizing': 'border-box',

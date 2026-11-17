@@ -202,20 +202,29 @@ export class TabStrip {
      * Each tab's natural label width and the rest of the tab, and the
      * field's, as custom properties (`--cm-tab-natural`, `--cm-tab-rest`)
      * for the look's floors. A part not drawn (a hidden tab's bar) measures
-     * nothing and is left as it was. An inner part's `scrollWidth` is its
-     * whole text however narrow it is drawn (a floor is never wider than
-     * the natural width, so it never holds the part wider than its text).
+     * nothing and is left as it was. The natural width is the text's own,
+     * measured exactly (not `scrollWidth`, which is rounded: a floor a
+     * fraction under the text cut its last letter, and one a fraction over
+     * held the strip a fraction wider than it had measured itself, which
+     * cut a name with room to spare).
      */
     private measure() {
+        // "+" beside the strip: the room it takes from the bar
+        // (`--cm-tab-add-room` on the bar, for the field's cap).
+        const panel = this.dom.parentElement;
+        const add = this.addButton;
+        if (this.addAfterStrip && panel && add && !add.hidden && add.getClientRects().length) {
+            const c = getComputedStyle(add);
+            const room = `${Math.ceil((add.getBoundingClientRect().width + parseFloat(c.marginLeft) + parseFloat(c.marginRight)) * 64) / 64}px`;
+            if (panel.style.getPropertyValue("--cm-tab-add-room") !== room) panel.style.setProperty("--cm-tab-add-room", room);
+        }
         const parts: [HTMLElement, HTMLElement][] = [];
         for (const { button, label } of this.drawn.values()) parts.push([button, label]);
         const input = this.fieldBox.querySelector<HTMLElement>("input");
         if (input) parts.push([this.fieldBox, input]);
         for (const [box, inner] of parts) {
             if (!box.isConnected || box.getClientRects().length === 0) continue;
-            // A pixel over: `scrollWidth` is rounded, and a floor a fraction
-            // under the text's width cut its last letter for an ellipsis.
-            const natural = inner.scrollWidth + 1;
+            const natural = naturalWidth(inner);
             // The rest: the box's own edges and its other parts (icon,
             // close button), summed, never the box less the text (a box
             // held wider by its floor would hold itself wider still).
@@ -373,6 +382,31 @@ export class TabStrip {
         e.stopPropagation();
         to?.focus();
     }
+}
+
+/** What `inner` (a tab's label, the field's input) is wide with all its
+ *  text shown: the text's width (a Range over a label's text; an input's
+ *  value, or its placeholder, measured in its font), its padding and
+ *  border, never under its own `min-width`; rounded up to the layout's
+ *  1/64 px. */
+let measuring: CanvasRenderingContext2D | null = null;
+function naturalWidth(inner: HTMLElement): number {
+    const cs = getComputedStyle(inner);
+    let text = 0;
+    if (inner instanceof HTMLInputElement) {
+        measuring ??= document.createElement("canvas").getContext("2d");
+        if (measuring) {
+            measuring.font = cs.font;
+            text = measuring.measureText(inner.value || inner.placeholder).width;
+        } else text = inner.scrollWidth;
+    } else {
+        const range = document.createRange();
+        range.selectNodeContents(inner);
+        text = range.getBoundingClientRect().width;
+    }
+    const edges = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+    const min = parseFloat(cs.minWidth) || 0;
+    return Math.ceil(Math.max(text + edges, min) * 64) / 64;
 }
 
 /** `parent`'s children made `children`, moving only what is out of place

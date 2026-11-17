@@ -7,6 +7,8 @@ import { createWorkspace, createTabGroup, type TabGroup, type Workspace } from '
 import { persistenceOf } from '../editor/extensions/filesystem'
 import { userEvent } from 'vitest/browser'
 import { frames, waitFor } from '../../test/utils'
+// The demo's own sheet: C2 measures the demo's title bar as it is laid out.
+import '../../App.css'
 
 /**
  * The pane bar's layout, measured in Chromium (mission 8, C): the strip of
@@ -347,6 +349,16 @@ function problemsIn(element: HTMLElement, insets: { start: number; end: number }
             above.push(`the field ${fw.toFixed(1)} > ${fieldFloor.toFixed(1)}`)
         }
         if (input.scrollWidth > input.clientWidth && getComputedStyle(input).textOverflow !== 'ellipsis') say('the field cut without an ellipsis')
+        // Stage (a): with room left in the bar after "+", no name is cut.
+        const panel = strip.parentElement!
+        const room = panel.getBoundingClientRect().right - a.right
+        if (room > 1) {
+            for (const label of [...strip.querySelectorAll<HTMLElement>('.cm-toolbar-tab-label'), input]) {
+                // (A name at its 22ch cap is cut by design.)
+                const capped = label.getBoundingClientRect().width >= parseFloat(getComputedStyle(label).maxWidth) - 0.5
+                if (label.scrollWidth > label.clientWidth && !capped && (label !== input || !label.matches(':focus'))) say(`"${label instanceof HTMLInputElement ? label.value : label.textContent}" cut with ${room.toFixed(1)}px to spare`)
+            }
+        }
         if (strip.scrollWidth > strip.clientWidth + 1 && !allAtFloor) say(`the strip scrolls (${strip.scrollWidth} > ${strip.clientWidth}) before every tab is at its floor (${above.join(', ')})`)
     }
     return problems
@@ -432,4 +444,70 @@ describe('The pane bar with little room', () => {
         expect(strip.scrollWidth).toBeLessThanOrEqual(strip.clientWidth)
         expect(getComputedStyle(strip).maskImage).toBe('none')
     }, 60_000)
+})
+
+// ==============================================================================
+// C2. One centre line: the tabs' names, the traffic lights, the theme switch
+// ==============================================================================
+//
+// In the demo's title bar (`?tabs`: the top panes' heads under the bar's
+// lights and switch), the tabs' names (their text, a Range over it; the
+// field's text, its content box) and the lights' and the switch's centres
+// are one line, within half a pixel. Before: the lights and the switch at
+// 20px down the 40px bar, the names at 25px (the tabs stand on the bar's
+// floor), 5px apart. The demo's own window, built as App.tsx builds it,
+// in its sheet (App.css).
+
+describe('The demo’s title bar', () => {
+    it('has the tabs’ names, the lights and the theme switch on one centre line', async () => {
+        const vault = await Vault.open(memoryVfs({ 'a.md': '# A\n', 'b note.md': '# B\n', 'c.ts': 'const c = 1\n' }), { watch: false })
+        const window = document.createElement('div')
+        window.className = 'mac-window mac-window--tabs'
+        Object.assign(window.style, { width: '1000px', height: '400px' })
+        window.innerHTML = `
+            <div class="mac-titlebar">
+                <span class="mac-lights" aria-hidden="true"><span class="mac-light mac-light--close"></span><span class="mac-light mac-light--min"></span><span class="mac-light mac-light--max"></span></span>
+                <div class="mac-titlebar-toolbar"></div>
+                <div class="theme-toggle" role="radiogroup"><button type="button"><span>☀</span></button><button type="button" class="is-active"><span>◐</span></button><button type="button"><span>☾</span></button></div>
+            </div>
+            <div class="mac-workspace"></div>`
+        document.body.appendChild(window)
+        const element = window.querySelector<HTMLElement>('.mac-workspace')!
+        const workspace = createWorkspace({
+            element,
+            chrome: 'window',
+            open: 'a.md',
+            editor: () => ({ fs: { fs: vault.fs, autoSave: false }, search: vault.search, files: vault.files, settings: false }),
+        })
+        made.push({ workspace, element: window, vault })
+        const pane = workspace.panes()[0]
+        await waitFor(() => pane.editor.getText().includes('A'), 5000)
+        pane.tabs.open('b note.md', { newTab: true })
+        pane.tabs.open('c.ts', { newTab: true })
+        pane.tabs.activate(pane.tabs.tabs()[1].id)
+        await waitFor(() => persistenceOf(pane.editor)?.options.filepath === 'b note.md', 5000)
+        ;(document.activeElement as HTMLElement | null)?.blur?.()
+        await settled(element)
+
+        const mid = (r: { top: number; height: number }) => r.top + r.height / 2
+        const lights = [...window.querySelectorAll('.mac-light')].map((l) => mid(l.getBoundingClientRect()))
+        const toggle = mid(window.querySelector('.theme-toggle')!.getBoundingClientRect())
+        const b = bar(pane.element)!
+        const names = [...b.querySelectorAll<HTMLElement>('.cm-toolbar-tab:not(.cm-toolbar-tab-add) > .cm-toolbar-tab-label')].map((label) => {
+            const range = document.createRange()
+            range.selectNodeContents(label)
+            return mid(range.getBoundingClientRect())
+        })
+        expect(names).toHaveLength(2)
+        // The field's text: its content box (an input has no text node).
+        const input = b.querySelector<HTMLInputElement>('.cm-toolbar-input')!
+        const r = input.getBoundingClientRect()
+        const cs = getComputedStyle(input)
+        const top = r.top + parseFloat(cs.borderTopWidth) + parseFloat(cs.paddingTop)
+        const bottom = r.bottom - parseFloat(cs.borderBottomWidth) - parseFloat(cs.paddingBottom)
+        const field = (top + bottom) / 2
+        const line = { lights, toggle, names, field }
+        const all = [...lights, toggle, ...names, field]
+        expect(Math.max(...all) - Math.min(...all), JSON.stringify(line)).toBeLessThanOrEqual(0.5)
+    })
 })
