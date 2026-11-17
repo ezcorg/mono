@@ -109,7 +109,7 @@ describe('The left column', () => {
 
         editor.commands.toggleFileTree()
         expect(tree.hidden).toBe(false)
-        await waitFor(() => [...container.querySelectorAll('.ezco-mde-files-item')].some((r) => r.textContent === 'index.md'), 3000)
+        await waitFor(() => [...container.querySelectorAll('.ezco-mde-files-item')].some((r) => r.querySelector('.ezco-mde-files-name')?.textContent === 'index.md'), 3000)
 
         // ⌘⇧E (Ctrl+Shift+E) from the note, both ways.
         await userEvent.click(editor.view.dom)

@@ -26,6 +26,7 @@ import { FileType, basename, dirname, extname, isHidden, joinPath, normalizePath
 import type { SidebarMount } from './sidebar'
 import { openNotePath, persistenceOf } from './filesystem'
 import { mountInRail } from './rail'
+import { FOLDER_ICON, FOLDER_OPEN_ICON, getFileIcon } from '@joinezco/codeblock'
 import { el } from '../ui/dom'
 import { ContextMenu, sectioned } from '../ui/context-menu'
 import { menuPopover, type Popover } from '../ui/popover'
@@ -291,7 +292,9 @@ class FileTreeView {
             input.addEventListener('blur', () => {
                 if (this.renaming === entry.path) void this.finishRename(entry, input.value)
             })
-            li.append(input)
+            const disclosure = el('span', 'ezco-mde-files-disclosure')
+            if (entry.folder) disclosure.innerHTML = CHEVRON
+            li.append(disclosure, input)
             queueMicrotask(() => {
                 input.focus()
                 // Select the name without its extension, as file managers do.
@@ -301,9 +304,23 @@ class FileTreeView {
             return li
         }
 
+        // The disclosure column (a chevron on a folder, empty on a file, so
+        // the names of a level line up), the icon (a file's in its colour,
+        // as the toolbar draws it; a folder's muted, open or shut), the name.
+        const disclosure = el('span', 'ezco-mde-files-disclosure')
+        if (entry.folder) disclosure.innerHTML = CHEVRON
+        const icon = el('span', 'ezco-mde-files-icon')
+        icon.setAttribute('aria-hidden', 'true')
+        if (entry.folder) icon.textContent = this.open.has(entry.path) ? FOLDER_OPEN_ICON : FOLDER_ICON
+        else {
+            const { glyph, color } = getFileIcon(entry.name)
+            icon.textContent = glyph
+            if (color) icon.style.setProperty('--ezco-mde-files-icon-color', color)
+        }
         const label = el('span', 'ezco-mde-files-name', this.confirming === entry.path ? `Delete ${entry.name}? Enter / Esc` : entry.name)
         li.classList.toggle('is-confirming', this.confirming === entry.path)
-        li.append(label)
+        li.title = entry.path
+        li.append(disclosure, icon, label)
         li.addEventListener('mousedown', (e) => e.preventDefault())
         li.addEventListener('click', () => {
             this.focusRow(entry.path)
@@ -588,6 +605,9 @@ class FileTreeView {
 }
 
 let treeCount = 0
+
+/** A folder's disclosure: the block menu's chevron, turned when open. */
+const CHEVRON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 
 export const FileTree = Extension.create<FileTreeOptions>({
     name: 'fileTree',

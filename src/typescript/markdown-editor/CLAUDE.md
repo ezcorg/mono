@@ -119,7 +119,8 @@ demo. So, for any change that shows:
   comments are named by `aria-label` only, and a panel's controls are its
   rows' or cards' menus, keys and settings, never a head (the file tree's
   New note, New folder, Rename and Delete are a row's menu). `visible.test.ts`
-  checks it.
+  checks it. A list of the chrome's rows (a menu, the file tree) takes its
+  padding, corner and inset from the `--ezco-mde-row-*` tokens (m8 C5).
 - Lists: every kind round-trips as written (markers, numbers, letters,
   delimiters); a marker typed at the start of an item retypes the item
   (`lists.ts`); Backspace in an empty item removes that item and nothing

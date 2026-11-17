@@ -145,7 +145,7 @@ describe('File tree', () => {
         await waitFor(() => shown(container).includes('zebra.md'), 3000)
         row(container, 'zebra.md').focus()
         await userEvent.keyboard('{Delete}')
-        expect(row(container, 'zebra.md').textContent).toBe('Delete zebra.md? Enter / Esc')
+        expect(row(container, 'zebra.md').querySelector('.ezco-mde-files-name')!.textContent).toBe('Delete zebra.md? Enter / Esc')
         await userEvent.keyboard('{Enter}')
         await waitFor(() => !shown(container).includes('zebra.md'), 3000)
         expect(await vault.fs.exists('zebra.md')).toBe(false)
@@ -174,5 +174,99 @@ describe('File tree', () => {
         await waitFor(() => shown(container).includes('zebra.md'), 3000)
         await vault.fs.writeFile('apple.md', '# A')
         await waitFor(() => shown(container).includes('apple.md'), 3000)
+    })
+})
+
+// m8 C5: "The 'Files' panel is ugly and inconsistent with the rest of the
+// app." Its rows are the chrome's rows (a menu's: the `--ezco-mde-row-*`
+// tokens), one disclosure per folder, a fixed step per level, a long name
+// cut inside the panel, the open file marked as the outline marks the
+// current heading.
+describe('The file tree’s look', () => {
+    const LONG = 'a very long file name that keeps going well past the edge of the panel to see what it does.md'
+    const NESTED = { ...FILES, [`projects/${LONG}`]: '# Long' }
+    const px = (v: string) => parseFloat(v)
+
+    it('draws its rows as the menus’ rows: their height, padding, corner and the list’s inset', async () => {
+        const { container } = await openVault(NESTED, { path: 'projects/plan.md', autoSave: true, fileTree: { open: true } })
+        await waitFor(() => shown(container).includes('projects/plan.md'), 3000)
+        const tree = container.querySelector<HTMLElement>('.ezco-mde-files')!
+        const root = getComputedStyle(tree)
+        const token = (name: string) => px(root.getPropertyValue(name))
+        const [padY, padX, radius, inset] = ['--ezco-mde-row-pad-y', '--ezco-mde-row-pad-x', '--ezco-mde-row-radius', '--ezco-mde-row-inset'].map(token)
+        expect([padY, padX, radius, inset]).toEqual([7, 10, 4, 4])
+        const top = row(container, 'index.md')
+        const cs = getComputedStyle(top)
+        expect(px(cs.paddingTop)).toBe(padY)
+        expect(px(cs.paddingBottom)).toBe(padY)
+        expect(px(cs.paddingRight)).toBe(padX)
+        expect(px(cs.paddingLeft)).toBe(padX)
+        expect(px(cs.borderTopLeftRadius)).toBe(radius)
+        // The list's inset above the first row; at the sides the outline's
+        // (the two share the rail, their fills start and end together).
+        const t = tree.getBoundingClientRect()
+        expect(rows(container)[0].getBoundingClientRect().top - t.top).toBeCloseTo(inset, 1)
+        const outline = document.createElement('nav')
+        outline.className = 'ezco-mde-sidebar'
+        container.appendChild(outline)
+        const o = getComputedStyle(outline)
+        expect(top.getBoundingClientRect().left - t.left).toBeCloseTo(px(o.paddingLeft), 1)
+        expect(t.right - (tree.offsetWidth - tree.clientWidth) - top.getBoundingClientRect().right).toBeCloseTo(px(o.paddingRight), 1)
+        outline.remove()
+        // As tall as a menu's row: the row's own menu, opened by the keys.
+        top.focus()
+        await userEvent.keyboard('{Shift>}{F10}{/Shift}')
+        await waitFor(() => !!document.querySelector('.ezco-mde-files-menu .ezco-mde-context-menu-item'), 2000)
+        const item = document.querySelector<HTMLElement>('.ezco-mde-files-menu .ezco-mde-context-menu-item')!
+        expect(top.getBoundingClientRect().height).toBeCloseTo(item.getBoundingClientRect().height, 1)
+        expect(px(getComputedStyle(item).paddingTop)).toBe(padY)
+        expect(px(getComputedStyle(item).borderTopLeftRadius)).toBe(radius)
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !document.querySelector('.ezco-mde-files-menu'), 2000)
+        // A level steps in by a fixed 16px: the names of plan.md (level 2)
+        // and goals.md's folder 2026 (level 2) line up, index.md's 16px before.
+        const nameLeft = (path: string) => row(container, path).querySelector('.ezco-mde-files-name')!.getBoundingClientRect().left
+        expect(nameLeft('projects/plan.md') - nameLeft('index.md')).toBeCloseTo(16, 1)
+        expect(nameLeft('projects/2026') - nameLeft('projects/plan.md')).toBeCloseTo(0, 1)
+        expect(nameLeft('projects') - nameLeft('index.md')).toBeCloseTo(0, 1)
+        // One disclosure on a folder, none on a file; an icon on each.
+        expect(row(container, 'projects').querySelectorAll('.ezco-mde-files-disclosure svg')).toHaveLength(1)
+        expect(row(container, 'index.md').querySelectorAll('.ezco-mde-files-disclosure svg')).toHaveLength(0)
+        for (const r of rows(container)) expect(r.querySelector('.ezco-mde-files-icon')?.textContent?.length).toBeGreaterThan(0)
+    })
+
+    it('cuts a long name inside the panel, never wrapping or widening it', async () => {
+        const { container } = await openVault(NESTED, { path: 'projects/plan.md', autoSave: true, fileTree: { open: true } })
+        await waitFor(() => shown(container).includes(`projects/${LONG}`), 3000)
+        const tree = container.querySelector<HTMLElement>('.ezco-mde-files')!
+        const long = row(container, `projects/${LONG}`)
+        const name = long.querySelector<HTMLElement>('.ezco-mde-files-name')!
+        expect(long.scrollWidth).toBeLessThanOrEqual(long.clientWidth)
+        expect(tree.scrollWidth).toBeLessThanOrEqual(tree.clientWidth)
+        expect(name.scrollWidth).toBeGreaterThan(name.clientWidth)
+        expect(getComputedStyle(name).textOverflow).toBe('ellipsis')
+        // One line: as tall as a short name's row.
+        expect(long.getBoundingClientRect().height).toBeCloseTo(row(container, 'index.md').getBoundingClientRect().height, 1)
+        expect(long.getBoundingClientRect().right).toBeLessThanOrEqual(tree.getBoundingClientRect().right)
+    })
+
+    it('marks the open file’s row, and that row alone, as the outline marks its heading', async () => {
+        const { container, editor } = await openVault(NESTED, { path: 'projects/plan.md', autoSave: true, fileTree: { open: true } })
+        await waitFor(() => shown(container).includes('projects/plan.md'), 3000)
+        const marked = () => rows(container).filter((r) => r.classList.contains('is-current'))
+        expect(marked().map((r) => r.dataset.path)).toEqual(['projects/plan.md'])
+        expect(marked()[0].getAttribute('aria-current')).toBe('page')
+        // The outline's active entry's fill and ink.
+        const probe = document.createElement('a')
+        probe.className = 'ezco-mde-sidebar-link is-active'
+        container.appendChild(probe)
+        const want = getComputedStyle(probe)
+        expect(getComputedStyle(marked()[0]).backgroundColor).toBe(want.backgroundColor)
+        expect(getComputedStyle(marked()[0]).color).toBe(want.color)
+        probe.remove()
+        // Another file opened: the mark moves with it.
+        await userEvent.click(row(container, 'zebra.md'))
+        await waitFor(() => filepath(editor) === 'zebra.md', 3000)
+        await waitFor(() => marked().map((r) => r.dataset.path).join() === 'zebra.md', 3000)
     })
 })

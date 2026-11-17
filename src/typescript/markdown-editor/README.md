@@ -40,7 +40,15 @@ comments): each is named for assistive technology (`aria-label`), and its
 controls are its rows' and cards' menus, keys and settings (the file
 tree's: a row's menu, by a right click, ⇧F10 or the menu key). The
 outline's `title` option is ignored, and the file tree's and the links
-panel's `title` name the panel or list only. The note's text keeps
+panel's `title` name the panel or list only. The file tree is one of
+the chrome's lists (m8 C5): its rows are a menu's rows (the
+`--ezco-mde-row-*` tokens: padding, corner, the list's inset) in the
+chrome's type at 13px, a folder with one disclosure chevron and each
+level stepping in by 16px, a file with its Nerd Font icon in its
+colour. Hover is the menus' tint, the focused row adds the accent's
+inset ring, and the open file is filled with the accent as the outline
+marks the current heading; a long name ends in an ellipsis and never
+widens the panel, and an empty vault says one quiet line. The note's text keeps
 to a column of some seventy-five characters (`--ezco-mde-measure`); the row
 of rail, gutter, column and comments is centred as one in a wider host, so
 the gutter stays at the text's edge. Right of the note stands the

@@ -427,6 +427,13 @@ export const styleModule: StyleModule = new StyleModule({
         // one rethemes all.
         '--ezco-mde-chrome-font': 'Inter, system-ui, -apple-system, sans-serif',
         '--ezco-mde-chrome-shadow': '0 4px 16px rgba(0, 0, 0, 0.13), 0 1px 3px rgba(0, 0, 0, 0.07)',
+        // A row of the chrome's lists (a menu's item, the file tree's
+        // entry): its padding, its corner, and the inset of the list that
+        // holds it. One set, so the lists are one idiom (m8 C5).
+        '--ezco-mde-row-pad-y': '7px',
+        '--ezco-mde-row-pad-x': '10px',
+        '--ezco-mde-row-radius': '4px',
+        '--ezco-mde-row-inset': '4px',
         // What lifts a comment bubble, and the chips under it, off the note:
         // lighter than the chrome's, since there are several at once.
         '--ezco-mde-bubble-shadow': '0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 1px rgba(0, 0, 0, 0.04)',
@@ -1928,7 +1935,7 @@ export const styleModule: StyleModule = new StyleModule({
         display: 'flex',
         'flex-direction': 'column',
         'min-width': '200px',
-        padding: '4px',
+        padding: 'var(--ezco-mde-row-inset)',
         background: 'var(--ezco-mde-context-menu-bg)',
         color: 'var(--ezco-mde-context-menu-color)',
         border: '1px solid var(--ezco-mde-context-menu-border)',
@@ -1943,11 +1950,11 @@ export const styleModule: StyleModule = new StyleModule({
         display: 'flex',
         'align-items': 'center',
         gap: '10px',
-        padding: '7px 10px',
+        padding: 'var(--ezco-mde-row-pad-y) var(--ezco-mde-row-pad-x)',
         background: 'transparent',
         color: 'inherit',
         border: 'none',
-        'border-radius': '4px',
+        'border-radius': 'var(--ezco-mde-row-radius)',
         cursor: 'pointer',
         'font-family': 'inherit',
         'font-size': '13px',
@@ -4950,8 +4957,15 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '6px 4px 0',
     },
     // ─────────────────────────────────────────────────────────────
-    // File tree (extensions/file-tree.ts): the vault's folders and files,
-    // in the outline's type and palette.
+    // File tree (extensions/file-tree.ts), m8 C5: one of the chrome's
+    // lists. Its rows are a menu's rows (the `--ezco-mde-row-*` tokens:
+    // padding, corner, the list's inset) in the chrome's type at 13px; a
+    // folder has one disclosure chevron, turned when open, and each level
+    // steps in by a fixed 16px; files carry their Nerd Font icon in its
+    // colour (`getFileIcon`), folders a muted folder. Hover is the menus'
+    // hover tint, the focused row adds the accent's inset ring, and the
+    // open file is filled with the accent as the outline marks the current
+    // heading. A long name ends in an ellipsis and never widens the panel.
     // ─────────────────────────────────────────────────────────────
     '.ezco-mde-files': {
         'box-sizing': 'border-box',
@@ -4963,9 +4977,14 @@ export const styleModule: StyleModule = new StyleModule({
         'align-self': 'flex-start',
         'max-height': '100vh',
         'overflow-y': 'auto',
-        padding: '0.5rem 0 0.5rem 0.7rem',
+        'overflow-x': 'hidden',
+        // The list's inset above and below; at the sides the outline's
+        // (the two share the rail: their rows' fills start and end at one
+        // place).
+        padding: 'var(--ezco-mde-row-inset) 0 var(--ezco-mde-row-inset) 0.7rem',
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
+        'line-height': 1.3,
         color: 'var(--ezco-mde-fg)',
     },
     '.ezco-mde-files-list[hidden], .ezco-mde-files-status[hidden]': {
@@ -4978,56 +4997,105 @@ export const styleModule: StyleModule = new StyleModule({
         display: 'flex',
         'flex-direction': 'column',
         gap: '1px',
+        'min-width': 0,
     },
     '.ezco-mde-files-item': {
+        '--ezco-mde-files-step': '16px',
         display: 'flex',
         'align-items': 'center',
-        padding: '3px 8px',
-        'padding-left': 'calc(8px + var(--depth, 0) * 0.9rem)',
-        'border-radius': '5px',
+        gap: '6px',
+        'min-width': 0,
+        padding: 'var(--ezco-mde-row-pad-y) var(--ezco-mde-row-pad-x)',
+        'padding-inline-start': 'calc(var(--ezco-mde-row-pad-x) + var(--depth, 0) * var(--ezco-mde-files-step))',
+        'border-radius': 'var(--ezco-mde-row-radius)',
         cursor: 'pointer',
         'white-space': 'nowrap',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         outline: 'none',
+        'user-select': 'none',
     },
-    '.ezco-mde-files-item:hover, .ezco-mde-files-item:focus-visible': {
+    '.ezco-mde-files-item:hover': {
         color: 'var(--ezco-mde-fg)',
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
     },
-    '.ezco-mde-files-item.is-current': {
-        color: 'var(--ezco-mde-accent-fg, #fff)',
-        background: 'var(--ezco-mde-accent, #2490e9)',
+    '.ezco-mde-files-item:focus-visible': {
+        color: 'var(--ezco-mde-fg)',
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-accent)',
     },
-    '.ezco-mde-files-item.is-confirming': {
+    '.ezco-mde-files-item.is-current': {
+        color: 'var(--ezco-mde-accent-fg)',
+        background: 'var(--ezco-mde-accent)',
+    },
+    '.ezco-mde-files-item.is-current:focus-visible': {
+        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-accent-fg)',
+    },
+    '.ezco-mde-files-item.is-confirming, .ezco-mde-files-item.is-confirming:hover': {
         color: 'var(--ezco-mde-danger)',
     },
-    '.ezco-mde-files-item.is-folder::before': {
-        content: '"▸"',
-        display: 'inline-block',
-        width: '1em',
-        'margin-left': '-1em',
-        opacity: 0.6,
+    // The disclosure column: a chevron on a folder, empty on a file, so
+    // every name at a level starts at one place.
+    '.ezco-mde-files-disclosure': {
+        flex: 'none',
+        display: 'inline-flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        width: '12px',
+        height: '12px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
         transition: 'transform 120ms ease',
     },
-    '.ezco-mde-files-item.is-folder[aria-expanded="true"]::before': {
+    '.ezco-mde-files-disclosure > svg': {
+        display: 'block',
+        width: '12px',
+        height: '12px',
+    },
+    '.ezco-mde-files-item[aria-expanded="true"] > .ezco-mde-files-disclosure': {
         transform: 'rotate(90deg)',
     },
+    '.ezco-mde-files-icon': {
+        flex: 'none',
+        width: '16px',
+        'text-align': 'center',
+        'font-family': 'var(--cm-icon-font-family)',
+        'font-size': '15px',
+        'line-height': 1,
+        color: 'var(--ezco-mde-files-icon-color, var(--ezco-mde-context-menu-item-color-muted))',
+    },
+    '.ezco-mde-files-item.is-current > .ezco-mde-files-icon, .ezco-mde-files-item.is-current > .ezco-mde-files-disclosure': {
+        color: 'var(--ezco-mde-accent-fg)',
+    },
     '.ezco-mde-files-name': {
+        flex: '1 1 auto',
+        'min-width': 0,
         overflow: 'hidden',
         'text-overflow': 'ellipsis',
     },
+    // Renaming in place: the field in the name's place, the row's height kept.
     '.ezco-mde-files-rename': {
-        width: '100%',
+        flex: '1 1 auto',
+        'min-width': 0,
+        'box-sizing': 'border-box',
+        height: '1.3em',
+        margin: 0,
         font: 'inherit',
-        padding: '0 2px',
-        border: '1px solid var(--ezco-mde-accent, #2490e9)',
+        'line-height': 1.3,
+        padding: '0 3px',
+        border: '1px solid var(--ezco-mde-accent)',
         'border-radius': '3px',
-        background: 'var(--ezco-mde-bg, #fff)',
+        background: 'var(--ezco-mde-bg)',
         color: 'var(--ezco-mde-fg)',
+        outline: 'none',
     },
+    // An empty vault: one quiet line, as a row.
     '.ezco-mde-files-empty, .ezco-mde-files-status': {
-        padding: '4px 8px',
-        opacity: 0.6,
+        padding: 'var(--ezco-mde-row-pad-y) var(--ezco-mde-row-pad-x)',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-files-status': {
+        'font-size': '12px',
+        'white-space': 'normal',
+        'overflow-wrap': 'anywhere',
     },
     '.ezco-mde-files-status:empty': {
         display: 'none',
