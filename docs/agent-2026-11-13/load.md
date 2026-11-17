@@ -40,7 +40,7 @@ a bound), `two_plugins_…` (retried the first ask too) and the short lease
 release-build loop: 17 passed each (54, 26, 42 s), load 5 to 35, mean 18;
 the cap asked no lookup again in any. Then `check-witmproxy.sh`: 531 and 538 (1 ignored each), 8, then its rustdoc step failed on a link this round added; fixed, and the steps from there (doc, `--no-default-features`, `witm`, packaged) passed.
 
-## The ytfilter end-to-end tests (`16b27ad1`)
+## The ytfilter end-to-end tests (`36fb57fd`)
 
 What run 1's four failures waited on, and what they wait on now
 (`plugins/ytfilter_tests.rs`):
