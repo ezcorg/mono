@@ -17,10 +17,12 @@ part) moves the window and a double press maximizes it; a tab, the field,
 "+" and the toggle are never handles. The notes folder shows as a tree
 beside the note.
 
-`pnpm exec vitest run --config vitest.browser.config.ts` lays the row out
-in Chromium (`src/title-row.browser.tsx`: no overlap, the toggle's line,
-the insets, the handles, at 900, 700 and 480 px); `pnpm test` runs the
-unit tests. Notes are real files on disk, in `~/Documents/eznote/` unless the
+`pnpm test:browser` lays the row out in Chromium
+(`src/title-row.browser.tsx`: no overlap, the toggle's line, the insets,
+the handles, at 900, 700 and 480 px); `pnpm test` runs the unit tests;
+`pnpm test:all` runs both, and is what CI's `eznote` job runs
+(`.github/workflows/pr-tests.yml`, with `CHROMIUM_BIN` as the editor's
+job sets it). Notes are real files on disk, in `~/Documents/eznote/` unless the
 command line names another folder (below), autosaved as you type, and the folder is a vault (`@joinezco/vault`): `[[wikilinks]]`
 resolve and create notes, what links to a note is listed under it, renaming
 a note rewrites every link to it, and each note is given a stable `id:` in

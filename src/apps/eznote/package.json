@@ -9,7 +9,9 @@
     "build": "vite build",
     "serve": "vite preview",
     "tauri": "tauri",
-    "test": "vitest run --dir src"
+    "test": "vitest run --dir src",
+    "test:browser": "vitest run --config vitest.browser.config.ts",
+    "test:all": "vitest run --dir src && vitest run --config vitest.browser.config.ts"
   },
   "license": "AGPL-3.0-only",
   "dependencies": {
