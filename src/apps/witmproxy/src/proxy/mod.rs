@@ -860,9 +860,10 @@ where
                             );
                         }
                         Err(err) => {
+                            error!("Failed to convert request: {err}");
                             return Ok(plain_response(
                                 StatusCode::BAD_REQUEST,
-                                format!("Failed to convert request: {}", err),
+                                "witmproxy: the request could not be forwarded.\n",
                             ));
                         }
                     }
@@ -911,10 +912,16 @@ where
                                 convert_hyper_boxed_body_to_reqwest_request(rq, &upstream);
                             match rq {
                                 Ok(rq) => perform_upstream(&upstream, rq).await,
-                                Err(err) => plain_response(
-                                    StatusCode::BAD_REQUEST,
-                                    format!("Failed to convert request: {}", err),
-                                ),
+                                // The request a plugin returned: its error
+                                // text is the plugin's, so it goes to the
+                                // log, not to the page.
+                                Err(err) => {
+                                    error!("Failed to convert a plugin's request: {err}");
+                                    plain_response(
+                                        StatusCode::BAD_REQUEST,
+                                        "witmproxy: the request could not be forwarded.\n",
+                                    )
+                                }
                             }
                         }
                         WasmEvent::Response(WasiContextualResponse { response, .. }) => {
@@ -1153,7 +1160,7 @@ where
                         error!("Error getting streaming response: {}", err);
                         Ok(plain_response(
                             StatusCode::INTERNAL_SERVER_ERROR,
-                            format!("Failed to get streaming response: {}", err),
+                            "witmproxy: the response could not be built.\n",
                         ))
                     }
                 }
