@@ -597,6 +597,20 @@ same here ("did not forward the call"); the daemon's log says which.
 
 ## The tray
 
+The tray is the daemon with a window: it reads the variables `icanhazd`
+does, `ICANHAZ_DATA_DIR` included (its store, socket and jail there, no
+demo tree, the user's legacy trust files untouched; its hosts allowlist
+stays strict). A release build, after `build-wasm.sh` (the tray embeds
+the shipped components as `icanhazd` does):
+
+```sh
+cd src/apps/icanhaz/app && pnpm tauri build   # target/release/icanhaz-app, and the bundles
+```
+
+`src/scripts/check-release.sh` builds it with `witm`, `icanhazd`,
+`icanhaz` and eznote from a clean tree, starts each once, and fails if
+the tree is dirty after.
+
 Capabilities are a list; opening one shows the interfaces a grant of that
 kind is used through (derived from the store), the components that can
 provide it, and its settings. A store component's page shows its hash,
