@@ -41,6 +41,7 @@ use hyper_util::{rt::TokioExecutor, rt::TokioIo};
 pub mod egress;
 pub mod netfilter;
 pub mod own;
+pub mod reserved;
 pub mod tenant;
 pub mod tenant_resolver;
 pub mod transparent;
@@ -416,6 +417,16 @@ impl ProxyServer {
         mut req: Request<Incoming>,
         tenant_ctx: &TenantContext,
     ) -> Result<Response<UnsyncBoxBody<Bytes, ErrorCode>>, ProxyError> {
+        // The reserved name (`*.witm.invalid`, plugin pages' own) is never
+        // carried, a CONNECT or not: refused before any plugin's scope is
+        // consulted or any name resolved ([`reserved`]).
+        if reserved::names_reserved(&req) {
+            debug!("refusing a request for the reserved name");
+            return Ok(plain_response(
+                StatusCode::FORBIDDEN,
+                reserved::RESERVED_REFUSAL,
+            ));
+        }
         if req.method() == Method::CONNECT {
             debug!("Handling CONNECT request");
 

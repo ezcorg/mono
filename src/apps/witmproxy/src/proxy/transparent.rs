@@ -463,6 +463,13 @@ async fn handle_transparent_connection(
             return Ok(());
         };
 
+        // The reserved name is never carried ([`crate::proxy::reserved`]):
+        // dropped before any plugin's scope is asked about it.
+        if crate::proxy::reserved::is_reserved(&hostname) {
+            warn!("Transparent: dropping a connection from {peer} for the reserved name");
+            return Ok(());
+        }
+
         info!(
             "Transparent TLS: SNI={} from {} (to {})",
             hostname,
@@ -541,6 +548,10 @@ async fn handle_transparent_connection(
             .map(|(h, _)| h)
             .unwrap_or(&host_header)
             .to_string();
+        if crate::proxy::reserved::is_reserved(&host_header) {
+            warn!("Transparent HTTP: dropping a request from {peer} for the reserved name");
+            return Ok(());
+        }
         let name = (!host_name.is_empty()).then_some(host_name.as_str());
         let decision = egress.decide(&client, name, Some(target.ip()), target.port());
         if !decision.is_permit() {
