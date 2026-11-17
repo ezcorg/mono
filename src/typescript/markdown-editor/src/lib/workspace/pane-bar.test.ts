@@ -565,8 +565,12 @@ describe('The wheel over the note', () => {
             const { workspace, element } = await open(many, 'a.md', { width: 700, height: 500 })
             const pane = workspace.panes()[0]
             await waitFor(() => !!pane.element.querySelector('.ezco-mde-pane-body:not([hidden]) .cm-editor[data-fence] .cm-toolbar-tabs-after .cm-toolbar-tab:not(.cm-toolbar-tab-add)'), 5000)
-            await frames(6)
-            await new Promise((r) => setTimeout(r, 150))
+            // The fence's strip settled (critique C+D 9: a state, not a
+            // fixed wait): its tabs measured, which its settle does with
+            // its edge marks and wheel listener.
+            const fenceTab = () => pane.element.querySelector<HTMLElement>('.ezco-mde-pane-body:not([hidden]) .cm-editor[data-fence] .cm-toolbar-tabs-after .cm-toolbar-tab:not(.cm-toolbar-tab-add)')
+            await waitFor(() => !!fenceTab()?.style.getPropertyValue('--cm-tab-natural'), 5000)
+            await frames(2)
             const body = pane.element.querySelector('.ezco-mde-pane-body:not([hidden])')!
             expect(watch.within(body)).toEqual([])
             // Twenty tabs: the head's strip overflows, and the wheel turns it.
