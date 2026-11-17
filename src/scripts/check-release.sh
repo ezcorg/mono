@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# ==============================================================================
+# The release builds build, from a clean tree, and leave it clean
+# ==============================================================================
+#
+#   src/scripts/check-release.sh [--allow-dirty] [--no-smoke]
+#                                [--bundles <list> | --no-bundle]
+#
+# Builds, in release, what a maintainer ships from this repository, each by
+# the command the maintainer runs for it (so a step that only works after
+# some other command would fail here too):
+#
+#   the wasm guests  src/apps/icanhaz/scripts/build-wasm.sh (the seven shipped
+#                    components `icanhazd` and the tray embed, and the test
+#                    fixtures, which a build must rewrite byte for byte)
+#   witm             cargo build --release --package witmproxy --bin witm
+#   icanhazd, icanhaz
+#                    cargo build --release --package icanhaz-host --bin icanhazd --bin icanhaz
+#   the tray         pnpm tauri build   (in src/apps/icanhaz/app)
+#   eznote           pnpm tauri build   (in src/apps/eznote)
+#
+# after `pnpm install --frozen-lockfile`. Then (`--smoke`, the default)
+# starts each binary once, and last checks the tree: `git status
+# --porcelain` (untracked files included, ignored ones not) must be empty.
+#
+# It refuses to start on a dirty tree, since "the build dirtied it" cannot
+# be told from "it was dirty" otherwise. `--allow-dirty` (for iterating on
+# this script or a build) starts anyway; the last check then fails only on
+# paths that were not already in `git status` at the start (a build that
+# rewrites a file you had already changed is not caught).
+#
+# Bundles: `tauri build` makes every bundle the app's tauri.conf.json names
+# (on Linux: deb, rpm, AppImage), as on the maintainer's host. Where one
+# cannot be made (the AppImage step needs /usr/bin/xdg-open and the
+# libraries at FHS paths, which a NixOS host has not), `--bundles deb,rpm`
+# names the ones to make and `--no-bundle` makes none; both are passed to
+# `tauri build` as they are. Neither app's base configuration asks for
+# updater artifacts (eznote's release overlay does, with the signing key
+# only CI has), so no key is needed here.
+#
+# The smoke step, per binary:
+#
+#   witm      `witm version`;  icanhaz  `icanhaz --help`
+#   icanhazd  started on a scratch data directory (free port, no
+#             WebTransport, no iroh, consent `deny`) until its ready line,
+#             and failed if a shipped component is "not shipped in this build"
+#   the tray, eznote
+#             started for a few seconds on the display ($DISPLAY, else an
+#             Xvfb of its own with WebKitGTK's software-rendering settings),
+#             a window of the process present (xdotool), and no panic on
+#             stderr. Each gets a scratch HOME, so neither touches yours
+#             (the tray with its own ICANHAZ_DATA_DIR and database key, not
+#             your keychain). eznote is single-instance: close a running
+#             eznote first, or its smoke finds no window.
+#
+# No provider key reaches a smoke process (ICANHAZ_*_API_KEY are unset):
+# nothing here calls a model.
+#
+# Needs the dev shell (`dev`, or `nix develop`) or the same tools: cargo with
+# wasm32-wasip2 and wasm32-unknown-unknown, pnpm, clang for
+# wasm32-unknown-unknown, wasm-bindgen-cli at Cargo.lock's version, Tauri's
+# system libraries; for the smoke on a headless host, Xvfb and xdotool. And
+# every submodule checked out (`git submodule update --init`).
+# Scratch files go under the cargo target directory (`check-release/`).
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+usage() { sed -n '7,8p' "$0" | sed 's/^#   //'; }
+
+allow_dirty=0 smoke=1
+bundle_args=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --allow-dirty) allow_dirty=1 ;;
+    --smoke) smoke=1 ;;
+    --no-smoke) smoke=0 ;;
+    --bundles)
+      [ $# -ge 2 ] || { usage >&2; exit 64; }
+      bundle_args=(--bundles "$2"); shift ;;
+    --no-bundle) bundle_args=(--no-bundle) ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage >&2; exit 64 ;;
+  esac
+  shift
+done
+
+# ------------------------------------------------------------------------------
+# The tree, before and after
+# ------------------------------------------------------------------------------
+
+# `git status --porcelain` lists modified, staged and untracked paths, and
+# leaves out what .gitignore ignores (target/, dist/, node_modules/, ...).
+start_status=$(git status --porcelain)
+if [ -n "$start_status" ] && [ "$allow_dirty" = 0 ]; then
+  echo "check-release: the tree is not clean (commit or stash first, or --allow-dirty):" >&2
+  echo "$start_status" >&2
+  exit 1
+fi
+
+running=()   # the smoke step's processes, while they run
+# The end check runs however the script ends: a build that failed halfway
+# can have dirtied the tree too, and that is worth seeing beside its error.
+finish() {
+  local code=$? end_status new
+  # What the smoke step started, if it failed halfway.
+  [ "${#running[@]}" = 0 ] || kill "${running[@]}" 2> /dev/null || true
+  end_status=$(git status --porcelain)
+  if [ "$allow_dirty" = 1 ]; then
+    new=$(comm -13 <(echo "$start_status" | sort) <(echo "$end_status" | sort) | sed '/^$/d')
+  else
+    new=$end_status
+  fi
+  if [ -n "$new" ]; then
+    echo "check-release: the build left the tree dirty:" >&2
+    echo "$new" >&2
+    git --no-pager diff --stat >&2 || true
+    code=1
+  elif [ "$code" = 0 ]; then
+    echo "check-release: all built; the tree is clean"
+  fi
+  exit "$code"
+}
+trap finish EXIT
+
+# Submodules: eznote's editor needs the TypeScript ones, witmproxy and
+# icanhaz the Rust ones. A missing one fails much later, and less clearly.
+if git submodule status | grep -q '^-'; then
+  echo "check-release: submodules not checked out: git submodule update --init" >&2
+  git submodule status | grep '^-' >&2
+  exit 1
+fi
+
+target=${CARGO_TARGET_DIR:-target}
+case $target in /*) ;; *) target=$PWD/$target ;; esac
+scratch=$target/check-release
+rm -rf "$scratch"
+mkdir -p "$scratch"
+
+# Each step's wall time, for the summary at the end.
+times=()
+step() {
+  local name=$1 began=$SECONDS
+  shift
+  echo "== $name: $*"
+  "$@"
+  times+=("$(printf '%-22s %4ds' "$name" $((SECONDS - began)))")
+}
+
+# ------------------------------------------------------------------------------
+# The builds
+# ------------------------------------------------------------------------------
+
+step "pnpm install" pnpm install --frozen-lockfile
+# First: `icanhazd` and the tray embed what this builds (host/build.rs); a
+# daemon built before it ships without its components.
+step "wasm guests" src/apps/icanhaz/scripts/build-wasm.sh
+step "witm" cargo build --release --package witmproxy --bin witm
+step "icanhazd, icanhaz" cargo build --release --package icanhaz-host --bin icanhazd --bin icanhaz
+tauri_build() { (cd "$1" && pnpm tauri build "${bundle_args[@]}"); }
+step "tray" tauri_build src/apps/icanhaz/app
+step "eznote" tauri_build src/apps/eznote
+
+# ------------------------------------------------------------------------------
+# The smoke step
+# ------------------------------------------------------------------------------
+
+bin=$target/release
+fail() { echo "check-release: smoke: $*" >&2; exit 1; }
+
+# A smoke process's environment: no provider key, whatever the caller had.
+quiet_env=(env -u ICANHAZ_ANTHROPIC_API_KEY -u ICANHAZ_OPENAI_API_KEY)
+
+smoke_cli() {
+  "${quiet_env[@]}" "$bin/witm" version > "$scratch/witm.out" 2>&1 || { cat "$scratch/witm.out" >&2; fail "witm version failed"; }
+  grep -q '^witmproxy ' "$scratch/witm.out" || fail "witm version printed no version"
+  "${quiet_env[@]}" "$bin/icanhaz" --help > "$scratch/icanhaz.out" 2>&1 || { cat "$scratch/icanhaz.out" >&2; fail "icanhaz --help failed"; }
+}
+
+# The daemon on its own data directory, until it says it is ready. The
+# warnings are on (they are off by default) because that is where a
+# component missing from the binary is said.
+smoke_icanhazd() {
+  local dir=$scratch/icanhazd pid deadline
+  mkdir -p "$dir"
+  "${quiet_env[@]}" HOME="$dir" ICANHAZ_DATA_DIR="$dir" ICANHAZ_DB_KEY=check-release-smoke \
+    ICANHAZ_WS_BIND=127.0.0.1:0 ICANHAZ_WT_BIND=none ICANHAZ_IROH=0 ICANHAZ_WS_UNIX=none \
+    ICANHAZ_CONSENT=deny RUST_LOG=warn \
+    "$bin/icanhazd" < /dev/null > "$dir/stdout" 2> "$dir/stderr" &
+  pid=$!
+  running=("$pid")
+  deadline=$((SECONDS + 120))
+  until grep -q '^ICANHAZ_READY ' "$dir/stdout"; do
+    kill -0 "$pid" 2> /dev/null || { cat "$dir/stderr" >&2; fail "icanhazd exited before it was ready"; }
+    [ "$SECONDS" -lt "$deadline" ] || { kill "$pid"; fail "icanhazd not ready in 120 s"; }
+    sleep 0.5
+  done
+  kill "$pid"; wait "$pid" 2> /dev/null || true
+  if grep -q 'not shipped in this build' "$dir/stderr"; then
+    grep 'not shipped' "$dir/stderr" >&2
+    fail "icanhazd lacks a shipped component (was build-wasm.sh run before it?)"
+  fi
+  echo "icanhazd: $(grep '^ICANHAZ_READY ' "$dir/stdout")"
+}
+
+# A display for the two Tauri apps: the caller's, else an Xvfb of our own.
+# WebKitGTK on Xvfb (no GPU, no DRM device) aborts on EGL unless it is kept
+# off the DMA-BUF renderer and on Mesa's software renderer, with
+# compositing off (as src/apps/eznote/scripts/xvfb-run.sh does).
+xvfb_pid=
+display_env=()
+ensure_display() {
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then return; fi
+  command -v Xvfb > /dev/null || fail "no display and no Xvfb (run with --no-smoke, or install Xvfb)"
+  local n
+  for n in $(seq 90 120); do [ -e "/tmp/.X11-unix/X$n" ] || [ -e "/tmp/.X$n-lock" ] || break; done
+  Xvfb ":$n" -screen 0 1440x900x24 -nolisten tcp > "$scratch/xvfb.log" 2>&1 &
+  xvfb_pid=$!
+  running=("$xvfb_pid")
+  local deadline=$((SECONDS + 30))
+  until [ -e "/tmp/.X11-unix/X$n" ]; do
+    kill -0 "$xvfb_pid" 2> /dev/null || fail "Xvfb :$n did not start ($(cat "$scratch/xvfb.log"))"
+    [ "$SECONDS" -lt "$deadline" ] || fail "Xvfb :$n not up in 30 s"
+    sleep 0.2
+  done
+  display_env=(DISPLAY=":$n" WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1)
+}
+
+# One Tauri app: up, a window of its own process within the deadline, still
+# alive a few seconds after, and no panic on stderr.
+smoke_app() {
+  local name=$1 exe=$2 home=$scratch/$1 pid deadline
+  shift 2
+  mkdir -p "$home/.config" "$home/Documents"
+  # eznote opens its default vault in the documents directory.
+  echo "XDG_DOCUMENTS_DIR=\"$home/Documents\"" > "$home/.config/user-dirs.dirs"
+  "${quiet_env[@]}" "${display_env[@]}" HOME="$home" XDG_CONFIG_HOME="$home/.config" \
+    XDG_DATA_HOME="$home/.local/share" XDG_CACHE_HOME="$home/.cache" "$@" \
+    "$exe" < /dev/null > "$home/stdout" 2> "$home/stderr" &
+  pid=$!
+  running=("$pid" ${xvfb_pid:+"$xvfb_pid"})
+  deadline=$((SECONDS + 60))
+  if command -v xdotool > /dev/null; then
+    until [ -n "$("${quiet_env[@]}" "${display_env[@]}" xdotool search --onlyvisible --pid "$pid" 2> /dev/null)" ]; do
+      kill -0 "$pid" 2> /dev/null || { tail -20 "$home/stderr" >&2; fail "$name exited before its window showed"; }
+      [ "$SECONDS" -lt "$deadline" ] || { kill "$pid"; fail "$name showed no window in 60 s"; }
+      sleep 0.5
+    done
+    echo "$name: window up"
+  else
+    echo "$name: no xdotool, so the window is not looked for; checking the process alone"
+  fi
+  local alive_until=$((SECONDS + 5))
+  while [ "$SECONDS" -lt "$alive_until" ]; do
+    kill -0 "$pid" 2> /dev/null || { tail -20 "$home/stderr" >&2; fail "$name exited"; }
+    sleep 0.5
+  done
+  kill "$pid"; wait "$pid" 2> /dev/null || true
+  if grep -q 'panicked at' "$home/stderr"; then
+    grep -A5 'panicked at' "$home/stderr" >&2
+    fail "$name panicked"
+  fi
+}
+
+if [ "$smoke" = 1 ]; then
+  step "smoke: witm, icanhaz" smoke_cli
+  step "smoke: icanhazd" smoke_icanhazd
+  ensure_display
+  step "smoke: tray" smoke_app tray "$bin/icanhaz-app" \
+    ICANHAZ_DATA_DIR="$scratch/tray/data" ICANHAZ_DB_KEY=check-release-smoke \
+    ICANHAZ_WS_BIND=127.0.0.1:0 ICANHAZ_WT_BIND=127.0.0.1:0 ICANHAZ_IROH=0 ICANHAZ_WS_UNIX=none
+  step "smoke: eznote" smoke_app eznote "$bin/eznote"
+  [ -z "$xvfb_pid" ] || kill "$xvfb_pid"
+  running=()
+fi
+
+echo "== wall times"
+printf '  %s\n' "${times[@]}"
