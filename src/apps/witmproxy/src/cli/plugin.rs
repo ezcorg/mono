@@ -235,6 +235,27 @@ pub struct PluginPageArgs {
     /// open it until then)
     #[arg(long)]
     pub open: bool,
+    /// Print the page as served even to a terminal (by default its
+    /// control characters but newline and tab are shown as `\x..`)
+    #[arg(long)]
+    pub raw: bool,
+}
+
+/// `text` for a terminal: every C0 and C1 control character but newline
+/// and tab (and DEL) shown as `\x..`, so a page cannot move the cursor,
+/// set the title or write escape sequences.
+pub(crate) fn for_terminal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let code = u32::from(c);
+        let control = (code < 0x20 && c != '\n' && c != '\t') || (0x7f..=0x9f).contains(&code);
+        if control {
+            out.push_str(&format!("\\x{code:02x}"));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// The admin API path of `path` (with its query, if any) of the plugin
@@ -925,7 +946,14 @@ impl PluginHandler {
         match client.get(&path).await {
             Ok(resp) if resp.status().is_success() => {
                 let body = resp.text().await.context("read the page")?;
-                print!("{body}");
+                // The plugin's bytes, to a terminal: its controls could
+                // drive the terminal (critique finding 6). Piped, as served.
+                use std::io::IsTerminal as _;
+                if std::io::stdout().is_terminal() && !args.raw {
+                    print!("{}", for_terminal(&body));
+                } else {
+                    print!("{body}");
+                }
                 Ok(())
             }
             other => {
@@ -1393,6 +1421,15 @@ pub(crate) fn granted_report(plugin: &crate::plugins::WitmPlugin, with_daemon: b
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+
+    #[test]
+    fn a_page_shown_on_a_terminal_carries_no_controls() {
+        assert_eq!(
+            for_terminal("a\x1b]0;pwned\x07b\r\nc\td\u{9b}2J\u{7f}"),
+            "a\\x1b]0;pwned\\x07b\\x0d\nc\td\\x9b2J\\x7f"
+        );
+        assert_eq!(for_terminal("plain é ü\n"), "plain é ü\n");
+    }
     use crate::plugins::capabilities::Capability;
     use crate::wasm::bindgen::ezco::ezcap::types::Scope as ScopeWire;
     use crate::wasm::bindgen::witmproxy::plugin::capabilities::{
