@@ -813,13 +813,20 @@ where
                 }
                 debug!("🕐 SERVICE_FN START: {} {}", method, uri);
                 let mut request_ctx = CelRequest::from(&req);
+                // Whose breaker a failure of this request's events lands on,
+                // and whether it may count: read here, once, from the request
+                // the client sent, before any plugin could rewrite the
+                // context later plugins see or strip `Sec-Fetch-Site`.
+                let origin = crate::plugins::breaker::RequestOrigin::of(&req);
 
                 let request_event_result = if let Some(registry) = &plugin_registry {
                     let (request, _io) =
                         WasiRequest::from_http(wasmtime_wasi_http::default_hooks(), req);
                     let event: Box<dyn Event> = Box::new(request);
 
-                    registry.handle_event_for(event, &tenant).await
+                    registry
+                        .handle_event_from(event, &tenant, Some(&origin))
+                        .await
                 } else {
                     let request_result = convert_hyper_incoming_to_reqwest_request(req, &upstream);
                     match request_result {
@@ -940,7 +947,7 @@ where
                         response,
                     };
                     registry
-                        .handle_event_for(Box::new(contextual_response), &tenant)
+                        .handle_event_from(Box::new(contextual_response), &tenant, Some(&origin))
                         .await
                 } else {
                     // No plugin registry, just return the initial response
@@ -1043,11 +1050,13 @@ where
                             content_type
                         );
                         let start_handle = std::time::Instant::now();
-                        let (event, mut store) =
-                            match registry.handle_event_for(content, &tenant).await {
-                                Ok(v) => v,
-                                Err(e) => return Ok(plugin_refusal("content", &e)),
-                            };
+                        let (event, mut store) = match registry
+                            .handle_event_from(content, &tenant, Some(&origin))
+                            .await
+                        {
+                            Ok(v) => v,
+                            Err(e) => return Ok(plugin_refusal("content", &e)),
+                        };
                         debug!(
                             "InboundContent event handled in {:?}",
                             start_handle.elapsed()

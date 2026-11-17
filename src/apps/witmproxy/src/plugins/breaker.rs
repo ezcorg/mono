@@ -20,9 +20,9 @@
 //! module applies the one filter that is about time ("one at a time"), the
 //! states, the bounds and the log lines.
 //!
-//! TODO: the wiring into the chain (an origin computed once by the proxy
-//! from the client's request, the admission before a plugin runs, the
-//! outcome after) is not built yet; see "As built" in `recovery.md`.
+//! The chain (`PluginRegistry::handle_event_from`) admits each plugin
+//! before it runs and reports the outcome after, with the origin the proxy
+//! computed from the client's request ([`RequestOrigin`]).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -79,6 +79,51 @@ impl RequestClass {
             }
             Some(_) => Self::NotCountable,
         }
+    }
+}
+
+/// What the breaker reads of the client's request: its host and its class.
+/// Computed once, by the proxy, from the request the client sent, before
+/// any plugin runs; the request, response and content events of that
+/// request all use it. Never from an event a plugin returned: a plugin can
+/// rewrite the request context later plugins see, and must not choose
+/// whose breaker a failure lands on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestOrigin {
+    pub host: Option<String>,
+    pub class: RequestClass,
+}
+
+impl RequestOrigin {
+    /// The origin of a request the client sent.
+    pub fn of<B>(req: &hyper::Request<B>) -> Self {
+        let uri = req.uri();
+        let host = uri
+            .host()
+            .map(str::to_string)
+            .or_else(|| {
+                req.headers()
+                    .get(hyper::header::HOST)
+                    .and_then(|h| h.to_str().ok())
+                    .map(|h| h.rsplit_once(':').map_or(h, |(host, _)| host).to_string())
+            })
+            .map(|h| normalise_host(&h, uri.port_u16(), uri.scheme_str().or(Some("https"))));
+        Self {
+            host,
+            class: RequestClass::of(
+                req.headers()
+                    .get("sec-fetch-site")
+                    .map(hyper::header::HeaderValue::as_bytes),
+            ),
+        }
+    }
+}
+
+/// A tenant id as shown (escaped and cut as a host is).
+pub fn shown_tenant(tenant: Option<&str>) -> String {
+    match tenant {
+        Some(t) => shown_host(Some(t)),
+        None => "(anonymous)".to_string(),
     }
 }
 
@@ -386,10 +431,21 @@ impl Breakers {
     /// Close breakers of `plugin`: one host's (as shown), or all of them,
     /// for every tenant. Returns how many were closed.
     pub fn reset(&self, plugin: &str, host: Option<&str>) -> usize {
+        self.reset_where(plugin, host, |_| true)
+    }
+
+    /// [`Breakers::reset`] for the tenants `visible` admits only: what a
+    /// caller of the API may see, it may reset.
+    pub fn reset_where(
+        &self,
+        plugin: &str,
+        host: Option<&str>,
+        visible: impl Fn(Option<&str>) -> bool,
+    ) -> usize {
         let mut tables = self.lock();
         let mut closed = 0;
-        for ((_, p), table) in tables.iter_mut() {
-            if p != plugin {
+        for ((tenant, p), table) in tables.iter_mut() {
+            if p != plugin || !visible(tenant.as_deref()) {
                 continue;
             }
             table.retain(|h, entry| {
@@ -406,10 +462,21 @@ impl Breakers {
 
     /// The tripped breakers of `plugin`, at `now`.
     pub fn tripped(&self, plugin: &str, now: Instant) -> Vec<TrippedView> {
+        self.tripped_where(plugin, now, |_| true)
+    }
+
+    /// [`Breakers::tripped`] for the tenants `visible` admits only. A host
+    /// in a tripped breaker is browsing: who visited what.
+    pub fn tripped_where(
+        &self,
+        plugin: &str,
+        now: Instant,
+        visible: impl Fn(Option<&str>) -> bool,
+    ) -> Vec<TrippedView> {
         let tables = self.lock();
         let mut out: Vec<TrippedView> = tables
             .iter()
-            .filter(|((_, p), _)| p == plugin)
+            .filter(|((tenant, p), _)| p == plugin && visible(tenant.as_deref()))
             .flat_map(|((tenant, _), table)| {
                 table.iter().filter(|(_, e)| e.tripped()).map(|(host, e)| {
                     let (state, opened, closes) = match e.state {
@@ -421,7 +488,7 @@ impl Breakers {
                         _ => ("half-open", None, None),
                     };
                     TrippedView {
-                        tenant: tenant.clone(),
+                        tenant: tenant.as_deref().map(|t| shown_tenant(Some(t))),
                         host: shown_host(host.as_deref()),
                         state: state.to_string(),
                         opened_secs_ago: opened,

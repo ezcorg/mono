@@ -51,6 +51,14 @@ pub trait Event: Send {
         Ok((self.into_event_data(store)?, None))
     }
 
+    /// Where a guest's read of this event's body records an upstream
+    /// failure, if the event has such a slot (content does): read after a
+    /// failure, so the breaker does not blame the plugin for the
+    /// upstream's error.
+    fn upstream_failure_slot(&self) -> Option<crate::events::content::UpstreamFailure> {
+        None
+    }
+
     /// Register event-specific variables and functions with the CEL environment
     fn register_cel_env<'a>(env: cel_cxx::EnvBuilder<'a>) -> Result<cel_cxx::EnvBuilder<'a>>
     where

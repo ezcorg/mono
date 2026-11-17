@@ -207,11 +207,30 @@ filter to hold against the site it filters should know them.
 Fail-open is for plugins whose target is not their adversary: a site that
 can make the plugin fail on its own pages gets those pages unfiltered.
 
-The breaker (`--plugin-breaker`, and `witm plugin recovery --breaker*`:
-after repeated failures of one plugin on one host, apply their outcome
-there without running it) is designed and its settings are stored and
-validated, but it is not enforced yet: every event still runs every
-plugin it is for.
+**The breaker.** After repeated failures of one plugin on one host, the
+outcome those failures had is applied there without running the plugin,
+for a cool-down: a fail-open plugin is skipped, a fail-closed one refuses
+(the same 502, never a pass). Keyed by tenant, plugin and the host of the
+client's request (read by the proxy before any plugin runs). Only the
+site's own or the user's requests count (`Sec-Fetch-Site: same-origin` or
+`none`, or a client that sends none), one at a time, and never a failure
+that was the upstream's or a fail-open failure that could not be
+recovered. Defaults: on for fail-open plugins, 5 failures in 120 s, 600 s
+cool-down; off for fail-closed plugins (`--plugin-breaker
+fail-open-only|all|off`, `--plugin-breaker-failures`,
+`--plugin-breaker-window-secs`, `--plugin-breaker-cooldown-secs <s>|manual`,
+and per plugin `witm plugin recovery --breaker on|off|inherit ...`).
+After the cool-down one request probes: success closes it, a failure opens
+it again. One warning when it opens, one line when it closes; `witm plugin
+list` shows what is tripped (for the tenants you may read), and
+
+```sh
+witm plugin breaker reset ezco/ytfilter --host www.youtube.com   # or every host
+```
+
+closes it (`POST /api/plugins/{ns}/{name}/breaker/reset`). The state is in
+memory: a restart, a plugin update or a change of its recovery settings
+closes its breakers.
 
 ### Who decides what a plugin gets: icanhaz
 

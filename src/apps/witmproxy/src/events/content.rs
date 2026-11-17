@@ -61,6 +61,10 @@ impl Event for InboundContent {
         Ok(WasmEvent::InboundContent(handle))
     }
 
+    fn upstream_failure_slot(&self) -> Option<UpstreamFailure> {
+        Some(self.upstream_failure())
+    }
+
     fn into_event_data_recoverable(
         mut self: Box<Self>,
         store: &mut Store<Host>,

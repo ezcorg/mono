@@ -45,6 +45,10 @@ pub enum PluginCommands {
     /// cap, and its breaker
     #[conf(serde(rename = "config"))]
     Recovery(PluginRecoveryArgs),
+    /// Close a plugin's tripped breakers (`witm plugin breaker reset <id>
+    /// [--host <host as listed>]`), at the running proxy
+    #[conf(serde(rename = "config"))]
+    Breaker(PluginBreakerArgs),
 }
 
 impl PluginCommands {
@@ -57,6 +61,7 @@ impl PluginCommands {
             PluginCommands::Remove(a) => (&a.config, &a.globals),
             PluginCommands::Configure(a) => (&a.config, &a.globals),
             PluginCommands::Recovery(a) => (&a.config, &a.globals),
+            PluginCommands::Breaker(a) => (&a.config, &a.globals),
         }
     }
 }
@@ -174,6 +179,27 @@ pub struct PluginRecoveryArgs {
     pub breaker_cooldown_secs: Option<String>,
 }
 
+#[derive(Conf)]
+#[conf(serde(allow_unknown_fields))]
+pub struct PluginBreakerArgs {
+    #[conf(flatten)]
+    pub globals: GlobalArgs,
+    #[conf(flatten, serde(flatten))]
+    pub config: PluginScopedConfig,
+    #[conf(flatten)]
+    pub auth: DaemonAuthArgs,
+
+    /// What to do: `reset`
+    #[arg(pos)]
+    pub action: String,
+    /// Plugin namespace/name (e.g. "ezco/ytfilter")
+    #[arg(pos)]
+    pub plugin_name: String,
+    /// Only this host's breaker, as `witm plugin list` shows it
+    #[arg(long)]
+    pub host: Option<String>,
+}
+
 impl PluginRecoveryArgs {
     fn words(&self) -> crate::plugins::limits::RecoveryWords<'_> {
         crate::plugins::limits::RecoveryWords {
@@ -193,6 +219,8 @@ struct ListedPlugin {
     namespace: String,
     name: String,
     recovery: crate::plugins::limits::RecoveryView,
+    #[serde(default)]
+    breaker: Vec<crate::plugins::breaker::TrippedView>,
 }
 
 /// Split `namespace/name`; a bare name is in `default`.
@@ -270,6 +298,7 @@ impl PluginHandler {
                     .await
             }
             PluginCommands::Recovery(a) => self.plugin_recovery(a).await,
+            PluginCommands::Breaker(a) => self.plugin_breaker(a).await,
             PluginCommands::Remove(a) => self.remove_plugin(&a.plugin_name, &a.auth).await,
             PluginCommands::Configure(a) => {
                 self.configure_plugin(&a.plugin_name, &a.set_values).await
@@ -485,6 +514,25 @@ impl PluginHandler {
                 Some(listed) => {
                     for line in listed.recovery.lines() {
                         println!("    {line}");
+                    }
+                    if listed.breaker.is_empty() {
+                        println!("    breakers: none tripped");
+                    }
+                    for b in &listed.breaker {
+                        println!(
+                            "    breaker {}: tenant {}, host {}, {} events covered{}",
+                            b.state,
+                            b.tenant.as_deref().unwrap_or("(anonymous)"),
+                            b.host,
+                            b.covered,
+                            match b.closes_in_secs {
+                                Some(n) => format!(", probes again in {n}s"),
+                                None if b.state == "open" => {
+                                    ", until `witm plugin breaker reset`".to_string()
+                                }
+                                None => String::new(),
+                            }
+                        );
                     }
                 }
                 None => {
@@ -723,6 +771,48 @@ impl PluginHandler {
             println!("{line}");
         }
         Ok(())
+    }
+
+    /// `witm plugin breaker reset`: at the running proxy, the only place
+    /// breakers exist. With no proxy there is nothing to reset, and it says
+    /// so.
+    async fn plugin_breaker(&self, args: &PluginBreakerArgs) -> Result<()> {
+        if args.action != "reset" {
+            anyhow::bail!("`witm plugin breaker` knows `reset`, not `{}`", args.action);
+        }
+        let (namespace, name) = split_plugin_id(&args.plugin_name);
+        let not_running = || {
+            println!(
+                "No proxy is running: breakers live in its memory, so none is tripped \
+                 (a restart closes them all)."
+            );
+            Ok(())
+        };
+        let Some(client) = self.daemon_client(&args.auth)? else {
+            return not_running();
+        };
+        let path = format!("/api/plugins/{namespace}/{name}/breaker/reset");
+        let body = serde_json::json!({ "host": args.host });
+        match client.post_json(&path, &body).await {
+            Ok(resp) if resp.status().is_success() => {
+                #[derive(serde::Deserialize)]
+                struct Reply {
+                    closed: usize,
+                }
+                let reply: Reply = resp.json().await.context("read the proxy's answer")?;
+                println!(
+                    "{namespace}/{name}: {} tripped breaker(s) closed; the plugin runs there again.",
+                    reply.closed
+                );
+                Ok(())
+            }
+            other => {
+                if Self::daemon_outcome(&client, other, "Breaker reset").await? {
+                    return Ok(());
+                }
+                not_running()
+            }
+        }
     }
 
     /// `witm plugin recovery`: through the running proxy's API when there is

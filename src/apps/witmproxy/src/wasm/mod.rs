@@ -518,7 +518,13 @@ where
                 }
                 Poll::Ready(None) => return Poll::Ready(Ok(StreamResult::Dropped)),
                 Poll::Pending if finish => return Poll::Ready(Ok(StreamResult::Cancelled)),
-                Poll::Pending => return Poll::Pending,
+                Poll::Pending => {
+                    // The guest asked and the upstream has nothing yet.
+                    if let Some(progress) = &self.progress {
+                        progress.waiting_on_upstream();
+                    }
+                    return Poll::Pending;
+                }
             }
         }
     }
@@ -973,12 +979,24 @@ impl WitmProxyCtxBuilder {
 /// bounds the work a guest leaves running after `handle` by this, not by the
 /// plugin's own timeout (host review 11, finding 2: a slow upstream is not
 /// the plugin's time).
+///
+/// It also says whose stall an idle relay is (the breaker's "whose stall"
+/// filter, `recovery.md` section 3): `waiting` is set while the guest has
+/// asked for upstream bytes that have not arrived, and cleared when a chunk
+/// moves. A relay cut for idleness while it is set is the upstream's
+/// silence (a long poll, an event stream), not the plugin's failure.
 #[derive(Clone, Debug)]
-pub struct BodyProgress(Arc<AtomicU64>);
+pub struct BodyProgress {
+    at: Arc<AtomicU64>,
+    waiting: Arc<std::sync::atomic::AtomicBool>,
+}
 
 impl Default for BodyProgress {
     fn default() -> Self {
-        let progress = Self(Arc::new(AtomicU64::new(0)));
+        let progress = Self {
+            at: Arc::new(AtomicU64::new(0)),
+            waiting: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
         progress.stamp();
         progress
     }
@@ -994,14 +1012,25 @@ impl BodyProgress {
 
     /// The body moved now.
     pub fn stamp(&self) {
-        self.0.store(Self::now_ms(), Ordering::Relaxed);
+        self.at.store(Self::now_ms(), Ordering::Relaxed);
+        self.waiting.store(false, Ordering::Relaxed);
     }
 
     /// How long since it last moved.
     pub fn idle(&self) -> std::time::Duration {
         std::time::Duration::from_millis(
-            Self::now_ms().saturating_sub(self.0.load(Ordering::Relaxed)),
+            Self::now_ms().saturating_sub(self.at.load(Ordering::Relaxed)),
         )
+    }
+
+    /// The guest is waiting on the upstream for bytes.
+    pub fn waiting_on_upstream(&self) {
+        self.waiting.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the guest is waiting on the upstream now.
+    pub fn is_waiting_on_upstream(&self) -> bool {
+        self.waiting.load(Ordering::Relaxed)
     }
 }
 

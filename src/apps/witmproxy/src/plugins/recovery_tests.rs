@@ -595,3 +595,222 @@ async fn an_update_keeps_its_policy_and_another_publisher_does_not() -> Result<(
     assert_eq!(stored, LimitOverrides::default(), "and the row has none");
     Ok(())
 }
+
+// ==============================================================================
+// The breaker, wired (section 3), through the registry's chain
+// ==============================================================================
+
+mod breaker {
+    use super::*;
+    use crate::plugins::breaker::{RequestClass, RequestOrigin};
+    use crate::proxy::tenant::TenantContext;
+
+    fn origin(host: &str, class: RequestClass) -> RequestOrigin {
+        RequestOrigin {
+            host: Some(host.to_string()),
+            class,
+        }
+    }
+
+    fn tenant(id: Option<&str>) -> TenantContext {
+        TenantContext {
+            tenant_id: id.map(str::to_string),
+            peer: None,
+        }
+    }
+
+    /// A content event whose request context names `ctx_host` (what a
+    /// plugin could have rewritten), over a small page.
+    fn page(ctx_host: &str) -> Result<Box<dyn Event>> {
+        let (parts, _) = hyper::Response::new(()).into_parts();
+        let mut ctx = test_request_context();
+        ctx.host = ctx_host.to_string();
+        Ok(Box::new(InboundContent::new(
+            parts,
+            "text/html".to_string(),
+            frames(Bytes::from_static(b"<p>page</p>"), 1, false),
+            ctx,
+        )?))
+    }
+
+    fn runs(registry: &crate::PluginRegistry) -> u64 {
+        registry
+            .runs
+            .lock()
+            .map(|m| m.get(PLUGIN).copied().unwrap_or(0))
+            .unwrap_or(0)
+    }
+
+    async fn panicking(
+        limits: LimitOverrides,
+    ) -> Result<(crate::PluginRegistry, tempfile::TempDir)> {
+        let (mut registry, tmp) = create_plugin_registry().await?;
+        registry.set_limits(ResolvedLimits::DEFAULTS);
+        register_adversarial_for(&registry, "panic", limits, EventKind::InboundContent).await?;
+        Ok((registry, tmp))
+    }
+
+    fn open_after(n: u64) -> LimitOverrides {
+        LimitOverrides {
+            recovery: Some(RecoveryPolicy::FailOpen),
+            breaker_failures: Some(n),
+            ..Default::default()
+        }
+    }
+
+    /// Trips at exactly N recovered failures in sequence; covered traffic
+    /// is skipped without a guest call, untouched; another host and another
+    /// tenant still run the plugin; a reset runs it again.
+    #[tokio::test]
+    async fn trips_at_n_covers_without_a_guest_call_and_resets() -> Result<()> {
+        let (registry, _tmp) = panicking(open_after(3)).await?;
+        let victim = origin("www.youtube.com", RequestClass::Countable);
+        let anon = tenant(None);
+        for i in 1..=3 {
+            registry
+                .handle_event_from(page("www.youtube.com")?, &anon, Some(&victim))
+                .await?;
+            assert_eq!(runs(&registry), i);
+        }
+        let (event, mut store) = registry
+            .handle_event_from(page("www.youtube.com")?, &anon, Some(&victim))
+            .await?;
+        assert_eq!(runs(&registry), 3, "covered: no guest call");
+        let crate::wasm::bindgen::Event::InboundContent(c) = event else {
+            anyhow::bail!("content")
+        };
+        let body = store
+            .data_mut()
+            .table
+            .delete(c)?
+            .into_response()?
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?
+            .to_bytes();
+        assert_eq!(body, Bytes::from_static(b"<p>page</p>"), "untouched");
+
+        let other_host = origin("m.youtube.com", RequestClass::Countable);
+        registry
+            .handle_event_from(page("m.youtube.com")?, &anon, Some(&other_host))
+            .await?;
+        assert_eq!(runs(&registry), 4, "another host still runs it");
+        registry
+            .handle_event_from(
+                page("www.youtube.com")?,
+                &tenant(Some("bob")),
+                Some(&victim),
+            )
+            .await?;
+        assert_eq!(runs(&registry), 5, "another tenant still runs it");
+
+        let tripped = registry
+            .breakers()
+            .tripped(PLUGIN, std::time::Instant::now());
+        assert_eq!(tripped.len(), 1);
+        assert_eq!(tripped[0].host, "www.youtube.com");
+        assert_eq!(
+            registry.breakers().reset(PLUGIN, Some("www.youtube.com")),
+            1
+        );
+        registry
+            .handle_event_from(page("www.youtube.com")?, &anon, Some(&victim))
+            .await?;
+        assert_eq!(runs(&registry), 6, "reset: it runs again");
+        Ok(())
+    }
+
+    /// Fail-closed with the breaker on: a tripped breaker refuses without
+    /// running the plugin, and no sequence of failures lets a matching
+    /// event through (every one is an error, which the proxy turns into
+    /// the fixed 502).
+    #[tokio::test]
+    async fn fail_closed_with_the_breaker_on_refuses_and_never_forwards() -> Result<()> {
+        let (registry, _tmp) = panicking(LimitOverrides {
+            recovery: Some(RecoveryPolicy::FailClosed),
+            breaker: Some(true),
+            breaker_failures: Some(2),
+            ..Default::default()
+        })
+        .await?;
+        let victim = origin("bank.example", RequestClass::Countable);
+        let cross = origin("bank.example", RequestClass::NotCountable);
+        for i in 0..20 {
+            let from = if i % 3 == 0 { &cross } else { &victim };
+            let result = registry
+                .handle_event_from(page("bank.example")?, &tenant(None), Some(from))
+                .await;
+            assert!(result.is_err(), "event {i} was forwarded");
+        }
+        assert!(
+            runs(&registry) < 20,
+            "the breaker tripped: {}",
+            runs(&registry)
+        );
+        Ok(())
+    }
+
+    /// Cross-site and same-site failures are not evidence, and never trip.
+    #[tokio::test]
+    async fn cross_site_failures_do_not_count() -> Result<()> {
+        let (registry, _tmp) = panicking(open_after(1)).await?;
+        let cross = origin("www.youtube.com", RequestClass::NotCountable);
+        for i in 1..=10 {
+            registry
+                .handle_event_from(page("www.youtube.com")?, &tenant(None), Some(&cross))
+                .await?;
+            assert_eq!(runs(&registry), i, "never covered");
+        }
+        assert!(
+            registry
+                .breakers()
+                .tripped(PLUGIN, std::time::Instant::now())
+                .is_empty()
+        );
+        Ok(())
+    }
+
+    /// The key is the origin the proxy read from the client's request, not
+    /// the request context the event carries (which a plugin can rewrite).
+    #[tokio::test]
+    async fn a_rewritten_context_does_not_move_the_key() -> Result<()> {
+        let (registry, _tmp) = panicking(open_after(2)).await?;
+        let victim = origin("victim.example", RequestClass::Countable);
+        for _ in 0..2 {
+            registry
+                .handle_event_from(page("decoy.example")?, &tenant(None), Some(&victim))
+                .await?;
+        }
+        let tripped = registry
+            .breakers()
+            .tripped(PLUGIN, std::time::Instant::now());
+        assert_eq!(tripped.len(), 1);
+        assert_eq!(tripped[0].host, "victim.example", "{tripped:?}");
+        let decoy = origin("decoy.example", RequestClass::Countable);
+        let before = runs(&registry);
+        registry
+            .handle_event_from(page("decoy.example")?, &tenant(None), Some(&decoy))
+            .await?;
+        assert_eq!(
+            runs(&registry),
+            before + 1,
+            "the decoy's own traffic still runs it"
+        );
+        Ok(())
+    }
+
+    /// The default (fail-closed, `fail-open-only`) never trips.
+    #[tokio::test]
+    async fn the_fail_closed_default_never_trips() -> Result<()> {
+        let (registry, _tmp) = panicking(LimitOverrides::default()).await?;
+        let victim = origin("www.youtube.com", RequestClass::Countable);
+        for i in 1..=8 {
+            let _ = registry
+                .handle_event_from(page("www.youtube.com")?, &tenant(None), Some(&victim))
+                .await;
+            assert_eq!(runs(&registry), i);
+        }
+        Ok(())
+    }
+}

@@ -124,6 +124,11 @@ pub struct PluginRegistry {
     /// What all fail-open recordings hold together, against
     /// `--plugin-recovery-total-bytes`.
     recording_budget: Arc<crate::events::recovery::RecordingBudget>,
+    /// Every plugin's breakers, in memory ([`crate::plugins::breaker`]).
+    breakers: Arc<crate::plugins::breaker::Breakers>,
+    /// Plugin runs started, by id (tests: covered traffic runs no guest).
+    #[cfg(test)]
+    pub(crate) runs: Mutex<HashMap<String, u64>>,
     /// Each tenant's plugin policy as last read from the database, kept for
     /// [`TENANT_POLICY_TTL`] so an event costs no queries. An absent policy
     /// (a tenant the database does not know, or has disabled) is cached too.
@@ -190,6 +195,18 @@ enum GuestStep {
     Terminate,
 }
 
+/// How one plugin's run went, as the breaker reads it.
+#[derive(Clone, Copy, Debug, Default)]
+struct RunReport {
+    /// The run failed (whatever was then done about it).
+    failed: bool,
+    /// It failed and the event was rebuilt (fail-open, within the caps).
+    recovered: bool,
+    /// The failure was the upstream's: the body under the plugin failed, or
+    /// the relay was cut while the guest waited on the upstream.
+    upstream: bool,
+}
+
 /// What the guest's `handle` returns: either an event decision, or a
 /// structured reason it could not handle the event.
 type GuestReturn = Result<Option<WasmEvent>, GuestPluginError>;
@@ -243,6 +260,9 @@ impl PluginRegistry {
             recording_budget: crate::events::recovery::RecordingBudget::new(
                 DEFAULT_RECOVERY_TOTAL_BYTES,
             ),
+            breakers: crate::plugins::breaker::Breakers::new(),
+            #[cfg(test)]
+            runs: Mutex::new(HashMap::new()),
             tenant_policies: Mutex::new(HashMap::new()),
             #[cfg(test)]
             storage_race: Mutex::new(None),
@@ -287,6 +307,11 @@ impl PluginRegistry {
     /// budget they started under.
     pub fn set_recovery_total_bytes(&mut self, total: u64) {
         self.recording_budget = crate::events::recovery::RecordingBudget::new(total);
+    }
+
+    /// Every plugin's breakers.
+    pub fn breakers(&self) -> &Arc<crate::plugins::breaker::Breakers> {
+        &self.breakers
     }
 
     /// What all recordings hold now, and how many were ever started.
@@ -475,6 +500,9 @@ impl PluginRegistry {
             mirror.set_proposals(&plugin.subject(), &plugin.capabilities);
         }
         Self::lock_cache(&self.live_limits).remove(id);
+        // A plugin update or removal closes its breakers: they predicted the
+        // old code's failures. (Closing means the plugin runs again.)
+        self.breakers.reset(id, None);
         let mut outgoing = None;
         self.mutate_plugins(|map| {
             outgoing = match incoming {
@@ -1282,6 +1310,8 @@ impl PluginRegistry {
         else {
             return Ok(None);
         };
+        // A change of the plugin's settings closes its breakers.
+        self.breakers.reset(&id, None);
         Self::lock_cache(&self.live_limits).insert(id, overrides);
         Ok(Some(overrides))
     }
@@ -1438,6 +1468,8 @@ impl PluginRegistry {
         kind: EventKind,
         limits: &ResolvedLimits,
         shadow: Option<crate::events::recovery::EventShadow>,
+        upstream_slot: Option<crate::events::content::UpstreamFailure>,
+        report: &mut RunReport,
     ) -> Result<(GuestStep, Store<Host>)> {
         // Apply the per-call budgets (the memory/table caps are already
         // installed on the store). A `0` limit means unbounded.
@@ -1453,6 +1485,7 @@ impl PluginRegistry {
         // When a content body last moved through this store (see the relay
         // phase below).
         let progress = store.data().witmproxy_ctx.progress.clone();
+        let progress_after = progress.clone();
 
         let guest = store.run_concurrent(async move |store| {
             let started = Instant::now();
@@ -1604,6 +1637,37 @@ impl PluginRegistry {
             Err(e) => Err(e),
         };
 
+        // A returned event is taken back into the host and checked against
+        // the event's kind before the plugin's run counts as a success: a
+        // conversion or validation error is the plugin's failure, under its
+        // policy, with the record still there to recover from (critique 7:
+        // releasing first left fail-open exits that refused anyway).
+        let outcome: Result<Option<Box<dyn Event>>> = match outcome {
+            Ok(Some(new_event_data)) => kind
+                .validate_output(&new_event_data)
+                .and_then(|()| Self::wasm_event_into_boxed(&mut store, new_event_data))
+                .map(Some)
+                .map_err(|e| {
+                    e.context(format!(
+                        "plugin {plugin_id} returned an event the host cannot take back"
+                    ))
+                }),
+            Ok(None) => Ok(None),
+            Err(e) => Err(e),
+        };
+
+        // Whose failure, for the breaker: the upstream's when the body under
+        // the plugin failed, or when the relay was cut while the guest
+        // waited on the upstream for bytes ("whose stall").
+        if outcome.is_err() {
+            report.failed = true;
+            report.upstream = upstream_slot
+                .as_ref()
+                .is_some_and(|slot| slot.get().is_some())
+                || shadow.as_ref().is_some_and(|s| s.upstream_failed())
+                || (kind == EventKind::InboundContent && progress_after.is_waiting_on_upstream());
+        }
+
         // The plugin's run is over. Unless it failed, nothing it read needs
         // keeping: the tee stops recording and drops what it holds, so the
         // body passes through to whatever reads it next (the critique's
@@ -1618,10 +1682,7 @@ impl PluginRegistry {
         };
 
         match outcome {
-            Ok(Some(new_event_data)) => {
-                let event = Self::wasm_event_into_boxed(&mut store, new_event_data)?;
-                Ok((GuestStep::Next(event), store))
-            }
+            Ok(Some(event)) => Ok((GuestStep::Next(event), store)),
             // `none` means "abandon further processing" per the WIT contract.
             // A plugin that simply does not care about an event returns the
             // event unchanged instead, which lands in the `Ok(Some(..))` arm.
@@ -1659,7 +1720,10 @@ impl PluginRegistry {
                                  continuing the chain. Side effects the plugin \
                                  already performed are NOT undone."
                             );
-                            let event = shadow.rebuild()?;
+                            let event = shadow
+                                .rebuild()
+                                .context("rebuild the event the plugin failed on")?;
+                            report.recovered = true;
                             // The rebuilt event is the host's own: nothing in
                             // it lives in the failed plugin's store. That
                             // store (up to `max_memory_mb`, with whatever
@@ -2027,6 +2091,23 @@ impl PluginRegistry {
         event: Box<dyn Event>,
         tenant: &TenantContext,
     ) -> Result<(WasmEvent, Store<Host>)> {
+        self.handle_event_from(event, tenant, None).await
+    }
+
+    /// [`PluginRegistry::handle_event_for`] for an event of a client's
+    /// request, whose `origin` (its host and class) the proxy read from the
+    /// request the client sent, before any plugin ran: every plugin's
+    /// breaker is keyed and fed by it. `None` for events that belong to no
+    /// request (timers), which share one key per tenant and plugin.
+    pub async fn handle_event_from(
+        &self,
+        event: Box<dyn Event>,
+        tenant: &TenantContext,
+        origin: Option<&crate::plugins::breaker::RequestOrigin>,
+    ) -> Result<(WasmEvent, Store<Host>)> {
+        use crate::plugins::breaker::{
+            Admission, BreakerKey, BreakerSettings, Outcome, RequestClass,
+        };
         // One snapshot for the whole event: a consistent view of the plugin
         // set, with no lock held while guests execute. The tenant's policy
         // is read once alongside it, for the same reason.
@@ -2082,9 +2163,87 @@ impl PluginRegistry {
             // restart.
             let plugin_limits = self.limits_for(&self.overrides_of(&plugin));
 
+            // ------------------------------------------------------------
+            // The breaker: admitted before anything else is decided
+            // ------------------------------------------------------------
+            //
+            // `began` and every later reading come from one clock. Covered
+            // traffic gets the outcome the plugin's failures there have been
+            // having, without the plugin: skipped under fail-open (the event
+            // untouched), the fixed 502 under fail-closed (never a skip).
+            let began = Instant::now();
+            let class = origin.map_or(RequestClass::Countable, |o| o.class);
+            let breaker = plugin_limits.breaker_on().then(|| {
+                (
+                    BreakerKey {
+                        tenant: tenant.tenant_id.clone(),
+                        plugin: plugin_id.clone(),
+                        host: origin.and_then(|o| o.host.clone()),
+                    },
+                    BreakerSettings {
+                        failures: plugin_limits.breaker_failures,
+                        window: Duration::from_secs(plugin_limits.breaker_window_secs),
+                        cooldown: plugin_limits.breaker_cooldown,
+                        policy: plugin_limits.recovery,
+                    },
+                )
+            });
+            let mut probe = None;
+            if let Some((key, _)) = &breaker {
+                match self.breakers.admit(key, class, began) {
+                    Admission::Run => {}
+                    Admission::Probe(guard) => probe = Some(guard),
+                    Admission::Covered if plugin_limits.recovery == RecoveryPolicy::FailOpen => {
+                        continue;
+                    }
+                    Admission::Covered => {
+                        anyhow::bail!(
+                            "plugin {plugin_id}'s breaker is open for this host: refused \
+                             without running it"
+                        );
+                    }
+                }
+            }
+            // What a failure says against the plugin. Under fail-closed every
+            // failure of the plugin's own counts (a scope error and a failure
+            // to start included); under fail-open only one that was
+            // recovered, since an unrecoverable one refused the request and
+            // counting it would let padding buy skipping. Never a failure
+            // that was the upstream's, nor one on a request another site may
+            // have caused.
+            let evidence = |report: &RunReport| -> Option<Outcome> {
+                if !report.failed {
+                    return Some(Outcome::Success);
+                }
+                let counts = class == RequestClass::Countable
+                    && !report.upstream
+                    && (plugin_limits.recovery == RecoveryPolicy::FailClosed || report.recovered);
+                Some(if counts {
+                    Outcome::CountedFailure { began }
+                } else {
+                    Outcome::UncountedFailure
+                })
+            };
+            let mut feed = |report: RunReport| {
+                if let (Some((key, settings)), Some(outcome)) = (&breaker, evidence(&report)) {
+                    let now = Instant::now();
+                    match probe.take() {
+                        Some(guard) => guard.finish(settings, outcome, now),
+                        None => self.breakers.record(key, settings, outcome, now),
+                    }
+                }
+            };
+            // A failure before the plugin ran: not recovered (nothing was
+            // handed to it), its own.
+            let failed_before = RunReport {
+                failed: true,
+                ..Default::default()
+            };
+
             // A scope that could not be evaluated for this event is the
             // plugin's failure, under its policy: the plugin is not run.
             if let ScopeVerdict::Error(why) = verdict {
+                feed(failed_before);
                 if plugin_limits.recovery == RecoveryPolicy::FailOpen {
                     warn!(
                         target: "plugins",
@@ -2132,6 +2291,9 @@ impl PluginRegistry {
                 },
                 None => Err(anyhow::anyhow!("the plugin's component is missing")),
             };
+            if instantiated.is_err() {
+                feed(failed_before);
+            }
             let (plugin_instance, component_store) = match instantiated {
                 Ok(pi) => pi,
                 Err(e) if plugin_limits.recovery == RecoveryPolicy::FailOpen => {
@@ -2164,6 +2326,7 @@ impl PluginRegistry {
             // can be rebuilt if this plugin fails. Nothing is copied until the
             // guest actually reads, so a plugin that only inspects headers
             // pays nothing.
+            let upstream_slot = current_event.upstream_failure_slot();
             let (event_data, shadow) = if plugin_limits.recovery == RecoveryPolicy::FailOpen {
                 current_event.into_event_data_recoverable(
                     &mut store,
@@ -2204,7 +2367,14 @@ impl PluginRegistry {
                 None => plugin.configuration.clone(),
             };
 
-            let (step, next_store) = self
+            #[cfg(test)]
+            {
+                *Self::lock_cache(&self.runs)
+                    .entry(plugin_id.clone())
+                    .or_default() += 1;
+            }
+            let mut report = RunReport::default();
+            let ran = self
                 .run_plugin_in_store(
                     &plugin_id,
                     plugin_instance,
@@ -2215,8 +2385,12 @@ impl PluginRegistry {
                     kind,
                     &plugin_limits,
                     shadow,
+                    upstream_slot,
+                    &mut report,
                 )
-                .await?;
+                .await;
+            feed(report);
+            let (step, next_store) = ran?;
             store = next_store;
             match step {
                 GuestStep::Next(event) => current_event = event,

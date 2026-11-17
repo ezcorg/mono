@@ -1047,8 +1047,9 @@ pub struct PluginConfig {
     /// host applies their outcome without running them there:
     /// `fail-open-only` (default: a tripped fail-open plugin is skipped
     /// there), `all` (a tripped fail-closed plugin refuses there without
-    /// running), `off`. Read and validated, not yet enforced: the breaker
-    /// is built (`plugins/breaker.rs`) but not wired into the chain.
+    /// running), `off`. Keyed (tenant, plugin, host); only the site's own
+    /// or the user's requests (`Sec-Fetch-Site: same-origin`, `none`, or
+    /// none at all) count, one at a time. In memory: a restart closes them.
     #[arg(
         long = "plugin-breaker",
         env = "PLUGINS_BREAKER",

@@ -263,3 +263,72 @@ async fn a_connect_scope_that_errors_intercepts_and_the_policy_refuses() {
     proxy.shutdown().await;
     server.shutdown().await;
 }
+
+/// The breaker through the proxy: the origin is read from the client's
+/// request (`Sec-Fetch-Site: cross-site` is not evidence), a fail-closed
+/// plugin with its breaker on trips at N, and a covered request gets the
+/// fixed 502 without the plugin being run.
+#[tokio::test]
+async fn the_proxy_feeds_the_breaker_from_the_clients_request() {
+    use crate::plugins::limits::{LimitOverrides, RecoveryPolicy};
+    use crate::wasm::bindgen::witmproxy::plugin::capabilities::EventKind;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (ca, mut config) = create_ca_and_config().await;
+    let server = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http1).await;
+    let (registry, _temp_dir) = create_plugin_registry().await.unwrap();
+    crate::plugins::adversarial_tests::register_adversarial_events(
+        &registry,
+        "adversarial",
+        "panic",
+        LimitOverrides {
+            recovery: Some(RecoveryPolicy::FailClosed),
+            breaker: Some(true),
+            breaker_failures: Some(2),
+            ..Default::default()
+        },
+        &[(EventKind::Connect, "true"), (EventKind::Request, "true")],
+    )
+    .await
+    .unwrap();
+    let registry = Arc::new(registry);
+    config.proxy.proxy_bind_addr = Some("127.0.0.1:0".to_string());
+    let mut proxy = ProxyServer::new(ca.clone(), Some(Arc::clone(&registry)), config).unwrap();
+    proxy.start().await.unwrap();
+    let client = create_client(
+        ca,
+        &format!("http://{}", proxy.listen_addr().unwrap()),
+        Protocol::Http1,
+    )
+    .await;
+    let url = format!("https://127.0.0.1:{}", server.listen_addr().port());
+    let runs = || {
+        registry
+            .runs
+            .lock()
+            .map(|m| m.get("test/adversarial").copied().unwrap_or(0))
+            .unwrap_or(0)
+    };
+    for _ in 0..3 {
+        let resp = client
+            .get(&url)
+            .header("sec-fetch-site", "cross-site")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 502);
+    }
+    assert_eq!(runs(), 3, "cross-site: run every time, never counted");
+    for _ in 0..2 {
+        assert_eq!(client.get(&url).send().await.unwrap().status(), 502);
+    }
+    assert_eq!(runs(), 5);
+    let resp = client.get(&url).send().await.unwrap();
+    assert_eq!(resp.status(), 502);
+    assert_eq!(
+        resp.text().await.unwrap(),
+        crate::proxy::PLUGIN_REFUSAL_BODY
+    );
+    assert_eq!(runs(), 5, "covered: refused without a guest call");
+    proxy.shutdown().await;
+    server.shutdown().await;
+}

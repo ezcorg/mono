@@ -237,6 +237,11 @@ impl WebServer {
                         .options(preflight),
                 )
                 .push(
+                    Router::with_path("/api/plugins/{namespace}/{name}/breaker/reset")
+                        .post(reset_plugin_breaker)
+                        .options(preflight),
+                )
+                .push(
                     Router::with_path("/api/plugins/{namespace}/{name}")
                         .delete(delete_plugin)
                         .options(preflight),
@@ -410,6 +415,9 @@ struct PluginSummary {
     /// What happens when the plugin fails: each setting resolved, and
     /// marked set for this plugin or inherited.
     recovery: crate::plugins::limits::RecoveryView,
+    /// The plugin's tripped breakers the caller may see (its own tenant's,
+    /// or those of tenants it may read).
+    breaker: Vec<crate::plugins::breaker::TrippedView>,
 }
 
 #[derive(serde::Serialize)]
@@ -439,6 +447,7 @@ async fn list_plugins(depot: &mut Depot, res: &mut salvo::Response) {
         return;
     };
 
+    let visible = BreakerScope::of(depot);
     if let Some(registry) = registry {
         let plugins = registry.plugins();
         let plugins: Vec<PluginSummary> = plugins
@@ -469,6 +478,11 @@ async fn list_plugins(depot: &mut Depot, res: &mut salvo::Response) {
                 recovery: crate::plugins::limits::RecoveryView::of(
                     &registry.overrides_of(p),
                     registry.global_limits(),
+                ),
+                breaker: registry.breakers().tripped_where(
+                    &p.id(),
+                    std::time::Instant::now(),
+                    |tenant| visible.sees(tenant),
                 ),
             })
             .collect();
@@ -848,5 +862,128 @@ async fn set_plugin_recovery(
             "Failed to update the plugin's recovery settings",
             e,
         )),
+    }
+}
+
+/// Whose breakers a caller of the API may see and reset. A tripped breaker
+/// names a host a tenant's users visited: browsing. Its own tenant's, the
+/// tenants it may read, and the anonymous traffic's only with read on every
+/// tenant. With authentication off (one operator) everything.
+struct BreakerScope {
+    caller: Option<String>,
+    permissions: Option<Vec<crate::acl::Permission>>,
+}
+
+impl BreakerScope {
+    fn of(depot: &Depot) -> Self {
+        Self {
+            caller: depot.get::<String>("tenant_id").ok().cloned(),
+            permissions: depot
+                .get::<Vec<crate::acl::Permission>>("acl_permissions")
+                .ok()
+                .cloned(),
+        }
+    }
+
+    fn sees(&self, tenant: Option<&str>) -> bool {
+        use crate::acl::{Action, Kind, Resource};
+        let Some(permissions) = &self.permissions else {
+            return true;
+        };
+        match tenant {
+            Some(t) => {
+                self.caller.as_deref() == Some(t)
+                    || crate::acl::evaluate(
+                        permissions,
+                        &Resource::new(Kind::Tenants, Some(t), Action::Read),
+                    )
+            }
+            None => crate::acl::evaluate(permissions, &Resource::all(Kind::Tenants, Action::Read)),
+        }
+    }
+}
+
+/// The body of `POST .../breaker/reset`: one host (as listed), or all.
+#[derive(Debug, Default, serde::Deserialize, salvo::oapi::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ResetBreakerBody {
+    /// The host as `GET /api/plugins` lists it; absent: every host.
+    #[serde(default)]
+    host: Option<String>,
+}
+
+/// What `POST .../breaker/reset` answers.
+#[derive(serde::Serialize, salvo::oapi::ToSchema)]
+struct ResetBreakerReply {
+    /// Tripped breakers closed (the plugin runs there again).
+    closed: usize,
+}
+
+/// POST /api/plugins/{namespace}/{name}/breaker/reset -- close the plugin's
+/// tripped breakers the caller may see: one host's, or all. The state is
+/// in memory; closing means the plugin runs there again.
+#[endpoint(security(("bearer" = [])), status_codes(200, 400, 401, 403, 404, 500))]
+async fn reset_plugin_breaker(
+    namespace: PathParam<String>,
+    name: PathParam<String>,
+    body: salvo::oapi::extract::JsonBody<ResetBreakerBody>,
+    depot: &mut Depot,
+    res: &mut salvo::Response,
+) -> Result<(), salvo::http::StatusError> {
+    let registry = depot
+        .obtain::<AppState>()
+        .map(|s| s.plugin_registry.clone())
+        .map_err(|e| crate::web::internal_error("Internal server error", e))?;
+    let registry = registry.ok_or_else(|| {
+        salvo::http::StatusError::bad_request().brief("Plugin system is disabled")
+    })?;
+    let id = format!("{}/{}", namespace.into_inner(), name.into_inner());
+    if !registry.plugins().contains_key(&id) {
+        return Err(salvo::http::StatusError::not_found().brief("Plugin not found"));
+    }
+    let scope = BreakerScope::of(depot);
+    let host = body.into_inner().host;
+    let closed = registry
+        .breakers()
+        .reset_where(&id, host.as_deref(), |tenant| scope.sees(tenant));
+    res.render(salvo::writing::Json(ResetBreakerReply { closed }));
+    Ok(())
+}
+
+#[cfg(test)]
+mod breaker_scope_tests {
+    use super::BreakerScope;
+    use crate::acl::Permission;
+
+    /// A tripped breaker names a host a tenant's users visited: a caller
+    /// sees its own tenant's, those of tenants it may read, and the
+    /// anonymous traffic's only with read on every tenant; with
+    /// authentication off, everything.
+    #[test]
+    fn a_caller_sees_only_the_breakers_of_tenants_it_may_read() {
+        let alice = BreakerScope {
+            caller: Some("alice".into()),
+            permissions: Some(vec![
+                Permission::parse("grant", "plugins:*:*").expect("a pattern"),
+            ]),
+        };
+        assert!(alice.sees(Some("alice")));
+        assert!(!alice.sees(Some("bob")));
+        assert!(!alice.sees(None), "anonymous traffic is not alice's");
+
+        let admin = BreakerScope {
+            caller: Some("root".into()),
+            permissions: Some(vec![
+                Permission::parse("grant", "tenants:*:read").expect("a pattern"),
+            ]),
+        };
+        assert!(admin.sees(Some("bob")));
+        assert!(admin.sees(None));
+
+        let no_auth = BreakerScope {
+            caller: None,
+            permissions: None,
+        };
+        assert!(no_auth.sees(Some("bob")) && no_auth.sees(None));
     }
 }
