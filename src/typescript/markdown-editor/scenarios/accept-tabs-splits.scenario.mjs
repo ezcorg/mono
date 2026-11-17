@@ -53,6 +53,9 @@ const stripOf = (page, i) =>
                 out.push({ label: input.value || input.placeholder, shown: true, dirty: !!child.querySelector('.cm-toolbar-tab-dirty') })
             }
         }
+        // "+" stands after the strip, outside what scrolls (m8 C6).
+        const add = strip.nextElementSibling
+        if (add?.classList.contains('cm-toolbar-tab-add') && !add.hidden) out.push({ add: true })
         return out
     }, i)
 

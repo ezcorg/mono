@@ -841,9 +841,11 @@ const workspace = createWorkspace({
   "+" stands in that room. `chrome: 'window'` (`ezco-mde-workspace--window`)
   makes the top heads a window's title bar: `--ezco-mde-head-height` tall
   (40px), the tabs on its floor, their names centred 15px above its
-  bottom edge, where a host centres its own controls (25px down a 40px
-  bar). The demo sets the insets from its lights (72px) and theme switch
-  (98px) and nothing else of the heads.
+  bottom edge: a host whose own controls are centred C px down its bar
+  sets the height to C + 15px, and the names, the controls and the tabs
+  are one line. The demo sets the insets from its lights (72px) and
+  theme switch (98px) and the height (35px, for controls centred 20px
+  down its 40px bar), nothing else of the heads.
 - The demo shows a workspace under `?tabs` (the header's "tabs and
   splits" link), its title bar the top panes' heads; eznote's window is
   one.

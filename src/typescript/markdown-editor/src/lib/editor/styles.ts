@@ -1755,13 +1755,15 @@ export const styleModule: StyleModule = new StyleModule({
         'margin-inline-start': '3px',
         'margin-bottom': '1px',
     },
-    // A tab: shrinks with the others, to its floor.
+    // A tab: shrinks with the others, to its floor. Until measured (a tab
+    // drawn in a hidden strip) the floor is the four characters and the
+    // parts' usual 52px, never nothing.
     [`${PANE_HEAD} .cm-toolbar-strip .cm-toolbar-tab:not(.cm-toolbar-tab-add)`]: {
         '--cm-tab-floor': '4ch',
         'box-sizing': 'border-box',
         flex: '0 1 auto',
         'max-width': 'none',
-        'min-width': 'calc(var(--cm-tab-rest, 0px) + min(var(--cm-tab-natural, 0px), var(--cm-tab-pad) + var(--cm-tab-floor)))',
+        'min-width': 'calc(var(--cm-tab-rest, 52px) + min(var(--cm-tab-natural, 100vw), var(--cm-tab-pad) + var(--cm-tab-floor)))',
     },
     [`${PANE_HEAD} .cm-toolbar-strip .cm-toolbar-tab > .cm-toolbar-tab-label`]: {
         'box-sizing': 'border-box',
@@ -1786,7 +1788,7 @@ export const styleModule: StyleModule = new StyleModule({
         // width less "+"'s room, a length, so the strip's own measure of
         // itself counts it; a percentage of the strip was left out of it,
         // and the strip came out a fraction narrower than its tabs).
-        'min-width': 'min(calc(100cqi - var(--cm-tab-add-room, 32px)), calc(var(--cm-tab-rest, 0px) + min(var(--cm-tab-natural, 0px), var(--cm-tab-pad) + var(--cm-tab-floor))))',
+        'min-width': 'min(calc(100cqi - var(--cm-tab-add-room, 32px)), calc(var(--cm-tab-rest, 52px) + min(var(--cm-tab-natural, 100vw), var(--cm-tab-pad) + var(--cm-tab-floor))))',
     },
     [`${PANE_HEAD} .cm-toolbar-strip > .cm-toolbar-input-container > .cm-toolbar-input`]: {
         'box-sizing': 'border-box',
@@ -1824,8 +1826,9 @@ export const styleModule: StyleModule = new StyleModule({
     // `createWorkspace({ chrome: 'window' })`: the top panes' heads are the
     // window's title bar, `--ezco-mde-head-height` tall (40px), the tabs
     // standing on its floor. The tabs' labels are centred 15px above the
-    // head's bottom edge: a host's controls in the bar (a window's lights,
-    // a switch) are centred on that line (25px down a 40px bar).
+    // head's bottom edge: a host whose controls in the bar (a window's
+    // lights, a switch) are centred C px down sets the height to C + 15px
+    // (the demo: 35px for its 20px), and the three are one line (m8 C2).
     '.ezco-mde-workspace.ezco-mde-workspace--window > .ezco-mde-pane[data-edges~="top"] > .ezco-mde-pane-head': {
         'box-sizing': 'border-box',
         'min-height': 'var(--ezco-mde-head-height, 40px)',

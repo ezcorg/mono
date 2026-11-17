@@ -55,6 +55,10 @@ interface DrawnTab {
     close: HTMLElement;
 }
 
+/** Dispatched on a strip (`TabStrip.dom`) by a host that has just shown
+ *  it: the floors are measured at once (`TabStrip.measure`). */
+export const MEASURE_EVENT = "cm-toolbar-strip-measure";
+
 export class TabStrip {
     /** The row (`cm-toolbar-strip`), scrolled sideways when it overflows. */
     readonly dom: HTMLElement;
@@ -128,6 +132,10 @@ export class TabStrip {
         }
         // Typed in: the field's natural width changed (its floor with it).
         fieldBox.addEventListener("input", () => this.settle());
+        // A host showing a strip that was hidden (a workspace's tab: its
+        // tabs drawn while hidden were never measured) asks for the floors
+        // at once, before it reads where the tabs stand.
+        this.dom.addEventListener(MEASURE_EVENT, () => this.measure());
         mountTabStripStyles();
     }
 

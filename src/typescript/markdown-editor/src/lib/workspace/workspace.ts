@@ -22,7 +22,7 @@
  * alike. `keys: 'native'` (a host whose keys a browser does not keep:
  * eznote) makes ⌘T, ⌘W, ⌘⇧] and ⌘⇧[ the defaults.
  */
-import { getFileIcon, DEFAULT_FILE_ICON, type ToolbarTab } from '@joinezco/codeblock'
+import { getFileIcon, DEFAULT_FILE_ICON, TAB_STRIP_MEASURE_EVENT, type ToolbarTab } from '@joinezco/codeblock'
 import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '../editor/index'
 import { persistenceOf } from '../editor/extensions/filesystem'
 import { openToolbarField, type EditorTabs } from '../editor/extensions/toolbar'
@@ -66,7 +66,8 @@ export interface WorkspaceOptions {
     /** `window`: the top panes' heads are the host window's title bar
      *  (`ezco-mde-workspace--window` on the element, styles.ts): as tall as
      *  `--ezco-mde-head-height` (40px), the tabs on its floor, their labels
-     *  centred 15px above its bottom edge. With either, a host keeps room
+     *  centred 15px above its bottom edge (a host's controls centred C px
+     *  down its bar: the height C + 15px). With either, a host keeps room
      *  at the top heads' ends by `--ezco-mde-head-inset-start` and
      *  `--ezco-mde-head-inset-end`. `plain` (the default): a bar of tabs
      *  over each pane. */
@@ -234,6 +235,9 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             // number (the field and a tab need not be as wide), so the strip
             // holds still under the pointer whatever it was scrolled to.
             const strip = next.bar.querySelector<HTMLElement>('.cm-toolbar-strip')
+            // Its tabs' floors measured now (tabs drawn while it was hidden
+            // had none), so the place read next is the one it keeps.
+            strip?.dispatchEvent(new Event(TAB_STRIP_MEASURE_EVENT))
             const field = next.bar.querySelector('.cm-toolbar-input-container')
             if (stood && strip && field) strip.scrollLeft += field.getBoundingClientRect().left - stood.left
             shownView = next

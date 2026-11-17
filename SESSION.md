@@ -2578,3 +2578,5 @@ Store busy (`store-busy`), found while fixing:
   206). Not looked into.
 - `code-tabs.test.ts`'s "keeps the caret out of hidden blocks" failed
   once run beside `workspace` and `layout`; it passes alone.
+- `codeblock-shadow.test.ts`'s two "stand-in's write fails" cases fail
+  on the base (e86341a3) too, alone, every run here.

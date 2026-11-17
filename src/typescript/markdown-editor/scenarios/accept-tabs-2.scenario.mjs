@@ -68,6 +68,9 @@ const stripOf = (page, i) =>
                 out.push({ label: input.value || input.placeholder, shown: true, dirty: !!child.querySelector('.cm-toolbar-tab-dirty') })
             }
         }
+        // "+" stands after the strip, outside what scrolls (m8 C6).
+        const add = strip.nextElementSibling
+        if (add?.classList.contains('cm-toolbar-tab-add') && !add.hidden) out.push({ add: true })
         return out
     }, [i, SHOWN_PANEL])
 
@@ -725,9 +728,27 @@ export const scenarios = [
             const page = await openTabs(t)
             await page.evaluate(async () => {
                 const fs = window.editor.storage.persistence.options.fs
-                for (let n = 1; n <= 9; n++) await fs.writeFile(`strip-${n}.md`, `# Strip ${n}\n\nA note for the strip.\n`)
+                for (let n = 1; n <= 14; n++) await fs.writeFile(`strip-${n}.md`, `# Strip ${n}\n\nA note for the strip.\n`)
             })
-            for (let n = 1; n <= 9; n++) await newTabWith(t, page, 0, `strip-${n}.md`)
+            // Fourteen: the tabs shrink before the strip scrolls (m8 C6),
+            // and nine now fit at their floors.
+            for (let n = 1; n <= 14; n++) await newTabWith(t, page, 0, `strip-${n}.md`)
+            // Scrolled back a little from its end (as by the wheel): at the
+            // very end the strip cannot hold a tab in place whose field is
+            // wider than it was as a tab (the field's floor is fourteen
+            // characters, a tab's four), the scroll being at its limit.
+            // The strip settled first (it keeps its field in view a moment
+            // after each change, and would undo the scroll).
+            let last = null
+            await waitFor(page, async () => {
+                const now = await page.evaluate((shown) => { const s = eval(shown)(0).querySelector('.cm-toolbar-strip'); return `${s.scrollLeft} ${s.scrollWidth}` }, SHOWN_PANEL)
+                const same = now === last
+                last = now
+                // A few frames between looks: longer than its 80 ms second look.
+                for (let i = 0; i < 6; i++) await frames(page)
+                return same
+            }, 10000, 'the strip still')
+            await page.evaluate((shown) => { eval(shown)(0).querySelector('.cm-toolbar-strip').scrollLeft -= 120 }, SHOWN_PANEL)
             await page.mouse.move(5, 5)
             await frames(page)
             const at = () => page.evaluate((shown) => {
