@@ -1174,25 +1174,21 @@ async fn answers_that_do_not_come_say_so(under: Under, mode: &str) {
     }
     let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
     assert_noticed(DESKTOP_JSON, &body, SLOW);
-    // The answers come; a decided item ends the streak. With a wait again
-    // (a stored batch verdict that removes is confirmed alone first, which
-    // a 1 ms wait leaves `pending` on a loaded machine).
+    // The answers come; a decided item ends the streak. Still at 1 ms:
+    // the batch's answers are stored, so the items it keeps come back
+    // decided at once (a removal is confirmed alone first, and may still
+    // be `pending`): nothing but what the rules match goes, and no notice.
     within(t.served.idle(), "the background annotation").await;
-    set_plugin(&under, &t.registry, &t.subject, "remove", 6000.0).await;
-    let fallbacks = Fallbacks::default();
-    let body = fallbacks.filtered(&t, mode, DESKTOP_JSON).await;
-    assert_filtered(
-        DESKTOP_JSON,
-        &body,
-        &[
-            "7MLi9tH9YOI",
-            "JV01lwh8whc",
-            "BJvOi5GshTA",
-            "NtwIzDAvW_U",
-            "3SnSzbb4jo8",
-        ],
-    );
-    set_plugin(&under, &t.registry, &t.subject, "remove", 1.0).await;
+    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    let left = ids(DESKTOP_JSON, &body);
+    let gone: Vec<String> = ids(DESKTOP_JSON, &fixture(DESKTOP_JSON))
+        .into_iter()
+        .filter(|id| !left.contains(id))
+        .collect();
+    let due = to_go(DESKTOP_JSON);
+    assert!(gone.iter().all(|id| due.contains(id)), "{mode}: {gone:?}");
+    assert_no_notice(DESKTOP_JSON, &body);
+    // So the next cold page is the first of a new streak: no notice.
     let body = fetch(&t.client, t.port, "hostile.json").await;
     assert!(
         body == fixture("hostile.json"),
