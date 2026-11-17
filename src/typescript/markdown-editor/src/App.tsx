@@ -729,7 +729,7 @@ function App() {
         // column beside the note (the rail), so they sit against the text.
         // Beside the peer (`?peer`), the two panes are alike and the note
         // has their width: no rail.
-        ...(SHARING?.peer ? {} : { fileTree: {}, sidebar: { title: 'Document' } }),
+        ...(SHARING?.peer ? {} : { fileTree: {}, sidebar: {} }),
         // The note's history beside it (⌥⌘Y): the vault's version log, read
         // for it (the loads and saves go through the log only with sharing).
         // With `?timing=fast` (the scenarios) every save or change is an

@@ -41,7 +41,12 @@ export interface SidebarOptions {
     mount?: SidebarMount
     /** Extra class(es) added to the sidebar root, for consumer theming. */
     className?: string
-    /** Optional heading shown above the outline (e.g. "Contents"). */
+    /**
+     * @deprecated No heading is drawn over the outline any more (m8 C4,
+     * "Remove the title elements from every panel"): the panel is named
+     * "Document outline" for assistive technology. Kept so a host passing
+     * it still compiles; it does nothing.
+     */
     title?: string
 }
 
@@ -155,13 +160,8 @@ class SidebarView {
             this.nav.classList.add(cls)
         }
 
-        if (options.title) {
-            const header = document.createElement('div')
-            header.className = 'ezco-mde-sidebar-title'
-            header.textContent = options.title
-            this.nav.appendChild(header)
-        }
-
+        // No heading (`options.title` is ignored, m8 C4): the outline's rows
+        // are its content, its name the `aria-label` above.
         this.list = document.createElement('ul')
         this.list.className = 'ezco-mde-sidebar-list'
         this.nav.appendChild(this.list)

@@ -4,7 +4,7 @@ import { userEvent } from '@vitest/browser/context'
 import { memoryVfs } from '@joinezco/storage'
 import { Vault } from '@joinezco/vault'
 import { createEditor } from '../index'
-import { createTestContainer, filepath, mod, trackEditors, waitFor } from '../../../test/utils'
+import { createTestContainer, filepath, menuItem, mod, trackEditors, waitFor } from '../../../test/utils'
 
 const { created, openVault } = trackEditors()
 
@@ -155,7 +155,12 @@ describe('File tree', () => {
     it('makes a new note in the selected folder and names it in place', async () => {
         const { editor, vault, container } = await open('projects/plan.md')
         await waitFor(() => shown(container).includes('projects/plan.md'), 3000)
-        ;(container.querySelector('.ezco-mde-files-action[aria-label="New note"]') as HTMLElement).click()
+        // The row's menu (m8 C4: the head and its buttons are gone), from
+        // the keys on the selected row.
+        row(container, 'projects/plan.md').focus()
+        await userEvent.keyboard('{Shift>}{F10}{/Shift}')
+        await waitFor(() => !!document.querySelector('.ezco-mde-files-menu'), 2000)
+        await userEvent.click(menuItem('New note', document.querySelector('.ezco-mde-files-menu')!)!)
         await waitFor(() => filepath(editor) === 'projects/Untitled.md', 3000)
         await waitFor(() => !!container.querySelector('.ezco-mde-files-rename'), 2000)
         await userEvent.keyboard('Ideas{Enter}')

@@ -114,6 +114,12 @@ demo. So, for any change that shows:
   card; under the block where it cannot be narrowed, or `comments.beside`
   off). A click on commented text only places the caret unless the host
   sets `comments.openOnClick`. See the README.
+- No panel draws a heading (m8 C4: "Remove the title elements from every
+  panel"): the outline, the file tree, the backlinks, the history and the
+  comments are named by `aria-label` only, and a panel's controls are its
+  rows' or cards' menus, keys and settings, never a head (the file tree's
+  New note, New folder, Rename and Delete are a row's menu). `visible.test.ts`
+  checks it.
 - Lists: every kind round-trips as written (markers, numbers, letters,
   delimiters); a marker typed at the start of an item retypes the item
   (`lists.ts`); Backspace in an empty item removes that item and nothing

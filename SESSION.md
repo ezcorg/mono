@@ -2569,3 +2569,12 @@ Store busy (`store-busy`), found while fixing:
 - `witm plugin configure --set` accepts a number outside the range its
   plugin documents (ytfilter's `fresh-asks-per-minute`): a declared
   setting has no bounds the host could enforce.
+
+## Mission 8, C (found on the way)
+
+- `visible.test.ts`'s "a comment's thread" case fails now and then (two
+  runs of four, once on the branch's base e86341a3, alone): Escape in a
+  nested reply's field does not put the reply away (`waitFor` at line
+  206). Not looked into.
+- `code-tabs.test.ts`'s "keeps the caret out of hidden blocks" failed
+  once run beside `workspace` and `layout`; it passes alone.

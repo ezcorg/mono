@@ -100,14 +100,15 @@ describe('The left column', () => {
 
     it('keeps the file tree closed until asked for', async () => {
         const { editor, container } = await open({})
-        const toggle = container.querySelector('.ezco-mde-files-toggle') as HTMLButtonElement
+        // No head to open it by (m8 C4): the key, the command.
+        const tree = container.querySelector('.ezco-mde-files') as HTMLElement
         const list = container.querySelector('.ezco-mde-files-list') as HTMLElement
-        expect(toggle.getAttribute('aria-expanded')).toBe('false')
+        expect(tree.hidden).toBe(true)
         expect(list.hidden).toBe(true)
         expect(box(container, '.ezco-mde-files-list').height).toBe(0)
 
-        toggle.click()
-        expect(toggle.getAttribute('aria-expanded')).toBe('true')
+        editor.commands.toggleFileTree()
+        expect(tree.hidden).toBe(false)
         await waitFor(() => [...container.querySelectorAll('.ezco-mde-files-item')].some((r) => r.textContent === 'index.md'), 3000)
 
         // ⌘⇧E (Ctrl+Shift+E) from the note, both ways.

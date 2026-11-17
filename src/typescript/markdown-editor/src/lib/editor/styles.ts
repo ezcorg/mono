@@ -2770,14 +2770,6 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-sidebar.ezco-mde-sidebar--empty': {
         display: 'none',
     },
-    '.ezco-mde-sidebar-title': {
-        'font-size': '11px',
-        'font-weight': 600,
-        'text-transform': 'uppercase',
-        'letter-spacing': '0.06em',
-        opacity: 0.5,
-        padding: '0 8px 8px',
-    },
     '.ezco-mde-sidebar-list': {
         'list-style': 'none',
         margin: 0,
@@ -4880,85 +4872,8 @@ export const styleModule: StyleModule = new StyleModule({
         'font-size': '13px',
         color: 'var(--ezco-mde-fg)',
     },
-    '.ezco-mde-files-header': {
-        display: 'flex',
-        'align-items': 'center',
-        gap: '2px',
-        padding: '0 4px 6px 0',
-    },
-    // The header opens and closes the tree: a disclosure triangle before the title.
-    '.ezco-mde-files-toggle': {
-        flex: 1,
-        display: 'flex',
-        'align-items': 'center',
-        gap: '4px',
-        border: 'none',
-        background: 'transparent',
-        color: 'inherit',
-        font: 'inherit',
-        // Out into the margin, so the triangle hangs there as the folders' do
-        // and the title lines up with the outline's.
-        padding: '2px 4px',
-        'margin-left': '-10px',
-        'border-radius': '4px',
-        cursor: 'pointer',
-        'text-align': 'left',
-    },
-    '.ezco-mde-files-toggle::before': {
-        content: "'▾'",
-        'font-size': '10px',
-        opacity: 0.5,
-        width: '10px',
-    },
-    '.ezco-mde-files.is-collapsed .ezco-mde-files-toggle::before': {
-        content: "'▸'",
-    },
-    '.ezco-mde-files-toggle:hover, .ezco-mde-files-toggle:focus-visible': {
-        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
-        outline: 'none',
-    },
-    '.ezco-mde-files.is-collapsed .ezco-mde-files-header': {
-        'padding-bottom': 0,
-    },
-    '.ezco-mde-files-actions[hidden], .ezco-mde-files-list[hidden], .ezco-mde-files-status[hidden]': {
+    '.ezco-mde-files-list[hidden], .ezco-mde-files-status[hidden]': {
         display: 'none',
-    },
-    '.ezco-mde-files-title': {
-        flex: 1,
-        'font-size': '11px',
-        'font-weight': 600,
-        'text-transform': 'uppercase',
-        'letter-spacing': '0.06em',
-        opacity: 0.5,
-    },
-    '.ezco-mde-files-actions': {
-        display: 'inline-flex',
-        gap: '2px',
-    },
-    '.ezco-mde-files-action': {
-        display: 'inline-flex',
-        'align-items': 'center',
-        'justify-content': 'center',
-        width: '20px',
-        height: '20px',
-        padding: 0,
-        border: 'none',
-        background: 'transparent',
-        color: 'inherit',
-        opacity: 0.55,
-        cursor: 'pointer',
-        font: 'inherit',
-        'border-radius': '4px',
-    },
-    '.ezco-mde-files-action > svg': {
-        display: 'block',
-        width: '13px',
-        height: '13px',
-    },
-    '.ezco-mde-files-action:hover, .ezco-mde-files-action:focus-visible': {
-        opacity: 1,
-        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
-        outline: 'none',
     },
     '.ezco-mde-files-list': {
         'list-style': 'none',
@@ -5041,16 +4956,14 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-links.ezco-mde-links--empty': {
         display: 'none',
     },
-    '.ezco-mde-links-title': {
-        'font-size': '11px',
-        'font-weight': 600,
-        'text-transform': 'uppercase',
-        'letter-spacing': '0.06em',
-        opacity: 0.5,
-        padding: '0 0 6px',
-    },
+    // No heading over either list (m8 C4): the links to notes not written
+    // yet stand under a hairline of their own.
     '.ezco-mde-links-dangling': {
-        'margin-top': '0.25rem',
+        'padding-top': '0.5rem',
+        'border-top': '1px solid var(--ezco-mde-divider)',
+    },
+    '.ezco-mde-links-dangling[hidden]': {
+        display: 'none',
     },
     '.ezco-mde-links-list': {
         'list-style': 'none',

@@ -33,7 +33,10 @@ export interface LinksPanelOptions {
     mount?: SidebarMount
     /** Extra class(es) on the panel root. */
     className?: string
-    /** Heading over the backlinks (default "Linked from"). */
+    /** The backlinks list's accessible name (default "Linked from"). No
+     *  heading is drawn (m8 C4): the lists are named for assistive
+     *  technology, and a row says what it is by its meta (`line 3`,
+     *  `2 links`, `create`). */
     title?: string
     /** Start shown (default: hidden until asked for). */
     open?: boolean
@@ -64,7 +67,6 @@ function noteName(path: string): string {
 class LinksPanelView {
     readonly dom: HTMLElement
     private backlinkList: HTMLElement
-    private backlinkTitle: HTMLElement
     private danglingSection: HTMLElement
     private danglingList: HTMLElement
     private token = 0
@@ -75,18 +77,21 @@ class LinksPanelView {
     constructor(
         private editor: Editor,
         private index: LinkIndex,
-        private options: LinksPanelOptions,
+        options: LinksPanelOptions,
     ) {
         this.dom = el('section', 'ezco-mde-links')
         this.dom.setAttribute('aria-label', 'Links')
         for (const cls of (options.className ?? '').split(/\s+/).filter(Boolean)) this.dom.classList.add(cls)
-        this.backlinkTitle = el('div', 'ezco-mde-links-title')
+        // Two lists, no heading over either (m8 C4): what links here, then
+        // the links of this note to notes not written yet (a hairline
+        // between), each named for assistive technology.
         this.backlinkList = el('ul', 'ezco-mde-links-list')
+        this.backlinkList.setAttribute('aria-label', options.title ?? 'Linked from')
         this.danglingSection = el('div', 'ezco-mde-links-dangling')
-        const danglingTitle = el('div', 'ezco-mde-links-title', 'Not written yet')
         this.danglingList = el('ul', 'ezco-mde-links-list')
-        this.danglingSection.append(danglingTitle, this.danglingList)
-        this.dom.append(this.backlinkTitle, this.backlinkList, this.danglingSection)
+        this.danglingList.setAttribute('aria-label', 'Not written yet')
+        this.danglingSection.append(this.danglingList)
+        this.dom.append(this.backlinkList, this.danglingSection)
         this.mount(options.mount)
 
         const persistence = persistenceOf(this.editor)
@@ -155,7 +160,6 @@ class LinksPanelView {
             rows.push(link)
             bySource.set(link.source, rows)
         }
-        this.backlinkTitle.textContent = `${this.options.title ?? 'Linked from'}${bySource.size ? ` · ${bySource.size}` : ''}`
         if (bySource.size === 0) {
             this.backlinkList.replaceChildren(el('li', 'ezco-mde-links-empty', 'No notes link here yet.'))
             return

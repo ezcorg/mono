@@ -34,7 +34,13 @@ backlinks (⌘⇧L) and a note's properties (one small line at its top opens
 them) all keep out of the way until then. A host that wants a panel in view
 from the start says so (`fileTree: { open: true }`,
 `links: { panel: { open: true } }`). The column the outline and the file tree
-share folds away on the chevron in its corner, or ⌘⌥B. The note's text keeps
+share folds away on the chevron in its corner, or ⌘⌥B. No panel draws a
+heading (the outline, the file tree, the backlinks, the history, the
+comments): each is named for assistive technology (`aria-label`), and its
+controls are its rows' and cards' menus, keys and settings (the file
+tree's: a row's menu, by a right click, ⇧F10 or the menu key). The
+outline's `title` option is ignored, and the file tree's and the links
+panel's `title` name the panel or list only. The note's text keeps
 to a column of some seventy-five characters (`--ezco-mde-measure`); the row
 of rail, gutter, column and comments is centred as one in a wider host, so
 the gutter stays at the text's edge. Right of the note stands the
@@ -972,7 +978,9 @@ what the page sends, a slow peer made without loading the machine
   out of a list). Enter in an empty item leaves the list.
 - ⌘⇧E / Ctrl+Shift+E: show or hide the file tree (nothing of it shows until
   then; `fileTree: { open: true }` starts it open). In it: arrows, Enter, F2
-  to rename, Delete (asks first), Escape to close it and return to the note.
+  to rename, Delete (asks first), ⇧F10 or the menu key for the row's menu
+  (New note, New folder, Rename, Delete; a right click opens it too, on the
+  blank space the vault's), Escape to close it and return to the note.
 - ⌘⇧L / Ctrl+Shift+L: show or hide the backlinks under the note (`links:
   { panel: { open: true } }` starts them open).
 - ⌘⌥M / Ctrl+Alt+M: comment on the selection. In a comment box,

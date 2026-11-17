@@ -398,6 +398,61 @@ describe('What the editor draws can be seen', () => {
         expect(row.querySelectorAll('.ezco-mde-history-button').length).toBe(2)
     })
 
+    // m8 C4: "Remove the title elements from every panel that has one
+    // ('Document', 'Files', 'Linked from', …)". Every side panel shown at
+    // once, its rows drawn, and none draws a heading: no element named a
+    // title or a header, no `h1`–`h6`, no `role="heading"`, and no line of
+    // the panel's own name. Each keeps its accessible name.
+    it('no panel draws a heading: the outline, the files, the links, the history and the comments; each keeps its name', async () => {
+        const files = {
+            'Seen.md': '# Seen\n\n## A section\n\nA line linking [[Missing]].\n',
+            'Other.md': '# Other\n\nSee [[Seen]].\n',
+            'folder/Inner.md': '# Inner\n',
+        }
+        const { editor, container, vault } = await openVault(files, {
+            path: 'Seen.md',
+            identity: 'theo',
+            services: ['resolver', 'index', 'search', 'files', 'versions'],
+            size: { width: 1500, height: 800, scroll: true },
+            // As the demo makes it: a title given to the outline.
+            sidebar: { title: 'Document' },
+            fileTree: { open: true },
+            links: { panel: { open: true } },
+        } as never)
+        await vault.versions.head('Seen.md')
+        const history = (editor.storage as any).historyPanel
+        history.open()
+        await waitFor(() => history.state().entries.length > 0 && !history.state().busy, 5000)
+        await waitFor(() => !!container.querySelector('.ezco-mde-sidebar-link') && !!container.querySelector('.ezco-mde-files-item') && !!container.querySelector('.ezco-mde-links-link'), 5000)
+        await frames(3)
+        const panels: [string, string, string][] = [
+            ['.ezco-mde-sidebar', 'the outline', 'Document outline'],
+            ['.ezco-mde-files', 'the files', 'Files'],
+            ['.ezco-mde-links', 'the links', 'Links'],
+            ['.ezco-mde-history-panel', 'the history', 'History'],
+        ]
+        const problems: string[] = []
+        const headings = (panel: Element) => [...panel.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"], [class*="-title"], [class*="-header"]')]
+        for (const [selector, what, name] of panels) {
+            const panel = container.querySelector(selector)
+            const why = unseen(panel, what)
+            if (why) {
+                problems.push(why)
+                continue
+            }
+            expect(panel!.getAttribute('aria-label'), what).toBe(name)
+            for (const heading of headings(panel!)) if (!unseen(heading, '')) problems.push(`${what}: a heading drawn (${heading.className || heading.tagName}: "${heading.textContent}")`)
+            // No line saying what the panel is (its name, the old titles).
+            const lines = [...panel!.querySelectorAll('*')].filter((e) => e.children.length === 0 && !unseen(e, '')).map((e) => e.textContent?.trim().toLowerCase())
+            for (const title of ['document', 'files', 'linked from', 'not written yet', 'history', 'comments']) if (lines.some((l) => l === title || l?.startsWith(`${title} ·`))) problems.push(`${what}: a line "${title}"`)
+        }
+        // The comments panel had no head already (the others follow it).
+        const comments = container.querySelector('.ezco-mde-comment-margin')
+        expect(comments?.getAttribute('aria-label')).toBe('Comments')
+        expect(headings(comments!).filter((h) => !unseen(h, ''))).toEqual([])
+        expect(problems).toEqual([])
+    })
+
     it('the /embed prompt: its input, Apply, and the line saying why a snippet is refused', async () => {
         const { editor } = make('Intro.')
         await frames(2)

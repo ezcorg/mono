@@ -10,8 +10,12 @@
  *
  * Keyboard first, as an ARIA tree: arrows move and open or close folders,
  * Enter opens a file, F2 renames in place, Delete asks (in the row) and
- * deletes, Escape closes the tree and returns to the note. The header makes
- * a new note or folder in the selected folder.
+ * deletes, Escape closes the tree and returns to the note. A row's menu
+ * (a right click, ⇧F10 or the menu key; on the tree's blank space, the
+ * vault's) makes a new note or folder in the row's folder, renames and
+ * deletes. No head (m8 C4, "Remove the title elements from every panel"):
+ * the panel is named for assistive technology only, and its controls are
+ * the rows' menu, as the comments panel's are its cards'.
  *
  * Nothing of it shows until asked for (⌘⇧E, or `toggleFileTree`), unless
  * the host passes `open`; while closed it reads no folders. The palette
@@ -22,13 +26,16 @@ import { FileType, basename, dirname, extname, isHidden, joinPath, normalizePath
 import type { SidebarMount } from './sidebar'
 import { openNotePath, persistenceOf } from './filesystem'
 import { mountInRail } from './rail'
-import { button, el, labelled } from '../ui/dom'
+import { el } from '../ui/dom'
+import { ContextMenu, sectioned } from '../ui/context-menu'
+import { menuPopover, type Popover } from '../ui/popover'
 
 export interface FileTreeOptions {
     /** Where to render (see `SidebarMount`); by default before the editor. */
     mount?: SidebarMount
     className?: string
-    /** Heading over the tree (default "Files"). */
+    /** The panel's accessible name (default "Files"). No heading is drawn
+     *  (m8 C4): the name is the panel's `aria-label`. */
     title?: string
     /** Creates, moves and deletes files. Supplied by the editor's setup. */
     files?: FileOperations
@@ -55,20 +62,15 @@ interface Entry {
     folder: boolean
 }
 
-/** The header's controls: a plus for a note, a folder with a plus for a folder. */
-const NEW_NOTE_ICON =
-    '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M8 3v10M3 8h10"/></svg>'
-const NEW_FOLDER_ICON =
-    '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6a1 1 0 0 0-1-1H8L6.5 3.5h-4a1 1 0 0 0-1 1Z"/><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" d="M8 7.5v4M6 9.5h4"/></svg>'
 
 class FileTreeView {
     readonly dom: HTMLElement
     private list: HTMLElement
     private status: HTMLElement
-    private toggle: HTMLButtonElement
     private unmount: () => void = () => {}
-    private actions: HTMLElement
     private shown = false
+    /** The rows' menu while it stands. */
+    private menu: Popover | null = null
     /** Folders shown open. */
     private open = new Set<string>([''])
     /** What each open folder holds, as last read. */
@@ -87,22 +89,13 @@ class FileTreeView {
         private options: FileTreeOptions,
     ) {
         this.dom = el('nav', 'ezco-mde-files')
-        this.dom.setAttribute('aria-label', 'Files')
+        this.dom.setAttribute('aria-label', options.title ?? 'Files')
         for (const cls of (options.className ?? '').split(/\s+/).filter(Boolean)) this.dom.classList.add(cls)
 
-        const header = el('div', 'ezco-mde-files-header')
-        this.toggle = button('ezco-mde-files-toggle')
-        this.toggle.title = 'Show or hide the files (⌘⇧E)'
-        this.toggle.append(el('span', 'ezco-mde-files-title', options.title ?? 'Files'))
-        this.toggle.addEventListener('mousedown', (e) => e.preventDefault())
-        this.toggle.addEventListener('click', () => this.setShown(!this.shown))
-        this.actions = el('span', 'ezco-mde-files-actions')
-        this.actions.append(this.tool(NEW_NOTE_ICON, 'New note', () => void this.createNote()), this.tool(NEW_FOLDER_ICON, 'New folder', () => void this.createFolder()))
-        header.append(this.toggle, this.actions)
         this.list = el('ul', 'ezco-mde-files-list')
         this.list.id = `ezco-mde-files-${++treeCount}`
-        this.toggle.setAttribute('aria-controls', this.list.id)
         this.list.setAttribute('role', 'tree')
+        this.list.setAttribute('aria-label', options.title ?? 'Files')
         this.list.addEventListener('keydown', (e) => this.onKeyDown(e))
         // The keys act on the focused row, however focus got there (Tab, a
         // screen reader, a click), and that row is the one Tab returns to.
@@ -116,7 +109,15 @@ class FileTreeView {
         })
         this.status = el('div', 'ezco-mde-files-status')
         this.status.setAttribute('role', 'status')
-        this.dom.append(header, this.list, this.status)
+        this.dom.append(this.list, this.status)
+        // The rows' menu: a right click on a row (its folder's) or on the
+        // blank space under them (the vault's, or the selected folder's).
+        this.dom.addEventListener('contextmenu', (e) => {
+            const row = (e.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]')
+            e.preventDefault()
+            if (row?.dataset.path) this.focusRow(row.dataset.path)
+            this.openMenu(row?.dataset.path ?? null, new DOMRect(e.clientX, e.clientY, 0, 0))
+        })
         this.mount(options.mount)
         this.setShown(!!options.open, false)
 
@@ -141,11 +142,9 @@ class FileTreeView {
     setShown(shown: boolean, read = true) {
         this.shown = shown
         this.dom.hidden = !shown
-        this.dom.classList.toggle('is-collapsed', !shown)
-        this.toggle.setAttribute('aria-expanded', String(shown))
         this.list.hidden = !shown
         this.status.hidden = !shown
-        this.actions.hidden = !shown
+        if (!shown) this.menu?.hide()
         if (shown && read) {
             const current = openNotePath(this.editor)
             if (current) this.reveal(current)
@@ -169,16 +168,6 @@ class FileTreeView {
 
     private ignored(path: string): boolean {
         return (this.options.ignore ?? isHidden)(path)
-    }
-
-    /** A tool in the head: `icon`, named `label`. The press keeps the
-     *  note's selection; the click bubbles on (not `pressable`). */
-    private tool(icon: string, label: string, onClick: () => void): HTMLElement {
-        const b = labelled(button('ezco-mde-files-action'), label)
-        b.innerHTML = icon
-        b.addEventListener('mousedown', (e) => e.preventDefault())
-        b.addEventListener('click', onClick)
-        return b
     }
 
     private mount(mount: SidebarMount | undefined) {
@@ -368,6 +357,14 @@ class FileTreeView {
             else this.cancelEdit(this.confirming)
             return
         }
+        // The row's menu from the keys: ⇧F10 or the menu key, under the row.
+        if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') {
+            e.preventDefault()
+            const row = this.list.querySelector<HTMLElement>(`[role="treeitem"][data-path="${CSS.escape(this.active ?? '')}"]`)
+            const r = row?.getBoundingClientRect()
+            this.openMenu(row ? this.active : null, r ? new DOMRect(r.left + 12, r.bottom, 0, 0) : null)
+            return
+        }
         if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
             e.preventDefault()
             this.toggleShown()
@@ -420,6 +417,71 @@ class FileTreeView {
                 return
         }
         e.preventDefault()
+    }
+
+    /**
+     * The menu of the row `path` (null: the tree's blank space), at `at` (a
+     * pointer's place, or under the row). What the tree can do, in the
+     * chrome's own menu (the block menu's, the selection menu's): make a
+     * note or a folder where the row is (a folder's inside it, a file's
+     * beside it), then rename and delete the row. Delete asks in the row,
+     * as the key does. Folders are not deleted here (nor by the key): a
+     * folder's files would go with it unasked.
+     */
+    private openMenu(path: string | null, at: DOMRect | null) {
+        this.menu?.hide()
+        const entry = path === null ? undefined : this.visible().find((e) => e.path === path)
+        if (path === null) this.active = null
+        type Act = { label: string; icon: string; section: string; run: () => void }
+        const acts: Act[] = []
+        if (this.options.files) {
+            acts.push({ label: 'New note', icon: '+', section: 'new', run: () => void this.createNote() })
+            acts.push({ label: 'New folder', icon: '+', section: 'new', run: () => void this.createFolder() })
+        }
+        if (entry && this.options.files) {
+            acts.push({ label: 'Rename', icon: '✎', section: 'row', run: () => this.startRename(entry.path) })
+            if (!entry.folder) {
+                acts.push({
+                    label: 'Delete',
+                    icon: '✕',
+                    section: 'row',
+                    run: () => {
+                        this.confirming = entry.path
+                        this.draw()
+                        this.focusRow(entry.path)
+                    },
+                })
+            }
+        }
+        if (!acts.length) return
+        const reference = (entry && this.list.querySelector<HTMLElement>(`[role="treeitem"][data-path="${CSS.escape(entry.path)}"]`)) || this.list
+        const back = () => {
+            if (entry) this.focusRow(entry.path)
+            else this.list.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus()
+        }
+        let chosen = false
+        const menu = new ContextMenu({
+            className: 'ezco-mde-files-menu',
+            items: sectioned(acts, (act) => ({
+                label: act.label,
+                icon: act.icon,
+                onSelect: () => {
+                    chosen = true
+                    popup.hide()
+                    act.run()
+                },
+            })),
+            onClose: () => popup.hide(),
+        })
+        const popup = menuPopover(reference, menu, {
+            placement: 'bottom-start',
+            ...(at ? { rect: () => at } : {}),
+            onHide: () => {
+                if (this.menu === popup) this.menu = null
+                if (!chosen) back()
+            },
+        })
+        this.menu = popup
     }
 
     startRename(path: string) {
@@ -519,6 +581,7 @@ class FileTreeView {
     }
 
     destroy() {
+        this.menu?.hide()
         for (const cleanup of this.cleanups) cleanup()
         this.unmount()
     }
