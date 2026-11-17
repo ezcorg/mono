@@ -441,6 +441,9 @@ impl Feed {
                 },
             );
             item.title = format!("{prefix}{}", item.title);
+            // Capped as parsing caps it, so the marked feed reads back as
+            // the items kept here (code critique 8).
+            cap_text(&mut item.title);
         }
         if prefix.is_empty() {
             return found;

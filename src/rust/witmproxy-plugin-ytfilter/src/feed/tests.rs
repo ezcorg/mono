@@ -188,6 +188,27 @@ fn marking_twice_prefixes_twice_and_marking_nothing_is_untouched() {
     assert!(feed.encode() == body);
 }
 
+/// Code critique 8: a title near the 1 KiB cap, marked, read back as
+/// capped again; the item the plugin kept must be capped the same, or
+/// the read-back check sends the original bytes and logs an `encode`
+/// failure that is not one.
+#[test]
+fn a_long_title_marked_reads_back_as_kept() {
+    let title = "é".repeat(MAX_TEXT_BYTES / 2 - 1);
+    let body = format!(
+        r#"{{"onResponseReceivedEndpoints":[{{"appendContinuationItemsAction":{{"continuationItems":[
+        {{"videoWithContextRenderer":{{"videoId":"dQw4w9WgXcQ","headline":{{"runs":[{{"text":"{title}"}}]}}}}}}]}}}}]}}"#
+    );
+    let mut feed = parse("application/json", body.as_bytes());
+    assert!(feed.mark("dQw4w9WgXcQ", "[clickbait 1000] "));
+    assert!(feed.items()[0].title.len() <= MAX_TEXT_BYTES);
+    let out = feed
+        .encode_checked("application/json")
+        .expect("the marked feed reads back as the plugin keeps it");
+    let again = parse("application/json", &out);
+    assert!(again.items()[0].title.starts_with("[clickbait 1000] é"));
+}
+
 #[test]
 fn the_page_supplies_the_channel_on_its_own_grid() {
     for name in ["desktop-channel-videos.html", "mobile-channel-videos.html"] {

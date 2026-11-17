@@ -15,8 +15,9 @@ use wit_bindgen::StreamResult;
 use crate::feed::{Feed, Item, MAX_BODY_BYTES};
 use crate::filter::{
     ANNOTATOR_BUDGET, Answer, Ask, Call, Input, Kept, Off, Outcome, Settings, annotate_wait, apply,
-    ask_for, content_scope, distinct_items, is_slow, log_line, match_answers, off, pending_streak,
-    relay_unparsed, request_scope, requested_by_user, serves_review, storage_scope, surface_of,
+    ask_for, asks_that_fit, content_scope, distinct_items, is_slow, log_line, match_answers, off,
+    pending_streak, relay_unparsed, request_scope, requested_by_user, serves_review, storage_scope,
+    surface_of,
 };
 use crate::store::{
     self, ASKS_KEY, Asks, Decision, Label, REMOVALS_KEY, RUBRIC_KEY, SLOW_KEY, Verdict,
@@ -487,7 +488,7 @@ impl Instance {
         };
         let capped = storage.is_some() && admitted < fresh;
         let mut fresh_left = admitted;
-        let asked: Vec<&Item> = wanted
+        let mut asked: Vec<&Item> = wanted
             .iter()
             .filter(|item| {
                 if seen.contains(&item.id) {
@@ -527,10 +528,24 @@ impl Instance {
             let off = off(Call::NotMade, [], capped, false);
             return finish(feed, false, off, content_type, surface, body, log).await;
         };
-        let items: Vec<AnnotationItem> = asked
-            .iter()
-            .map(|item| annotation_item(ask_for(item, surface)))
-            .collect();
+        // One call's bytes at most (code critique 8): what does not fit
+        // passes unasked, as past `MAX_ASK`.
+        let mut asks: Vec<Ask> = asked.iter().map(|item| ask_for(item, surface)).collect();
+        let fit = asks_that_fit(&asks);
+        if fit < asks.len() {
+            log.once(
+                "size",
+                format!(
+                    "{} of {} items fit in one annotate call; the rest pass through unasked",
+                    fit,
+                    asks.len()
+                ),
+            )
+            .await;
+            asks.truncate(fit);
+            asked.truncate(fit);
+        }
+        let items: Vec<AnnotationItem> = asks.into_iter().map(annotation_item).collect();
         let mut decisions: HashMap<String, Decision> = HashMap::new();
         let mut kept: HashMap<&'static str, usize> = HashMap::new();
         let reason = match annotator.annotate(items, wait).await {

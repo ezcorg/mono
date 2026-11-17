@@ -1387,3 +1387,17 @@ async fn an_old_decision_row_changes_nothing_under_a_child_daemon() {
 async fn answers_that_do_not_come_say_so_under_a_child_daemon() {
     answers_that_do_not_come_say_so(under_child().await, "child").await;
 }
+
+/// The plugin sizes its annotate calls to icanhaz's own limit (code
+/// critique 8): the two constants must agree.
+#[test]
+fn the_plugin_knows_the_annotate_calls_limits() {
+    assert_eq!(
+        witmproxy_plugin_ytfilter::filter::MAX_CALL_BYTES,
+        annotate_core::MAX_CALL_BYTES
+    );
+    assert_eq!(
+        witmproxy_plugin_ytfilter::filter::MAX_ASK,
+        annotate_core::MAX_ITEMS
+    );
+}

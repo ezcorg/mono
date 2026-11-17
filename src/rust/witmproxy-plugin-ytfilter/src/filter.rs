@@ -422,6 +422,40 @@ pub fn distinct_items(items: &[Item]) -> Vec<&Item> {
         .collect()
 }
 
+/// The most bytes one annotate call carries, counted as icanhaz counts
+/// them (`annotate_core::check_limits`: every subject, medium, field name
+/// and value, summed): its `MAX_CALL_BYTES`, which witmproxy's suite checks
+/// this equals. A call over it is refused whole.
+pub const MAX_CALL_BYTES: usize = 256 * 1024;
+
+/// One ask's bytes, as [`MAX_CALL_BYTES`] counts them.
+pub fn ask_bytes(ask: &Ask) -> usize {
+    ask.subject.len()
+        + ask.medium.len()
+        + ask
+            .metadata
+            .iter()
+            .chain(&ask.context)
+            .map(|(name, value)| name.len() + value.len())
+            .sum::<usize>()
+}
+
+/// How many of `asks`, from the first, fit in one call's
+/// [`MAX_CALL_BYTES`] (code critique 8: a crafted feed of 64 items at every
+/// string's cap is about 600 KiB, and icanhaz refused it whole, which read
+/// as "the model's replies could not be used"). The rest pass through
+/// unasked, as items past [`MAX_ASK`] do; YouTube's own feeds are about
+/// 1 KiB an item.
+pub fn asks_that_fit(asks: &[Ask]) -> usize {
+    let mut total = 0usize;
+    asks.iter()
+        .take_while(|ask| {
+            total = total.saturating_add(ask_bytes(ask));
+            total <= MAX_CALL_BYTES
+        })
+        .count()
+}
+
 // ==============================================================================
 // What came back
 // ==============================================================================
@@ -1022,6 +1056,32 @@ mod tests {
         ] {
             assert!(match_answers(&asked, answers).is_err(), "{what}");
         }
+    }
+
+    /// Code critique 8: icanhaz refuses a call over 256 KiB whole, which
+    /// read as "the model's replies could not be used". A crafted feed of
+    /// 64 items at every string's cap is cut to what fits; the rest pass
+    /// unasked, as past `MAX_ASK`.
+    #[test]
+    fn one_call_carries_at_most_its_bytes() {
+        let mut big = item("aaaaaaaaaaa", &"\u{1F600}".repeat(400));
+        big.channel = Some("\u{1F600}".repeat(400));
+        big.snippet = Some("\u{1F600}".repeat(1200));
+        big.views = Some("\u{1F600}".repeat(100));
+        big.age = Some("\u{1F600}".repeat(100));
+        big.badges = vec!["\u{1F600}".repeat(40); 16];
+        let asks: Vec<Ask> = (0..MAX_ASK).map(|_| ask_for(&big, "search")).collect();
+        let fit = asks_that_fit(&asks);
+        assert!(fit < MAX_ASK, "{fit}");
+        let bytes: usize = asks.iter().take(fit).map(ask_bytes).sum();
+        assert!(bytes <= MAX_CALL_BYTES, "{bytes}");
+        let one_more: usize = asks.iter().take(fit + 1).map(ask_bytes).sum();
+        assert!(one_more > MAX_CALL_BYTES, "as many as fit");
+        // An ordinary feed: all of it.
+        let plain: Vec<Ask> = (0..MAX_ASK)
+            .map(|_| ask_for(&item("bbbbbbbbbbb", "A calm lecture"), "search"))
+            .collect();
+        assert_eq!(asks_that_fit(&plain), MAX_ASK);
     }
 
     #[test]
