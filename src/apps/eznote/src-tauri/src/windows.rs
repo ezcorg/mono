@@ -278,6 +278,16 @@ fn page_decorations() -> crate::decorations::PageDecorations {
     } else {
         Layout::default()
     };
+    // Said once, at the first window (host review H5: a shot labelled
+    // GNOME's layout showed GTK's own default): the mode and the controls
+    // as parsed from GTK's setting.
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        eprintln!(
+            "eznote: window decorations: {:?}, controls at the start {:?}, at the end {:?}",
+            mode, layout.start, layout.end
+        )
+    });
     PageDecorations { mode, layout }
 }
 
