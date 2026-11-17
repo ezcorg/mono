@@ -746,7 +746,8 @@ screenshot of each in `shots/`.
 | an item `denied` or `unavailable`, no item decided | `Refused` |
 | an item `failed`, or `annotated` without an annotation, no item decided | `Unusable` |
 | the same beside a decided item (fix round B) | `PartlyRefused`, `PartlyUnusable` |
-| an item `pending`, or every item decided | none |
+| every asked item `pending`, the third response in a row or later, `deadline-ms` above 0 (fix round B) | `Slow` |
+| an item `pending` (but see `Slow`), or every item decided | none |
 | a fresh item left unasked by the cap (also when no call was made) | `AsksCap` |
 
 - **What could not be told apart: `Budget` from `Refused`.** A spent
