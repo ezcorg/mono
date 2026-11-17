@@ -127,6 +127,9 @@ pub(super) fn overrides() -> StartOverrides {
         child_env: Vec::new(),
         home: None,
         path: None,
+        // A debug `icanhazd` beside a loaded machine took over the shipped
+        // 30 s to say it was ready (item 8's run 1).
+        start_deadline: Some(EVENT_DEADLINE),
     }
 }
 
@@ -224,6 +227,7 @@ pub(super) async fn tray_daemon(dir: &std::path::Path) -> ChildDaemon {
             ("ICANHAZ_DB_KEY", DB_KEY.into()),
             ("ICANHAZ_CONSENT", "auto".into()),
         ],
+        EVENT_DEADLINE,
     )
     .await
     .expect("icanhazd starts")
@@ -330,6 +334,7 @@ pub(super) async fn under_iroh() -> Under {
                 format!("{APPLICATION}={},remote", key.public()).into(),
             ),
         ],
+        EVENT_DEADLINE,
     )
     .await
     .expect("icanhazd starts");
@@ -593,6 +598,7 @@ async fn a_child_keeps_to_its_directory_and_gets_none_of_witmproxys_environment(
             ("ICANHAZ_DB_KEY", DB_KEY.into()),
             ("HOME", home.path().into()),
         ],
+        EVENT_DEADLINE,
     )
     .await
     .expect("icanhazd starts");
@@ -658,6 +664,7 @@ async fn a_child_that_cannot_bind_fails_promptly_with_the_reason() {
         ConsentMode::Auto,
         None,
         &[("ICANHAZ_DB_KEY", DB_KEY.into())],
+        EVENT_DEADLINE,
     )
     .await
     .err()
@@ -699,6 +706,7 @@ async fn start_child(dir: &std::path::Path, owner: Option<&ezcap::Keypair>) -> C
         ConsentMode::Auto,
         owner,
         &[("ICANHAZ_DB_KEY", DB_KEY.into())],
+        EVENT_DEADLINE,
     )
     .await
     .expect("icanhazd starts")
@@ -1605,6 +1613,7 @@ async fn tray_daemon_on(dir: &std::path::Path, addr: std::net::SocketAddr) -> Ch
             ("ICANHAZ_DB_KEY", DB_KEY.into()),
             ("ICANHAZ_CONSENT", "auto".into()),
         ],
+        EVENT_DEADLINE,
     )
     .await
     .expect("icanhazd starts")

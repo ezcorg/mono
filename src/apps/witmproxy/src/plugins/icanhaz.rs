@@ -146,6 +146,10 @@ pub(crate) struct StartOverrides {
     /// The `PATH` `auto` looks for an `icanhazd` on, instead of the
     /// process's.
     pub(crate) path: Option<std::ffi::OsString>,
+    /// How long a child may take to say it is ready, instead of
+    /// [`daemons::START_DEADLINE`] (tests: a debug `icanhazd` on a loaded
+    /// machine).
+    pub(crate) start_deadline: Option<std::time::Duration>,
 }
 
 /// Bring up what `--plugins-icanhaz` names: nothing for `off`, a client for
@@ -1094,6 +1098,7 @@ async fn start_child(
         Some(&key),
         &extra,
         serving.as_ref().map(|s| (s.server(), declaration(true))),
+        overrides.start_deadline.unwrap_or(daemons::START_DEADLINE),
     )
     .await
     .context("start the icanhaz daemon as a child")?;

@@ -42,18 +42,11 @@ use anyhow::{Context as _, Result};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tracing::{debug, info, warn};
 
-/// How long an owned daemon may take to say it is serving.
-#[cfg(not(test))]
+/// How long an owned daemon may take to say it is serving. Tests that
+/// start a debug `icanhazd` beside a loaded machine give it longer
+/// (`StartOverrides::start_deadline`, the `deadline` of
+/// [`ChildDaemon::start_with`]).
 pub const START_DEADLINE: Duration = Duration::from_secs(30);
-
-/// The same, for this crate's tests: they start a debug `icanhazd`, which
-/// compiles the shipped components before it says it is ready, and on a
-/// loaded machine (load 50 on 12 cores, a release build beside the suite)
-/// took more than 30 s to. The outer bound on that event is generous, as
-/// `test_utils::EVENT_DEADLINE`; the product's value is unchanged, and
-/// `fresh_install.rs` and `check-packaged.sh` run it.
-#[cfg(test)]
-pub const START_DEADLINE: Duration = crate::test_utils::EVENT_DEADLINE;
 
 /// How long a child gets to exit once its stdin closed, before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(5);
@@ -392,11 +385,12 @@ impl ChildDaemon {
         consent: ConsentMode,
         owner: Option<&ezcap::Keypair>,
     ) -> Result<Self> {
-        Self::start_with(bin, dir, tcp, consent, owner, &[]).await
+        Self::start_with(bin, dir, tcp, consent, owner, &[], START_DEADLINE).await
     }
 
     /// [`ChildDaemon::start`], with `extra` set in the child's environment
-    /// after everything else (tests: a `HOME`, an `ICANHAZ_DB_KEY`).
+    /// after everything else (tests: a `HOME`, an `ICANHAZ_DB_KEY`), and
+    /// `deadline` for it to say it is ready.
     pub(crate) async fn start_with(
         bin: &Path,
         dir: &Path,
@@ -404,8 +398,9 @@ impl ChildDaemon {
         consent: ConsentMode,
         owner: Option<&ezcap::Keypair>,
         extra: &[(&str, OsString)],
+        deadline: Duration,
     ) -> Result<Self> {
-        Self::start_serving(bin, dir, tcp, consent, owner, extra, None).await
+        Self::start_serving(bin, dir, tcp, consent, owner, extra, None, deadline).await
     }
 
     /// [`ChildDaemon::start_with`], its client answering the daemon's
@@ -413,6 +408,9 @@ impl ChildDaemon {
     /// on every socket it opens ([`icanhaz_client::MuxClient::serving`],
     /// [`icanhaz_client::MuxClient::declaring`]). Only with an `owner`: an
     /// anonymous socket is never sent a call.
+    // Eight: what a child is started with, each its own; a struct for one
+    // private call site and the tests would only rename them.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn start_serving(
         bin: &Path,
         dir: &Path,
@@ -424,6 +422,7 @@ impl ChildDaemon {
             Arc<icanhaz_client::ProvidedServer>,
             icanhaz_client::applications::Declaration,
         )>,
+        deadline: Duration,
     ) -> Result<Self> {
         // The directory is `0700` (made so if it was not): it holds the
         // store and the socket, and is what keeps other accounts from the
@@ -514,7 +513,7 @@ impl ChildDaemon {
             tail.iter().cloned().collect::<Vec<_>>().join("\n")
         };
         let mut lines = BufReader::new(stdout).lines();
-        let ready = tokio::time::timeout(START_DEADLINE, async {
+        let ready = tokio::time::timeout(deadline, async {
             while let Some(line) = lines
                 .next_line()
                 .await
@@ -528,7 +527,7 @@ impl ChildDaemon {
             anyhow::bail!("the daemon exited before it was ready")
         })
         .await
-        .with_context(|| format!("wait {START_DEADLINE:?} for the icanhaz daemon to be ready"));
+        .with_context(|| format!("wait {deadline:?} for the icanhaz daemon to be ready"));
         let ready = match ready {
             Ok(Ok(ready)) => ready,
             Ok(Err(err)) | Err(err) => {

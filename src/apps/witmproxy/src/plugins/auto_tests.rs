@@ -616,6 +616,7 @@ async fn the_human_refusing_registration_starts_no_child() {
             ("ICANHAZ_DB_KEY", DB_KEY.into()),
             ("ICANHAZ_CONSENT", "deny".into()),
         ],
+        crate::test_utils::EVENT_DEADLINE,
     )
     .await
     .expect("icanhazd starts");
