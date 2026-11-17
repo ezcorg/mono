@@ -441,139 +441,166 @@ daemon should is not something this branch changed or examined.
 
 ## Unfinished
 
-Known, and not fixed on this branch. Each is in the stream's note or
-SESSION.md with more detail.
+Known, and not fixed on this branch, as of the end of mission 7. Each is
+in the stream's note or SESSION.md with more detail. What mission 7
+closed is struck from this list, not kept: the grants command line, the
+fresh install, the components in the binary, the unexplained unusable
+reply (a one-item call's output bound: L1), the embedded daemon's rubric
+(there is no embedded daemon).
+
+From mission 7:
+
+- **A spent budget reads as "refused or revoked" on the page**, and a
+  provider's HTTP error as "the model's replies could not be used": the
+  plugin WIT's `annotation-status` has no `budget` or `unreachable` case.
+  Adding them is a plugin WIT bump, which stops every held
+  `witmproxy:host` grant (W2 below); written into next.md.
+- **What fail-closed does not cover** (recovery.md, "Hostile parties"):
+  the policy governs a plugin that was run and failed. A response with no
+  `Content-Type`, an error status or a `Content-Encoding` the host does
+  not decode is not offered to content plugins at all; a 206 is; the
+  chain's order is a `HashMap`'s. Older than this mission; an operator
+  who needs a content filter to hold against the site it filters should
+  know.
+- **A guest-streamed body's task has no observer** (the design critique's
+  finding 13): a guest that traps while the client reads the body it
+  streams cuts the response, as it should, and nothing logs which plugin.
+- **One proxy per instance is not enforced**: a second `witm run` on the
+  same instance with free ports takes over `services.json` and the
+  operator token.
+- **Judged alone, the model is milder than in a batch.** In the live run
+  nine of nine solo confirmations on an ordinary search kept what the
+  batch would have removed; on a clickbait-heavy search five were
+  removed. The confirmation does what it was built for; the batch
+  prompt's inflation is now visible and the rubric's wording may want a
+  look.
+- **`icanhaz capability new` still reads the WIT from the source tree**;
+  the shipped components do not. **The tray was changed and not
+  compiled** (no gate builds it): `capabilities_dir`, and it ignores
+  `$ICANHAZ_DATA_DIR` where the daemon, the CLI and `auto` honour it.
+- **The grid notice uses another renderer** (`backgroundPromoRenderer`
+  in a full-width row: the only shape that drew on channel grids, desktop
+  and mobile); the logged-in home feed was not seen (no login here).
+- **Old `d/` decision rows** of a mission-6 install are deleted as their
+  videos come round again; one whose video never does stays until the
+  plugin is removed.
+- A daemon busy with a plugin's own background batches can outlast the
+  two-second stored lookup: the page then says "icanhaz is not
+  reachable" while it is only busy.
+
+Still open from mission 6:
 
 - **One declaration for two interfaces (W2).** witmproxy declares its
   plugin world and `witmproxy:host` together, under one digest. A change
-  to the plugin WIT therefore stops every held `plugin-storage` and
-  `plugins` grant of other programs until they ask again. The fix is
-  several current declarations per application at the daemon.
-- **An embedded daemon's rubric cannot be edited**: it serves no socket
-  for the operator's command line, and the rubric has no environment
-  variables. Under `embedded` the annotator runs the shipped rubric and
-  policy; a user who wants their own runs `child` (configure on its
-  socket) or a standalone daemon. Rubric values through witmproxy's own
-  configuration are in next.md.
-- **No command lists or revokes grants on a headless daemon**, or shows
-  what a grant has spent: the tray does, the `icanhaz` CLI does not. This
-  matters most in the default mode, a daemon the proxy owns: there the
-  grants are held and enforced at icanhaz, `witm plugin add` prints them
-  and `witm plugin remove` ends them, but nothing lists them later,
-  narrows one or revokes one alone. "Visible and revocable at icanhaz" is
-  whole only with the tray's daemon (its list, narrow and revoke are
-  shown by its tests and screenshots, not in the same session as the
-  browser).
-- **The review page is on YouTube's origin.** It answers only a top-level
-  navigation, which page scripts cannot make and read; a service worker
-  of the site sees navigations. A plugin page belongs on the proxy's own
-  origin.
-- **The plugin's decision cache is never pruned** (plugin storage has no
-  listing); past witmproxy's 4,096 keys it stops remembering and asks
-  icanhaz, which answers from its own store without a model call.
+  to the plugin WIT stops every held `plugin-storage` and `plugins` grant
+  of other programs until they ask again. The fix is several current
+  declarations per application at the daemon. It now also blocks the
+  two statuses above.
+- **The plugin's "seen" marks are never pruned** (plugin storage has no
+  listing); past witmproxy's 4,096 keys every video counts as new and
+  the fresh-asks cap comes early, with its notice.
 - **A slow body behind a rewriting plugin arrives whole at the end**, not
   streamed: the host builds the response after the plugin's relay ends.
-  Since the last review a download longer than the plugin's timeout is
-  no longer lost, but the browser's first byte still waits for the last.
 - **The owned state's writes and the mirror's saves** keep their
-  transactions as they were; they open with a write and tested safe
-  beside other writers, but the class (a transaction that reads, awaits,
-  then writes) is guarded by tests in two places, not by construction.
-- **One model reply the daemon could not use** left a search unfiltered
-  for ten minutes in a live session (youtube.md); the annotator does not
-  log what a reply looked like, so the cause is not known.
-- **Mobile YouTube is proven on fixtures only**; the live run was desktop,
-  logged out, search and watch-next. Logged out, the home feed is empty.
-- **Thumbnails are not judged**: the annotator sees text only (title,
-  channel, length, views, description snippet), and much clickbait is in
-  the image.
+  transactions as they were; guarded by tests in two places, not by
+  construction.
+- **Mobile YouTube is proven on fixtures**, and on the live site only for
+  the notice (the probe); the filtering live runs were desktop, logged
+  out, search and watch-next.
+- **Thumbnails are not judged**: the annotator sees text only.
 - **A caller of a provided interface cannot tell "denied" from
-  "unreachable"**, by design of the refusal; a provider's dropped stream
-  is cut only when the daemon next writes to it.
+  "unreachable"**; a provider's dropped stream is cut only when the
+  daemon next writes to it.
 - **An anonymous local caller that reconnects gets a fresh share** of the
   per-connection grant quota (G4).
-- **Not built, as the brief allowed**: personal fit against free-text
-  goals, sharing annotations (signing, exchange), resources and streams
-  over the provided route, an application providing over iroh.
-- **The embedded daemon finds the shipped components in the source tree**:
-  right for a build from this repository, wrong for a packaged binary.
-- **`witm plugin add` before the proxy's first start** makes a database
-  the proxy refuses to open; a running proxy wants a login first
-  (SESSION.md, the live run).
-- **Load-sensitive tests**, each named in SESSION.md. Those that failed
-  with `database is locked` are explained and fixed (the last row of the
-  commits table); the ones on a five-second deadline under two builders
-  at once (the tray's revoke) remain.
+- **Not built, as mission 6's brief allowed**: personal fit against
+  free-text goals, sharing annotations (signing, exchange), resources and
+  streams over the provided route, an application providing over iroh.
 - The browser client's test suite was not updated for component
   visibility (the daemon's side is tested).
 
 ## What I would do next
 
-1. A `grants` command for the `icanhaz` CLI (list by holder and plugin,
-   narrow, revoke, spend): everything the tray does, for a headless
-   daemon. Small, and it closes the gap between "revocable at icanhaz"
-   and "revocable at the tray".
-2. Decide question 6, then make the common install one command: an owned
-   daemon that approves its owner's request for inference under a stated
-   budget, or a first-run prompt.
-3. Plugin pages on the proxy's own origin (a `witm` host the proxy
-   answers), with the review page as the first.
-4. Several current declarations per application, so `witmproxy:host`
-   stops moving with the plugin WIT.
-5. Thumbnails to the annotator: `inference` carries text only, so this
-   is an addition to its WIT (image parts), to the budget arithmetic (an
-   image's token cost) and to the rubric.
-6. Personal fit: the second, private pass over stored labels and the
+After mission 7 (its items 1 to 3 and 7 were this list's 1, 2, 3 and 7).
+
+1. Several current declarations per application (W2), so
+   `witmproxy:host` stops moving with the plugin WIT; then the plugin WIT
+   bump that waits behind it: `budget` and `unreachable` as
+   `annotation-status` cases, an upstream failure a content plugin can
+   read, a `rubric()` call.
+2. Stream a rewritten body: the host hands the store on before the
+   plugin's relay ends. The recovery design already says what happens to
+   the recording at the first byte sent downstream.
+3. Look at why a batch of twenty scores an item higher than the same
+   item alone, with the debug line and a few hundred real items, before
+   touching the rubric.
+4. Thumbnails to the annotator: an addition to `inference`'s WIT (image
+   parts), to the budget arithmetic and to the rubric.
+5. Personal fit: the second, private pass over stored labels and the
    user's goals that annotate.md designs.
-7. A busy timeout on the proxy's SQLite pool, and the `witm plugin add`
-   first-run path.
-8. The mobile surface live, logged in (a human's session, not an
-   agent's).
+6. The content path's own gaps for a fail-closed filter (no
+   `Content-Type`, error statuses, odd encodings, a fixed chain order).
+7. A listing and a prefix delete for plugin storage, so a plugin can
+   prune what it keeps.
+8. The mobile surface and the logged-in home feed live (a human's
+   session, not an agent's).
 
 ## Questions for the maintainer
 
-1. Should `embedded` be a default feature of witmproxy, and should the
-   default mode be `embedded` when it is? The branch leaves both off: the
-   default binary and the default behaviour are today's.
+Mission 7's, first; each is a decision the lead took so the work could
+go on, and would take back on a word.
+
+10. **A new database's key goes in the key file, never the keychain**
+    (`0600`, in the `0700` instance root), from `witm run` and the CLI
+    alike; an existing database follows its recorded source. Once `witm
+    run` and `witm plugin add` shared one key source (item 1), "keychain
+    when reachable" would have meant a service started at boot cannot
+    open its own database. Is the file what you want on a desktop too?
+11. **"Disabled" is per tenant (or client), plugin and host**, not per
+    plugin: a tripped breaker stops a plugin for the host whose traffic
+    failed it, so one site cannot switch a plugin off for the others.
+    `witm plugin list` shows what is tripped. Is a plugin-wide switch
+    still wanted beside it (the existing `enabled` flag is the manual
+    one)?
+12. **`auto` steps up by itself and never down**: a data directory that
+    ran a child binds to your own daemon at the first start that finds
+    one (the plugins' grants are asked again there, of you), and from
+    then on treats its absence as an outage. Going back to a child is
+    `--plugins-icanhaz child`. Right?
+13. **A returned error from a plugin is a failure under the policy**
+    (it failed closed whatever the policy before). A plugin that blocks
+    by returning an error stops blocking once its operator sets it
+    fail-open; the command says so when it is set.
+14. **Plugin pages are opened in a browser by a five-minute ticket URL**,
+    because the admin API has no browser session and its CORS allows any
+    origin; a cookie login would have been an ambient credential on that
+    origin. Is a ticket what you want, or a real web UI session one day?
+15. **Solo confirmations remove less** (Unfinished, "Judged alone"). Is
+    "fewer removals, none steered by a neighbour" the trade you want, or
+    should the rubric's prompt be tuned so batch and solo agree more
+    often?
+
+Mission 6's:
+
+1. *Answered 2026-11-16 (mission 7's brief): `embedded` is removed;
+   the default is `auto` (the user's daemon, else a child).*
 2. *Answered 2026-11-14 (m48).* The mirror's lease: the default is `0`,
    trust the copy while the daemon is away; a positive lease is the
-   opt-in for fail-closed. grants.md has the reasoning.
+   opt-in for fail-closed. Since mission 7, with a positive lease and the
+   daemon away past it, a fail-closed plugin refuses its own traffic and
+   a fail-open one is skipped (recovery.md).
 3. *Answered (m54 to m56).* The component store: per-component
-   visibility, private by default, the operator's to set; the local CLI
-   keeps `remove`/`publish`/`unpublish`, pages, peers and applications do
-   not.
+   visibility, private by default, the operator's to set.
 4. *Answered (m56).* The anonymous principal is local only on a Unix
-   socket or a loopback peer address; any other anonymous caller is
-   refused.
+   socket or a loopback peer address.
 5. *Answered (m61).* A remote daemon is reached over iroh, the node id
-   as the pin, no `wss://` and no forwards; plain `ws://` stays
-   loopback-only. Designed in modes.md ("A remote daemon, over iroh");
-   built as its own stream after the witmproxy half of `grants`.
-6. *Answered 2026-11-14 (m70, m71, and the answer to `owned-rubric`): in
-   owned modes the install is the consent; an owned daemon approves what
-   its owner's installed plugins ask, inference and the annotator
-   included; spending is gated by the operator configuring a key; and
-   the operator of an owned child configures it on its own socket.
-   Built. The question as asked:*
-   An owned daemon's `auto` consent (`child`, `embedded`) refuses
-   inference and component grants by design: it approves only its
-   owner's own provided kinds. So with the default consent a plugin gets
-   neither inference nor annotate from a daemon witmproxy owns; it needs
-   `--plugins-icanhaz-consent surface` (a prompt per grant) or a daemon
-   somebody else runs. Should an owned daemon approve them for its
-   owner's plugins when the request carries a budget
-   (`state.day_tokens < N`), or is a prompt the right default?
-7. The YouTube plugin asks icanhaz for the verdict on every response,
-   so a policy edit or a revocation takes effect at the next load. When
-   the daemon is unreachable it filters from its own store; when the
-   daemon refuses (the annotator revoked) it stops filtering. Is
-   "unreachable keeps filtering from memory" what you want, or should an
-   unreachable daemon also mean an unfiltered feed?
-8. witmproxy fails closed when a plugin traps or runs out of time, and
-   only for all plugins at once can that be changed
-   (`--plugin-recovery fail-open`). For a content filter the page
-   matters more than the filter: should a plugin be able to declare
-   itself fail-open in its manifest, subject to the operator?
-9. The proxy now accepts 256 KiB of upstream response headers (what
-   Chromium does) where it took 16 KiB. Is that the limit you want for
-   a proxy that may front many clients?
+   as the pin.
+6. *Answered 2026-11-14 (m70, m71): in owned modes the install is the
+   consent; the operator of an owned child configures it on its own
+   socket.*
+7. *Answered 2026-11-16 (mission 7's brief, item 6): unreachable means
+   unfiltered, and the page says so. Built.*
+8. *Answered 2026-11-16 (item 4): not a manifest knob; the operator's
+   policy, per plugin, with a breaker. Built.*
+9. *Answered 2026-11-16 (mission 7's brief): 256 KiB of upstream
+   response headers stays.*
