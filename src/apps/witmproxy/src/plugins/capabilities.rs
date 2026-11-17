@@ -130,10 +130,16 @@ impl Capability {
         }
         match grants::tag_of(&self.inner.kind) {
             None if held_elsewhere => {
-                env.compile(&self.inner.scope.when)
-                    .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind))
-                    .context("canonicalise the scope")?;
-                self.when = None;
+                // Kept, though the mirror decides: it is the plugin's own
+                // proposal, the local upper bound of what the daemon granted,
+                // which judges an event while the daemon's authority is
+                // unavailable (a lapsed lease: critique 2 of item 4's second
+                // pass).
+                self.when = Some(
+                    env.compile(&self.inner.scope.when)
+                        .map_err(|e| anyhow!("{} scope: {e}", self.inner.kind))
+                        .context("canonicalise the scope")?,
+                );
             }
             None => {
                 self.when = Some(env.compile(&self.inner.scope.when)?);

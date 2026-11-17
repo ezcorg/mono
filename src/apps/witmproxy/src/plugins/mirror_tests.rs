@@ -889,3 +889,53 @@ async fn a_plugin_written_beside_the_mirrors_saves_is_never_locked_out() {
         failed.first()
     );
 }
+
+/// Critique 2 of item 4's second pass: with the lease lapsed, a grant that
+/// is held is "unavailable" (the caller judges the event by the plugin's own
+/// proposal), while a capability with no slot (never granted, refused,
+/// revoked) is a plain no-match: nothing is refused for it.
+#[test]
+fn a_lapsed_lease_is_unavailable_only_where_a_grant_is_held() {
+    let env = crate::wasm::bindgen::witmproxy::plugin::capabilities::Event::register(
+        Env::builder().with_standard(true),
+    )
+    .and_then(|builder| Ok(builder.build()?))
+    .expect("the event environment builds");
+    let m = Mirror::new(
+        grants::shared().expect("the built-in environments"),
+        Box::leak(Box::new(env)),
+        Duration::from_millis(1),
+    );
+    let request = CapabilityKind::HandleEvent(EventKind::Request);
+    let response = CapabilityKind::HandleEvent(EventKind::Response);
+    m.set_proposals(
+        PLUGIN,
+        &[cap(request, r#"request.host() == "a.example""#, "true")],
+    );
+    apply(&m, held("t1", PLUGIN, &request, "true", "true", 1));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while m.lease.holds() && Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    assert!(!m.lease.holds(), "the 1 ms lease lapsed with no answer");
+
+    let req = hyper::Request::builder()
+        .uri("https://a.example/")
+        .body(http_body_util::Empty::<bytes::Bytes>::new())
+        .expect("a request");
+    let event =
+        wasmtime_wasi_http::p3::Request::from_http(wasmtime_wasi_http::default_hooks(), req).0;
+    assert!(
+        m.event_state(PLUGIN, &request, &event).is_err(),
+        "held but unavailable"
+    );
+    assert_eq!(
+        m.event_state(PLUGIN, &response, &event),
+        Ok(crate::plugins::ScopeVerdict::NoMatch),
+        "no slot: a no-match whatever the lease"
+    );
+    assert_eq!(
+        m.event_state("@someone/else", &request, &event),
+        Ok(crate::plugins::ScopeVerdict::NoMatch)
+    );
+}

@@ -1293,42 +1293,61 @@ impl Mirror {
     }
 
     /// [`Mirror::event_admits`], telling a scope that does not match from
-    /// one that could not be evaluated.
-    ///
-    /// Two kinds of "no" are told apart (critique 3 of the first pass). A
-    /// grant the daemon does not hold (refused, or revoked by the operator)
-    /// is a no-match: this plugin does not see these events, under either
-    /// policy. A grant that is held but whose authority is unavailable now
-    /// (the lease lapsed with the daemon away, the copy is poisoned, the
-    /// slot's lifetime ran out before the daemon renewed it) is an error:
-    /// the plugin's policy decides, so a fail-closed plugin refuses its
-    /// traffic rather than letting it through unseen.
+    /// one that could not be evaluated. A held grant whose authority is
+    /// unavailable now is a scope error; see [`Mirror::event_state`].
     pub fn event_verdict(
         &self,
         subject: &str,
         kind: &CapabilityKind,
         event: &dyn Event,
     ) -> crate::plugins::ScopeVerdict {
+        self.event_state(subject, kind, event)
+            .unwrap_or_else(crate::plugins::ScopeVerdict::Error)
+    }
+
+    /// What the mirror says of `event` for `subject`'s `kind`: a verdict, or
+    /// `Err(why)` when the grant is held but its authority is unavailable now.
+    ///
+    /// The slot is looked up first (critique 2 of item 4's second pass): no
+    /// slot (never granted, refused, revoked by the operator) is a no-match
+    /// whatever the lease, so the plugin does not see these events and
+    /// nothing is refused. A slot that is there but cannot be trusted now
+    /// (the lease lapsed with the daemon away, the copy is poisoned, the
+    /// grant's lifetime ran out) is `Err`: the caller then judges the event
+    /// by the plugin's own proposed scope (the local upper bound of what
+    /// was granted) and treats a match there as the plugin's failure, so a
+    /// lapsed lease is an error only for the events the plugin asked for,
+    /// not for every host.
+    pub fn event_state(
+        &self,
+        subject: &str,
+        kind: &CapabilityKind,
+        event: &dyn Event,
+    ) -> Result<crate::plugins::ScopeVerdict, String> {
         use crate::plugins::ScopeVerdict;
+        let snapshot = self.published.load();
+        let Some(slot) = snapshot.slots.get(&(subject.to_string(), kind_path(kind))) else {
+            return Ok(ScopeVerdict::NoMatch);
+        };
+        let program = match &slot.what {
+            SlotKind::Event(program) => program,
+            SlotKind::Provider | SlotKind::Served => return Ok(ScopeVerdict::NoMatch),
+        };
         if !self.lease.holds() {
-            return ScopeVerdict::Error("icanhaz's lease on the grants lapsed".into());
+            return Err("icanhaz's lease on the grants lapsed".into());
         }
         if self.poisoned() {
-            return ScopeVerdict::Error("witmproxy's copy of the grants is not trusted".into());
+            return Err("witmproxy's copy of the grants is not trusted".into());
         }
-        let snapshot = self.published.load();
-        let program = match snapshot.slots.get(&(subject.to_string(), kind_path(kind))) {
-            Some(slot) if slot.live(Instant::now()) => match &slot.what {
-                SlotKind::Event(program) => program,
-                SlotKind::Provider | SlotKind::Served => return ScopeVerdict::NoMatch,
-            },
-            Some(_) => return ScopeVerdict::Error("the grant's lifetime ran out".into()),
-            None => return ScopeVerdict::NoMatch,
-        };
+        if !slot.live(Instant::now()) {
+            return Err("the grant's lifetime ran out".into());
+        }
         let Some(activation) = event.bind_cel_activation(Activation::new()) else {
-            return ScopeVerdict::Error("the event could not be bound for its scope".into());
+            return Ok(ScopeVerdict::Error(
+                "the event could not be bound for its scope".into(),
+            ));
         };
-        ScopeVerdict::of(program.evaluate(activation))
+        Ok(ScopeVerdict::of(program.evaluate(activation)))
     }
 }
 

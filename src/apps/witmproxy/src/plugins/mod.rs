@@ -446,24 +446,33 @@ impl WitmPlugin {
             .capabilities
             .iter()
             .filter(|cap| cap.inner.kind == kind && cap.granted);
+        let own = |cap: &Capability| -> ScopeVerdict {
+            let Some(program) = cap.when.as_ref() else {
+                return ScopeVerdict::NoMatch;
+            };
+            match event.bind_cel_activation(Activation::new()) {
+                Some(activation) => ScopeVerdict::of(program.evaluate(activation)),
+                None => ScopeVerdict::Error("the event could not be bound for its scope".into()),
+            }
+        };
         let verdicts: Vec<ScopeVerdict> = match mirror {
             Some(mirror) => {
                 let subject = self.subject();
                 granted
-                    .map(|cap| mirror.event_verdict(&subject, &cap.inner.kind, event))
+                    .map(
+                        |cap| match mirror.event_state(&subject, &cap.inner.kind, event) {
+                            Ok(verdict) => verdict,
+                            // Held but unavailable: an error only where the
+                            // plugin's own proposal would match or error.
+                            Err(why) => match own(cap) {
+                                ScopeVerdict::NoMatch => ScopeVerdict::NoMatch,
+                                _ => ScopeVerdict::Error(why),
+                            },
+                        },
+                    )
                     .collect()
             }
-            None => granted
-                .filter_map(|cap| cap.when.as_ref())
-                .map(
-                    |program| match event.bind_cel_activation(Activation::new()) {
-                        Some(activation) => ScopeVerdict::of(program.evaluate(activation)),
-                        None => {
-                            ScopeVerdict::Error("the event could not be bound for its scope".into())
-                        }
-                    },
-                )
-                .collect(),
+            None => granted.map(own).collect(),
         };
         ScopeVerdict::any(verdicts)
     }
