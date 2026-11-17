@@ -188,7 +188,7 @@ pub fn run() {
             let quit_i = MenuItem::with_id(app, "quit", "Quit icanhaz", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
             let _tray = TrayIconBuilder::with_id("icanhaz")
-                .tooltip("icanhaz — consent")
+                .tooltip("icanhaz")
                 .icon(
                     app.default_window_icon()
                         .cloned()
@@ -221,7 +221,7 @@ pub fn run() {
                 let _ = handle
                     .notification()
                     .builder()
-                    .title("icanhaz — consent requested")
+                    .title("icanhaz")
                     .body(format!("{} wants {}", req.requester, req.summary))
                     .show();
             });

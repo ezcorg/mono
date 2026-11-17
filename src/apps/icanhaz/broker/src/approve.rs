@@ -156,7 +156,7 @@ pub fn notify(req: &PendingRequest, approve_url: &str) {
         // Strip quotes/newlines so the AppleScript string can't be broken out of.
         let safe = body.replace('"', "'").replace(['\n', '\r'], " ");
         let script =
-            format!("display notification \"{safe}\" with title \"icanhaz — consent requested\"");
+            format!("display notification \"{safe}\" with title \"icanhaz\"");
         let _ = std::process::Command::new("osascript")
             .arg("-e")
             .arg(script)
@@ -386,7 +386,7 @@ fn http_status(code: u16, reason: &str) -> Vec<u8> {
 /// markup. `__NONCE__` is substituted server-side per run.
 const PAGE: &str = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>icanhaz — consent</title>
+<title>icanhaz</title>
 <style>
   :root { color-scheme: light dark; }
   body { font: 15px/1.5 ui-sans-serif, system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
@@ -398,7 +398,7 @@ const PAGE: &str = r#"<!doctype html>
   .yes { background: #1c7c3c; color: #fff; border-color: #1c7c3c; } .no { background: #8881; }
   select.ttl { font: inherit; padding: .3rem; border-radius: 8px; border: 1px solid #8886; margin-right: .5rem; }
 </style></head><body>
-<h1>icanhaz <span class="dim">— pending consent</span></h1>
+<h1>icanhaz</h1>
 <p class="dim">Requests reaching your machine. Approve only what you recognise.</p>
 <div id="list" class="dim">(loading…)</div>
 <script>

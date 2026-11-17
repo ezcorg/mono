@@ -281,7 +281,7 @@ export function App() {
   return (
     <main class="wrap">
       <style>{CSS}</style>
-      <h1>icanhaz <span class="dim">— consent</span></h1>
+      <h1>icanhaz</h1>
 
       {/* Backend errors (e.g. the daemon failing to bind a port) surface here. */}
       <For each={errors()}>
