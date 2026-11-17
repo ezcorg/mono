@@ -543,3 +543,62 @@ async fn after_a_sigkill_the_next_start_replaces_the_token() {
     );
     proxy.stop().await;
 }
+
+/// A `witm run` refused for a bad value writes nothing (final pass, 1): it
+/// used to save its options into `config.toml` (with the JWT secret it
+/// generates) before the value was refused, and every later `witm run` on
+/// the directory was refused with the same sentence.
+#[tokio::test]
+async fn a_refused_run_writes_nothing_and_the_next_run_starts() {
+    let machine = Machine::new();
+    let config = machine.root().join("config.toml");
+    for refused in [
+        &["--plugins-icanhaz", "embedded"][..],
+        &["--plugin-breaker-failures", "0"][..],
+    ] {
+        let args = [
+            &[
+                "run",
+                "--proxy-bind-addr",
+                "127.0.0.1:0",
+                "--web-bind-addr",
+                "127.0.0.1:0",
+            ][..],
+            refused,
+        ]
+        .concat();
+        let (status, out) = machine.run_to_end(&args).await;
+        assert!(!status.success(), "{refused:?} is refused:\n{out}");
+        let saved = std::fs::read_to_string(&config).unwrap_or_default();
+        assert!(
+            !saved.contains("embedded") && !saved.contains("breaker_failures = 0"),
+            "{refused:?}: the refused value was saved:\n{saved}"
+        );
+    }
+    let proxy = machine.start_proxy().await;
+    proxy.stop().await;
+}
+
+/// A `config.toml` that already holds a refused value (written before the
+/// fix) is named, with the key to remove.
+#[tokio::test]
+async fn a_refused_value_in_the_config_file_is_named() {
+    let machine = Machine::new();
+    std::fs::create_dir_all(machine.root()).expect("root");
+    let config = machine.root().join("config.toml");
+    std::fs::write(&config, "[config.plugins]\nbreaker_failures = 0\n").expect("config");
+    let (status, out) = machine
+        .run_to_end(&[
+            "run",
+            "--proxy-bind-addr",
+            "127.0.0.1:0",
+            "--web-bind-addr",
+            "127.0.0.1:0",
+        ])
+        .await;
+    assert!(!status.success(), "refused:\n{out}");
+    assert!(
+        out.contains("breaker_failures") && out.contains(&config.display().to_string()),
+        "names the key and the file:\n{out}"
+    );
+}

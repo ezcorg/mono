@@ -843,6 +843,7 @@ impl Cli {
                         .config
                         .with_resolved_paths(&instance)?
                         .resolve_secret_prompts()?;
+                    config.validate(&instance.config_file())?;
                     let plugin_dir = install
                         .plugin_dir
                         .as_ref()
@@ -1076,6 +1077,10 @@ impl ResolvedCli {
         detach: bool,
         interactive: bool,
     ) -> Result<Self> {
+        // Before anything is written: `provision` saves the effective config
+        // (with the JWT secret it generates), and a value refused only
+        // later would be saved with it and refuse every later run.
+        config.validate(&instance.config_file())?;
         let plugin_dir = plugin_dir.map(|d| expand_home_in_path(&d)).transpose()?;
         Ok(ResolvedCli {
             config,

@@ -1438,6 +1438,18 @@ struct ConfigFile {
     config: AppConfig,
 }
 
+/// `over`'s keys written into `base`, tables merged key by key.
+fn merge_toml(base: &mut toml::Table, over: toml::Table) {
+    for (key, value) in over {
+        match (base.get_mut(&key), value) {
+            (Some(toml::Value::Table(base)), toml::Value::Table(over)) => merge_toml(base, over),
+            (_, value) => {
+                base.insert(key, value);
+            }
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct ConfigFileRef<'a> {
     config: &'a AppConfig,
@@ -1451,6 +1463,64 @@ impl AppConfig {
         let content = std::fs::read_to_string(path)?;
         let file: ConfigFile = toml::from_str(&content)?;
         Ok(file.config)
+    }
+
+    /// The values a run refuses, found before anything is written (final
+    /// pass, 1): `--plugins-icanhaz` and the plugins' limits and recovery
+    /// policy. Each failure carries its key in the config file.
+    fn refused_value(&self) -> std::result::Result<(), (String, anyhow::Error)> {
+        crate::plugins::icanhaz_daemon::Mode::parse(self.plugins.icanhaz.as_deref())
+            .map_err(|e| ("icanhaz".to_string(), e))?;
+        self.plugins.resolved_limits().map_err(|e| {
+            // Each of these errors names its flag first (`--plugin-<key>`,
+            // `--plugins-<key>`), whose key in `[config.plugins]` is the
+            // rest in snake case.
+            let text = format!("{e}");
+            let key = text
+                .split_whitespace()
+                .find_map(|word| {
+                    word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                        .strip_prefix("--plugin-")
+                        .or_else(|| word.strip_prefix("--plugins-"))
+                        .map(|flag| flag.trim_end_matches(':').replace('-', "_"))
+                })
+                .unwrap_or_else(|| "the limits and recovery keys".to_string());
+            (key, e)
+        })?;
+        Ok(())
+    }
+
+    /// Refuse a configuration `witm run` (or `start`, `serve`, `service
+    /// install`) would refuse later, before any command saves it to
+    /// `config_file`: a refused run writes nothing. When the value comes
+    /// from `config_file` itself (a file saved by an older `witm run`, which
+    /// saved before checking), the error names the key to remove there.
+    pub fn validate(&self, config_file: &Path) -> Result<()> {
+        let Err((_, err)) = self.refused_value() else {
+            return Ok(());
+        };
+        // The file alone, over the defaults (a file names only some keys).
+        let in_file = std::fs::read_to_string(config_file)
+            .ok()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .and_then(|file| {
+                let mut merged = toml::Table::try_from(ConfigFileRef {
+                    config: &AppConfig::default(),
+                })
+                .ok()?;
+                merge_toml(&mut merged, file);
+                toml::Value::Table(merged).try_into::<ConfigFile>().ok()
+            })
+            .and_then(|file| file.config.refused_value().err());
+        // One message: `main` prints the outermost context alone.
+        match in_file {
+            Some((key, _)) => Err(anyhow::anyhow!(
+                "{err:#}\n  {} holds this value (saved there by an older `witm run`): remove \
+                 `{key}` from its `[config.plugins]`, or override it with the flag",
+                config_file.display()
+            )),
+            None => Err(err),
+        }
     }
 
     /// Serialize the effective configuration to a TOML file (under `[config]`,
