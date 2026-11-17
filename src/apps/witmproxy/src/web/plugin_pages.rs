@@ -21,6 +21,10 @@
 //! page. (Tickets, below, are the browser's way in: the URL is the
 //! credential.)
 
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use bytes::Bytes;
 use http_body_util::Full;
 use salvo::http::header::{self, HeaderValue};
@@ -251,7 +255,7 @@ pub fn write_answer(res: &mut Response, answer: PageAnswer) {
 }
 
 /// The registry, or the fixed 404 when the plugin system is off.
-fn registry_of(depot: &Depot) -> Option<std::sync::Arc<PluginRegistry>> {
+fn registry_of(depot: &Depot) -> Option<Arc<PluginRegistry>> {
     depot
         .obtain::<AppState>()
         .ok()
@@ -281,10 +285,223 @@ pub async fn plugin_page(
     write_answer(res, answer);
 }
 
+// ==============================================================================
+// Tickets: a page in a browser
+// ==============================================================================
+//
+// A browser navigation carries no bearer token, and a cookie session would
+// put an ambient credential on an origin whose CORS admits every origin. So
+// an authenticated caller asks for a ticket, and the ticket's URL is the
+// credential: for one page (path and query) of one plugin, for five
+// minutes, any number of loads within them (a reload works). At most 64 are
+// alive at once; past that a request for one is refused until some expire.
+//
+// A ticket is 256 random bits (hex). The store keeps only its SHA-256, and
+// a presented ticket is looked up by its own digest, so how long a lookup
+// takes says nothing about how close a guess came; and nothing here logs a
+// ticket or a ticket's URL.
+
+/// How long a ticket opens its page.
+pub const TICKET_LIFETIME: Duration = Duration::from_secs(5 * 60);
+
+/// The most tickets alive at once.
+pub const MAX_TICKETS: usize = 64;
+
+/// The path of a ticket's URL, before the ticket.
+pub const TICKET_PREFIX: &str = "/plugin-pages/";
+
+/// The tickets alive, by the SHA-256 of each.
+#[derive(Default)]
+pub struct Tickets {
+    alive: std::sync::Mutex<HashMap<[u8; 32], Ticketed>>,
+}
+
+/// What a ticket opens, and until when.
+struct Ticketed {
+    plugin_id: String,
+    path: String,
+    query: Option<String>,
+    expires: Instant,
+}
+
+impl std::fmt::Debug for Tickets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never the digests either.
+        f.debug_struct("Tickets").finish_non_exhaustive()
+    }
+}
+
+fn digest(ticket: &str) -> [u8; 32] {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(ticket.as_bytes()).into()
+}
+
+impl Tickets {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], Ticketed>> {
+        // No invariant spans entries; a poisoned lock is a panic elsewhere.
+        match self.alive.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// A fresh ticket for `plugin_id`'s page at `path` and `query`, alive
+    /// from `now` for [`TICKET_LIFETIME`]; `None` when [`MAX_TICKETS`] are
+    /// alive.
+    pub fn issue(
+        &self,
+        plugin_id: &str,
+        path: &str,
+        query: Option<&str>,
+        now: Instant,
+    ) -> Option<String> {
+        use argon2::password_hash::rand_core::{OsRng, RngCore};
+        let mut alive = self.lock();
+        alive.retain(|_, t| t.expires > now);
+        if alive.len() >= MAX_TICKETS {
+            return None;
+        }
+        let mut bytes = [0u8; 32];
+        OsRng.fill_bytes(&mut bytes);
+        let ticket = hex::encode(bytes);
+        alive.insert(
+            digest(&ticket),
+            Ticketed {
+                plugin_id: plugin_id.to_string(),
+                path: path.to_string(),
+                query: query.map(str::to_string),
+                expires: now + TICKET_LIFETIME,
+            },
+        );
+        Some(ticket)
+    }
+
+    /// What `presented` opens at `now`: the plugin, the path and the query
+    /// it was issued for. `None` for a ticket never issued or expired.
+    pub fn redeem(
+        &self,
+        presented: &str,
+        now: Instant,
+    ) -> Option<(String, String, Option<String>)> {
+        let mut alive = self.lock();
+        alive.retain(|_, t| t.expires > now);
+        alive
+            .get(&digest(presented))
+            .map(|t| (t.plugin_id.clone(), t.path.clone(), t.query.clone()))
+    }
+}
+
+/// What a ticket is asked for: the page's path, with its query if it takes
+/// one (`review`, `review?since=2026-11-01`); the plugin's root page when
+/// left out.
+#[derive(Debug, serde::Deserialize, salvo::oapi::ToSchema)]
+pub struct TicketRequest {
+    pub path: Option<String>,
+}
+
+/// A ticket: the URL that opens the page (no header needed), and for how
+/// long.
+#[derive(Debug, serde::Serialize, serde::Deserialize, salvo::oapi::ToSchema)]
+pub struct TicketReply {
+    pub url: String,
+    pub expires_in_secs: u64,
+}
+
+/// `path` (with its query, if any, and with or without its leading `/`)
+/// as a page path and query.
+pub fn split_page_path(path: Option<&str>) -> (String, Option<String>) {
+    let path = path.unwrap_or_default().trim_start_matches('/');
+    match path.split_once('?') {
+        Some((p, q)) => (format!("/{p}"), Some(q.to_string())),
+        None => (format!("/{path}"), None),
+    }
+}
+
+/// POST /api/plugins/{namespace}/{name}/pages/tickets -- a ticket for one
+/// page of the plugin: `https://<this origin>/plugin-pages/<ticket>`
+/// opens it in a browser, with no header, for five minutes. 256 random
+/// bits; at most 64 alive (429 past that). Needs the same permission as
+/// reading the page.
+#[endpoint(security(("bearer" = [])), status_codes(200, 400, 401, 403, 404, 429))]
+pub async fn create_ticket(
+    namespace: PathParam<String>,
+    name: PathParam<String>,
+    body: salvo::oapi::extract::JsonBody<TicketRequest>,
+    req: &mut Request,
+    depot: &mut Depot,
+) -> Result<salvo::writing::Json<TicketReply>, salvo::http::StatusError> {
+    use salvo::http::StatusError;
+    let plugin_id = format!("{}/{}", namespace.into_inner(), name.into_inner());
+    let installed = registry_of(depot).is_some_and(|r| r.plugins().contains_key(&plugin_id));
+    if !installed {
+        return Err(StatusError::not_found().brief(PAGE_NOT_FOUND.trim_end()));
+    }
+    let (path, query) = split_page_path(body.into_inner().path.as_deref());
+    if page_request(&path, query.as_deref()).is_none() {
+        return Err(StatusError::bad_request().brief("the page path is out of bounds"));
+    }
+    let tickets = depot
+        .obtain::<Arc<Tickets>>()
+        .map_err(|e| crate::web::internal_error("Internal server error", e))?;
+    let Some(ticket) = tickets.issue(&plugin_id, &path, query.as_deref(), Instant::now()) else {
+        return Err(StatusError::too_many_requests()
+            .brief("too many page tickets are alive; try again in five minutes"));
+    };
+    // The origin the caller reached this server by.
+    let origin = req
+        .uri()
+        .authority()
+        .map(|a| a.as_str().to_string())
+        .or_else(|| {
+            req.headers()
+                .get(header::HOST)
+                .and_then(|h| h.to_str().ok())
+                .map(str::to_string)
+        })
+        .filter(|a| a.parse::<hyper::http::uri::Authority>().is_ok())
+        .ok_or_else(|| StatusError::bad_request().brief("the request names no host"))?;
+    Ok(salvo::writing::Json(TicketReply {
+        url: format!("https://{origin}{TICKET_PREFIX}{ticket}"),
+        expires_in_secs: TICKET_LIFETIME.as_secs(),
+    }))
+}
+
+/// GET /plugin-pages/{ticket} -- the page a ticket opens, written as the
+/// authenticated route writes it; a ticket never issued, expired, or past
+/// the plugin's grant is the fixed 404.
+#[endpoint(status_codes(200, 404, 502))]
+pub async fn ticket_page(ticket: PathParam<String>, depot: &mut Depot, res: &mut Response) {
+    let opened = depot
+        .obtain::<Arc<Tickets>>()
+        .ok()
+        .and_then(|t| t.redeem(&ticket.into_inner(), Instant::now()));
+    let answer = match (registry_of(depot), opened) {
+        (Some(registry), Some((plugin_id, path, query))) => {
+            serve(&registry, &plugin_id, &path, query.as_deref()).await
+        }
+        _ => PageAnswer::not_found(),
+    };
+    write_answer(res, answer);
+}
+
 /// The routes of plugin pages behind the API's authentication (the
-/// caller adds `jwt_auth` and `acl_check`).
+/// caller adds `jwt_auth` and `acl_check`). The tickets route first: a
+/// `POST` there is not a page.
 pub fn authenticated_routes() -> salvo::Router {
-    salvo::Router::with_path("/api/plugins/{namespace}/{name}/pages/{**path}")
-        .get(plugin_page)
-        .options(crate::web::server::preflight)
+    salvo::Router::new()
+        .push(
+            salvo::Router::with_path("/api/plugins/{namespace}/{name}/pages/tickets")
+                .post(create_ticket)
+                .options(crate::web::server::preflight),
+        )
+        .push(
+            salvo::Router::with_path("/api/plugins/{namespace}/{name}/pages/{**path}")
+                .get(plugin_page)
+                .options(crate::web::server::preflight),
+        )
+}
+
+/// The ticket route, which needs no header: the URL is the credential.
+pub fn ticket_route() -> salvo::Router {
+    salvo::Router::with_path("/plugin-pages/{ticket}").get(ticket_page)
 }

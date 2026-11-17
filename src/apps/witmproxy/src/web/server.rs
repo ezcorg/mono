@@ -212,6 +212,13 @@ impl WebServer {
         // in AppState), not the web DB pool — register them whenever the plugin
         // system is enabled, regardless of whether a DB pool was provided.
         if self.plugin_registry.is_some() {
+            // Plugin pages in a browser: their tickets, alive in memory
+            // only, and the route a ticket's URL opens (`plugin_pages`).
+            app = app
+                .hoop(affix_state::inject(Arc::new(
+                    crate::web::plugin_pages::Tickets::default(),
+                )))
+                .push(crate::web::plugin_pages::ticket_route());
             let plugin_router = Router::new()
                 .hoop(jwt_auth)
                 .hoop(acl_check)

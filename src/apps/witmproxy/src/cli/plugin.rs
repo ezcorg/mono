@@ -226,6 +226,11 @@ pub struct PluginPageArgs {
     /// the plugin's root page when left out
     #[arg(pos)]
     pub path: Option<String>,
+    /// Print a URL that opens the page in a browser instead (a ticket:
+    /// good for five minutes, for this page only; anyone with the URL can
+    /// open it until then)
+    #[arg(long)]
+    pub open: bool,
 }
 
 /// The admin API path of `path` (with its query, if any) of the plugin
@@ -883,6 +888,31 @@ impl PluginHandler {
         let Some(client) = self.daemon_client(&args.auth)? else {
             return Err(not_running());
         };
+        if args.open {
+            // A ticket: the URL is printed, never opened from here (which
+            // browser, and whether at all, is the user's to choose).
+            let path = format!("/api/plugins/{namespace}/{name}/pages/tickets");
+            let body = serde_json::json!({ "path": args.path });
+            return match client.post_json(&path, &body).await {
+                Ok(resp) if resp.status().is_success() => {
+                    let reply: crate::web::plugin_pages::TicketReply =
+                        resp.json().await.context("read the proxy's answer")?;
+                    println!("{}", reply.url);
+                    eprintln!(
+                        "Open it in a browser within {} minutes; anyone with this URL can \
+                         open the page until then.",
+                        reply.expires_in_secs / 60
+                    );
+                    Ok(())
+                }
+                other => {
+                    if Self::daemon_outcome(&client, other, "Ticket issued").await? {
+                        return Ok(());
+                    }
+                    Err(not_running())
+                }
+            };
+        }
         let path = page_api_path(&namespace, &name, args.path.as_deref());
         match client.get(&path).await {
             Ok(resp) if resp.status().is_success() => {

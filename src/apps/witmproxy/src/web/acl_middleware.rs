@@ -133,6 +133,11 @@ fn derive_resource_from_request(req: &Request) -> acl::Resource {
         let segs: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
         return match segs.as_slice() {
             [] => Resource::all(Kind::Plugins, action),
+            // A plugin's pages, and a ticket for one (a `POST`, which
+            // writes nothing of the plugin's): reading the plugin.
+            [ns, name, "pages", ..] => {
+                Resource::new(Kind::Plugins, Some(format!("{ns}/{name}")), Action::Read)
+            }
             [name] => Resource::new(Kind::Plugins, Some(*name), action),
             [ns, name, ..] => Resource::new(Kind::Plugins, Some(format!("{ns}/{name}")), action),
         };

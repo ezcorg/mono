@@ -515,3 +515,126 @@ async fn the_cli_fetches_a_page_through_its_api_client() {
         .unwrap();
     assert_eq!(resp.status(), 401, "without a credential");
 }
+
+/// A ticket opens one page of one plugin in a browser, with no header, and
+/// nothing else: a guessed ticket, a ticket past its five minutes, or a
+/// 65th alive gets nothing.
+#[tokio::test]
+async fn a_ticket_opens_one_page_without_a_header() {
+    use crate::web::plugin_pages::TicketReply;
+    let (registry, _dir) = registry().await;
+    register_adversarial_events(
+        &registry,
+        "a",
+        "page-echo",
+        LimitOverrides::default(),
+        &[(EventKind::Request, &pages_under("/"))],
+    )
+    .await
+    .unwrap();
+    let admin = serve(&registry).await;
+    let tickets = format!("{}/api/plugins/test/a/pages/tickets", admin.base);
+    let body = serde_json::json!({ "path": "review?since=1" });
+
+    // No bearer, or a cookie: no ticket.
+    let resp = admin
+        .client
+        .post(&tickets)
+        .header("cookie", format!("token={}", admin.token))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+
+    let resp = admin
+        .client
+        .post(&tickets)
+        .bearer_auth(&admin.token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let reply: TicketReply = resp.json().await.unwrap();
+    assert_eq!(reply.expires_in_secs, 300);
+    let ticket = reply
+        .url
+        .strip_prefix(&format!("{}/plugin-pages/", admin.base))
+        .unwrap_or_else(|| panic!("a URL on this origin: {}", reply.url))
+        .to_string();
+    assert_eq!(ticket.len(), 64, "256 bits, hex");
+
+    // The URL alone opens the page it was issued for, again on a reload,
+    // under the same confinement.
+    for _ in 0..2 {
+        let resp = admin.client.get(&reply.url).send().await.unwrap();
+        let got = Got {
+            status: resp.status().as_u16(),
+            headers: resp.headers().clone(),
+            body: resp.text().await.unwrap(),
+        };
+        assert_eq!(got.status, 200, "{}", got.body);
+        got.assert_confined("ticket");
+        assert!(
+            got.body
+                .starts_with("GET https://pages.witm.invalid/review?since=1\n"),
+            "{}",
+            got.body
+        );
+    }
+
+    // A ticket one character off, and no ticket: the fixed 404.
+    let mut near = ticket.clone();
+    let last = near.pop().unwrap();
+    near.push(if last == '0' { '1' } else { '0' });
+    for wrong in [near.as_str(), "x"] {
+        let resp = admin
+            .client
+            .get(format!("{}/plugin-pages/{wrong}", admin.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 404);
+        assert_eq!(resp.text().await.unwrap(), PAGE_NOT_FOUND);
+    }
+
+    // No such plugin: no ticket.
+    let resp = admin
+        .client
+        .post(format!(
+            "{}/api/plugins/test/absent/pages/tickets",
+            admin.base
+        ))
+        .bearer_auth(&admin.token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404);
+    assert_eq!(runs(&registry, "test/a"), 2, "only the two loads ran it");
+}
+
+#[test]
+fn tickets_expire_and_at_most_64_are_alive() {
+    use crate::web::plugin_pages::{MAX_TICKETS, TICKET_LIFETIME, Tickets};
+    let tickets = Tickets::default();
+    let now = Instant::now();
+    let first = tickets.issue("test/a", "/review", None, now).unwrap();
+    assert_eq!(
+        tickets.redeem(&first, now + TICKET_LIFETIME - Duration::from_secs(1)),
+        Some(("test/a".to_string(), "/review".to_string(), None))
+    );
+    for _ in 1..MAX_TICKETS {
+        assert!(tickets.issue("test/a", "/review", None, now).is_some());
+    }
+    assert!(
+        tickets.issue("test/a", "/review", None, now).is_none(),
+        "the 65th is refused"
+    );
+    // Five minutes on, every one has expired: none opens, and there is
+    // room again.
+    let later = now + TICKET_LIFETIME;
+    assert_eq!(tickets.redeem(&first, later), None);
+    assert!(tickets.issue("test/a", "/review", None, later).is_some());
+}
