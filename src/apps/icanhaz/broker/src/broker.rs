@@ -6401,6 +6401,26 @@ mod tests {
         assert!(db.state_list("broker", "grant:").await.unwrap().is_empty());
     }
 
+    /// Wait (60 s at most) until the broker's `key` row in `store` mentions
+    /// `needle`: the persisting task has run.
+    async fn stored_with(store: &crate::store::Store, key: &str, needle: &str) {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let row = store
+                    .state_get("broker", key)
+                    .await
+                    .expect("the store reads");
+                if row.is_some_and(|row| String::from_utf8_lossy(&row).contains(needle)) {
+                    return;
+                }
+                // Not a fixed wait for the write: the next look, soon.
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the {key} row never held {needle}"));
+    }
+
     /// Pairings and hosts persist in the store; a legacy JSON file is imported
     /// once and then removed, since it held bearer secrets in plain text.
     #[tokio::test]
@@ -6439,7 +6459,10 @@ mod tests {
                 &unrestricted,
             )
             .expect("fresh secret");
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        // A change is persisted by a task of its own (fire and forget): wait
+        // for the row to hold it, not a fixed 200 ms, which a loaded
+        // machine passed (the hosts' half failed once so).
+        stored_with(&store, "pairings", "https://b.example").await;
         let fresh = Pairings::shared();
         Pairings::restore(&fresh, &store).await;
         {
@@ -6456,7 +6479,7 @@ mod tests {
         let hosts = Hosts::shared();
         Hosts::restore(&hosts, &store).await;
         hosts.lock().unwrap().add("https://c.example");
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        stored_with(&store, "hosts", "https://c.example").await;
         let again = Hosts::shared();
         Hosts::restore(&again, &store).await;
         assert_eq!(again.lock().unwrap().list(), vec!["https://c.example"]);
