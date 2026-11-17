@@ -1759,7 +1759,10 @@ export const styleModule: StyleModule = new StyleModule({
     // drawn in a hidden strip) the floor is the four characters and the
     // parts' usual 52px, never nothing.
     [`${PANE_HEAD} .cm-toolbar-strip .cm-toolbar-tab:not(.cm-toolbar-tab-add)`]: {
-        '--cm-tab-floor': '4ch',
+        // Four characters of the name and the ellipsis (a character in the
+        // strip's face), a pixel spare: four alone showed two letters and
+        // "…" (host review H8).
+        '--cm-tab-floor': 'calc(5ch + 1px)',
         'box-sizing': 'border-box',
         flex: '0 1 auto',
         'max-width': 'none',

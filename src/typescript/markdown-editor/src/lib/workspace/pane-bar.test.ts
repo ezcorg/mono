@@ -324,7 +324,8 @@ function problemsIn(element: HTMLElement, insets: { start: number; end: number }
         // The shown tab wholly in view.
         if (!inside(boxOf(field), visible)) say(`the field not wholly in view (${JSON.stringify(boxOf(field))} in ${JSON.stringify(visible)})`)
         // Floors: never narrower; and overflow only with every tab at it.
-        const pad4 = (el: HTMLElement) => chars(el, 4)
+        // Four characters and the ellipsis (H8), a pixel spare.
+        const pad4 = (el: HTMLElement) => chars(el, 5) + 1
         let allAtFloor = true
         const above: string[] = []
         for (const tab of tabs) {
@@ -600,4 +601,28 @@ describe('The shown tab at narrow widths', () => {
             void element
         }, 60_000)
     }
+})
+
+// Host review H8: a tab shrunk to its floor showed two letters ("al…"):
+// the floor's four characters went to the ellipsis. The floor is four
+// characters of text *and* the ellipsis.
+describe('A tab at its floor', () => {
+    it('shows four characters of its name and the ellipsis', async () => {
+        const { workspace } = await openWith([SETS.eight], (n: number) => n - 1, 700, DEMO_INSETS)
+        const strip = bar(workspace.panes()[0].element)!.querySelector<HTMLElement>('.cm-toolbar-strip')!
+        expect(strip.scrollWidth).toBeGreaterThan(strip.clientWidth)
+        const labels = [...strip.querySelectorAll<HTMLElement>('.cm-toolbar-tab:not(.cm-toolbar-tab-add) > .cm-toolbar-tab-label')].filter((l) => l.scrollWidth > l.clientWidth)
+        expect(labels.length).toBeGreaterThan(0)
+        for (const label of labels) {
+            const cs = getComputedStyle(label)
+            const content = label.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+            const probe = document.createElement('span')
+            Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre', font: cs.font })
+            probe.textContent = (label.textContent ?? '').slice(0, 4) + '…'
+            document.body.appendChild(probe)
+            const want = probe.getBoundingClientRect().width
+            probe.remove()
+            expect(content, `${label.textContent}: ${content}px for "${probe.textContent}" (${want}px)`).toBeGreaterThanOrEqual(want - 0.5)
+        }
+    }, 60_000)
 })
