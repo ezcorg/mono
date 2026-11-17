@@ -324,6 +324,50 @@ mod tests {
         assert!(!config.seed_demo, "a data directory is not the demo");
     }
 
+    /// Fix round B, item 0 (`modes.md`, "Mission 8: a daemon that is
+    /// gone"): the tray writes the install record through the same
+    /// function as `icanhazd`, where the daemon does (beside its socket):
+    /// with a data directory, `daemon.json` there, `0600`, kind `tray`,
+    /// naming this process's own executable.
+    #[test]
+    fn the_tray_leaves_its_install_record_beside_its_socket() {
+        // A temporary directory by hand: the crate has no tempfile.
+        let dir = std::env::temp_dir().join(format!("icanhaz-tray-record-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let config = daemon_config(Some(&dir));
+        let kind = config.install_record.expect("the tray names itself");
+        assert_eq!(kind, icanhaz_host::install_record::TRAY);
+        // Where `daemon::run` writes it: the socket's directory.
+        let home = config
+            .ws_unix
+            .as_deref()
+            .and_then(Path::parent)
+            .expect("a socket in the data directory");
+        assert_eq!(home, dir.as_path());
+        icanhaz_host::install_record::write(home, kind).expect("written");
+        let path = dir.join("daemon.json");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path)
+                .expect("written")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("readable")).expect("JSON");
+        assert_eq!(record["kind"], "tray");
+        let exe = std::env::current_exe().expect("this test's executable");
+        let named = record["programs"]
+            .as_array()
+            .expect("a list of programs")
+            .iter()
+            .any(|p| p.as_str() == exe.to_str());
+        assert!(named, "{record}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Without one, the tray is the user's daemon: the socket in the
     /// default home, the demo tree seeded, as before.
     #[test]
