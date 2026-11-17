@@ -84,15 +84,30 @@ pub enum RequestClass {
     /// `cross-site`, `same-site`, or anything else: a page elsewhere may
     /// have caused it (scripted navigations to a slow URL of the victim's).
     NotCountable,
+    /// No `Sec-Fetch-Site` at all: a client that is not a browser, or an
+    /// older browser that sends none (whose users' cross-site navigations
+    /// then look like their own). Counted unless
+    /// `--plugin-breaker-count same-origin-only` (host review m85, R7).
+    Headerless,
 }
 
 impl RequestClass {
+    /// Whether the class may be evidence, `headerless` saying whether a
+    /// request with no `Sec-Fetch-Site` is (`--plugin-breaker-count`).
+    pub fn counts(self, headerless: bool) -> bool {
+        match self {
+            Self::Countable => true,
+            Self::Headerless => headerless,
+            Self::NotCountable => false,
+        }
+    }
+
     /// The class of a request whose `Sec-Fetch-Site` is `sec_fetch_site`.
     /// A page cannot set the header; a proxy client can, and is trusted
     /// with its own tenant's breakers.
     pub fn of(sec_fetch_site: Option<&[u8]>) -> Self {
         match sec_fetch_site {
-            None => Self::Countable,
+            None => Self::Headerless,
             Some(v)
                 if v.eq_ignore_ascii_case(b"same-origin") || v.eq_ignore_ascii_case(b"none") =>
             {
@@ -1069,7 +1084,9 @@ mod tests {
 
     #[test]
     fn the_request_class_counts_only_the_sites_own_or_the_users() {
-        assert_eq!(RequestClass::of(None), RequestClass::Countable);
+        assert_eq!(RequestClass::of(None), RequestClass::Headerless);
+        assert!(RequestClass::Headerless.counts(true));
+        assert!(!RequestClass::Headerless.counts(false), "same-origin-only");
         assert_eq!(
             RequestClass::of(Some(b"same-origin")),
             RequestClass::Countable

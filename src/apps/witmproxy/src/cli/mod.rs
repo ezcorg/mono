@@ -1316,6 +1316,12 @@ impl ResolvedCli {
                     .context("read the plugins' limits and recovery policy")?,
             );
             registry.set_recovery_total_bytes(self.config.plugins.recovery_total_bytes);
+            registry.set_breaker_counts_headerless(
+                self.config
+                    .plugins
+                    .breaker_counts_headerless()
+                    .context("read --plugin-breaker-count")?,
+            );
             registry.load_plugins().await?;
             // With icanhaz: what was last known of the plugins' grants, until
             // the first reconcile says what is held now (F8).

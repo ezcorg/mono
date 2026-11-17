@@ -157,6 +157,9 @@ pub struct PluginRegistry {
     /// plugin (tests: a recovery change forced in between).
     #[cfg(test)]
     pub(crate) reload_gate: Mutex<Option<Arc<(tokio::sync::Notify, tokio::sync::Notify)>>>,
+    /// Whether a request with no `Sec-Fetch-Site` is evidence for a
+    /// breaker (`--plugin-breaker-count headerless-too`, the default).
+    breaker_counts_headerless: bool,
     /// Every plugin's breakers, in memory ([`crate::plugins::breaker`]).
     breakers: Arc<crate::plugins::breaker::Breakers>,
     /// Plugin runs started, by id (tests: covered traffic runs no guest).
@@ -311,6 +314,7 @@ impl PluginRegistry {
             policy_locks: Mutex::new(HashMap::new()),
             #[cfg(test)]
             reload_gate: Mutex::new(None),
+            breaker_counts_headerless: true,
             breakers: crate::plugins::breaker::Breakers::new(),
             #[cfg(test)]
             runs: Mutex::new(HashMap::new()),
@@ -358,6 +362,11 @@ impl PluginRegistry {
     /// budget they started under.
     pub fn set_recovery_total_bytes(&mut self, total: u64) {
         self.recording_budget = crate::events::recovery::RecordingBudget::new(total);
+    }
+
+    /// Whether a request with no `Sec-Fetch-Site` counts for the breakers.
+    pub fn set_breaker_counts_headerless(&mut self, counts: bool) {
+        self.breaker_counts_headerless = counts;
     }
 
     /// Every plugin's breakers.
@@ -2433,7 +2442,12 @@ impl PluginRegistry {
             // having, without the plugin: skipped under fail-open (the event
             // untouched), the fixed 502 under fail-closed (never a skip).
             let began = Instant::now();
-            let class = origin.map_or(RequestClass::Countable, |o| o.class);
+            // Headerless requests count unless `--plugin-breaker-count
+            // same-origin-only`; what counts may also probe.
+            let class = match origin.map_or(RequestClass::Countable, |o| o.class) {
+                c if c.counts(self.breaker_counts_headerless) => RequestClass::Countable,
+                _ => RequestClass::NotCountable,
+            };
             let breaker = plugin_limits.breaker_on().then(|| {
                 (
                     BreakerKey {

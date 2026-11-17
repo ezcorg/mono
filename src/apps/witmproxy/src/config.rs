@@ -1057,6 +1057,19 @@ pub struct PluginConfig {
     )]
     pub breaker: String,
 
+    /// Which requests may count against a plugin for its breaker:
+    /// `headerless-too` (default: the site's own or the user's,
+    /// `Sec-Fetch-Site: same-origin` or `none`, and a request with no such
+    /// header, a client that is not a browser or an older browser) or
+    /// `same-origin-only` (not a request with no header: for users of older
+    /// browsers, whose cross-site navigations then look like their own).
+    #[arg(
+        long = "plugin-breaker-count",
+        env = "PLUGINS_BREAKER_COUNT",
+        default_value = "headerless-too"
+    )]
+    pub breaker_count: String,
+
     /// Counted failures within the window that trip a breaker (default: 5;
     /// at least 1).
     #[arg(
@@ -1087,6 +1100,18 @@ pub struct PluginConfig {
 }
 
 impl PluginConfig {
+    /// `--plugin-breaker-count`: whether a request with no `Sec-Fetch-Site`
+    /// counts. Refuses a word it does not know.
+    pub fn breaker_counts_headerless(&self) -> anyhow::Result<bool> {
+        match self.breaker_count.as_str() {
+            "headerless-too" => Ok(true),
+            "same-origin-only" => Ok(false),
+            other => anyhow::bail!(
+                "--plugin-breaker-count is `headerless-too` or `same-origin-only`, not `{other}`"
+            ),
+        }
+    }
+
     /// The global baseline limits. Per-plugin overrides stored in the database
     /// are resolved against this; see `crate::plugins::limits`. Refuses a
     /// breaker number of zero and a breaker mode it does not know.
