@@ -60,6 +60,10 @@ pub const PAGE_NOT_FOUND: &str = "witmproxy: there is no such plugin page.\n";
 /// host does not pass on. Its id and error go to the log only.
 pub const PAGE_FAILED: &str = "witmproxy: the plugin could not serve this page.\n";
 
+/// The body of the 503 when the plugin is serving
+/// [`crate::plugins::registry::MAX_PAGE_RUNS`] pages already.
+pub const PAGE_BUSY: &str = "witmproxy: the plugin is serving too many pages at once; try again.\n";
+
 /// The policy every answer of this route is sent under. `sandbox` with no
 /// allowances gives the document an opaque origin: no script, no forms, no
 /// storage, and not the web UI's origin, so Swagger's stored token and the
@@ -182,6 +186,7 @@ pub fn confine(delivery: PageDelivery) -> PageAnswer {
     match delivery {
         PageDelivery::NotServed | PageDelivery::NoPage => PageAnswer::not_found(),
         PageDelivery::Failed => PageAnswer::failed(),
+        PageDelivery::Busy => PageAnswer::fixed(StatusCode::SERVICE_UNAVAILABLE, PAGE_BUSY),
         PageDelivery::Answered {
             status,
             headers,
@@ -267,7 +272,7 @@ fn registry_of(depot: &Depot) -> Option<Arc<PluginRegistry>> {
 /// it alone. A 200 carries `text/html`, `text/plain` or `application/json`
 /// (UTF-8) of at most 1 MiB, under a sandboxing CSP; anything else is a
 /// fixed 404 or 502. Path and query: at most 1024 bytes each.
-#[endpoint(security(("bearer" = [])), status_codes(200, 401, 403, 404, 502))]
+#[endpoint(security(("bearer" = [])), status_codes(200, 401, 403, 404, 502, 503))]
 pub async fn plugin_page(
     namespace: PathParam<String>,
     name: PathParam<String>,

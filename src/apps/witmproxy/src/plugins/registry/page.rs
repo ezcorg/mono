@@ -49,6 +49,55 @@ pub enum PageDelivery {
     /// answer could not be taken (a body over the cap, one that did not
     /// end in time, one the host could not read).
     Failed,
+    /// [`MAX_PAGE_RUNS`] of the plugin's pages are running already: not run.
+    Busy,
+}
+
+/// The most page runs of one plugin at once (critique finding 12): a
+/// page is the operator looking, and a caller asking for many at once
+/// must not take a plugin's instances (and the machine) from its traffic.
+pub const MAX_PAGE_RUNS: usize = 4;
+
+/// Page runs in flight, by registry and plugin id. A static rather than a
+/// registry field so the registry's struct is untouched; the registry's
+/// address keeps two registries (tests) apart.
+fn in_flight() -> &'static std::sync::Mutex<HashMap<(usize, String), usize>> {
+    static IN_FLIGHT: std::sync::OnceLock<std::sync::Mutex<HashMap<(usize, String), usize>>> =
+        std::sync::OnceLock::new();
+    IN_FLIGHT.get_or_init(Default::default)
+}
+
+/// One page run counted in flight until dropped.
+struct PageSlot {
+    key: (usize, String),
+}
+
+impl PageSlot {
+    fn take(registry: &PluginRegistry, plugin_id: &str) -> Option<Self> {
+        let key = (
+            registry as *const PluginRegistry as usize,
+            plugin_id.to_string(),
+        );
+        let mut running = PluginRegistry::lock_cache(in_flight());
+        let n = running.entry(key.clone()).or_default();
+        if *n >= MAX_PAGE_RUNS {
+            return None;
+        }
+        *n += 1;
+        Some(Self { key })
+    }
+}
+
+impl Drop for PageSlot {
+    fn drop(&mut self) {
+        let mut running = PluginRegistry::lock_cache(in_flight());
+        if let Some(n) = running.get_mut(&self.key) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                running.remove(&self.key);
+            }
+        }
+    }
 }
 
 /// How long a page's answer may take when `--timeout-ms` is `0`
@@ -89,6 +138,10 @@ impl PluginRegistry {
                 return PageDelivery::NotServed;
             }
         }
+
+        let Some(_slot) = PageSlot::take(self, plugin_id) else {
+            return PageDelivery::Busy;
+        };
 
         // The plugin's own limits, fail-closed whatever its policy says.
         let mut limits = self.limits_for(&self.overrides_of(plugin));

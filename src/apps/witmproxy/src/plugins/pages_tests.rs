@@ -937,3 +937,46 @@ async fn a_percent_encoded_plugin_id_does_not_pass_a_deny_rule() {
     assert_eq!(resp.status(), 403);
     assert_eq!(runs(&registry, "test/a"), 0);
 }
+
+/// Critique finding 12: at most four page runs of one plugin at once; a
+/// fifth meanwhile is the fixed 503 and does not run it.
+#[tokio::test]
+async fn at_most_four_page_runs_of_a_plugin_at_once() {
+    use crate::web::plugin_pages::PAGE_BUSY;
+    let (registry, _dir) = registry().await;
+    register_adversarial_events(
+        &registry,
+        "stall",
+        "page-stall",
+        LimitOverrides {
+            timeout_ms: Some(3000),
+            ..LimitOverrides::default()
+        },
+        &[(EventKind::Request, &pages_under("/"))],
+    )
+    .await
+    .expect("registers");
+    let admin = Arc::new(serve(&registry).await);
+    let mut running = Vec::new();
+    for _ in 0..4 {
+        let admin = Arc::clone(&admin);
+        running.push(tokio::spawn(async move {
+            admin.page("test/stall", "/review").await.status
+        }));
+    }
+    // Wait for the four to be running (a generous outer deadline).
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while runs(&registry, "test/stall") < 4 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("four page runs started");
+    let fifth = admin.page("test/stall", "/review").await;
+    assert_eq!((fifth.status, fifth.body.as_str()), (503, PAGE_BUSY));
+    fifth.assert_confined("busy");
+    for run in running {
+        assert_eq!(run.await.expect("joined"), 502, "a stall is the 502");
+    }
+    assert_eq!(runs(&registry, "test/stall"), 4, "the fifth never ran");
+}
