@@ -353,7 +353,8 @@ mod discovery_tests {
     use bindings::exports::icanhaz::nocap::operator::Handler as _;
 
     fn operator() -> Operator {
-        let broker = BrokerProvider::new(GrantStore::shared(), Consent::AutoDeny, Pairings::shared());
+        let broker =
+            BrokerProvider::new(GrantStore::shared(), Consent::AutoDeny, Pairings::shared());
         Operator::new(Applications::new(broker, AppSessions::new()))
     }
 
@@ -372,18 +373,41 @@ mod discovery_tests {
         }));
         let peer = ezcap::Keypair::generate().expect("randomness").public();
         let refused = [
-            ReqCtx { origin: Some("https://page.example".into()), ..ReqCtx::default() },
-            ReqCtx { peer: Some(peer), ..ReqCtx::default() },
-            ReqCtx { app: Some("proxy".into()), operator: true, ..ReqCtx::default() },
+            ReqCtx {
+                origin: Some("https://page.example".into()),
+                ..ReqCtx::default()
+            },
+            ReqCtx {
+                peer: Some(peer),
+                ..ReqCtx::default()
+            },
+            ReqCtx {
+                app: Some("proxy".into()),
+                operator: true,
+                ..ReqCtx::default()
+            },
             ReqCtx::default(),
         ];
         for cx in refused {
-            let answer = op.discover_models(cx, "work".into()).await.expect("answered");
+            let answer = op
+                .discover_models(cx, "work".into())
+                .await
+                .expect("answered");
             assert!(answer.expect_err("refused").contains("the operator's"));
         }
-        assert_eq!(*asked.lock().expect("not poisoned"), 0, "nothing was asked for them");
-        let operator = ReqCtx { operator: true, ..ReqCtx::default() };
-        let answer = op.discover_models(operator, "work".into()).await.expect("answered");
+        assert_eq!(
+            *asked.lock().expect("not poisoned"),
+            0,
+            "nothing was asked for them"
+        );
+        let operator = ReqCtx {
+            operator: true,
+            ..ReqCtx::default()
+        };
+        let answer = op
+            .discover_models(operator, "work".into())
+            .await
+            .expect("answered");
         assert_eq!(answer, Ok(vec!["work-model".to_string()]));
     }
 }
