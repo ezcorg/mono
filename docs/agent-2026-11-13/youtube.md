@@ -875,9 +875,14 @@ be reached by a web page through the proxy.
 ytfilter's review page: the `request` scope becomes the reserved host
 and `/review`, the `sec-fetch` checks go (there is no site to hide
 from), and nothing is answered on YouTube's origin any more (test: the
-old path reaches the upstream). noshorts answers nothing on YouTube's
-origin today (its "score" is a module, not an endpoint): nothing to
-move; said so the question is closed.
+old path reaches the upstream). noshorts: the design first said here
+that it answers nothing on YouTube's origin. That was wrong (the lead's
+search missed it; the builder found it): it serves
+`/__witm/noshorts/{agent,tick,score,blocked,status}` to an agent script
+in a same-origin iframe of YouTube's page. That is a script talking to
+its plugin from inside the page, which a plugin page cannot be (a page is
+sandboxed and needs the admin's bearer), so it does not fit and stays
+where it is; "As built" and the code critique say what that leaves.
 
 ### Not in this design
 
