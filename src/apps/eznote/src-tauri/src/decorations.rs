@@ -155,6 +155,11 @@ pub struct Session<'a> {
     pub env_override: Option<&'a str>,
     /// `XDG_CURRENT_DESKTOP`, as set.
     pub current_desktop: Option<&'a str>,
+    /// `XDG_SESSION_DESKTOP` and `DESKTOP_SESSION`, as set: what a display
+    /// manager names the session it started (the second sometimes as the
+    /// path of its session file), read when no desktop is current.
+    pub session_desktop: Option<&'a str>,
+    pub desktop_session: Option<&'a str>,
     /// The variables of `SESSION_HINTS` that are set and not empty.
     pub hints: &'a [&'a str],
 }
@@ -202,6 +207,30 @@ pub fn choose(session: &Session<'_>) -> Choice {
         }
     }
     if named.trim().is_empty() {
+        // The session's own name (m100 H3), its last path component: a
+        // display manager that sets no `XDG_CURRENT_DESKTOP` still names
+        // the session it started. Before the hints, which only the
+        // compositors that have a socket set. (From `startx` or a TTY none
+        // of these is set: such a session is `plain` but for the override.)
+        for (variable, value) in [
+            ("XDG_SESSION_DESKTOP", session.session_desktop),
+            ("DESKTOP_SESSION", session.desktop_session),
+        ] {
+            let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+                continue;
+            };
+            let value = value.rsplit('/').next().unwrap_or(value);
+            if let Some((name, mode, _)) = DESKTOPS
+                .iter()
+                .find(|(name, _, _)| value.eq_ignore_ascii_case(name))
+            {
+                return decided(
+                    *mode,
+                    format!("XDG_CURRENT_DESKTOP is empty and {variable} names {name}"),
+                    ignored,
+                );
+            }
+        }
         if let Some((hint, _)) = SESSION_HINTS
             .iter()
             .find(|(hint, _)| session.hints.contains(hint))
@@ -358,11 +387,15 @@ pub fn chosen(flag: Option<Mode>) -> &'static Choice {
             .filter(|hint| set(hint))
             .collect();
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+        let session_desktop = std::env::var("XDG_SESSION_DESKTOP").ok();
+        let desktop_session = std::env::var("DESKTOP_SESSION").ok();
         let wanted = std::env::var("EZNOTE_DECORATIONS").ok();
         let choice = choose(&Session {
             flag,
             env_override: wanted.as_deref(),
             current_desktop: desktop.as_deref(),
+            session_desktop: session_desktop.as_deref(),
+            desktop_session: desktop_session.as_deref(),
             hints: &hints,
         });
         if let Some(ignored) = &choice.ignored {
@@ -618,6 +651,7 @@ mod tests {
             env_override: env,
             current_desktop: desktop,
             hints,
+            ..Session::default()
         })
         .mode
     }
@@ -696,6 +730,70 @@ mod tests {
         })
         .why;
         assert_eq!(why, "XDG_CURRENT_DESKTOP is empty and SWAYSOCK is set");
+    }
+
+    /// m100 H3: a session a display manager starts without
+    /// `XDG_CURRENT_DESKTOP` (river, dwl, bspwm, dwm, xmonad, herbstluftwm
+    /// sessions often are) says what it is in `XDG_SESSION_DESKTOP` or
+    /// `DESKTOP_SESSION` (sometimes a path to its session file): read
+    /// against the table, before the socket hints.
+    #[test]
+    fn reads_the_session_desktop_names_when_no_desktop_is_current() {
+        let with = |current: Option<&str>,
+                    session_desktop: Option<&str>,
+                    desktop_session: Option<&str>| {
+            choose(&Session {
+                current_desktop: current,
+                session_desktop,
+                desktop_session,
+                ..Session::default()
+            })
+        };
+        for wm in [
+            "river",
+            "dwl",
+            "bspwm",
+            "dwm",
+            "xmonad",
+            "herbstluftwm",
+            "Hyprland",
+        ] {
+            assert_eq!(
+                with(None, Some(wm), None).mode,
+                Mode::Bare,
+                "XDG_SESSION_DESKTOP={wm}"
+            );
+            assert_eq!(
+                with(Some(""), None, Some(wm)).mode,
+                Mode::Bare,
+                "DESKTOP_SESSION={wm}"
+            );
+            // Lower case, and as a path to the session file.
+            let lower = wm.to_ascii_lowercase();
+            assert_eq!(with(None, None, Some(&lower)).mode, Mode::Bare, "{lower}");
+            let path = format!("/usr/share/xsessions/{lower}");
+            assert_eq!(with(None, None, Some(&path)).mode, Mode::Bare, "{path}");
+        }
+        assert_eq!(
+            with(None, Some("river"), None).why,
+            "XDG_CURRENT_DESKTOP is empty and XDG_SESSION_DESKTOP names river"
+        );
+        // `XDG_SESSION_DESKTOP` before `DESKTOP_SESSION`; a stacking one is
+        // `plain`; one not in the table falls through to the hints.
+        assert_eq!(with(None, Some("KDE"), Some("sway")).mode, Mode::Plain);
+        assert_eq!(with(None, Some("frobwm"), Some("sway")).mode, Mode::Bare);
+        let hinted = choose(&Session {
+            session_desktop: Some("frobwm"),
+            hints: &["SWAYSOCK"],
+            ..Session::default()
+        });
+        assert_eq!(hinted.mode, Mode::Bare);
+        // A current desktop is believed over both.
+        assert_eq!(
+            with(Some("GNOME"), Some("river"), Some("river")).mode,
+            Mode::Client
+        );
+        assert_eq!(with(None, None, None).mode, Mode::Plain);
     }
 
     #[test]

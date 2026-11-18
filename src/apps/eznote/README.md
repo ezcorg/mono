@@ -47,7 +47,7 @@ when the app starts (`src-tauri/src/decorations.rs`):
 |---|---|---|---|---|---|---|
 | `client` | `XDG_CURRENT_DESKTOP` names GNOME, Unity, Budgie, Pantheon or COSMIC | GTK's own client-side frame (shadow, resize borders), its title bar empty and hidden | the app's, in the row, as GTK's `gtk-decoration-layout` says | GTK's frame | a press on the row's empty part (`start_dragging`); a double press maximizes | none |
 | `plain` | a stacking desktop that is not GNOME's (KDE, Xfce, labwc, wayfire), or an unknown one | none (`decorations: false`); square corners, no shadow | the app's, as in `client` (see below for which) | the app: a press within 5px (times the screen's scale) of an edge (Tauri's undecorated resizing); the panes along the right and bottom edges keep their scrollers out of that strip, so a press on a scrollbar scrolls | as in `client` | none |
-| `bare` | a tiling compositor (below), or a bare session's socket when `XDG_CURRENT_DESKTOP` is empty | none | none | the compositor (its layout; a floating window by its own binding, such as Hyprland's Super + right drag or `resize_on_border`) | the compositor; a press on the row's empty part still asks (a floating window moves, a tiled one stays); a double press does nothing | none |
+| `bare` | a tiling compositor (below), named by `XDG_CURRENT_DESKTOP`, else by the session's name or its socket | none | none | the compositor (its layout; a floating window by its own binding, such as Hyprland's Super + right drag or `resize_on_border`) | the compositor; a press on the row's empty part still asks (a floating window moves, a tiled one stays); a double press does nothing | none |
 | `system` | only when asked | on X11 the window manager's; on Wayland a GTK header bar of Tauri's (tao's `WlHeader`: GTK 3 asks no Wayland compositor for a frame) | the frame's (on Wayland always minimize, maximize and close: tao fixes that header bar's layout) | the frame | the frame's title bar (and the row, as above) | the frame's: the vault's name |
 
 Which desktop gets which mode, and why (`DESKTOPS` in `decorations.rs`;
@@ -65,12 +65,17 @@ here decides, without regard to case: `Hyprland:wlroots` is Hyprland,
 | labwc, wayfire | `plain` | stacking Wayland compositors (labwc is openbox-like; wayfire's tiling is an optional plugin) |
 | anything else, or none | `plain` | (and none named: the hints below first) |
 
-When `XDG_CURRENT_DESKTOP` is empty or unset (a compositor started from a
-TTY, or by a display manager that does not export it), the variables a
-tiling compositor sets for every process it starts decide `bare`:
-`HYPRLAND_INSTANCE_SIGNATURE` (Hyprland), `SWAYSOCK` (sway), `I3SOCK`
-(i3, and sway), `NIRI_SOCKET` (niri). A named desktop is believed over
-them (sway run inside GNOME is GNOME's).
+When `XDG_CURRENT_DESKTOP` is empty or unset, the session's own name is
+read against the same table: `XDG_SESSION_DESKTOP`, then
+`DESKTOP_SESSION` (its last path component, as some display managers
+give the session file's path), so a river, dwl, bspwm, dwm, xmonad or
+herbstluftwm session a display manager started is `bare`. Then the
+variables a tiling compositor sets for every process it starts decide
+`bare`: `HYPRLAND_INSTANCE_SIGNATURE` (Hyprland), `SWAYSOCK` (sway),
+`I3SOCK` (i3, and sway), `NIRI_SOCKET` (niri). A current desktop is
+believed over all of them (sway run inside GNOME is GNOME's). A window
+manager started with `startx` or from a TTY usually sets none of these:
+it is `plain` unless told (`--decorations bare`, `EZNOTE_DECORATIONS`).
 
 **The override**, both ways: `eznote --decorations <mode>` (client,
 plain, bare, system; any case) for the app's run, and
