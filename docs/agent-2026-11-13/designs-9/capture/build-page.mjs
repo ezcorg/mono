@@ -234,4 +234,22 @@ ${sections.map((s) => `<section id="${s.id}"><h2>${esc(s.title)}</h2>${s.html}${
 fs.mkdirSync(target, { recursive: true })
 fs.writeFileSync(path.join(target, 'index.html'), html)
 if (flat) for (const file of fs.readdirSync(shots)) if (file.endsWith('.png')) fs.copyFileSync(path.join(shots, file), path.join(target, file))
+// The prototypes beside the page, with the sheets they load (prototypes/x.html
+// loads ../mockups/*.css) and the faces those name, so each opens from the
+// hand-off's file URL with no failed request: the faces are copied into
+// fonts/ and the copy of tokens.css names them there.
+if (flat) {
+    const mk = (d) => fs.mkdirSync(path.join(target, d), { recursive: true })
+    mk('prototypes'), mk('mockups'), mk('fonts')
+    for (const f of fs.readdirSync(path.join(designs, 'prototypes'))) if (f.endsWith('.html')) fs.copyFileSync(path.join(designs, 'prototypes', f), path.join(target, 'prototypes', f))
+    for (const f of ['frame.css', 'system.css']) fs.copyFileSync(path.join(designs, 'mockups', f), path.join(target, 'mockups', f))
+    const editor = path.resolve(designs, '../../../src/typescript/markdown-editor')
+    const faces = { 'fonts/SourceSerif4-VariableFont_opsz,wght.ttf': 'SourceSerif4-VariableFont_opsz,wght.ttf', 'fonts/SourceSerif4-Italic-VariableFont_opsz,wght.ttf': 'SourceSerif4-Italic-VariableFont_opsz,wght.ttf', 'public/fonts/UbuntuMonoNerdFontPropo-Regular.ttf': 'UbuntuMonoNerdFontPropo-Regular.ttf' }
+    let tokens = fs.readFileSync(path.join(designs, 'mockups', 'tokens.css'), 'utf8')
+    for (const [from, to] of Object.entries(faces)) {
+        fs.copyFileSync(path.join(editor, from), path.join(target, 'fonts', to))
+        tokens = tokens.replace(`../../../../src/typescript/markdown-editor/${from}`, `../fonts/${to}`)
+    }
+    fs.writeFileSync(path.join(target, 'mockups', 'tokens.css'), tokens)
+}
 console.log('wrote', path.join(target, 'index.html'), flat ? `and ${fs.readdirSync(shots).filter((f) => f.endsWith('.png')).length} PNGs` : '')
