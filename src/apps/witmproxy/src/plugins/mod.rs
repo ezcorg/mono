@@ -30,6 +30,7 @@ pub mod icanhaz_daemon;
 pub mod limits;
 pub mod mirror;
 pub mod provided;
+pub mod rebind;
 pub mod registry;
 
 #[cfg(test)]

@@ -830,10 +830,8 @@ async fn icanhazd_writes_the_install_record_and_a_child_does_not() {
 /// Bound to a user's daemon, the daemon stopped, then gone: its program
 /// deleted, or its `identity.pub`. The next start steps down: the warning
 /// once (naming why), a child started, the pin and the saved copy removed.
-/// What the child holds for the installed plugin: nothing until it is
-/// asked again (the plugin installed again, here), which is how stepping
-/// up behaves too (the design's step 4 assumed a start re-asks; it does
-/// not: see `modes.md`, "As built").
+/// The child holds nothing for the installed plugin at first; the start
+/// then asks for it again (`rebind`, critique A 6), once.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_daemon_that_is_gone_is_stepped_down_from_to_a_child() {
@@ -896,11 +894,23 @@ async fn a_daemon_that_is_gone_is_stepped_down_from_to_a_child() {
             !mirror.enforces(&subject, &CapabilityKind::LocalStorage),
             "{case}: nothing carried over"
         );
-        install(&registry, &test_component_path().expect("built"), false).await;
+        // Critique A 6: the changed binding was recorded, and the start
+        // asks the child for the plugin it holds nothing for, without
+        // `plugin add`; once.
+        assert!(crate::plugins::rebind::pending(&root), "{case}: recorded");
+        let asked = crate::plugins::rebind::ask_again(&registry, &root)
+            .await
+            .expect("asked");
+        assert_eq!(asked, vec![id.clone()], "{case}");
         assert!(
             mirror.enforces(&subject, &CapabilityKind::LocalStorage),
-            "{case}: the child's grant"
+            "{case}: the child's grant, from the manifest"
         );
+        assert!(!crate::plugins::rebind::pending(&root), "{case}: done");
+        let again = crate::plugins::rebind::ask_again(&registry, &root)
+            .await
+            .expect("nothing to ask");
+        assert!(again.is_empty(), "{case}: not asked twice");
         drop(registry);
         running.daemon.expect("a child").stop().await;
     }
@@ -1052,6 +1062,18 @@ async fn gone_with_no_icanhazd_is_none_and_a_daemon_back_is_stepped_up_to() {
         running.resolution
     );
     assert_eq!(pin_of(&root, &home), Some(identity), "pinned afresh");
+    // The returning daemon serves what its own store holds: the plugin's
+    // grants were made there and not revoked, so nothing is asked.
+    let registry = registry_over(&db, running.icanhaz.clone());
+    registry.load_plugins().await.expect("loaded");
+    crate::plugins::mirror::reconcile_once(registry.mirror().expect("a mirror"), &running.icanhaz)
+        .await
+        .expect("held read");
+    let asked = crate::plugins::rebind::ask_again(&registry, &root)
+        .await
+        .expect("nothing to ask");
+    assert!(asked.is_empty(), "the returning daemon holds its grants: {asked:?}");
+    drop(registry);
     drop(running);
     daemon.stop().await;
 }
@@ -1229,4 +1251,75 @@ async fn a_step_down_cut_between_copy_and_pin_finishes_at_the_next_start() {
     assert_eq!(pin_of(&root, &home), None, "the step down finished");
     assert_eq!(saved_rows(&db).await, 0);
     running.daemon.expect("a child").stop().await;
+}
+
+/// Critique A 6, the step up: a data directory that ran a child with a
+/// plugin installed binds to a user's daemon that appears. The binding
+/// changed, so the start asks the new daemon (its human; here auto
+/// consent) for the plugin it holds nothing for: once, not at every start.
+/// A plugin the daemon holds anything for is not asked (the returning
+/// daemon of `gone_with_no_icanhazd…` keeps its grants: see there).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_step_up_asks_the_new_daemon_once_for_what_it_holds_nothing_for() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let (db, _db_dir) = create_db().await;
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at_with(&home, &db))
+        .await
+        .expect("a child")
+        .expect("not none");
+    let registry = registry_over(&db, running.icanhaz.clone());
+    let id = install(&registry, &test_component_path().expect("built"), false).await;
+    registry.mirror().expect("a mirror").save().await;
+    // The first child of this directory recorded a change; nothing is held
+    // for nothing: asking clears it without asking anything.
+    let _ = crate::plugins::rebind::ask_again(&registry, &root).await;
+    drop(registry);
+    running.daemon.expect("a child").stop().await;
+    assert!(!crate::plugins::rebind::pending(&root));
+
+    let daemon = tray_daemon(&home).await;
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at_with(&home, &db))
+        .await
+        .expect("bound")
+        .expect("not none");
+    assert!(running.daemon.is_none(), "the user's daemon");
+    assert!(crate::plugins::rebind::pending(&root), "the change is recorded");
+    let registry = registry_over(&db, running.icanhaz.clone());
+    registry.load_plugins().await.expect("loaded");
+    crate::plugins::mirror::reconcile_once(registry.mirror().expect("a mirror"), &running.icanhaz)
+        .await
+        .expect("held read");
+    let asked = crate::plugins::rebind::ask_again(&registry, &root)
+        .await
+        .expect("asked");
+    assert_eq!(asked, vec![id.clone()], "asked once");
+    let subject = registry.plugins().get(&id).expect("installed").subject();
+    assert!(
+        registry
+            .mirror()
+            .expect("a mirror")
+            .enforces(&subject, &CapabilityKind::LocalStorage)
+    );
+    drop(registry);
+    drop(running);
+    // The next start: same binding, nothing recorded, nothing asked.
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at_with(&home, &db))
+        .await
+        .expect("bound")
+        .expect("not none");
+    assert!(!crate::plugins::rebind::pending(&root), "not a change");
+    let registry = registry_over(&db, running.icanhaz.clone());
+    registry.load_plugins().await.expect("loaded");
+    crate::plugins::mirror::reconcile_once(registry.mirror().expect("a mirror"), &running.icanhaz)
+        .await
+        .expect("held read");
+    let asked = crate::plugins::rebind::ask_again(&registry, &root)
+        .await
+        .expect("nothing");
+    assert!(asked.is_empty(), "not at every start");
+    drop(registry);
+    drop(running);
+    daemon.stop().await;
 }

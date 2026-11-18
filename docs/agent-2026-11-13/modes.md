@@ -846,9 +846,10 @@ the tray off, and a child approves the manifest again. So:
   missing `icanhazd` binary is an outage too, not a reason to run as
   `off`.
 - Up is allowed: a data directory that ran a child binds to the user's
-  daemon at the first start that finds one. The plugins' grants are asked
-  again there, of the human; the child's store stays on disk, unused and
-  unmigrated.
+  daemon at the first start that finds one. Installed plugins it holds
+  nothing for are asked for there, of the human (built in mission 8's
+  fix round: `rebind`; before it, nothing asked); the child's store stays
+  on disk, unused and unmigrated.
 - The operator steps down on purpose with `--plugins-icanhaz child` (or
   `off`), which is theirs to do; the log line says the recorded daemon is
   being ignored.
@@ -1082,12 +1083,14 @@ At that start, once:
    and the saved mirror of that daemon's grants are removed (a child must
    not serve from another daemon's grants). Not kept "in case it comes
    back": a daemon that returns is found by the next start, as stepping
-   up finds any daemon, and asks the human again.
+   up finds any daemon, and serves what its own store holds (the human
+   granted it there and did not revoke it); only a plugin it holds
+   nothing for is asked for.
 3. `auto` resolves as a data directory with no record does: a child if an
    `icanhazd` is found or a child's store exists, else no icanhaz, said.
-4. On the child the plugins' grants are asked again, as stepping up asks
-   them of the human: witm holds no token of the old daemon's and
-   requests each plugin's manifest afresh; the child answers as an owned
+4. On the child, each installed plugin it holds nothing for is asked for
+   its manifest's capabilities, as `plugin add` asks (corrected after the
+   critique: see "After the critique"); the child answers as an owned
    daemon does (the install is the consent, m70). A child's store from
    before the step up is its own record and is used as it stands: what
    its operator narrowed or revoked there is still narrowed or revoked.
@@ -1170,7 +1173,7 @@ the lead).
   pin (`PinFile::forget`); a failure of either is an outage, said, and
   the next start tries again. Copy first, pin last: a crash between them
   leaves the pin, so the next start steps down again.
-- **Step 4 is not true of the code.** The design says witm "requests each
+- **Step 4 was not true of the code** (built since: "After the critique"). The design says witm "requests each
   plugin's manifest afresh" on the child, "as stepping up asks them of the
   human". Neither happens: a start loads installed plugins from the
   database and the mirror says what is held; nothing asks a daemon for an
@@ -1258,4 +1261,15 @@ boundary, as the design says.
   binding stands as an outage.
 - **A missing home** (critique A 4) is gone only under a parent that
   exists, is a directory, is this uid's and writable by no one else.
+- **What "asked again" means** (the lead's decision on A3's step 4). At
+  a start whose binding changed (stepped down, stepped up, a first bind
+  to the user's daemon, a first child), recorded first in
+  `icanhaz-rebound` beside the pins, `witm run` asks the new daemon, in
+  the background after the first reconcile, for each installed plugin it
+  holds **nothing** for, as `plugin add` does (`plugins/rebind.rs`); a
+  plugin it holds anything for is left as the daemon has it. The marker
+  is cleared once every plugin was asked, so a crash between asks at the
+  next start, once. Edge, said and not solved: the daemon keeps no record
+  of a revocation, so a plugin all of whose grants were revoked there is
+  asked again.
 

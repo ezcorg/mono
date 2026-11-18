@@ -1384,6 +1384,17 @@ impl ResolvedCli {
             registry
                 .await_first_reconcile(crate::plugins::mirror::FIRST_RECONCILE)
                 .await;
+            // A start whose binding changed asks the daemon again for the
+            // installed plugins it holds nothing for, in the background (a
+            // human at a tray may take a while); never blocking the start.
+            if icanhaz.is_some() && crate::plugins::rebind::pending(&app_dir) {
+                let (registry, app_dir) = (Arc::clone(&registry), app_dir.clone());
+                tokio::spawn(async move {
+                    if let Err(err) = crate::plugins::rebind::ask_again(&registry, &app_dir).await {
+                        warn!("icanhaz: the installed plugins could not be asked for again: {err:#}");
+                    }
+                });
+            }
             Some(registry)
         } else {
             None

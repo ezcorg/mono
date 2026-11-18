@@ -1197,6 +1197,18 @@ impl Mirror {
 
     /// The token and daemon scope of the grant held for `subject`'s `kind`,
     /// enforced or not.
+    /// Whether the daemon holds anything for `subject` (any grant, live or
+    /// not): what decides whether a start whose binding changed asks for
+    /// the plugin's capabilities again (`crate::plugins::rebind`).
+    pub fn holds_anything_for(&self, subject: &str) -> bool {
+        let st = self.state();
+        st.entries.values().any(|e| {
+            e.held
+                .as_ref()
+                .is_some_and(|h| h.subject.as_deref() == Some(subject))
+        })
+    }
+
     pub fn held_for(&self, subject: &str, kind: &CapabilityKind) -> Option<(String, ezcap::Scope)> {
         let st = self.state();
         Self::best(&st, subject, kind).map(|(t, h)| (t.to_string(), h.daemon.clone()))
@@ -1696,7 +1708,9 @@ impl Mirror {
 /// what is known of whose it is), in one transaction: what `auto` does
 /// when it steps down from a daemon that is gone (`modes.md`, "Mission
 /// 8"), so no later daemon serves from that one's word, not even the same
-/// daemon reinstalled (which is asked again, as any daemon stepped up to).
+/// daemon reinstalled (which serves what its own store holds when bound
+/// again; a plugin it holds nothing for is asked for again:
+/// `crate::plugins::rebind`).
 pub async fn forget_saved(db: &crate::db::Db) -> anyhow::Result<()> {
     use anyhow::Context as _;
     let mut tx = db.pool.begin().await.context("begin removing the copy")?;

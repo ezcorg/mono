@@ -308,12 +308,13 @@ is forgotten (its pin and the saved copy of its grants removed, said
 once at warn), and `auto` resolves as with no record: a child, else
 none. Every doubt (a malformed record, one with group access, a home
 others can write, an unreadable path) is an outage, said with its reason.
-A one-off command (`witm plugin add`) never steps down. On the child the
-installed plugins hold nothing of the old daemon's until they are added
-again. `--plugins-icanhaz child` or `off` steps down on purpose (and says
-the recorded daemon is ignored). A daemon appearing while a child serves
-is used at the next start, where the plugins' grants are asked again of
-its human (an installed plugin's, when it is added again). A root `witm` finds root's daemon only; it reaches a user's tray with
+A one-off command (`witm plugin add`) never steps down. At a start whose
+binding changed (a step down, a step up, a first bind), the new daemon is
+asked, in the background, for each installed plugin it holds nothing for,
+as `plugin add` asks (a child approves, the tray asks its human); what it
+holds already is left as it is. `--plugins-icanhaz child` or `off` steps
+down on purpose (and says the recorded daemon is ignored). A daemon
+appearing while a child serves is used at the next start. A root `witm` finds root's daemon only; it reaches a user's tray with
 `--plugins-icanhaz unix:<path>` and `--plugins-icanhaz-pin`.
 
 For a child (`child`, or `auto` resolved to one):

@@ -1008,6 +1008,13 @@ async fn start_auto(
         .await
         {
             Ok(icanhaz) => {
+                // Bound to a daemon this data directory had no pin for: a
+                // changed binding, whose plugins are asked for again
+                // (critique A 6).
+                if !*recorded && serve {
+                    crate::plugins::rebind::mark(instance_root, "bound to the user's daemon")
+                        .context("record the changed binding")?;
+                }
                 say(&resolution, "the user's daemon");
                 return Ok(Some(Running {
                     icanhaz,
@@ -1035,6 +1042,14 @@ async fn start_auto(
     }
     match &resolution.to {
         icanhaz_auto::Resolved::Child { bin: Some(bin) } => {
+            // A child in a directory that never had one: a changed binding
+            // (critique A 6). `plugin add` on a fresh install made the store
+            // and asked already, so this is a start after `off` or a step
+            // down (marked there).
+            if serve && !dir.join("icanhaz.db").exists() {
+                crate::plugins::rebind::mark(instance_root, "a first child")
+                    .context("record the changed binding")?;
+            }
             say(&resolution, "a child");
             let running = start_child(options, instance_root, overrides, serve, bin, dir)
                 .await
@@ -1084,18 +1099,15 @@ async fn start_auto(
 /// why and what does not carry over; (2) the binding forgotten, the saved
 /// copy of that daemon's grants first and the pin last, so a failure
 /// between them leaves the pin and the next start tries again; (3) the
-/// rest of the table, already in `resolution`. The design's (4), the
-/// plugins' grants asked afresh of the child, is not what a start does:
-/// an installed plugin holds nothing there until it is added again, as
-/// after a step up (`modes.md`, "As built").
+/// rest of the table, already in `resolution`; (4) the changed binding
+/// is recorded (`rebind::mark`, first of all), and once the new daemon's
+/// session is proved and `held` read, installed plugins it holds nothing
+/// for are asked for again (`rebind::ask_again`).
 ///
 /// Not at a one-off command's start (`serve` false: `witm plugin add`
 /// beside a proxy that may be running), nor without the database: then it
 /// is an outage, said, and the proxy's next start steps down. Nor when
 /// forgetting fails: an outage, said with the reason.
-// TODO: re-ask an installed plugin's grants at a daemon that holds none of
-// them, once the lead decides whether a start may (a prompt at a tray for
-// each plugin; a child approving silently).
 async fn step_down(
     resolution: icanhaz_auto::Resolution,
     gone: icanhaz_auto::Gone,
@@ -1129,6 +1141,11 @@ async fn step_down(
         Ok(pins) => pins,
         Err(err) => return outage(format!("its pin cannot be forgotten ({err:#})")),
     };
+    // The binding changes here: remembered first, so a process that dies
+    // between this and asking still asks at the next start (critique A 6).
+    if let Err(err) = crate::plugins::rebind::mark(instance_root, "stepped down") {
+        return outage(format!("the change cannot be recorded ({err:#})"));
+    }
     if let Err(err) = crate::plugins::mirror::forget_saved(db).await {
         return outage(format!(
             "the saved copy of its grants cannot be removed ({err:#})"
@@ -1145,7 +1162,8 @@ async fn step_down(
         "icanhaz: the user's daemon this data directory bound to (at {}, identity {}) is no \
          longer installed: {}. witmproxy goes back to {goes_to}; its pin and the saved copy of \
          its grants are removed, and grants and revocations made at that daemon do not carry \
-         over: an installed plugin holds nothing until it is added again (`witm plugin add`)",
+         over: grants made at the old daemon are that daemon's; a plugin the new one knows \
+         nothing of is asked for again",
         gone.socket.display(),
         icanhaz_client::session::fingerprint(&gone.pinned),
         gone.why
