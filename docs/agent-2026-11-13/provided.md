@@ -947,7 +947,8 @@ forwarding, failing first); witmproxy
 `a_storage_grant_stops_once_at_the_switch_and_then_outlives_the_plugin_world`
 (a real daemon: the stop at the switch, then a witmproxy session
 declaring other plugin bytes and a proxy restart, the grant reading
-throughout). The design asked for `icanhaz witmproxy storage get` as the
-holder; that command asks and releases a grant per call, so it holds
+throughout). The design asked for `icanhaz witmproxy storage get` (now
+`witm host storage get`) as the holder; that command asks and releases a
+grant per call, so it holds
 nothing across a restart: the holder is a program with its own grant,
 as `served_through_*` use.
