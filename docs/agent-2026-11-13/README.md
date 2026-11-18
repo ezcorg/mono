@@ -328,27 +328,86 @@ tested and not reached `docs/agent-2026-11-13/designs-9/built.md` on
 that branch. Nothing in this document's tables depends on it, and the
 gates and the final pass here were run without it.
 
-As of 10:45Z it holds 17 commits (tip `696bd255`; the bundle verified):
-**the system done** (one 28px row in the outline, the tree, links and
-the menus, in the chrome's own face; every text at 4.5:1 or better in
-both themes; the current row a tint with a bar that outranks hover; a
-2px ring with the tint kept under it; a new `visible.test.ts` case that
-failed 40 checks in light and 41 in dark on the base) with four of the
-items CSS could not do (the note's title left out of the outline; the
-tree without `.md` and without the internal `comments/` folder; menus
-marking the pointed-at row apart from the keyboard's; the outline's
-first row clear of the rail's fold); **pane bar A in part** (tabs say
-their notes' names, with the shortest folder that tells two same-named
-notes apart, which gives way before the name; the floor a token, still
-four characters; mission 8's `pane-bar.test.ts`, 22 cases, unchanged);
-**the rail in part** (the outline's current row follows the pane's own
-scroll, where it had marked the window's last heading; type-ahead in
-the tree; the outline one Tab stop with arrows; the two lists scroll
-apart). Its whole Chromium suite: 1,403 passed, 3 failed (two fail on
-this branch too; the third passed alone); eznote's `test:all` with E's
-rules passed. 112 before and after shots. Still being worked on while
-the window lasts: the fold into "N more", the shown tab's label, the
-strip's keys, the rail's narrow layout.
+As of 12:20Z it holds 39 commits (tip `bf5fa360`; the bundle verified),
+214 shots and has been read once by a fresh Opus reader as a user of
+the app, with one fix round after. `built.md` on that branch opens with
+the same account, item by item.
+
+**Finished** (built, a test that failed first, shots before and after):
+
+- **The system** (P's 1.1 to 1.3, 1.5, 1.7): one 28px row in the
+  outline, the tree, links, the menus and the palette, in the chrome's
+  own face; every text at 4.5:1 or better in both themes; the current
+  row a tint with a bar that outranks hover; a 2px ring with the tint
+  kept under it (also on the comment cards and the tabs); menus mark
+  the pointed-at row apart from the keyboard's; the comments' room no
+  longer moves the note's column.
+- **The rail** (3.1 to 3.3): the tree without `.md`, without a glyph on
+  a note's row and without the internal `comments/` folder; type-ahead;
+  a long name whole on focus; the note's title left out of the outline;
+  the outline one Tab stop with arrows, its current row following each
+  pane's own scroll (it had marked the window's last heading); the two
+  lists scroll apart; a narrow layout.
+- Comment documents no longer appear among the backlinks or in the
+  palette.
+
+**Half-done** (what is missing in brackets):
+
+- **Pane bar A, the names** (2.1): tabs say their notes' names, twins
+  told apart by the shortest folder, which gives way before the name;
+  the shown tab's name at rest; the focus line; the × at rest. [No note
+  glyph on tabs; tabs are not 28px; the head is not in the chrome's
+  face: tried and reverted, because the strip's floors are in `ch`.]
+- **The floor and the fold** (2.2): tabs that do not fit at the floor
+  fold into "N more", farthest from the shown tab first. **Opt-in**
+  (`createWorkspace({ foldTabs: true })`, the demo's `?tabs&fold`), off
+  by default, so mission 8's three stages (C6) remain what a user gets
+  until the maintainer picks the fold. [The list cannot close a tab and
+  has no type-ahead; the floor is a token still at four characters.]
+- **The strip's keys** (2.3): one Tab stop, arrows from the field's
+  ends, Home and End, Delete with the focus kept, Escape to the note.
+  [End lands on "+"; the focus order from pane to pane is unchecked.]
+- **The rail's surface** (1.4): the controls are off the rows. [The
+  surface's colour is a token only.]
+
+**Not started**: shipping Inter (1.6, an open question on P's page), comments A,
+links B, the menus' redesign, history A.
+
+**The reader's verdict and findings** (its own worktree at `0f3fc992`;
+the seeded vault plus twins, a deep note and a 70-character name; both
+themes; 1440, 700 and 480; one pane and two; keys and pointer; its 56
+shots are in `/work/handoff/shots-9/panes/reader/`): "I'd take it after
+one fix round. The rows, the menus, the outline and the tree are
+clearly better, and the tab names are right. But by default the fold
+folds away every tab at narrow widths, and two keyboard paths drop or
+confuse the focus."
+
+| # | finding | where it went |
+|---|---|---|
+| 1 | the fold hid every tab at 700, 480 and in a 720px pane, beside 350px of empty bar, and replaced C6's scroll stage | fixed, `203c7726`: folds only what does not fit; opt-in, off by default |
+| 2 | Delete on a tab dropped the focus to the page | fixed, `e33e8298`: the tab in its place, else the field |
+| 3 | two menus open at once when Tab left the field | fixed, `debcc07e` |
+| 4 | the strip jumped when the field took the focus | fixed, `1b9571a2`: the field keeps its width until something is typed |
+| 5 | at 480 in a split the count took the shown tab's name | half-done, `c9182d3e`: the count shortens to "N ▾"; the left pane shows "S…", the right pane beside the theme switch is still its glyph alone |
+| 6 | the fold's list cannot close a tab; no type-ahead | not done |
+| 7 | End lands on "+", not the last tab | not done |
+| 8 | a click on a shrunk tab's end hits its hidden × and closes it; the tabs then widen under the pointer | not done |
+| 9 | minor: the rail's fold button's Tab order; "+" and the chevron of the tree not visible at 700; Escape in the tree hides the tree; Escape after "New folder" keeps the folder | the Tab order fixed (`81903cb6`); the rest not done |
+
+**Gates there.** After the fix round: the workspace's and the pane
+bar's five test files (45 tests) and codeblock's `tab-strip.test.ts`
+(4) pass; both typechecks clean. The whole Chromium suite was last run
+before the round, on `0f3fc992`: 1,417 passed, 5 failed (two
+`codeblock-shadow` cases that fail on this branch too; three that
+passed when run alone); eznote's `test:all` passed there (3 and 20).
+Mission 8's `pane-bar.test.ts` cases run with the fold off, as a user
+gets it.
+
+**To try it**: `git fetch /work/handoff/panes.bundle
+agent/panes-2026-11-18` into a clone that has this branch; in
+`src/typescript/markdown-editor`, `pnpm dev`, then `?tabs` or
+`?tabs&fold` (built.md, "How to run it", has the packages to build
+first).
 
 ### Mission 9's reviews, and where each finding went
 
