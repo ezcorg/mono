@@ -2681,3 +2681,18 @@ Store busy (`store-busy`), found while fixing:
   maximize under openbox in either mode (the first press's window move
   takes its release), as it would not with Tauri's own drag region.
   Both to check under mutter.
+## Mission 8, fix round B (found on the way)
+
+- annotate's settings save without the rubric being parsed: labels that
+  do not cover the default policy (three labels, policy naming
+  `addictive`) are stored, and the annotator then has no rubric. The
+  tray now says "the stored rubric does not parse" beside the model;
+  `Declared::set` could run `Rubric::from_settings` for annotate and
+  refuse it with the parser's line.
+- The critic's run had built in this worktree's `target/` from another
+  path (`/work/wt/m8-crit-b`): build scripts there baked that path in
+  (`icanhaz-broker`'s, via `CARGO_MANIFEST_DIR`), and the next build
+  here failed reading the critic's tree. `cargo clean -p` of the
+  icanhaz crates fixed it (15 GB rebuilt). One target per worktree.
+- `check-witmproxy.sh` is not in B's gates, but `witm host` (host B 8)
+  is witmproxy code: run it when B lands.
