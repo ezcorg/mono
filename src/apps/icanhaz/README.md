@@ -623,8 +623,22 @@ An application can serve interfaces of its own through the daemon
 (`applications.declare` with `serve`; `docs/agent-2026-11-13/provided.md`).
 Another program calls them with a `provided` grant of the one function
 (consent shows the application, the kind and what it is pinned to),
-through the daemon. The application brings its own command line for
-that; icanhaz does not know any one application's interfaces.
+through the daemon. From the command line, `icanhaz call` calls any of
+them with no stubs compiled in (`docs/call.md`): the types are the
+application's own declaration, read from the daemon as the operator;
+arguments and results are WAVE, the component model's value notation;
+the grant is asked for like any caller's and given back after.
+
+```sh
+icanhaz call notes example:notes/store@0.1.0 get '"shopping"'
+icanhaz call notes example:notes/store put '"shopping"' '{title: "Shopping", tags: ["home"], body: some("milk")}'
+icanhaz call notes example:notes/store get '"shopping"' --pin alice     # an interface granted only pinned
+```
+
+It exits 2 when the daemon refuses the grant and 3 on a deadline
+(`--consent-timeout`, 120 s; `--timeout`, 30 s). Functions that take or
+return a resource or a stream are refused: the command calls value-only
+functions.
 
 ## The tray
 

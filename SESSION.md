@@ -2696,3 +2696,22 @@ Store busy (`store-busy`), found while fixing:
   icanhaz crates fixed it (15 GB rebuilt). One target per worktree.
 - `check-witmproxy.sh` is not in B's gates, but `witm host` (host B 8)
   is witmproxy code: run it when B lands.
+
+## Mission 8, `icanhaz call` (found on the way)
+
+- A `witm run --plugins-icanhaz child --plugins-icanhaz-consent surface`
+  killed with SIGTERM left its child `icanhazd` running (three times in
+  a row, holding the approval port 7779, so the next run's child could
+  not start). Seen from a script's `kill`; not looked into.
+- `docs/call.md` says the arguments' bound is 4 MiB, "the daemon's own
+  cap on a forwarded call's parameters"; the daemon's cap
+  (`provided_serve::MAX_PARAMS`) is 1 MiB. The command checks the
+  daemon's constant; the design's number wants correcting.
+- My B fix round put `set_discovery`'s doc between `on_served`'s doc and
+  its function in `broker/src/applications.rs` (around line 1041): the
+  first lines of `on_served`'s doc now read as `set_discovery`'s. Left
+  for after A5's rewrite of that file.
+- `icanhaz call` after a consent deadline (exit 3) leaves the request
+  parked at the daemon: a human who approves it later issues a grant to
+  a connection that is gone. It holds nothing, but it is listed until it
+  lapses.

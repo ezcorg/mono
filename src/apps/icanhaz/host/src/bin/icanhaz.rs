@@ -161,7 +161,9 @@ struct CallArgs {
     function: String,
     /// The arguments after the grant, one WAVE value each, in order:
     /// `'"text"'`, `42`, `'{title: "a", tags: ["b"]}'`, `'some(none)'`.
-    #[arg(allow_hyphen_values = true)]
+    /// A negative number is taken as one (`-128`); the flags may come
+    /// before or after.
+    #[arg(allow_negative_numbers = true)]
     args: Vec<String>,
     /// What the grant is pinned to, for an interface that requires it.
     #[arg(long)]

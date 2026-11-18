@@ -476,6 +476,21 @@ witm host storage keys --plugin <subject> seen/ --daemon …           # one key
 witm host storage get  --plugin <subject> seen/a --daemon …          # the value's bytes
 ```
 
+Any program can call them without stubs with `icanhaz call` (icanhaz's
+README, "What applications serve"): the types are read from the daemon,
+values are WAVE. Run against a `witm run --plugins-icanhaz child
+--plugins-icanhaz-consent surface` with one plugin installed (each grant
+approved at the child's page, `http://127.0.0.1:7779`):
+
+```console
+$ icanhaz call witmproxy witmproxy:host/plugins installed --daemon unix:$HOME/.local/state/witmproxy/icanhaz/icanhazd.sock
+ok([{id: "ezco/wasm-test-component", publisher: "7a65d33f11fa599d1a708a14029e3ff0", version: "0.0.1", enabled: true, capabilities: […]}])
+$ icanhaz call witmproxy witmproxy:host/plugin-storage get '"seen/a"' --pin ezco/wasm-test-component@7a65d33f11fa599d1a708a14029e3ff0 --daemon unix:…
+ok(none)
+$ icanhaz call witmproxy witmproxy:host/plugin-storage get '"seen/a"' --daemon unix:…   # no pin: exit 2
+icanhaz call: the daemon did not grant it: Denied::Unsupported("`witmproxy:host/plugin-storage@0.1.0` is granted only pinned (to what at `witmproxy`)")
+```
+
 witmproxy saves its copy in its database: a start with the daemon away
 serves from it (after waiting up to 3 s for the daemon, and saying so in the
 log), and the copy's budget counters survive the restart. The tray does not
