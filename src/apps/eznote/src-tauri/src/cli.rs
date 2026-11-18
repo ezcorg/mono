@@ -93,6 +93,15 @@ pub struct Args {
     /// Say what is opened, and why, on standard error.
     #[arg(short, long)]
     pub verbose: bool,
+
+    /// Linux: how the window is decorated, instead of the guess from the
+    /// desktop (client: GTK's frame and the app's controls; plain: no
+    /// frame, the app's controls; bare: no frame, no controls, for tiling
+    /// compositors; system: the compositor's title bar). Wins over
+    /// EZNOTE_DECORATIONS. Read when the app starts; a running eznote keeps
+    /// its mode.
+    #[arg(long, value_name = "MODE", ignore_case = true)]
+    pub decorations: Option<crate::decorations::Mode>,
 }
 
 /// How a missing PATH is treated.
@@ -721,5 +730,31 @@ mod tests {
         assert_eq!(args(&["--create", "--no-create"]).create(), Create::Never);
         assert_eq!(args(&["--no-create", "--create"]).create(), Create::Always);
         assert_eq!(args(&["-psn_0_12345"]), Args::default());
+    }
+
+    #[test]
+    fn decorations_take_a_mode_name_in_any_case_and_nothing_else() {
+        use crate::decorations::Mode;
+        assert_eq!(args(&[]).decorations, None);
+        assert_eq!(
+            args(&["--decorations", "bare"]).decorations,
+            Some(Mode::Bare)
+        );
+        assert_eq!(
+            args(&["--decorations=Plain"]).decorations,
+            Some(Mode::Plain)
+        );
+        assert_eq!(
+            args(&["--decorations", "SYSTEM", "notes/plan.md"]).decorations,
+            Some(Mode::System)
+        );
+        // Not a mode: a usage error (clap's, status 2), naming the modes.
+        let refused =
+            Args::parse_from_argv(["eznote", "--decorations", "tiling"]).expect_err("not a mode");
+        assert_eq!(refused.kind(), clap::error::ErrorKind::InvalidValue);
+        assert!(
+            refused.to_string().contains("client, plain, bare, system"),
+            "{refused}"
+        );
     }
 }

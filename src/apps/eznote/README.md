@@ -31,42 +31,110 @@ its front matter the first time it is opened.
 ## The title bar on Linux
 
 On Linux the row of tabs and the theme toggle is the window's title bar,
-and no mode shows title text unless asked to. The mode is chosen at
-start (`src-tauri/src/decorations.rs`):
+and no mode shows title text unless asked to. The mode is chosen once,
+when the app starts (`src-tauri/src/decorations.rs`):
 
-- **client**, where `XDG_CURRENT_DESKTOP` names GNOME, Unity, Budgie,
-  Pantheon or COSMIC (desktops whose apps draw their own header bars):
-  GTK's own frame with an empty title bar. GTK is given an empty, hidden
-  title bar before the window is first shown, so it still draws the
-  window's client-side frame (its shadow and resize borders where the
-  desktop has a compositor) and nothing else.
-- **plain**, anywhere else (KDE, Xfce, sway, i3, Hyprland, unknown): no
-  frame at all (`decorations: false`). The window is resized from its
-  edges by Tauri's undecorated resizing (a press within a few pixels of
-  an edge); there is no shadow and the corners are square.
-- **system**, only with `EZNOTE_DECORATIONS=system`: the compositor's
-  own frame and title, and no controls of the app's (for a person who
-  wants their window manager's bar).
+| mode | when | frame | controls | who resizes | who moves | title text |
+|---|---|---|---|---|---|---|
+| `client` | `XDG_CURRENT_DESKTOP` names GNOME, Unity, Budgie, Pantheon or COSMIC | GTK's own client-side frame (shadow, resize borders), its title bar empty and hidden | the app's, in the row, as GTK's `gtk-decoration-layout` says | GTK's frame | a press on the row's empty part (`start_dragging`); a double press maximizes | none |
+| `plain` | a stacking desktop that is not GNOME's (KDE, Xfce, labwc, wayfire), or an unknown one | none (`decorations: false`); square corners, no shadow | the app's, as in `client` (see below for which) | the app: a press within 5px of an edge (Tauri's undecorated resizing) | as in `client` | none |
+| `bare` | a tiling compositor (below), or a bare session's socket when `XDG_CURRENT_DESKTOP` is empty | none | none | the compositor (its layout; a floating window by its own binding, such as Hyprland's Super + right drag or `resize_on_border`) | the compositor; a press on the row's empty part still asks (a floating window moves, a tiled one stays); a double press does nothing | none |
+| `system` | only when asked | on X11 the window manager's; on Wayland a GTK header bar of Tauri's (tao's `WlHeader`: GTK 3 asks no Wayland compositor for a frame) | the frame's (on Wayland always minimize, maximize and close: tao fixes that header bar's layout) | the frame | the frame's title bar (and the row, as above) | the frame's: the vault's name |
 
-In `client` and `plain` the app draws the window controls at the row's
-ends, those GTK's `gtk-decoration-layout` names on the side it puts them
-(GNOME: close at the end; Ubuntu: minimize, maximize, close; elementary:
-close at the start), following a change made in GNOME Tweaks while
-running; maximize shows restore while maximized. A press on the row
-where there is no control moves the window, a double press maximizes or
-restores it. `EZNOTE_DECORATIONS=client`, `=plain` or `=system`
-overrides the guess. The window title (what a task switcher shows) is
-the vault's name alone (`eznote` for the default vault, `notes` for
-another, `(read-only)` after). macOS keeps its overlay title bar with
-the traffic lights at the row's start; Windows keeps the system's title
-bar over the row (unchanged).
+Which desktop gets which mode, and why (`DESKTOPS` in `decorations.rs`;
+the first name of `XDG_CURRENT_DESKTOP`'s colon-separated list that is
+here decides, without regard to case: `Hyprland:wlroots` is Hyprland,
+`ubuntu:GNOME` is GNOME):
 
-Not done or not seen here (a VM with Xvfb and openbox; no GNOME, no
-mutter and no Wayland session was run): the shadow and resize borders
-under mutter, the layout following GNOME Tweaks live, a Wayland
-session, and the window menu (a right click on GNOME's own header bar;
-the row does not open it). Alt+F7 and Alt+F8 are mutter's own keys and
-need no title bar.
+| desktop | mode | why |
+|---|---|---|
+| GNOME, Unity, Budgie, Pantheon, COSMIC | `client` | their own apps draw header bars; mutter draws none for a window that has its own |
+| Hyprland, sway, river, niri, dwl | `bare` | tiling Wayland compositors: windows are tiled, closed and moved by the compositor's keys, which draw no buttons and need none |
+| i3, bspwm, dwm, xmonad, qtile, herbstluftwm | `bare` | tiling window managers (X11; qtile both), the same |
+| awesome | `bare` | its default configuration floats windows but draws its own title bar, with its buttons, around each: the app's would be a second set |
+| KDE, XFCE | `plain` | stacking desktops: windows float and are resized by their edges |
+| labwc, wayfire | `plain` | stacking Wayland compositors (labwc is openbox-like; wayfire's tiling is an optional plugin) |
+| anything else, or none | `plain` | (and none named: the hints below first) |
+
+When `XDG_CURRENT_DESKTOP` is empty or unset (a compositor started from a
+TTY, or by a display manager that does not export it), the variables a
+tiling compositor sets for every process it starts decide `bare`:
+`HYPRLAND_INSTANCE_SIGNATURE` (Hyprland), `SWAYSOCK` (sway), `I3SOCK`
+(i3, and sway), `NIRI_SOCKET` (niri). A named desktop is believed over
+them (sway run inside GNOME is GNOME's).
+
+**The override**, both ways: `eznote --decorations <mode>` (client,
+plain, bare, system; any case) for the app's run, and
+`EZNOTE_DECORATIONS=<mode>` for a session (Hyprland:
+`env = EZNOTE_DECORATIONS,plain` in `hyprland.conf`). The command line
+wins over the variable: it is the nearer and the more deliberate of the
+two. A variable that names no mode is said once on standard error and
+ignored (the guess stands); a flag that names none is a usage error. The
+mode is the app's: a later `eznote --decorations …` reaches the running
+app (it stays resident when its window closes), which keeps its mode and
+says so; quit it to change. The app says once on standard error what it
+chose and why (`eznote: window decorations: Bare (XDG_CURRENT_DESKTOP
+names Hyprland), controls at the start [], at the end []`). There is no
+setting in the app for it: the mode is chosen before the first window
+and the vault it shows exist, and a vault's `.settings/` follows the
+vault to other machines, where the desktop may differ.
+
+`bare` also takes Tauri's undecorated resizing off the window: in a
+tiling session a press within 5px of an edge (the scrollbar's outer
+pixels, a tab pressed at the row's top) asked the compositor to resize
+the window, which a tiled window's compositor does not do (sway acts on
+it for a floating window only; Hyprland's answer was not seen here), and
+GDK drops its own grab of the press on asking (`gdk_seat_ungrab` in
+`gdk_wayland_window_begin_resize_drag`). A floating window is resized by
+the compositor's own binding instead. Tauri has no switch for it; `detach_edge_resizing`
+finds its two handlers on the web view by their order and disconnects
+them, and if it finds another shape (a Tauri upgrade) it leaves them and
+says so on standard error.
+
+**Why only a close button was drawn under Hyprland** (before `bare`, in
+`plain`). On Wayland GTK 3 reads `gtk-decoration-layout` from GSettings'
+GNOME key `org.gnome.desktop.wm.preferences button-layout` whatever the
+desktop (`gdk/wayland/gdkscreen-wayland.c`), and on X11 from the
+desktop's settings daemon (XSETTINGS), else from its own default,
+`menu:minimize,maximize,close`. The key's default is GNOME's
+`appmenu:close`, and a distribution's own default can be given to its
+desktop only (GLib's per-desktop overrides, matched against
+`XDG_CURRENT_DESKTOP`): Ubuntu's three buttons are, as far as we know,
+given that way to `ubuntu` sessions, so under Hyprland on Ubuntu GTK
+reported `appmenu:close` and the page drew a lone X. Reproduced here
+under a headless sway with GNOME's schema and a stand-in for Ubuntu's
+override (`[org.gnome.desktop.wm.preferences:ubuntu]`): with
+`XDG_CURRENT_DESKTOP=ubuntu:GNOME` GTK reports the three, with
+`Hyprland` the close alone. On your desktop,
+`gsettings get org.gnome.desktop.wm.preferences button-layout` in the
+Hyprland session, and again with `XDG_CURRENT_DESKTOP=ubuntu:GNOME`
+before it, shows the two values.
+
+So `plain` (which is not GNOME) no longer follows that key where nobody
+set it: on Wayland, the key at its default (no value in the user's
+dconf, or no GNOME schema at all) gives GTK's own default, the three
+controls at the end, as an X11 session with no settings daemon does; a
+value someone set (GNOME Tweaks, KDE's GTK settings module, `gsettings
+set`) and X11's XSETTINGS are followed as before. `client` follows GTK's
+layout as read, whatever its source (on GNOME's desktops the key is the
+desktop's own): GNOME's close at the end, Ubuntu's three, elementary's
+close at the start, following a change made in GNOME Tweaks while
+running; maximize shows restore while maximized. The window title (what
+a task switcher shows) is the vault's name alone (`eznote` for the
+default vault, `notes` for another, `(read-only)` after). macOS keeps
+its overlay title bar with the traffic lights at the row's start;
+Windows keeps the system's title bar over the row (unchanged).
+
+Not done or not seen here (a VM: Xvfb with openbox, and a headless sway
+on Wayland with software rendering, no GPU and no input device): no
+Hyprland (it needs a GPU session), no mutter, no KDE; the shadow and
+resize borders under mutter; a floating window in a tiling compositor
+moved by a press on the row, or resized by the compositor's binding; the
+compositor's answer to a press at a `plain` window's edge; the layout
+following GNOME Tweaks live; Ubuntu's own override file (a stand-in with
+the same group was used); a HiDPI or fractional scale on a real screen
+(the browser suite emulates 125%, 150% and 200%). Alt+F7 and Alt+F8 are
+mutter's own keys and need no title bar.
 
 ## What of the editor is on
 

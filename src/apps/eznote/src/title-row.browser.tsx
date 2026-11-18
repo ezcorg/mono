@@ -12,10 +12,19 @@ import { render } from "solid-js/web";
 import { memoryVfs } from "@joinezco/storage";
 import { Vault } from "@joinezco/vault";
 import { createWorkspace, type Workspace } from "@joinezco/markdown-editor";
-import { ThemeToggle, WindowChrome, WindowControls, windowHandles, type WindowControl } from "./lib/window-chrome";
+import {
+  ThemeToggle,
+  WindowChrome,
+  WindowControls,
+  drawsControls,
+  windowHandles,
+  type Decorations,
+} from "./lib/window-chrome";
 import "./App.css";
 
 const LONG = "the quarterly planning notes for the editor team, with every decision we took and why we took it.md";
+/** Ubuntu's layout (GTK's own default too): three controls at the end. */
+const UBUNTU: Decorations["layout"] = { start: [], end: ["minimize", "maximize", "close"] };
 const EIGHT = ["alpha.md", "beta notes.md", "gamma.ts", "delta.md", "epsilon readme.md", "zeta.css", "eta.md", "theta.md"];
 
 let cleanups: (() => void)[] = [];
@@ -25,9 +34,11 @@ afterEach(() => {
 });
 
 /** eznote's window at `width`: the row's parts as App.tsx draws them
- *  (`mac`: the lights' room at the start), a workspace with `tabs` open in
- *  one pane, or two side by side. */
-async function windowWith(width: number, panes: string[][], mac: boolean, controls?: { start: WindowControl[]; end: WindowControl[] }) {
+ *  (`mac`: the lights' room at the start; `decorations`: Linux's mode and
+ *  GTK's layout, the controls drawn only where App.tsx draws them), a
+ *  workspace with `tabs` open in one pane, or two side by side. */
+async function windowWith(width: number, panes: string[][], mac: boolean, decorations?: Decorations) {
+  const controls = decorations && drawsControls(decorations.mode) ? decorations.layout : undefined;
   const files: Record<string, string> = {};
   for (const set of panes) for (const name of set) files[name] = `# ${name}\n`;
   const vault = await Vault.open(memoryVfs(files), { watch: false });
@@ -253,7 +264,7 @@ describe("eznote's title row", () => {
   // m8 D4: GTK's `gtk-decoration-layout`, as the Rust side reads it
   // (decorations.rs, `parse_layout`, whose table test holds the strings),
   // drawn by the page: those controls, on that side, in that order.
-  const LAYOUTS: [string, { start: WindowControl[]; end: WindowControl[] }][] = [
+  const LAYOUTS: [string, Decorations["layout"]][] = [
     ["appmenu:close (GNOME)", { start: [], end: ["close"] }],
     ["menu:minimize,maximize,close (Ubuntu)", { start: [], end: ["minimize", "maximize", "close"] }],
     ["close,minimize,maximize: (at the start)", { start: ["close", "minimize", "maximize"], end: [] }],
@@ -262,7 +273,7 @@ describe("eznote's title row", () => {
   for (const [name, layout] of LAYOUTS) {
     it(`draws the window controls of ${name}, nothing overlapping, on one line, at 900, 700 and 480`, async () => {
       const found: string[] = [];
-      const { app } = await windowWith(900, [EIGHT], false, layout);
+      const { app } = await windowWith(900, [EIGHT], false, { mode: "client", layout });
       const drawn = (side: string) =>
         [...app.querySelectorAll(`.window-chrome-${side} .window-control`)].map((b) => b.className.replace(/.*window-control-/, ""));
       expect(drawn("start")).toEqual(layout.start);
@@ -335,4 +346,44 @@ describe("eznote's title row", () => {
       expect(calls).toEqual([]);
     });
   }
+  // m9 E1: a tiling compositor (`bare`) and the compositor's own frame
+  // (`system`) get no controls of the page's, whatever layout GTK gave
+  // (Ubuntu's three, here); the row's rules hold without them.
+  for (const mode of ["bare", "system"] as const) {
+    it(`draws no window control in \`${mode}\`, and the row's rules hold at 900, 700 and 480`, async () => {
+      const found: string[] = [];
+      for (const set of [EIGHT, [LONG], ["a.md", "b.md"]]) {
+        const { app } = await windowWith(900, [set], false, { mode, layout: UBUNTU });
+        for (const width of [900, 700, 480]) {
+          app.style.width = `${width}px`;
+          await still(app);
+          const where = `${mode}, ${width}px, ${set.length} tab(s)`;
+          if (app.querySelector(".window-controls, .window-control")) found.push(`${where}: a window control's element`);
+          const labels = [...app.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"));
+          for (const label of ["Minimize", "Maximize", "Restore", "Close"]) if (labels.includes(label)) found.push(`${where}: a button named ${label}`);
+          found.push(...problems(app, where));
+        }
+        cleanups.pop()!();
+      }
+      expect(found).toEqual([]);
+    });
+  }
+
+  it("takes a double press as one move and no maximize where there is no toggle (`bare`)", async () => {
+    const { app, workspace } = await windowWith(900, [["a.md"]], false, { mode: "bare", layout: UBUNTU });
+    const calls: string[] = [];
+    cleanups.push(windowHandles(app, { move: () => calls.push("move") }, "linux"));
+    const strip = bar(workspace.panes()[0].element)!.querySelector(".cm-toolbar-strip")!;
+    const fire = (detail: number) => {
+      const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, detail, clientX: 300, clientY: 10 });
+      strip.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(fire(1)).toBe(true);
+    // The second press: nothing asked of the window, and still no text
+    // selection (prevented).
+    expect(fire(2)).toBe(true);
+    expect(fire(3)).toBe(false);
+    expect(calls).toEqual(["move"]);
+  });
 });

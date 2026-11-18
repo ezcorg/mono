@@ -18,6 +18,8 @@ import {
   ThemeToggle,
   WindowChrome,
   WindowControls,
+  doublePressMaximizes,
+  drawsControls,
   isMac,
   windowHandles,
   type Decorations,
@@ -57,7 +59,8 @@ const LAYOUT_CHANGED = "eznote://decoration-layout";
 
 /** Linux: the title bar's mode and the controls, set by the Rust side
  *  before the page runs (with the root's `is-linux-client`,
- *  `is-linux-plain` or `is-linux-system`); absent elsewhere. */
+ *  `is-linux-plain`, `is-linux-bare` or `is-linux-system`); absent
+ *  elsewhere. */
 const DECORATIONS = (window as unknown as { __EZNOTE_DECORATIONS__?: Decorations }).__EZNOTE_DECORATIONS__;
 
 /** Whether `mode` should render dark right now. */
@@ -82,8 +85,9 @@ function App() {
   let unlisten: (() => void) | null = null;
 
   // The window's controls, when the app draws them (Linux, `client`
-  // and `plain`; `system` leaves them to the compositor's frame).
-  const client = DECORATIONS?.mode === "client" || DECORATIONS?.mode === "plain";
+  // and `plain`; `system` leaves them to the compositor's frame, `bare`
+  // to a tiling compositor's keys).
+  const client = drawsControls(DECORATIONS?.mode);
   const [layout, setLayout] = createSignal<Decorations["layout"]>(DECORATIONS?.layout ?? { start: [], end: [] });
   const [maximized, setMaximized] = createSignal(false);
   const actions = {
@@ -159,9 +163,12 @@ function App() {
     applyTheme(themeMode());
     // The row moves the window where no control is (window-chrome.tsx).
     const win = getCurrentWindow();
+    // A press still asks to move the window in a tiling session (a
+    // floating window moves; the compositor ignores it for a tiled one),
+    // but a double press maximizes nothing there.
     stopHandles = windowHandles(app, {
       move: () => void win.startDragging().catch(() => {}),
-      toggle: () => void win.toggleMaximize().catch(() => {}),
+      toggle: doublePressMaximizes(DECORATIONS?.mode) ? () => void win.toggleMaximize().catch(() => {}) : undefined,
     });
     if (client) {
       // Maximize shows restore while the window is maximized; the layout

@@ -97,13 +97,16 @@ pub fn run() {
         ])
         .setup(move |app| {
             windows::set_verbose(app.handle(), args.verbose);
-            // GTK's decoration layout changed (GNOME Tweaks): every page
-            // told, for the controls it draws (src/decorations.rs).
+            // The title bar's mode, chosen once for the app, the command
+            // line's first (src/decorations.rs). GTK's decoration layout
+            // changed (GNOME Tweaks): every page told, for the controls it
+            // draws.
             #[cfg(target_os = "linux")]
             {
                 use tauri::Emitter;
+                let mode = decorations::chosen(args.decorations).mode;
                 let handle = app.handle().clone();
-                decorations::on_layout_change(move |layout| {
+                decorations::on_layout_change(mode, move |layout| {
                     let _ = handle.emit(decorations::LAYOUT_CHANGED, layout);
                 });
             }

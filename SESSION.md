@@ -2775,3 +2775,22 @@ Store busy (`store-busy`), found while fixing:
   sees the same.
 - The logged-out home page (desktop and mobile) lists no feed items:
   the corpus has search, channel, browse and watch-next, no `home`.
+
+## Mission 9, E (found on the way)
+
+- On Wayland tao gives every window a GTK header bar of its own
+  (`platform_impl/linux/wayland/header.rs`, `WlHeader`) with its
+  decoration layout fixed at `menu:minimize,maximize,close`: eznote's
+  `system` mode on Wayland is that header bar, whatever GTK's setting
+  says, not the compositor's frame.
+- The window controls of `client` and `plain` (28px round targets on the
+  names' line) end on the row's bottom border, as the toggle did before
+  E2: their hover circle touches it. E2 changed the toggle only.
+- The inactive tabs (28px on the same line) end on the border too; they
+  have no fill, so it does not show.
+- Under the headless sway of E3 no pointer input reached the page:
+  `swaymsg seat - cursor press` and `wlrctl pointer click` did nothing
+  (no input device with `WLR_LIBINPUT_NO_DEVICES=1`). A press on the row,
+  a resize by an edge and a double press were not tried there.
+- eznote has no `typecheck` script; the gate's "pnpm typecheck" is
+  `pnpm exec tsc --noEmit -p tsconfig.json` in `src/apps/eznote`.

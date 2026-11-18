@@ -188,6 +188,8 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, launch: Launch) -> tauri::Result<()>
         crate::decorations::Mode::Client => config.visible = false,
         // No frame: the app's controls, Tauri's undecorated resizing.
         crate::decorations::Mode::Plain => config.decorations = false,
+        // No frame and no controls; the edge resizing is taken off below.
+        crate::decorations::Mode::Bare => config.decorations = false,
         crate::decorations::Mode::System => {}
     }
     if registry.verbose {
@@ -249,6 +251,10 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, launch: Launch) -> tauri::Result<()>
             if decorations.mode == crate::decorations::Mode::Client {
                 decorate_by_app(&window)?;
             }
+            #[cfg(target_os = "linux")]
+            if decorations.mode == crate::decorations::Mode::Bare {
+                leave_resizing_to_the_compositor(&window)?;
+            }
             Ok(window)
         });
     if let Err(e) = made {
@@ -265,30 +271,39 @@ fn window_title(vault: &str, read_only: bool) -> String {
     format!("{vault}{}", if read_only { " (read-only)" } else { "" })
 }
 
-/// The decorations the page is told of: the mode for this desktop (or the
-/// override) and, when the app draws the controls, GTK's layout of them.
+/// The decorations the page is told of: the app's mode (chosen at its first
+/// launch: `decorations::chosen`) and the controls GTK's layout gives it.
 #[cfg(target_os = "linux")]
 fn page_decorations() -> crate::decorations::PageDecorations {
-    use crate::decorations::{choose, current_layout, Layout, PageDecorations};
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
-    let wanted = std::env::var("EZNOTE_DECORATIONS").ok();
-    let mode = choose(desktop.as_deref(), wanted.as_deref());
-    let layout = if mode.draws_controls() {
-        current_layout()
-    } else {
-        Layout::default()
-    };
+    use crate::decorations::{chosen, current_layout, PageDecorations};
+    let choice = chosen(None);
+    let layout = current_layout(choice.mode);
     // Said once, at the first window (host review H5: a shot labelled
-    // GNOME's layout showed GTK's own default): the mode and the controls
-    // as parsed from GTK's setting.
+    // GNOME's layout showed GTK's own default; m9 E1: the lone close under
+    // Hyprland): the mode, why, and the controls drawn.
     static SAID: std::sync::Once = std::sync::Once::new();
     SAID.call_once(|| {
         eprintln!(
-            "eznote: window decorations: {:?}, controls at the start {:?}, at the end {:?}",
-            mode, layout.start, layout.end
+            "eznote: window decorations: {:?} ({}), controls at the start {:?}, at the end {:?}",
+            choice.mode, choice.why, layout.start, layout.end
         )
     });
-    PageDecorations { mode, layout }
+    PageDecorations {
+        mode: choice.mode,
+        layout,
+    }
+}
+
+/// A `bare` window: Tauri's undecorated resizing taken off its web view
+/// (`decorations::detach_edge_resizing` says why and how). On the main
+/// thread, where the web view lives; a shape not found is said and left.
+#[cfg(target_os = "linux")]
+fn leave_resizing_to_the_compositor<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
+    window.with_webview(|webview| {
+        if let Err(why) = crate::decorations::detach_edge_resizing(&webview.inner()) {
+            eprintln!("eznote: the window keeps Tauri's edge resizing: {why}");
+        }
+    })
 }
 
 /// A window the app decorates (the `client` mode), built hidden: GTK given
@@ -353,6 +368,19 @@ pub fn second_launch<R: Runtime>(app: &AppHandle<R>, argv: Vec<String>, cwd: Str
         default_vault: &default_vault,
         home: home.as_deref(),
     };
+    // The mode is the app's, chosen when it started (its windows share
+    // GTK's settings, and its first window may be hidden, not closed).
+    #[cfg(target_os = "linux")]
+    if let Some(wanted) = args.decorations {
+        let mode = crate::decorations::chosen(None).mode;
+        if wanted != mode {
+            eprintln!(
+                "eznote: running app: --decorations {} ignored: the running app keeps {} (quit it to change)",
+                wanted.name(),
+                mode.name()
+            );
+        }
+    }
     match cli::resolve(&args, &ctx) {
         Ok(launch) => {
             if let Err(e) = open(app, launch) {

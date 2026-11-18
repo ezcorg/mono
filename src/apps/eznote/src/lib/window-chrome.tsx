@@ -119,11 +119,14 @@ export function isWindowHandle(target: EventTarget | null): boolean {
  * Windows and Linux the second press maximizes. On macOS the second press
  * only remembers where it was, and its release maximizes if the pointer has
  * not moved, as the system does (tauri#8306: a double click then a drag
- * must not zoom).
+ * must not zoom). Without `toggle` (a tiling session, the `bare` mode: m9
+ * E1) a double press does nothing but its first press's move: a tiled
+ * window is maximized by the compositor's own key, and a maximize request
+ * from a press on the tabs' row would be a surprise there.
  */
 export function windowHandles(
   root: HTMLElement,
-  window: { move: () => void; toggle: () => void },
+  window: { move: () => void; toggle?: () => void },
   os: "macos" | "linux" | "windows" = isMac() ? "macos" : "linux",
 ): () => void {
   let initialX = 0;
@@ -138,7 +141,7 @@ export function windowHandles(
     // No text cursor; and (tauri#2549) nothing else takes the double press.
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (event.detail === 2) window.toggle();
+    if (event.detail === 2) window.toggle?.();
     else window.move();
   };
   const onUp = (event: MouseEvent) => {
@@ -149,7 +152,7 @@ export function windowHandles(
       event.clientX === initialX &&
       event.clientY === initialY
     ) {
-      window.toggle();
+      window.toggle?.();
     }
   };
   root.addEventListener("mousedown", onDown);
@@ -161,25 +164,38 @@ export function windowHandles(
 }
 
 // ==============================================================================
-// Window controls (Linux, the `client` and `plain` modes: m8 D4)
+// Window controls (Linux, the `client` and `plain` modes: m8 D4, m9 E1)
 // ==============================================================================
 //
-// On a desktop whose apps draw their own header bars (GNOME and its
-// relatives, src-tauri/src/decorations.rs) the system draws no title bar,
-// and the row draws the window's controls: which ones and on which side as
+// Where the app's window has no title bar of the system's (GNOME and its
+// relatives, `client`; stacking desktops, `plain`: src-tauri/src/decorations.rs)
+// the row draws the window's controls: which ones and on which side as
 // GTK's `gtk-decoration-layout` says (read by the Rust side, given to the
 // page before it draws as `window.__EZNOTE_DECORATIONS__`, and again when
 // it changes). In the chrome's language: 28px round targets, the menus'
 // hover tint, close in the danger colour only while pointed at; maximize
-// shows restore while the window is maximized.
+// shows restore while the window is maximized. A tiling compositor
+// (`bare`) and the compositor's own frame (`system`) get none.
 
 export type WindowControl = "minimize" | "maximize" | "close";
 
+/** The title bar's mode (decorations.rs, `Mode`). */
+export type DecorationMode = "client" | "plain" | "bare" | "system";
+
 /** What the Rust side says of the decorations (decorations.rs). */
 export interface Decorations {
-  mode: "client" | "plain" | "system";
+  mode: DecorationMode;
   layout: { start: WindowControl[]; end: WindowControl[] };
 }
+
+/** Whether the page draws the window's controls in `mode` (the Rust
+ *  side's `Mode::draws_controls`): never in `bare` or `system`, whatever
+ *  layout came with it. */
+export const drawsControls = (mode: DecorationMode | undefined): boolean => mode === "client" || mode === "plain";
+
+/** Whether a double press on the row maximizes in `mode`: not in a tiling
+ *  session (`bare`; see `windowHandles`). */
+export const doublePressMaximizes = (mode: DecorationMode | undefined): boolean => mode !== "bare";
 
 /** What the controls do (the Tauri window's methods, in the app). */
 export interface WindowActions {
