@@ -328,12 +328,12 @@ tested and not reached `docs/agent-2026-11-13/designs-9/built.md` on
 that branch. Nothing in this document's tables depends on it, and the
 gates and the final pass here were run without it.
 
-As of 14:10Z it holds 66 commits (tip `47fcbfe7`, the last code
-`c16e940a`; the bundle verified), 270 shots and has been read once by
+As of 14:18Z it holds 72 commits (tip `739248ca`, the last code
+`33046042`; the bundle verified), 278 shots and has been read once by
 a fresh Opus reader as a user of the app, with one fix round after;
 then, at the operator's word (m107), the leftovers of P's first three
-picks and then "Comments A", each further pick read by a fresh reader
-from its shots.
+picks, then "Comments A", then "Links B" (in part), each further pick
+read by a fresh reader from its shots.
 `built.md` on that branch opens with the same account, item by item.
 
 **Finished** (built, a test that failed first, shots before and after):
@@ -395,6 +395,19 @@ from its shots.
   takes the focus and after a close by the pointer; the focus order
   across two panes, by Tab and by the pointer, is held by a test (it
   passed as written: nothing to fix). **Finished** since the leftovers.
+- **Links B** (a third, fresh builder; `94f8bf47`, `fae054ad`,
+  `33046042`): the links panel opens closed as one summary row ("5
+  notes link here · 2 not written", a button with `aria-expanded`, the
+  panel's one Tab stop); Enter or Space opens it, ↓ goes into the rows,
+  ↑ on the first row comes back, Escape steps back a level at a time to
+  the note; a link to a note not written has a dashed ring, a dotted
+  underline and the words "not written", never faded (4.5:1, both
+  themes); a note's link to itself is a last row, "this note". [The
+  sentence that holds each backlink is not shown: the vault's link
+  index keeps only line numbers, so `@joinezco/vault` would have to
+  change; "40 rows scroll, none is one line" follows from it and is
+  not built. One older test in `visible.test.ts` now walks the rows by
+  ↓ instead of Tab, on purpose.]
 - **The rail's surface** (1.4): the controls are off the rows, and the
   rail is drawn in its token's colour over the pane's height, every
   row's text 4.5:1 or better on it in both themes; the tree's "+" and
@@ -405,7 +418,7 @@ from its shots.
   the rail's edge.]
 
 **Not started**: shipping Inter (1.6, an open question on P's page),
-links B, the menus' redesign, history A.
+the menus' redesign, history A.
 
 **The reader's verdict and findings** (its own worktree at `0f3fc992`;
 the seeded vault plus twins, a deep note and a 70-character name; both
