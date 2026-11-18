@@ -328,11 +328,12 @@ tested and not reached `docs/agent-2026-11-13/designs-9/built.md` on
 that branch. Nothing in this document's tables depends on it, and the
 gates and the final pass here were run without it.
 
-As of 13:22Z it holds 54 commits (tip `6f9c6779`, the last code
-`74da8f22`; the bundle verified), 238 shots and has been read once by
+As of 13:53Z it holds 61 commits (tip `c8ff20cf`, the last code
+`4133bd05`; the bundle verified), 262 shots and has been read once by
 a fresh Opus reader as a user of the app, with one fix round after;
 then, at the operator's word (m107), the leftovers of P's first three
-picks, each further pick read by a fresh reader from its shots.
+picks and then "Comments A", each further pick read by a fresh reader
+from its shots.
 `built.md` on that branch opens with the same account, item by item.
 
 **Finished** (built, a test that failed first, shots before and after):
@@ -352,6 +353,24 @@ picks, each further pick read by a fresh reader from its shots.
   lists scroll apart; a narrow layout.
 - Comment documents no longer appear among the backlinks or in the
   palette.
+- **Comments A** (the build brief's first "then, shorter" pick; a
+  second, fresh builder; `422fb3f1` to `4133bd05`): the comments column
+  is one Tab stop, ↑/↓/Home/End move between threads in the order they
+  stand, Enter opens a thread, Escape goes out a level at a time and
+  ends in the note, a click on a highlighted passage opens its thread
+  with the focus on its card; a card's byline is name and time (no
+  disc, no "@"), React a button at rest, the quote only once a card has
+  been pushed from its words; no two cards overlap (measured, both
+  themes, 1440 and 700); "No comments yet." on one line; a card whose
+  words are gone goes last; **under 600px each card goes in the note's
+  flow and the note keeps its width** (at 560 the column had squeezed
+  the note to 260px: the unexplained shots of the leftovers); "Show N
+  earlier replies"; R and Ctrl Enter as key settings. [Rough: in the
+  flow React's glyph sits on the card's edge and resolved comments
+  shown by the setting are not placed under their paragraph; the cards
+  keep their old fold button; no shot of "Show N earlier replies". Two
+  older tests that expected the squeezed note at 560 changed on
+  purpose.]
 
 **Half-done** (what is missing in brackets):
 
@@ -385,7 +404,7 @@ picks, each further pick read by a fresh reader from its shots.
   full-height column of 1.4; the current row's fill runs flush into
   the rail's edge.]
 
-**Not started**: shipping Inter (1.6, an open question on P's page), comments A,
+**Not started**: shipping Inter (1.6, an open question on P's page),
 links B, the menus' redesign, history A.
 
 **The reader's verdict and findings** (its own worktree at `0f3fc992`;
@@ -416,18 +435,18 @@ in a folded bar (both fixed, `c773d41d`; the test now uses the demo's
 insets); the tree's "+" and the fold button at rest (fixed for the
 overlaid rail and no-hover screens, `74da8f22`; at 700 with a mouse
 still on hover or focus); the 560 shots showed the note squeezed to
-250px (retaken in one state, **still so in the shots and not
-explained**: the rail's own test holds the note's width at 560, so it
-is the captured note's state, read by me as its comments' column; the
-Comments A pick starts there); the current row's fill and the
+250px (retaken in one state and still so: it was the comments' column
+reserved at 560, cured by Comments A's placement, `457c0de1`); the current row's fill and the
 divider's empty band (not done); the 560 rail said plainly to be a
 card (built.md). On the way the builder found and fixed a real bug of
 the fix round: **a tap on a pane tab's × did not close it** (finding
 8's guard counted only a pointer's move; a touch has none), `d7bf8561`,
 with a touch-press test.
 
-**Gates there.** After the leftovers' round (`adad36ff`): the touched
-suites 135 of 135, codeblock's `tab-strip.test.ts` 4 of 4, eznote's
+**Gates there.** After Comments A (`4133bd05`): the comments', the
+shortcuts' and the settings' suites and `visible.test.ts`, 114 passed
+and 1 expected fail; typecheck clean. After the leftovers' round
+(`adad36ff`): the touched suites 135 of 135, codeblock's `tab-strip.test.ts` 4 of 4, eznote's
 `test:all` 3 and 20, both typechecks clean. The whole suite was last
 run on `ebfedcc7`: the editor's whole
 Chromium suite, 1,430 passed, 5 failed. Two are `codeblock-shadow`
