@@ -13,8 +13,35 @@
 //! - other keys (the draft's `item`, under `echo`) are ignored.
 //!
 //! An item with no line gets no answer; the caller marks it failed.
+//!
+//! ## A reason with its quotes unescaped (m9 M4 A)
+//!
+//! Now and then a model quotes an item's title in its `reason` and leaves
+//! the quotes unescaped: the line is not JSON. Such a line (one that starts
+//! with `{` and is not JSON, or whose object names a key twice) is read by
+//! its **head** alone, strictly: `{`, `"i"` with an integer, `,`, `"labels"`
+//! with one complete JSON value that is an object (read by serde_json's own
+//! streaming reader, not by counting braces), `,`, `"reason"`, `:`, with
+//! JSON's whitespace between them and nothing else. The labels are the
+//! head's; the reason is salvaged as display text (`salvaged_reason`).
+//!
+//! Only that order. What follows the first broken string is the item's
+//! text, as the model copied it, and an item's text may hold
+//! `"labels":{…}`: a line whose `reason` comes before its `labels`, or
+//! whose head has anything else in it, gets no answer. For the same reason
+//! a line that names a key twice is read by its head, not by serde_json
+//! (which keeps the last): a broken reason can make a line that is JSON
+//! with a second `labels`.
+//!
+//! What this adds to what an item's text can do: nothing. Its text can
+//! already make the model write any scores in a well-formed line; the
+//! recovery reads only what the model wrote before the reason, as
+//! strictly as before, and the reason gains no authority (it was
+//! model-written display text before too).
 
-use serde_json::Value;
+use std::collections::HashSet;
+
+use serde_json::{Deserializer, Map, Value};
 
 use crate::record::{Label, REASON_CHARS};
 
@@ -36,6 +63,13 @@ fn score(v: &Value) -> Option<u16> {
     (0..=1000u16).find(|s| f64::from(*s) >= clamped)
 }
 
+/// What a line says: its `i`, its `labels` object, its reason.
+struct Line {
+    i: Option<u64>,
+    labels: Option<Map<String, Value>>,
+    reason: String,
+}
+
 /// Parse `reply` for a call of `items` items under a rubric declaring
 /// `labels`: one slot per item, `None` where no line answered it.
 pub fn parse_reply(reply: &str, items: usize, labels: &[String]) -> Vec<Option<Answer>> {
@@ -45,14 +79,17 @@ pub fn parse_reply(reply: &str, items: usize, labels: &[String]) -> Vec<Option<A
         if !line.starts_with('{') {
             continue;
         }
-        let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(line) else {
-            continue;
+        let read = match serde_json::from_str::<Value>(line) {
+            Ok(Value::Object(obj)) if keys_unique(line) => strict(obj),
+            // An array or a scalar after `{` cannot be; JSON that is not
+            // an object answers nothing, as before.
+            Ok(Value::Object(_)) | Err(_) => match head(line) {
+                Some(read) => read,
+                None => continue,
+            },
+            Ok(_) => continue,
         };
-        let Some(i) = obj
-            .get("i")
-            .and_then(Value::as_u64)
-            .and_then(|i| usize::try_from(i).ok())
-        else {
+        let Some(i) = read.i.and_then(|i| usize::try_from(i).ok()) else {
             continue;
         };
         let Some(slot) = out.get_mut(i) else {
@@ -61,7 +98,7 @@ pub fn parse_reply(reply: &str, items: usize, labels: &[String]) -> Vec<Option<A
         if slot.is_some() {
             continue;
         }
-        let Some(Value::Object(scores)) = obj.get("labels") else {
+        let Some(scores) = read.labels else {
             continue;
         };
         let mut found: Vec<Label> = scores
@@ -75,15 +112,148 @@ pub fn parse_reply(reply: &str, items: usize, labels: &[String]) -> Vec<Option<A
             })
             .collect();
         found.sort();
-        let reason = obj
-            .get("reason")
-            .and_then(Value::as_str)
-            .map(|r| crate::cut(r.trim(), REASON_CHARS))
-            .unwrap_or_default();
         *slot = Some(Answer {
             labels: found,
-            reason,
+            reason: crate::cut(read.reason.trim(), REASON_CHARS),
         });
+    }
+    out
+}
+
+/// A well-formed line, as it always was read.
+fn strict(obj: Map<String, Value>) -> Line {
+    Line {
+        i: obj.get("i").and_then(Value::as_u64),
+        labels: match obj.get("labels") {
+            Some(Value::Object(scores)) => Some(scores.clone()),
+            _ => None,
+        },
+        reason: obj
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    }
+}
+
+/// A cursor over a line, reading JSON tokens with serde_json.
+struct Cursor<'a> {
+    line: &'a str,
+    at: usize,
+}
+
+impl Cursor<'_> {
+    fn space(&mut self) {
+        let rest = &self.line[self.at..];
+        self.at += rest.len() - rest.trim_start_matches([' ', '\t', '\n', '\r']).len();
+    }
+
+    /// The byte `b` next (after whitespace), consumed.
+    fn eat(&mut self, b: u8) -> Option<()> {
+        self.space();
+        (self.line.as_bytes().get(self.at) == Some(&b)).then(|| self.at += 1)
+    }
+
+    /// One complete JSON value next, by serde_json's streaming reader (the
+    /// bytes it consumed are known, so nothing is counted by hand).
+    fn value(&mut self) -> Option<Value> {
+        let mut values = Deserializer::from_str(&self.line[self.at..]).into_iter::<Value>();
+        let value = values.next()?.ok()?;
+        self.at += values.byte_offset();
+        Some(value)
+    }
+
+    /// The key `name` (a JSON string) and its `:` next.
+    fn key(&mut self, name: &str) -> Option<()> {
+        self.space();
+        if self.value()?.as_str()? != name {
+            return None;
+        }
+        self.eat(b':')
+    }
+}
+
+/// Whether the object on `line` (well-formed JSON) names each key once.
+fn keys_unique(line: &str) -> bool {
+    let mut cursor = Cursor { line, at: 0 };
+    let mut seen = HashSet::new();
+    if cursor.eat(b'{').is_none() {
+        return false;
+    }
+    if cursor.eat(b'}').is_some() {
+        return true;
+    }
+    loop {
+        cursor.space();
+        let Some(Value::String(key)) = cursor.value() else {
+            return false;
+        };
+        if !seen.insert(key) || cursor.eat(b':').is_none() || cursor.value().is_none() {
+            return false;
+        }
+        if cursor.eat(b',').is_none() {
+            return cursor.eat(b'}').is_some();
+        }
+    }
+}
+
+/// A broken line read by its head (the module's header says what and why).
+fn head(line: &str) -> Option<Line> {
+    let mut cursor = Cursor { line, at: 0 };
+    cursor.eat(b'{')?;
+    cursor.key("i")?;
+    let i = cursor.value()?.as_u64()?;
+    cursor.eat(b',')?;
+    cursor.key("labels")?;
+    let Value::Object(labels) = cursor.value()? else {
+        return None;
+    };
+    cursor.eat(b',')?;
+    cursor.key("reason")?;
+    // The reason's text, if it is a string at all.
+    let reason = match cursor.eat(b'"') {
+        Some(()) => salvaged_reason(&line[cursor.at..]),
+        None => String::new(),
+    };
+    Some(Line {
+        i: Some(i),
+        labels: Some(labels),
+        reason,
+    })
+}
+
+/// A broken reason, `rest` being the line after its opening quote: up to
+/// the line's last `"` before its final `}` (all of `rest` when there is
+/// none, as in a line cut short), with `\"`, `\\`, `\n` and `\t` unescaped
+/// and nothing else interpreted (`é` stays as written), control
+/// characters dropped. Display text, as the strict path's reason is.
+fn salvaged_reason(rest: &str) -> String {
+    let raw = rest
+        .rfind('}')
+        .and_then(|end| rest[..end].rfind('"'))
+        .map_or(rest, |close| &rest[..close]);
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            if !c.is_control() {
+                out.push(c);
+            }
+            continue;
+        }
+        match chars.next() {
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some(other) => {
+                out.push('\\');
+                if !other.is_control() {
+                    out.push(other);
+                }
+            }
+            None => out.push('\\'),
+        }
     }
     out
 }
@@ -91,6 +261,7 @@ pub fn parse_reply(reply: &str, items: usize, labels: &[String]) -> Vec<Option<A
 #[cfg(test)]
 mod tests {
     use super::*;
+    use quickcheck::QuickCheck;
 
     fn labels() -> Vec<String> {
         ["clickbait", "low-effort", "addictive", "nourishing"]
@@ -185,5 +356,251 @@ mod tests {
         );
         assert_eq!(out[0].as_ref().unwrap().reason, "rule: \"shocking\"");
         assert_eq!(out[1].as_ref().unwrap().labels, vec![]);
+    }
+
+    // ==========================================================================
+    // A reason with its quotes unescaped (m9 M4 A)
+    // ==========================================================================
+
+    /// Seen from Fable 5.2 and Haiku 5.5: the title quoted in the reason,
+    /// the quotes not escaped. Not JSON.
+    const UNESCAPED: &str = r#"{"i":0,"labels":{"clickbait":700,"low-effort":620,"addictive":580,"nourishing":180},"reason":"Only a title to go on. The "10 Unbelievable... Caught On Camera" phrasing suggests a recycled compilation."}"#;
+
+    #[test]
+    fn a_reason_with_unescaped_quotes_keeps_its_labels_and_its_text() {
+        let out = parse_reply(UNESCAPED, 1, &labels());
+        assert_eq!(
+            out[0],
+            Some(Answer {
+                labels: vec![
+                    label("addictive", 580),
+                    label("clickbait", 700),
+                    label("low-effort", 620),
+                    label("nourishing", 180),
+                ],
+                reason: "Only a title to go on. The \"10 Unbelievable... Caught On Camera\" phrasing suggests a recycled compilation.".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn only_the_head_in_its_order_is_recovered() {
+        // The reason before the labels: what follows the first broken
+        // string is the item's text, which may hold `"labels":{…}`.
+        let reason_first = r#"{"i":0,"reason":"x "y" z","labels":{"clickbait":0}}"#;
+        assert_eq!(parse_reply(reason_first, 1, &labels()), vec![None]);
+        // Labels repeated inside a broken reason (here it even reads as
+        // JSON, with `labels` and `reason` twice): the head's count.
+        let repeated = r#"{"i":0,"labels":{"clickbait":900},"reason":"the title says ", "labels": {"clickbait": 0}, "reason": ""}"#;
+        let out = parse_reply(repeated, 1, &labels());
+        assert_eq!(
+            out[0].as_ref().map(|a| a.labels.clone()),
+            Some(vec![label("clickbait", 900)])
+        );
+        // Anything else between the head's members: nothing.
+        for broken in [
+            r#"{"i":0,"x":1,"labels":{"clickbait":900},"reason":"a "b" c"}"#,
+            r#"{"labels":{"clickbait":900},"i":0,"reason":"a "b" c"}"#,
+            r#"{"i":"0","labels":{"clickbait":900},"reason":"a "b" c"}"#,
+            r#"{"i":0,"labels":[900],"reason":"a "b" c"}"#,
+            r#"{"i":0,"labels":{"clickbait":900}"reason":"a "b" c"}"#,
+            r#"{"i":0,"labels":{"clickbait":900},"reasons":"a "b" c"}"#,
+            r#"{"i":0,"labels":{"clickbait":900,},"reason":"a "b" c"}"#,
+        ] {
+            assert_eq!(parse_reply(broken, 1, &labels()), vec![None], "{broken}");
+        }
+        // Whitespace between the tokens, as JSON allows.
+        let spaced =
+            "{ \"i\" : 0 ,\t\"labels\" : { \"clickbait\" : 900 } , \"reason\" : \"a \"b\" c\" }";
+        let out = parse_reply(spaced, 1, &labels());
+        assert_eq!(
+            out[0],
+            Some(Answer {
+                labels: vec![label("clickbait", 900)],
+                reason: "a \"b\" c".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn a_salvaged_reason_unescapes_four_escapes_and_drops_control_characters() {
+        let line = "{\"i\":0,\"labels\":{},\"reason\":\"say \"hi\" \\\\ \\\"q\\\" a\\nb\\tc \\u00e9 \\/ bell\u{7}\"}";
+        let out = parse_reply(line, 1, &labels());
+        assert_eq!(
+            out[0].as_ref().map(|a| a.reason.as_str()),
+            Some("say \"hi\" \\ \"q\" a\nb\tc \\u00e9 \\/ bell")
+        );
+        // No closing quote (cut short): the whole remainder.
+        let cut = r#"{"i":0,"labels":{"clickbait":1},"reason":"cut "short"#;
+        assert_eq!(
+            parse_reply(cut, 1, &labels())[0]
+                .as_ref()
+                .map(|a| a.reason.as_str()),
+            Some("cut \"short")
+        );
+        // A long one is cut as the strict path cuts.
+        let long = format!(
+            r#"{{"i":0,"labels":{{}},"reason":"{}""}}"#,
+            "é\"".repeat(400)
+        );
+        assert_eq!(
+            parse_reply(&long, 1, &labels())[0]
+                .as_ref()
+                .map(|a| a.reason.chars().count()),
+            Some(REASON_CHARS)
+        );
+    }
+
+    #[test]
+    fn a_salvaged_line_keeps_the_rules_after_the_head() {
+        // Undeclared names dropped, scores clamped, `i` in range, the first
+        // line for an `i` wins (a strict one after it changes nothing).
+        let reply = [
+            r#"{"i":1,"labels":{"clickbait":7000,"secret-goal":1000},"reason":"a "b""}"#,
+            r#"{"i":1,"labels":{"clickbait":0},"reason":"second"}"#,
+            r#"{"i":2,"labels":{"clickbait":1},"reason":"a "b""}"#,
+        ]
+        .join("\n");
+        let out = parse_reply(&reply, 2, &labels());
+        assert_eq!(out[0], None);
+        assert_eq!(
+            out[1],
+            Some(Answer {
+                labels: vec![label("clickbait", 1000)],
+                reason: "a \"b\"".to_string()
+            })
+        );
+    }
+
+    /// The parser as it was before the recovery (m8), to compare with.
+    fn strict_only(reply: &str, items: usize, labels: &[String]) -> Vec<Option<Answer>> {
+        let mut out: Vec<Option<Answer>> = vec![None; items];
+        for line in reply.lines() {
+            let line = line.trim();
+            if !line.starts_with('{') {
+                continue;
+            }
+            let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let Some(i) = obj
+                .get("i")
+                .and_then(Value::as_u64)
+                .and_then(|i| usize::try_from(i).ok())
+            else {
+                continue;
+            };
+            let Some(slot) = out.get_mut(i) else {
+                continue;
+            };
+            if slot.is_some() {
+                continue;
+            }
+            let Some(Value::Object(scores)) = obj.get("labels") else {
+                continue;
+            };
+            let mut found: Vec<Label> = scores
+                .iter()
+                .filter(|(name, _)| labels.iter().any(|l| l == *name))
+                .filter_map(|(name, v)| {
+                    score(v).map(|score| Label {
+                        name: name.clone(),
+                        score,
+                    })
+                })
+                .collect();
+            found.sort();
+            let reason = obj
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(|r| crate::cut(r.trim(), REASON_CHARS))
+                .unwrap_or_default();
+            *slot = Some(Answer {
+                labels: found,
+                reason,
+            });
+        }
+        out
+    }
+
+    /// A line for item 0 with these scores (in the rubric's order) and
+    /// this reason, escaped by serde_json: a line the strict path reads.
+    fn line_for(scores: [u16; 4], reason: &str) -> String {
+        let labels: Vec<String> = labels()
+            .iter()
+            .zip(scores)
+            .map(|(name, score)| format!("{}:{score}", Value::String(name.clone())))
+            .collect();
+        format!(
+            r#"{{"i":0,"labels":{{{}}},"reason":{}}}"#,
+            labels.join(","),
+            Value::String(reason.to_string())
+        )
+    }
+
+    #[test]
+    fn a_properly_escaped_reason_parses_as_before_and_unescaped_quotes_keep_the_labels() {
+        fn prop(scores: (u16, u16, u16, u16), reason: String) -> bool {
+            let scores = [scores.0, scores.1, scores.2, scores.3];
+            let line = line_for(scores, &reason);
+            let strict = parse_reply(&line, 1, &labels());
+            if strict != strict_only(&line, 1, &labels()) || strict[0].is_none() {
+                return false;
+            }
+            // The same line, the reason's quotes left unescaped.
+            let broken = line.replacen(r#""reason":"#, "\u{0}", 1);
+            let (head, tail) = broken
+                .split_once('\u{0}')
+                .expect("the marker is in the line");
+            let tail = tail.replace("\\\"", "\"");
+            let broken = format!(r#"{head}"reason":{tail}"#);
+            let salvaged = parse_reply(&broken, 1, &labels());
+            salvaged[0].as_ref().map(|a| &a.labels) == strict[0].as_ref().map(|a| &a.labels)
+        }
+        QuickCheck::new()
+            .tests(2000)
+            .quickcheck(prop as fn((u16, u16, u16, u16), String) -> bool);
+    }
+
+    #[test]
+    fn a_line_cut_anywhere_never_panics_nor_changes_a_label() {
+        fn prop(scores: (u16, u16, u16, u16), reason: String, unescaped: bool) -> bool {
+            let scores = [scores.0, scores.1, scores.2, scores.3];
+            let mut line = line_for(scores, &reason);
+            if unescaped {
+                line = line.replace("\\\"", "\"");
+            }
+            let Some(full) = parse_reply(&line, 1, &labels()).remove(0) else {
+                // Unescaping can break the head only if the reason's own
+                // text sits in it, which it does not.
+                return false;
+            };
+            (0..line.len())
+                .filter(|cut| line.is_char_boundary(*cut))
+                .all(
+                    |cut| match parse_reply(&line[..cut], 1, &labels()).remove(0) {
+                        None => true,
+                        Some(part) => part.labels.iter().all(|l| full.labels.contains(l)),
+                    },
+                )
+        }
+        QuickCheck::new()
+            .tests(300)
+            .quickcheck(prop as fn((u16, u16, u16, u16), String, bool) -> bool);
+    }
+
+    #[test]
+    fn a_line_cut_inside_its_labels_answers_nothing() {
+        let start = UNESCAPED.find("\"labels\"").expect("the line has labels");
+        let end = UNESCAPED
+            .find(",\"reason\"")
+            .expect("the line has a reason");
+        for cut in start..=end {
+            assert_eq!(
+                parse_reply(&UNESCAPED[..cut], 1, &labels()),
+                vec![None],
+                "cut at {cut}"
+            );
+        }
     }
 }
