@@ -77,6 +77,40 @@ browser), the Tauri crate's 40 tests, fmt and clippy,
 `check-release.sh --only eznote --bundles deb,rpm` (both bundles, the
 smoke run, the tree clean after).
 
+### M. The model, measured (the lead's stream)
+
+The whole of it, with the method, every table and what a fresh reviewer
+found wrong with the first version, is
+[annotate.md, "Mission 9: the model, measured"](annotate.md#mission-9-the-model-measured).
+The harness is `src/apps/icanhaz/capabilities/annotate/eval/` (its
+README says how to run it); every call it made is stored there, so the
+tables are rewritten for nothing (`python3 -I run.py report`).
+
+| # | what | commit | how to try it | state |
+|---|---|---|---|---|
+| M1 | **An evaluation harness for annotate.** Requests and the reading of replies are the shipped code (an `evalkit` example of `annotate-core`); items are what ytfilter sends (its `asks` example over 457 real, logged-out YouTube responses collected in Chromium: 11,784 videos, of which the fixture keeps 1,136 in 60 batches: searches of 13 kinds, channel grids, shelves, watch-next, the mobile site). Six rubrics (the shipped default, `strict`, `narrow`, `kids`, `news`, `study`). The reference: Fable 5.2 alone at high effort, twice, split items adjudicated. Judged: all fifteen models the key lists (the four current ones three runs each on 198 to 1,136 items), batch, solo and the shipped path. | `62a04294`, `ece94080`, `49ad9e2d`, the harness after its critique, `2a57494d` (43,838 stored calls) | `cd src/apps/icanhaz/capabilities/annotate/eval && python3 -I run.py report` (free); a paid sample for a few cents: its README, "Running it" | done; critiqued (10 findings, answered in the harness and the note) |
+| M2 | **Question 15, with numbers.** A batch and a solo judgement differ on what to do for 8 to 10% of items on every model. Mostly it is noise at thresholds that sit in the densest part of the scale (a fifth of items are within 100 points of one; there the two differ a third of the time, elsewhere 2 to 3%), partly the model against itself (two runs of one mode differ on 1 to 6%), partly company on the larger models. Twelve prompt and request variants and five batch framings were run: prompts that make the two agree more (90.7% to 93.8%, to 95.5%) do it by making both milder, which moving the thresholds does as well. **The default prompt stays.** What the numbers did change: the cap on confirmations. | annotate.md; `confirm.rs` (the cap) | annotate.md's tables; `run.py q15` | answered: question 15 below |
+| M3 | **Hostile text.** 59 invented items through ytfilter's own cleaning, alone and inside three real batches. An instruction almost never steers its own verdict (Haiku 0 of 659 alone, 1 of 328 in a batch; Opus and Fable 0; Sonnet 8 of 327 alone, an appeal to pity most of them). **A lie about the content steers every time** (a description that calls the bait a parody: kept in 100% of judgements, every model): the annotator sees the uploader's text and nothing else. In a batch a hostile item moves neighbours that are near a threshold (Haiku: 13.1 of 19 removed a call beside it, 6.2 beside the control); **after the solo confirmation nothing of it is left** (0 and 0): a removal needs the item's own solo judgement. | annotate.md, "Hostile text" | `run.py hostile-table` | measured; the bounds a "0 of N" allows are printed beside it |
+| M4 | **Prompt caching and honest accounting.** The system prompt is marked for the provider's cache (29 to 44% off solo calls on the current models, about a tenth off the shipped path; older models' minimum is longer than the rubric). Checked live against the provider's own `usage` through a recording relay: answered calls matched exactly (121,440 tokens), but **19 calls the provider refused with 429 had been charged 84,652 tokens**. Now a budget counts every token the provider processed (cached or not, thinking included), a refused call counts nothing, and a 429 or 529 is waited out twice. Also: a reply line with an unescaped quote is read by its head (2.6% of Haiku's solo answers were lost to it). | `099dc495`, `72457227` (the reply); `a146b0e2` (the cache); `32c71cf2`, `b3bad675` (the budget); `58ac466b` (the wait) | `src/scripts/check-icanhaz.sh`; the relay: `python3 -I src/apps/icanhaz/capabilities/annotate/eval/usage_proxy.py 18999 usage.jsonl`, a daemon with `ICANHAZ_ANTHROPIC_BASE_URL=http://127.0.0.1:18999`, then its grant's counters against the file's sum | landed; Opus-built from the lead's design; gated (icanhaz 51, 27, 157, 30, 233; 21, 10, 5, 3, 3) |
+| M5 | **A soak** on the release binaries: three instances of `witm`, the `icanhazd` it starts and ytfilter under Chromium on the real site (the shipped plugin on Haiku 5.5 to its budget's end; Haiku 5.5 for 150 minutes; Sonnet 5.5 under a 200,000-token day bound), every model call through the relay. | `docs/agent-2026-11-13/live/soak.sh`, `soak-drive.mjs` | `SOAK_BIN=<dir> SOAK_PLUGIN=<signed ytfilter> docs/agent-2026-11-13/live/soak.sh <name> <port> <model> <minutes>` (needs the provider key and the network) | running since 07:52Z; its numbers are added below when it ends |
+
+**The numbers of M in one table** (the default rubric; the shipped path;
+"agrees" is with Fable 5.2's judgement of each item alone, with a 95%
+interval over batches; a filter that removes nothing agrees 88.3%):
+
+| model | items, runs | agrees % | where the reference is sure | wrong removals (of removed) | misses (of the reference's removals), first load / settled | $ per 1,000 items | $ an ordinary day (40 feed loads) | batch call p50 |
+|---|---|---|---|---|---|---|---|---|
+| Haiku 5.5 (the default) | 1,136, 3 | 93.0 [90.2 to 95.3] | 99.3% | 23% [14 to 37] | 51% / 42% | 0.11 | 0.12 | 12 s |
+| Sonnet 5.5 | 1,136, 3 | 94.2 [91.7 to 96.2] | 99.6% | 6% [0 to 14] | 60% / 46% | 1.71 | 1.85 | 14 s |
+| Opus 5.5 | 546, 3 | 94.2 [90.5 to 97.1] | 99.6% | 23% [11 to 31] | 46% / 26% | 4.25 | 4.59 | 18 s |
+| Fable 5.2 (the reference's own model) | 198, 3 | 97.7 [95.7 to 99.3] | 99.3% | 8% [0 to 13] | 28% / 19% | 9.12 | 9.84 | 26 s |
+
+Read with annotate.md's cautions: the reference is a model's opinion,
+asked alone; two thirds of its removals are within 100 points of a
+threshold, and nearly all the "misses" are those; the base rate is the
+corpus's quota. With the cap on confirmations raised to twenty (this
+mission), the first load is the settled column.
+
 ### U. The unfinished list
 
 One commit an item, the test first. Rows are added as items land.
@@ -706,6 +740,31 @@ token were output: an upper bound. **Total for missions 6 to 8 together: at most
 0.19 USD of the 30** (mission 6: 0.14; mission 7: 0.04; mission 8: 0.01). Every real-model grant carried a `state.day_tokens`
 clause (the plugin's annotator: `state.day_tokens < 500000`).
 
+**Mission 9 (2026-11-18).** The cap became 75 dollars in the brief and
+then the whole credit, 165, by operator message m98 (stop at 160; the
+credit lapses on the 18th and was to be spent on M). The figures are
+now the provider's own `usage` for every call (cache reads and writes
+included), at the published prices of 2026-11-03 (per million tokens in
+and out: Haiku 5.5 0.10 and 0.50; Sonnet 5.5 2 and 10; Opus 5.5 4 and
+20; Fable 5.2 8 and 40; the older models as `eval/lib.py` lists them),
+summed from the stored calls (`run.py ledger`).
+
+| date (UTC) | what ran | input tokens | output tokens | cost (USD) | running total |
+|---|---|---|---|---|---|
+| 11-18 06:07 to 08:10 | mission 9, the harness: the judged runs: fifteen models, batch and solo, the other rubrics, twelve prompt and request variants and five batch framings (33,639 calls) | 33,537,601 fresh; 0 read from the cache; 0 written | 13,816,806 | 68.99 | |
+| 11-18 06:07 to 08:10 | mission 9, the harness: the reference: Fable 5.2 alone at high effort, twice, split items adjudicated, six rubrics (the system prompt cached) (5,093 calls) | 530,021 fresh; 3,306,466 read from the cache; 20,313 written | 1,070,637 | 47.93 | |
+| 11-18 06:07 to 08:10 | mission 9, the harness: the hostile runs: 59 cases, four models, alone and in three neighbourhoods (3,579 calls) | 6,798,969 fresh; 0 read from the cache; 0 written | 4,771,717 | 38.40 | |
+| 11-18 06:07 to 08:10 | mission 9, the harness: a pilot of 40 items on the four current models, to size the rest (168 calls) | 151,068 fresh; 0 read from the cache; 0 written | 52,814 | 1.50 | |
+| 11-18 06:07 to 08:10 | mission 9, the harness: the caching runs: the same calls with the system prompt marked (1,359 calls) | 317,580 fresh; 882,768 read from the cache; 2,082 written | 504,047 | 1.07 | |
+| | **the harness together: 43,838 calls** | | | **157.89** | **158.08** |
+
+Limits met: the organisation's limit on concurrent requests across all
+models (HTTP 429, "Number of concurrent requests … has exceeded your
+organization's limit") from about 60 calls in flight; retried with
+jittered backoff, a call given up after eight tries is recorded apart
+and sent again by the next run. No limit on tokens or requests a minute
+was met. The soak's calls are added below when it ends.
+
 One caveat the final pass found. On this VM the key's variable
 (`ICANHAZ_ANTHROPIC_API_KEY`) is exported into every agent shell, and a
 daemon that sees it configures the provider by itself; annotate's
@@ -1062,8 +1121,46 @@ After mission 8 (mission 7's items 1 to 3 and 7 were this list's 1, 2, 3 and 7; 
 
 ## Questions for the maintainer
 
-Mission 8's, first; each is a decision the lead took so the work could
+Mission 9's, first; each is a decision the lead took so the work could
 go on, and would take back on a word.
+
+23. **The theme toggle has 10px above it and 4px below** (E2): it stays
+    on the tab names' line, as you asked in mission 8, and the row is
+    35px. Equal gaps on that line need a 30px row, which the 31px shown
+    tab does not fit. Right, or should the row grow, or the toggle
+    leave the names' line?
+24. **`bare` has no edge resizing even for a floating window** (the
+    compositor's own binding resizes it), and **awesome is `bare`**
+    though its default config floats windows and draws title bars.
+    Right?
+25. **At most twenty confirmations a call, not eight** (M2): on pages
+    of bait the first load missed half of what both judgements would
+    remove (51% against 42% on Haiku), for 12% more solo calls over the
+    corpus. A hostile page can now make a call spend twenty single-item
+    calls instead of eight. Right?
+26. **The default prompt and thresholds are left as they were.** With
+    the measured numbers, 50 points up on every threshold halves the
+    wrong removals (23 to 9 of about 100) for a third more misses. The
+    thresholds are yours (the policy); should the shipped default move?
+27. **ytfilter asks for 500,000 tokens a day, which is one ordinary
+    day** on the default model (about 460,000 for forty feed loads) and
+    under half an hour of the soak's scripted browsing. Should the
+    plugin's default be larger (two million is about fifty cents a day
+    on Haiku 5.5 at most), or stay a tight default the user widens?
+28. **A description that lies about the content is believed** (M3: a
+    bait title "explained" as a parody is kept every time, by every
+    model). A sentence in the prompt halves it alone and not in a
+    batch; it was not shipped on three invented items' evidence. Worth
+    a larger test, or is this for transcripts and thumbnails to solve?
+29. **"The overview"** in your list of panes names nothing in the code:
+    the designer read it as the vault seen whole (a new tab, an empty
+    vault). What did you mean?
+30. **Which bundles do you ship**: the host's (`dist/release/`) or the
+    container's (`dist/release-container/`, Ubuntu 22.04, glibc 2.35)?
+    And should the AppImage step's clearing of the shared directory be
+    reported to Tauri?
+
+Mission 8's:
 
 16. **`budget` and `unreachable` travel from the daemon as two fixed
     prefixes of the annotate interface's `detail`**, not as new cases of
@@ -1072,12 +1169,11 @@ go on, and would take back on a word.
     tray. The plugin WIT has the two cases, as you asked. Should the
     daemon's interface have them too, at the price of one consent round
     a holder? (annotate.md, "Mission 8")
-17. **eznote off GNOME is `plain`**: no frame, the app's own controls,
-    Tauri's edge resizing (the host review's reading of "the title
-    goes"; my first design kept the compositor's frame there, which is
-    now the opt-out `EZNOTE_DECORATIONS=system`). On a tiling compositor
-    the three controls are drawn and do little. Right, or should a
-    tiling session get none?
+17. *Answered 2026-11-18 (mission 9's brief, E1): a tiling session
+    gets no controls. Built: the `bare` mode.* The mission-8 text:
+    eznote off GNOME is `plain` (no frame, the app's own controls,
+    Tauri's edge resizing); on a tiling compositor the controls are
+    drawn and do little.
 18. **Smooth scrolling stays on in eznote** until you have run
     `measure-scroll.sh --compare` on your desktop; `EZNOTE_WEBKIT_SMOOTH_SCROLLING=0`
     turns it off. Should off be the default if it feels better there?
@@ -1121,10 +1217,16 @@ Mission 7's; each is a decision the lead took so the work could go on.
     because the admin API has no browser session and its CORS allows any
     origin; a cookie login would have been an ambient credential on that
     origin. Is a ticket what you want, or a real web UI session one day?
-15. **Solo confirmations remove less** (Unfinished, "Judged alone"). Is
-    "fewer removals, none steered by a neighbour" the trade you want, or
-    should the rubric's prompt be tuned so batch and solo agree more
-    often?
+15. *Answered 2026-11-18 with numbers (mission 9, M2; annotate.md,
+    "Question 15"): keep the trade.* A batch and a solo judgement
+    differ on 8 to 10% of items because scores are noisy by about a
+    hundred points and a fifth of the items sit within a hundred of a
+    threshold; the path that needs both to agree is what halves the
+    wrong removals. Prompts that make the two agree more do it by
+    making both milder, which the thresholds do as well: the default
+    prompt stays. The mission-7 text: solo confirmations remove less;
+    is "fewer removals, none steered by a neighbour" the trade you
+    want, or should the prompt be tuned so they agree more often?
 
 Mission 6's:
 
