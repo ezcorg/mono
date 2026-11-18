@@ -26,9 +26,11 @@
 #   - Each app's bundles are collected by src/scripts/release-tauri.sh into
 #     `<dir>/<app>/` (default `dist/release-container/` here; a relative
 #     `--out` is taken from the current directory), a host directory
-#     mounted read-write: the only thing the run writes on the host. Its
-#     files are given to the user who ran this script at the end (the
-#     build runs as root inside).
+#     mounted read-write: the only thing the run writes on the host. It
+#     must be empty or new (a full one is refused). With a rootful engine
+#     run by someone other than root (docker's group), what the run made
+#     there is given to that user at the end; rootless, it is theirs
+#     already.
 #   - The network is the engine's own (a bridge with NAT): the build's
 #     scripts and the apps started by the smoke step do not reach the
 #     host's loopback services or its abstract sockets (an X server's
@@ -85,6 +87,13 @@ gate_args=("$@")
 # An absolute path, so the engine mounts this directory (a bare name would
 # be taken for a named volume, a relative path refused).
 out=$(realpath -m -- "$out")
+# Empty or new, never a directory of the user's own (host review H1): the
+# run empties its apps' directories in it (release-tauri.sh) and gives what
+# it made to the caller; `--out ~` must not be re-owned or emptied.
+if [ -d "$out" ] && [ -n "$(ls -A -- "$out")" ]; then
+  echo "release-in-container: $out is not empty; give an empty or new directory with --out (the run writes and re-owns what is in it)" >&2
+  exit 1
+fi
 
 if [ -z "$engine" ]; then
   if command -v podman > /dev/null; then engine=podman
@@ -151,8 +160,14 @@ cp -f /opt/tauri-tools/AppRun-x86_64 /opt/tauri-tools/linuxdeploy-* "$HOME/.cach
 export CARGO_TARGET_DIR=/build/target RELEASE_DIR=/out
 status=0
 dbus-run-session -- src/scripts/check-release.sh "$@" || status=$?
-# The bundles are the caller's, not root's.
-chown -R "$OUT_OWNER" /out
+# What the run made in /out (it was empty at the start: the script refuses
+# a full one) is the caller's, not root's. Only when the engine runs as
+# root for someone else (rootful docker for a member of its group): under
+# rootless podman or docker, root here is the caller outside already, and a
+# chown would give the files to a subuid the caller cannot touch.
+if [ -n "${OUT_OWNER:-}" ]; then
+  find /out -mindepth 1 -exec chown -h "$OUT_OWNER" {} +
+fi
 exit "$status"
 INSIDE
 
@@ -168,9 +183,21 @@ echo "== image: $engine build $image"
   -t "$image" -f src/scripts/release.Containerfile src/scripts
 
 mkdir -p "$out"
+# Whose the output is to become (see inside.sh): the caller's, when the
+# engine is rootful and the caller is not root. Rootless (podman as a user,
+# docker's rootless mode): nothing to change.
+owner_args=()
+rootless=0
+case $engine in
+  podman) [ "$(id -u)" != 0 ] && rootless=1 ;;
+  docker) "${engine_cmd[@]}" info --format '{{.SecurityOptions}}' 2> /dev/null | grep -q rootless && rootless=1 ;;
+esac
+if [ "$rootless" = 0 ] && [ "$(id -u)" != 0 ]; then
+  owner_args=(--env "OUT_OWNER=$(id -u):$(id -g)")
+fi
 echo "== run: check-release.sh ${gate_args[*]} (bundles to $out)"
 "${engine_cmd[@]}" run --rm "${network[@]}" --init "${proxy_args[@]}" \
-  --env "OUT_OWNER=$(id -u):$(id -g)" \
+  "${owner_args[@]}" \
   -v "$stage:/stage:ro" -v "$out:/out" \
   -v mono-release-target:/build/target -v mono-release-cargo:/opt/cargo/registry \
   -v mono-release-cache:/root/.cache -v mono-release-pnpm:/root/.local/share/pnpm \

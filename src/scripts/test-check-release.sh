@@ -262,6 +262,22 @@ grep -q "is missing at the end: $gone" "$dir/g1.out" || expect "the gate did not
 RELEASE_DIR=$out "${fake_env[@]}" src/scripts/check-release.sh --allow-dirty --only eznote > "$dir/g2.out" 2>&1 ||
   expect "the gate failed with every bundle there: $(tail -5 "$dir/g2.out")"
 
+# ------------------------------------------------------------------------------
+# release-in-container.sh's output directory (host review H1)
+# ------------------------------------------------------------------------------
+
+# An `--out` that holds anything is refused before any engine is looked
+# for: the run empties its apps' directories in it and gives what it made
+# to the caller, which must never reach a directory of the user's own.
+cases=$((cases + 1))
+mkdir -p "$dir/full-out"
+: > "$dir/full-out/notes.txt"
+if env PATH="$fake:$PATH" src/scripts/release-in-container.sh --out "$dir/full-out" > "$dir/c1.out" 2>&1; then
+  expect "a non-empty --out was taken"
+fi
+grep -qF "release-in-container: $(realpath "$dir/full-out") is not empty" "$dir/c1.out" || expect "the refusal was not said: $(cat "$dir/c1.out")"
+[ -e "$dir/full-out/notes.txt" ] || expect "the refused --out was touched"
+
 if [ "$failures" = 0 ]; then
   echo "test-check-release: 2 lists, $((${#good[@]} + ${#bad[@]})) bundles; $cases places: ok"
   rm -rf "$dir"
