@@ -114,9 +114,32 @@ pub fn declared() -> Declared {
         ],
     )
     .single()
+    .check(rubric_parses)
     .describe(
         "How content is labelled (the public criteria: labels, heuristics, rules, model) and how you decide from the labels (your private policy). Changing a criterion starts a fresh store; changing your policy or goals does not.",
     )
+}
+
+/// The rubric a save would store parses (U4), checked where every save
+/// goes through ([`Declared::set`]): the tray, the command line and a
+/// `configuration` grant then show the parser's own line, and nothing is
+/// stored. A rubric stored before this check (an older install) is not
+/// touched: it still loads, and the tray still warns that it does not
+/// parse ([`ModelResolution::unparsed`]).
+fn rubric_parses(rows: &[(String, Value)]) -> Result<(), String> {
+    let settings: Vec<(String, rubric::Setting)> = rows
+        .iter()
+        .filter_map(|(name, value)| {
+            let setting = match value {
+                Value::Str(t) => rubric::Setting::Text(t.clone()),
+                Value::Boolean(b) => rubric::Setting::Flag(*b),
+                Value::Number(n) => rubric::Setting::Number(*n),
+                _ => return None,
+            };
+            Some((name.clone(), setting))
+        })
+        .collect();
+    rubric::Rubric::from_settings(&settings).map(|_| ())
 }
 
 // ==============================================================================
@@ -755,17 +778,23 @@ mod model_tests {
             name: name.into(),
             value: Value::Str(v.into()),
         };
-        declared()
-            .set(
-                &store,
-                crate::configuration::SINGLE,
-                &[
-                    text("model", "echo-large"),
-                    text("labels", "no colon on this line\n"),
-                ],
-            )
-            .await
-            .expect("saved");
+        // Written as an older install did, before saving checked the rubric
+        // (U4): straight to the store, which still loads it.
+        let _ = text;
+        let owner = format!("{NAME}/{}", crate::configuration::SINGLE);
+        for (name, value) in [
+            ("model", "echo-large"),
+            ("labels", "no colon on this line\n"),
+        ] {
+            store
+                .set_configuration(
+                    &owner,
+                    name,
+                    &serde_json::to_value(Value::Str(value.into())).expect("a value"),
+                )
+                .await
+                .expect("stored");
+        }
         let providers = Providers::new(vec![backend("local", &["echo-large"])], None);
         let got = resolve_model(Some(&store), &providers).await;
         assert_eq!(got.model, rubric::DEFAULT_MODEL);
@@ -817,5 +846,130 @@ mod model_tests {
             .collect();
         let rubric = rubric::Rubric::from_settings(&settings).expect("a rubric");
         assert_eq!(rubric.label_names(), ["clickbait", "nourishing", "rage"]);
+    }
+    // ==========================================================================
+    // U4: saving checks the rubric
+    // ==========================================================================
+
+    async fn scratch_store(dir: &std::path::Path) -> crate::store::Store {
+        let source = ezdb::KeySource::File(dir.join("k"));
+        crate::store::Store::open_with(dir.join("icanhaz.db"), &source)
+            .await
+            .expect("a store")
+    }
+
+    fn text_input(name: &str, v: &str) -> crate::configuration::UserInput {
+        crate::configuration::UserInput {
+            name: name.into(),
+            value: Value::Str(v.into()),
+        }
+    }
+
+    /// U4 (a): three labels with the default policy, which names a label
+    /// they lack, are refused with the parser's own line, and nothing is
+    /// stored (an existing rubric stays as it was).
+    #[tokio::test]
+    async fn a_rubric_that_does_not_parse_is_refused_and_nothing_is_stored() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = scratch_store(dir.path()).await;
+        let owner = format!("{NAME}/{}", crate::configuration::SINGLE);
+        let three = "clickbait: promises more\nnourishing: worth it\nrage: angers on purpose\n";
+        let err = declared()
+            .set(
+                &store,
+                crate::configuration::SINGLE,
+                &[text_input("labels", three)],
+            )
+            .await
+            .expect_err("the default policy names `addictive`");
+        assert_eq!(
+            err.to_string(),
+            "policy, line 2: `addictive` is not a declared label"
+        );
+        assert!(store.configuration(&owner).await.expect("read").is_empty());
+
+        // Over a stored rubric that parses: refused, and the old one kept.
+        declared()
+            .set(
+                &store,
+                crate::configuration::SINGLE,
+                &[text_input("model", "echo-large")],
+            )
+            .await
+            .expect("the shipped default parses");
+        let before = store.configuration(&owner).await.expect("read");
+        declared()
+            .set(
+                &store,
+                crate::configuration::SINGLE,
+                &[text_input("rules", "rage: \n")],
+            )
+            .await
+            .expect_err("a rule with no phrase");
+        assert_eq!(store.configuration(&owner).await.expect("read"), before);
+    }
+
+    /// U4 (a): the shipped default (no inputs at all) saves and parses.
+    #[tokio::test]
+    async fn the_shipped_default_rubric_saves() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = scratch_store(dir.path()).await;
+        declared()
+            .set(&store, crate::configuration::SINGLE, &[])
+            .await
+            .expect("the shipped default parses");
+    }
+
+    /// U4 (a): each multi-line field at its edges saves: empty (the
+    /// default, or none), a trailing newline, and exactly 64 KiB (the
+    /// field's limit; a `#` line pads where the field is lines). One byte
+    /// more is refused by the size limit, before the parser.
+    #[tokio::test]
+    async fn each_multi_line_field_saves_at_its_edges() {
+        let valid = [
+            ("labels", rubric::DEFAULT_LABELS.to_string()),
+            ("heuristics", "Prefer depth over noise.".to_string()),
+            ("rules", "clickbait: you won't believe".to_string()),
+            ("policy", rubric::DEFAULT_POLICY.to_string()),
+            ("goals", "Learn to cook.".to_string()),
+        ];
+        let limit = crate::configuration::MAX_MULTILINE;
+        for (field, value) in valid {
+            let padded = {
+                let head = format!("{value}\n# ");
+                format!("{head}{}", "x".repeat(limit - head.len()))
+            };
+            assert_eq!(padded.len(), limit);
+            for (case, given) in [
+                ("empty", String::new()),
+                ("a trailing newline", format!("{value}\n")),
+                ("64 KiB", padded.clone()),
+            ] {
+                let dir = tempfile::tempdir().expect("tempdir");
+                let store = scratch_store(dir.path()).await;
+                declared()
+                    .set(
+                        &store,
+                        crate::configuration::SINGLE,
+                        &[text_input(field, &given)],
+                    )
+                    .await
+                    .unwrap_or_else(|e| panic!("{field}, {case}: {e}"));
+            }
+            let dir = tempfile::tempdir().expect("tempdir");
+            let store = scratch_store(dir.path()).await;
+            let err = declared()
+                .set(
+                    &store,
+                    crate::configuration::SINGLE,
+                    &[text_input(field, &format!("{padded}x"))],
+                )
+                .await
+                .expect_err("one byte over");
+            assert!(
+                err.to_string().contains("longer than 64 KiB"),
+                "{field}: {err}"
+            );
+        }
     }
 }

@@ -474,12 +474,16 @@ impl Providers {
                     "The model names this backend serves, one per line (commas also separate them)",
                 )
                 .multiline(),
+                // Declared with the figure the reader falls back to, so the
+                // tray's form shows what is applied and a save stores it (it
+                // read blank while 16,384 applied: U4).
                 Field::new(
                     "max_output",
                     InputType::Number,
-                    "Most output tokens one call may ask for (16,384 when unset); larger requests are clamped to it",
+                    "Most output tokens one call may ask for (16,384 by default); larger requests are clamped to it",
                 )
-                .optional(),
+                .optional()
+                .default(Value::Number(f64::from(DEFAULT_MAX_OUTPUT))),
             ],
         )
     }
@@ -1812,6 +1816,54 @@ mod destination_tests {
             .find(|(name, _)| name == "main")
             .and_then(|(_, values)| values.iter().find(|u| u.name == "api_key"))
             .map(|u| u.value.clone())
+    }
+
+    /// U4 (b): `max_output` read blank in the tray's form while the daemon
+    /// applied 16,384: the figure was the reader's fallback, never stored
+    /// nor declared. It is now the field's declared default, so a backend
+    /// saved without it stores 16,384, the form shows it (a new backend's
+    /// form, and an old backend's that lacks it, start from the default),
+    /// and what is read back is what is applied.
+    #[tokio::test]
+    async fn max_output_is_declared_with_the_figure_the_daemon_applies() {
+        let field = Providers::declared()
+            .fields
+            .into_iter()
+            .find(|f| f.name == "max_output")
+            .expect("declared");
+        assert_eq!(
+            field.default,
+            Some(Value::Number(f64::from(DEFAULT_MAX_OUTPUT)))
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let store = Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .unwrap();
+        let registry = Registry::new(Some(store.clone()), vec![Providers::declared()]);
+        registry
+            .configure(
+                "inference",
+                "main",
+                &[
+                    UserInput {
+                        name: "kind".to_string(),
+                        value: Value::Select("echo".to_string()),
+                    },
+                    text("models", "echo"),
+                ],
+            )
+            .await
+            .expect("saved");
+        let snapshot = registry.configured("inference/").await.expect("read");
+        let stored = snapshot.instances[0]
+            .1
+            .iter()
+            .find(|u| u.name == "max_output")
+            .map(|u| u.value.clone());
+        assert_eq!(stored, Some(Value::Number(16_384.0)));
+        let backend = Providers::from_store(&store).await.expect("read").remove(0);
+        assert_eq!(backend.max_output, DEFAULT_MAX_OUTPUT);
     }
 
     /// The exfiltration as the reviewer described it: a write grant points

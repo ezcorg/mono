@@ -245,6 +245,8 @@ fn declared_from_wire(d: DeclaredWire) -> Declared {
         description: d.description,
         // Recorded by the gate from the session, never taken from the wire.
         application: None,
+        // A daemon-side check is the daemon's own declarations' only.
+        check: None,
     }
 }
 

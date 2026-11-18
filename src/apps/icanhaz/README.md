@@ -571,6 +571,10 @@ whose `rubric()` names the criteria in force. The logic is the plain library
   (the public criteria, hashed into `rubric.version`), `batch`, `policy` and
   `goals` (private: never in a prompt or a stored record, and left out of
   every wire reply, a `configuration` grant's included), `shared-store`.
+  A save whose rubric does not parse (three labels with the default
+  policy, which names a fourth) is refused with the parser's line, at the
+  tray, the command line and a `configuration` grant alike, and nothing
+  is stored; one stored before that check still loads, and the tray warns.
 - `icanhaz:nocap/state`: annotations stored canonically under
   `a/<rubric version>/<sha256(subject)>/<content digest>` in the caller's
   `holder` space (or, with `shared-store` on, the provider's), a sixty-second

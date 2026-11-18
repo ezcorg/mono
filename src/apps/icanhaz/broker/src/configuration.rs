@@ -228,6 +228,30 @@ pub struct Declared {
     /// or change it; recorded by the daemon, never taken from the caller.
     #[serde(default)]
     pub application: Option<String>,
+    /// A daemon-side check of a whole instance, run on the rows a write
+    /// would store before any is written ([`Declared::check`]): annotate's
+    /// rubric parser (U4). Never serialised, so a declaration made over
+    /// the wire has none.
+    #[serde(skip)]
+    pub check: Option<RowCheck>,
+}
+
+/// See [`Declared::check`]: the rows a write would store, refused with one
+/// line (the checker's own) or let through. Behaviour, not data: every two
+/// checks compare equal, so a declaration's equality stays its schema's.
+#[derive(Clone, Copy)]
+pub struct RowCheck(pub fn(&[(String, Value)]) -> Result<(), String>);
+
+impl std::fmt::Debug for RowCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RowCheck")
+    }
+}
+
+impl PartialEq for RowCheck {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 /// The instance name a `single` declaration's one instance has.
@@ -243,7 +267,16 @@ impl Declared {
             fields,
             description: None,
             application: None,
+            check: None,
         }
+    }
+
+    /// Refuse a write whose rows `check` refuses, with its line, before
+    /// anything is stored. The one place every write goes through (the
+    /// tray, the command line, a `configuration` grant): [`Declared::set`].
+    pub fn check(mut self, check: fn(&[(String, Value)]) -> Result<(), String>) -> Self {
+        self.check = Some(RowCheck(check));
+        self
     }
 
     pub fn single(mut self) -> Self {
@@ -485,6 +518,9 @@ impl Declared {
             .filter_map(|(n, v)| serde_json::from_value(v).ok().map(|v| (n, v)))
             .collect();
         let rows = self.resolve(inputs, &existing)?;
+        if let Some(RowCheck(check)) = self.check {
+            check(&rows).map_err(|line| anyhow::anyhow!(line))?;
+        }
         store.clear_configuration(&owner).await?;
         for (name, value) in rows {
             store
@@ -947,6 +983,7 @@ mod tests {
             ],
             description: Some("Hides shorts".into()),
             application: Some("proxy".into()),
+            check: None,
         };
         registry.declare(&plugin).await.unwrap();
         let listed = registry.declared().await;

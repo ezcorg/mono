@@ -1052,9 +1052,19 @@ async fn a_multi_line_value_round_trips_through_the_command_line() {
     let file = dir.path().join("labels.txt");
     std::fs::write(&file, three).expect("written");
     let given = format!("labels=@file:{}", file.display());
+    // A policy over these three: the default one names `addictive`, and a
+    // rubric that does not parse is refused at saving (U4).
+    let policy = "policy=worth-it: nourishing >= 800";
     let out = cli(
         &daemon,
-        &["capability", "configure", "annotate", "default", &given],
+        &[
+            "capability",
+            "configure",
+            "annotate",
+            "default",
+            &given,
+            policy,
+        ],
     );
     assert!(
         out.status.success(),
@@ -1255,5 +1265,37 @@ async fn the_command_line_lists_models_and_says_why_it_cannot() {
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "claude-opus-4-6\nclaude-sonnet-4-5-20250929\tdeprecated\n"
+    );
+}
+
+/// U4 (a): the command line shows the rubric parser's own line when a
+/// save would store a rubric that does not parse, and nothing is stored:
+/// three labels with the default policy, which names a fourth.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_line_shows_why_a_rubric_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let daemon = start(dir.path(), &[]).await;
+    let three = "clickbait: promises more\nnourishing: worth it\nrage: angers on purpose\n";
+    let file = dir.path().join("labels.txt");
+    std::fs::write(&file, three).expect("written");
+    let given = format!("labels=@file:{}", file.display());
+    let out = cli(
+        &daemon,
+        &["capability", "configure", "annotate", "default", &given],
+    );
+    assert!(!out.status.success(), "a rubric that does not parse saved");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains("policy, line 2: `addictive` is not a declared label"),
+        "{said}"
+    );
+    let out = cli(
+        &daemon,
+        &["capability", "settings", "annotate", "--field", "labels"],
+    );
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !shown.contains("rage"),
+        "the refused labels were stored: {shown}"
     );
 }

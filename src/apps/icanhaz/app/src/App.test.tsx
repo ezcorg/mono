@@ -34,6 +34,7 @@ const inference: ConfigurationView = {
     { name: "base_url", input_type: "str", optional: false, default: null, description: null },
     { name: "api_key", input_type: "secret", optional: true, default: null, description: "API key" },
     { name: "models", input_type: "str", optional: false, default: null, description: "one per line", multiline: true },
+    { name: "max_output", input_type: "number", optional: true, default: { number: 16384 }, description: "16,384 when unset" },
   ],
   instances: [
     {
@@ -44,6 +45,7 @@ const inference: ConfigurationView = {
         { name: "base_url", value: { str: "https://api.anthropic.com" }, set: true },
         { name: "api_key", value: null, set: true },
         { name: "models", value: { str: "typed-by-hand\n" }, set: true },
+        { name: "max_output", value: { number: 16384 }, set: true },
       ],
     },
   ],
@@ -211,5 +213,24 @@ describe("an inference backend's form", () => {
     button("add backend").click();
     await settle();
     expect(root.querySelector(".found")).toBeNull();
+  });
+
+  it("U4: a stored number shows in its field", async () => {
+    const stored = structuredClone(inference);
+    stored.instances[0]!.values.find((v) => v.name === "max_output")!.value = { number: 4096 };
+    setCfg(stored);
+    await openWork();
+    expect(root.querySelector<HTMLInputElement>("#cfg-inference-max_output")!.value).toBe("4096");
+  });
+
+  it("U4: a number never stored shows the default the daemon applies", async () => {
+    const older = structuredClone(inference);
+    older.instances[0]!.values = older.instances[0]!.values.filter((v) => v.name !== "max_output");
+    setCfg(older);
+    await openWork();
+    expect(root.querySelector<HTMLInputElement>("#cfg-inference-max_output")!.value).toBe("16384");
+    button("add backend").click();
+    await settle();
+    expect(root.querySelector<HTMLInputElement>("#cfg-inference-max_output")!.value).toBe("16384");
   });
 });
