@@ -231,6 +231,34 @@ fn the_page_supplies_the_channel_on_its_own_grid() {
     );
 }
 
+/// Y1: on a channel's own grid a members-only video's lockup has no
+/// views: its first row is the age alone, its second the "Members only"
+/// badge (no text parts). The reader took the first of two rows for the
+/// channel: `channel: "2mo ago"` (the corpus, `/@LinusTechTips/videos`).
+/// A row that reads as an age or a view count is not a channel; a row of
+/// badges holds no text; the age and the views are told by what they
+/// say. Cut from the lead's capture (`fixtures/cut/`, scrubbed by
+/// `scrub.py`).
+#[test]
+fn an_age_is_never_the_channel_on_a_channels_grid() {
+    let (content_type, body) = fixture("cut/desktop-channel-videos-members.continuation.json");
+    let feed = parse(content_type, &body);
+    let items = feed.items();
+    assert_eq!(items.len(), 2);
+    let (ordinary, members) = (&items[0], &items[1]);
+    // A continuation has no page around it: no channel at all.
+    assert_eq!(ordinary.channel, None);
+    assert_eq!(ordinary.views.as_deref(), Some("2.3M"));
+    assert_eq!(ordinary.age.as_deref(), Some("2mo ago"));
+    assert_eq!(members.channel, None, "{members:?}");
+    assert_eq!(members.views, None, "{members:?}");
+    assert_eq!(members.age.as_deref(), Some("2mo ago"), "{members:?}");
+    assert!(
+        members.badges.iter().any(|b| b == "Members only"),
+        "{members:?}"
+    );
+}
+
 #[test]
 fn the_player_response_is_never_read() {
     // On the desktop watch page `ytInitialPlayerResponse` comes first and

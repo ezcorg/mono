@@ -33,3 +33,9 @@ git-ignored here (`../.gitignore`); keep it outside the repository.
 Recapturing changes the fixtures and the manifest together; the tests
 compare `feed` with the manifest, so re-run them, and `verify.py` with
 the new `raw/`, before committing a new capture.
+
+`cut/` holds pieces of later captures, cut to the items a test needs and
+scrubbed by the same `scrub_json` (not in `MANIFEST.json`, which lists
+the twenty above): `desktop-channel-videos-members.continuation.json`,
+an ordinary and a members-only lockup from a channel's grid (the lead's
+evaluation capture of `/@LinusTechTips/videos`, 2026-11-18).

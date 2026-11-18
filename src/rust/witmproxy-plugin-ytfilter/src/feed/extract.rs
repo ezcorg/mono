@@ -224,6 +224,38 @@ fn finish(renderer: &'static str, r: V<'_>, parts: Parts) -> Option<Item> {
 // Shared field readers
 // ==============================================================================
 
+/// Whether `text` reads as a publish time as YouTube shows it (`2mo ago`,
+/// `3 years ago`, `Streamed 2 days ago`, `Premiered 4 hours ago`,
+/// `Scheduled for …`). English only, as the captures are.
+pub(crate) fn is_age(text: &str) -> bool {
+    let t = text.trim().to_ascii_lowercase();
+    t.ends_with(" ago")
+        || t.starts_with("streamed ")
+        || t.starts_with("premiered ")
+        || t.starts_with("premieres ")
+        || t.starts_with("scheduled ")
+}
+
+/// Whether `text` reads as a view count (`2.3M`, `723K`, `12,345 views`,
+/// `1 view`, `No views`, `13K watching`).
+pub(crate) fn is_views(text: &str) -> bool {
+    let t = text.trim().to_ascii_lowercase();
+    if t == "no views" {
+        return true;
+    }
+    let number = t
+        .strip_suffix(" views")
+        .or_else(|| t.strip_suffix(" view"))
+        .or_else(|| t.strip_suffix(" watching"))
+        .unwrap_or(&t);
+    let digits = number.trim_end_matches(['k', 'm', 'b']);
+    !digits.is_empty()
+        && digits.starts_with(|c: char| c.is_ascii_digit())
+        && digits
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
+}
+
 /// `H:MM:SS` or `M:SS` to seconds; `None` for anything else (`LIVE`,
 /// `SHORTS`, a premiere's date) or for absurd values.
 pub(crate) fn duration_seconds(text: &str) -> Option<u32> {
@@ -346,26 +378,36 @@ fn lockup(r: V<'_>) -> Option<Item> {
         return None;
     }
     let meta = r.get("metadata").get("lockupMetadataViewModel");
-    let rows: Vec<Vec<Option<String>>> = meta
+    let all_rows = meta
         .get("metadata")
         .get("contentMetadataViewModel")
-        .get("metadataRows")
-        .elements()
-        .map(|row| {
-            row.get("metadataParts")
-                .elements()
-                .map(|part| part.get("text").get("content").string())
-                .collect()
-        })
-        .collect();
+        .get("metadataRows");
+    // The rows of text. A row may hold badges and no text parts ("Members
+    // only" under a members-only video): its badges are the item's, and
+    // it is not a row of text (Y1: counted, it made the age the channel).
+    let mut row_badges = Vec::new();
+    let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+    for row in all_rows.elements() {
+        for badge in row.get("badges").elements() {
+            if let Some(text) = badge.get("badgeViewModel").get("badgeText").string() {
+                row_badges.push(text);
+            }
+        }
+        let parts: Vec<Option<String>> = row
+            .get("metadataParts")
+            .elements()
+            .map(|part| part.get("text").get("content").string())
+            .collect();
+        if !parts.is_empty() {
+            rows.push(parts);
+        }
+    }
     // The byline row (the channel) comes first, except on the channel's own
-    // grid, where the only row is the stats row: [views, age], or
-    // [watching] when live. A row whose first part links to a channel is a
-    // byline even when it is alone.
-    let links_channel = meta
-        .get("metadata")
-        .get("contentMetadataViewModel")
-        .get("metadataRows")
+    // grid, where the only row is the stats row: [views, age], [age] for a
+    // members-only video, or [watching] when live. A row whose first part
+    // links to a channel is a byline even when it is alone; one whose first
+    // part reads as an age or a view count never is.
+    let links_channel = all_rows
         .at(0)
         .get("metadataParts")
         .at(0)
@@ -376,19 +418,30 @@ fn lockup(r: V<'_>) -> Option<Item> {
         .get("innertubeCommand")
         .get("browseEndpoint")
         .exists();
-    let (channel, stats) = if rows.len() >= 2 || links_channel {
-        (
-            rows.first().and_then(|row| row.first().cloned().flatten()),
-            rows.get(1).cloned().unwrap_or_default(),
-        )
+    let first = rows.first().and_then(|row| row.first().cloned().flatten());
+    let byline = (rows.len() >= 2 || links_channel)
+        && !first.as_deref().is_some_and(|f| is_age(f) || is_views(f));
+    let (channel, stats) = if byline {
+        (first, rows.get(1).cloned().unwrap_or_default())
     } else {
         (None, rows.first().cloned().unwrap_or_default())
+    };
+    // The stats by what they say, else by place ([views, age]).
+    let stats: Vec<String> = stats.into_iter().flatten().collect();
+    let (views, age) = {
+        let views = stats.iter().find(|s| is_views(s)).cloned();
+        let age = stats.iter().find(|s| is_age(s)).cloned();
+        if views.is_none() && age.is_none() {
+            (stats.first().cloned(), stats.get(1).cloned())
+        } else {
+            (views, age)
+        }
     };
 
     // The thumbnail's overlays carry the duration, the LIVE badge and the
     // other badges ("New"), all as `thumbnailBadgeViewModel`s.
     let mut duration = None;
-    let mut badges = Vec::new();
+    let mut badges = row_badges;
     let mut live = false;
     let overlays = r
         .get("contentImage")
@@ -431,8 +484,8 @@ fn lockup(r: V<'_>) -> Option<Item> {
         channel,
         duration,
         snippet: None,
-        views: stats.first().cloned().flatten(),
-        age: stats.get(1).cloned().flatten(),
+        views,
+        age,
         badges,
         short: is_short_command(command),
         live,
