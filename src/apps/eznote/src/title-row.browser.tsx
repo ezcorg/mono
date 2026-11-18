@@ -12,12 +12,14 @@ import { render } from "solid-js/web";
 import { memoryVfs } from "@joinezco/storage";
 import { Vault } from "@joinezco/vault";
 import { createWorkspace, type Workspace } from "@joinezco/markdown-editor";
+import { cdp as session } from "vitest/browser";
 import {
   ThemeToggle,
   WindowChrome,
   WindowControls,
   drawsControls,
   windowHandles,
+  type DecorationMode,
   type Decorations,
 } from "./lib/window-chrome";
 import "./App.css";
@@ -386,4 +388,97 @@ describe("eznote's title row", () => {
     expect(fire(3)).toBe(false);
     expect(calls).toEqual(["move"]);
   });
+
+  // m9 E2: the theme toggle's gaps in the row. The row is the end pane's
+  // head inside its bottom border (the line the maintainer saw the toggle
+  // touch); the toggle stands on the tabs' names' line (C2), sized from
+  // the row, so its gap below is GAP whatever the font, the zoom or the
+  // window's scale, and its gap above (the line is below the row's middle)
+  // is larger. Measured in every mode, both themes, at 900, 700 and 480,
+  // and under each condition below (the maintainer's desktop: Wayland at a
+  // HiDPI or fractional scale, its own UI font).
+  const GAP = 4;
+  /** The DevTools protocol of the page under test. Its `send` is typed by
+   *  the Playwright provider's own declarations, which eznote's tsconfig
+   *  does not load (the provider is the editor's dependency, not eznote's). */
+  const cdp = () => session() as unknown as { send: (method: string, params?: object) => Promise<unknown> };
+  const CONDITIONS: { name: string; apply: () => Promise<() => Promise<void>> }[] = [
+    { name: "as shipped", apply: async () => async () => {} },
+    {
+      name: "root font 150%",
+      apply: async () => {
+        document.documentElement.style.fontSize = "150%";
+        return async () => void document.documentElement.style.removeProperty("font-size");
+      },
+    },
+    {
+      name: "a taller UI font",
+      apply: async () => {
+        // Every face in the row a tall serif with a loose line, buttons
+        // included (Chromium's buttons do not inherit the page's font).
+        const style = document.createElement("style");
+        style.textContent = '.app, .app *, .app button { font-family: "DejaVu Serif", "Noto Serif", serif !important; font-size: 15px !important; line-height: 2 !important; }';
+        document.head.appendChild(style);
+        return async () => style.remove();
+      },
+    },
+    ...[1.25, 1.5, 2].map((scale) => ({
+      name: `scale ${scale * 100}%`,
+      apply: async () => {
+        await cdp().send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: scale, mobile: false });
+        await frame();
+        // The page itself at that scale (the override reaches the test's frame).
+        expect(devicePixelRatio).toBe(scale);
+        return async () => void (await cdp().send("Emulation.clearDeviceMetricsOverride"));
+      },
+    })),
+  ];
+
+  /** The toggle's gaps to the row, and what is wrong with them. */
+  function gapProblems(app: HTMLElement, where: string): string[] {
+    const pane = [...app.querySelectorAll<HTMLElement>('.ezco-mde-pane[data-edges~="top"][data-edges~="end"]')][0];
+    const head = pane.querySelector<HTMLElement>(":scope > .ezco-mde-pane-head")!;
+    const h = head.getBoundingClientRect();
+    const rowTop = h.top + head.clientTop;
+    const rowBottom = rowTop + head.clientHeight;
+    const t = app.querySelector(".theme-toggle")!.getBoundingClientRect();
+    const above = t.top - rowTop;
+    const below = rowBottom - t.bottom;
+    const out: string[] = [];
+    if (below < GAP - EPS) out.push(`${where}: ${below.toFixed(2)}px under the toggle (row ${rowTop.toFixed(2)}..${rowBottom.toFixed(2)}, toggle ${t.top.toFixed(2)}..${t.bottom.toFixed(2)})`);
+    if (above < GAP - EPS) out.push(`${where}: ${above.toFixed(2)}px over the toggle`);
+    return out;
+  }
+
+  for (const mode of ["client", "plain", "bare", "system"] as DecorationMode[]) {
+    it(`leaves a gap of ${GAP}px or more under and over the theme toggle in \`${mode}\`, both themes, at 900, 700 and 480, whatever the font and the scale`, async () => {
+      const found: string[] = [];
+      const { app } = await windowWith(900, [EIGHT.slice(0, 3)], false, { mode, layout: UBUNTU });
+      try {
+        for (const condition of CONDITIONS) {
+          const undo = await condition.apply();
+          try {
+            for (const theme of ["light", "dark"]) {
+              document.documentElement.setAttribute("data-theme", theme);
+              for (const width of [900, 700, 480]) {
+                app.style.width = `${width}px`;
+                await still(app);
+                const where = `${mode}, ${condition.name}, ${theme}, ${width}px`;
+                found.push(...gapProblems(app, where));
+                // The row's rules (D2) under the same condition: nothing
+                // overlaps, the names on the toggle's line.
+                found.push(...problems(app, where));
+              }
+            }
+          } finally {
+            await undo();
+            document.documentElement.removeAttribute("data-theme");
+          }
+        }
+      } finally {
+        await cdp().send("Emulation.clearDeviceMetricsOverride");
+      }
+      expect(found).toEqual([]);
+    });
+  }
 });

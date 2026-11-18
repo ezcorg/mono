@@ -17,9 +17,18 @@ part) moves the window and a double press maximizes it; a tab, the field,
 "+" and the toggle are never handles. The notes folder shows as a tree
 beside the note.
 
+The theme toggle stands on the tabs' names' line, 20px down the 35px
+row, and is sized from the row: 20px tall, 4px clear of the row's bottom
+border (10px under its top, since the line is below the row's middle).
+It was 28px, the inactive tabs' height, which on that line ends exactly
+on the border: it touched the row's edge in every mode, theme, font and
+scale, not only on one desktop (m9 E2; the browser suite measures it).
+
 `pnpm test:browser` lays the row out in Chromium
 (`src/title-row.browser.tsx`: no overlap, the toggle's line, the insets,
-the handles, at 900, 700 and 480 px); `pnpm test` runs the unit tests;
+the handles, at 900, 700 and 480 px; the toggle's gap of 4px or more
+over and under it in every title-bar mode, both themes, with a larger
+root font, a taller UI font and at 125%, 150% and 200% scale); `pnpm test` runs the unit tests;
 `pnpm test:all` runs both, and is what CI's `eznote` job runs
 (`.github/workflows/pr-tests.yml`, with `CHROMIUM_BIN` as the editor's
 job sets it). Notes are real files on disk, in `~/Documents/eznote/` unless the

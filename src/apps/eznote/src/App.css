@@ -66,6 +66,11 @@ body {
 .app {
   position: relative;
   --ezco-mde-head-height: 35px;
+  /* The least room between the row's bottom border and what stands on
+     the names' line (m9 E2): the design's own 4px, the row's top padding
+     over the shown tab (35px less its 31px) and the toggle's clearance from
+     the strip. */
+  --eznote-row-gap: 4px;
 }
 
 /* Over the heads, as tall as twice the names' line, so what it centres
@@ -175,18 +180,28 @@ body {
    Theme toggle (light / system / dark). Colours derive from the
    window's themed currentColor / --ezco-mde-bg so it reads on both
    surfaces.
+
+   Its height comes from the row, never from its content (m9 E2): it
+   stands on the names' line, 15px above the row's floor, and reaches
+   down to the row's gap above the 1px bottom border, so it is twice
+   (15px - 1px - the gap) tall (20px) and its buttons fill it. It was
+   28px, the inactive tabs' height, which on that line ends exactly on
+   the border: the maintainer saw it touch the row's edge, at every
+   scale and in every font (title-row.browser.tsx measures it). The gap
+   above is larger (10px): the line is below the row's middle, and the
+   line is kept (C2: names, lights and toggle on one line).
    ────────────────────────────────────────────────────────────── */
 .theme-toggle {
   position: relative;
   z-index: 1;
   flex: none;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 2px;
   padding: 2px;
-  height: 28px;
+  height: calc(2 * (15px - 1px - var(--eznote-row-gap)));
   box-sizing: border-box;
-  border-radius: 7px;
+  border-radius: 6px;
   background: rgba(127, 127, 127, 0.16);
 }
 
@@ -195,10 +210,14 @@ body {
   align-items: center;
   justify-content: center;
   width: 24px;
-  height: 24px;
+  /* As tall as the toggle inside its padding, whatever the glyph's font
+     says: a taller face overflows its button, it does not grow the row. */
+  height: auto;
+  min-height: 0;
+  overflow: hidden;
   padding: 0;
   border: none;
-  border-radius: 5px;
+  border-radius: 4px;
   background: transparent;
   color: currentColor;
   opacity: 0.5;
