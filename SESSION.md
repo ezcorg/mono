@@ -2876,3 +2876,23 @@ Store busy (`store-busy`), found while fixing:
   transport error, asks `held`, finds the grant held and says
   `failed`. The test that shows it is in
   `/work/handoff/U9-whole-call-budget-test.patch`.
+
+## Mission 9, U2, U4, U8's review round (found on the way)
+
+- Mission 8's B note ("the daemon stores 16,384 for `max_output`") was
+  not so: the field had no declared default, the figure was only the
+  provider reader's fallback, and a stored number always showed (U4
+  declares the default now).
+- Two cel-cxx-ffi builds at once (two cargo target directories, as two
+  builders here) share Bazel's output base (`~/.cache/bazel/_bazel_root/
+  <hash of cel-build-utils' source dir>`): one failed with "Server
+  terminated abruptly (error code: 14)". A retry passed.
+- Annotate's rubric parser quotes the offending text in its errors; for
+  `policy` (private) the check now withholds it, but
+  `annotate::resolve_model`'s `unparsed` path and the tray's warning
+  were not audited for the same.
+- A backend stored in the tray overrides the environment's of the same
+  name entirely (`Providers::reload`), its key included: a store
+  `anthropic` without a key hides `ICANHAZ_ANTHROPIC_API_KEY`.
+- `check-release.sh`'s `--only tray` still rebuilds the wasm guests
+  every run (2 to 4 minutes warm) though nothing changed.
