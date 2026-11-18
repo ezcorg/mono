@@ -1510,6 +1510,79 @@ pays one write.
   (1.5 times with the cache) and answer in two seconds instead of
   thirteen, with the wrong removals of the solo row.
 
+### The soak
+
+`witm`, the `icanhazd` it starts and ytfilter, release binaries of the
+branch at `58ac466b` (M4 in; the cap on confirmations still eight),
+under Chromium on the real site, logged out: three instances side by
+side from 07:52Z on 2026-11-18, each a fresh install (`witm plugin add`,
+`witm run`, `auto` resolving to a child), each browsing by script
+(`live/soak-drive.mjs`: of every eight actions five searches with two
+scrolls, two channel pages, a watch page; about two pages a minute),
+every model call through `eval/usage_proxy.py`, which writes down the
+provider's own `usage`:
+
+- **shipped**: the plugin as shipped (its day budget 500,000 tokens),
+  Haiku 5.5, 60 minutes;
+- **haiku**: the same with the plugin's budget raised (a soak build,
+  not committed), Haiku 5.5, 150 minutes, the grant then narrowed by the
+  operator's own lever to 3,600,000 tokens (the model money's stop);
+- **sonnet**: the plugin as shipped, annotate asking Sonnet 5.5, the
+  grant narrowed to 200,000 tokens a day, 60 minutes.
+
+**Interim, at 08:40Z (48 minutes in; the final figures replace this
+table when the soak ends at 10:22Z):**
+
+| | shipped | haiku | sonnet |
+|---|---|---|---|
+| pages loaded through the proxy | 96 | 95 | 98 |
+| pages that failed | 2 | 1 | 1 |
+| model calls answered / refused (429) | 203 / 44 | 622 / 44 | 83 / 28 |
+| tokens by the provider's count | 495,997 | 1,495,423 | 196,253 |
+| **what the grant's counter says** | **495,997** | **1,495,423** | **196,253** |
+| dollars | 0.12 | 0.36 | 0.82 |
+| while asking: tokens and dollars an hour | 2.6 M, 0.64 | 1.9 M, 0.45 | 1.5 M, 6.34 |
+| calls that read the system prompt from the cache | 203 of 203 | 622 of 622 | 83 of 83 |
+| the budget lasted | 11 minutes | (raised) | 8 minutes |
+| document: through the proxy against direct, median added | 1.9 s | 1.8 s | 1.7 s |
+
+- **The accounting holds to the token** on all three: what the grant
+  says was spent is exactly the sum of the provider's `usage` for the
+  calls it answered (fresh input, cache reads, output with thinking),
+  with 28 to 44 refused calls charged nothing. About 29% of the tokens
+  were the system prompt read from the cache.
+- **The shipped day budget is eleven minutes of this browsing** on the
+  default model (203 calls, twelve cents). The page then said, in
+  order: "ytfilter: some videos here were not checked (its budget at
+  icanhaz is spent)." on the pages where it ran out, and "ytfilter is
+  off: its budget at icanhaz is spent." after.
+- **What the notice said otherwise**: "videos here have not been
+  checked yet (answers are slow)" on 15 to 20 pages an instance (a
+  first load: the batch takes about twelve seconds and the page is not
+  held for it); "some new videos here were not checked (too many this
+  minute)" one to three times (the cap of 256 new items a minute);
+  "some videos here were not checked (the model's replies could not be
+  used)" twice; "ytfilter is off: icanhaz is not reachable" once (the
+  daemon busy past the plugin's two-second lookup). A third to three
+  quarters of the pages showed no notice.
+- **Failures**: no panic, no crash, no page lost to the plugin. Four
+  pages of 289 failed: two were one address (`/shorts/<id>`) that
+  YouTube answered with a redirect to its unusual-traffic page, which
+  **the proxy turned into a 502** (a finding: SESSION.md); two loaded
+  with no video in 45 seconds. The provider refused 28 to 44 calls an
+  instance with 429 while the harness was using the organisation's
+  concurrency; the daemon's new wait got past most, and the rest cost
+  nothing.
+- **Latency**: a feed document took 1.7 to 1.9 seconds longer through
+  the proxy with ytfilter than directly (median of 24 pairs an
+  instance; 3.1 s against 1.4 s), and more on a scroll about 1.5 s
+  longer. A control with the same browsing through the proxy with no
+  plugin, and with a plugin that passes bodies through, added nothing
+  measurable (eight and six pairs, on a busy machine). So it is the
+  plugin's: its default wait for answers is 1.5 s (`deadline-ms`), and
+  on a first load the answer is twelve seconds away. It adds as much
+  with the budget spent, when it asks nothing, which is not explained.
+
 ### How far to trust these numbers
 
 A fresh reviewer went through the harness, the stored calls and the

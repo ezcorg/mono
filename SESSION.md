@@ -2842,3 +2842,17 @@ Store busy (`store-busy`), found while fixing:
   line 114): `shellcheck src/scripts/*.sh` is not clean.
 - `dev` prints "warning: Git tree '/work/mono' is dirty" from any
   worktree: it evaluates `/work/mono`'s flake, not the worktree's.
+- (soak) witmproxy turned an upstream redirect into a 502: YouTube
+  answered `/shorts/<id>` with a redirect to `www.google.com/sorry/…`
+  (its unusual-traffic page) and the proxy logged "Upstream request
+  failed … reqwest::Error { kind: Redirect" and gave the browser 502,
+  on two instances at once. A redirect should reach the browser as the
+  redirect it is.
+- (soak) `icanhazd` logs `wrpc_transport::frame::conn: egress failed …
+  ConnectionReset` at ERROR a few times an hour (a caller that left at
+  its deadline): not an error of the daemon's.
+- (soak) ytfilter adds 1.7 to 1.9 s to a feed document (the bare proxy
+  and a pass-through plugin add nothing measurable), also with its
+  budget spent, when nothing is asked: its default `deadline-ms` is
+  1,500 and a first-load batch takes about twelve seconds, so the wait
+  buys nothing on a first load.
