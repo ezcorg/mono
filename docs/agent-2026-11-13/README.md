@@ -298,6 +298,28 @@ tested and not reached `docs/agent-2026-11-13/designs-9/built.md` on
 that branch. Nothing in this document's tables depends on it, and the
 gates and the final pass here were run without it.
 
+As of 10:45Z it holds 17 commits (tip `696bd255`; the bundle verified):
+**the system done** (one 28px row in the outline, the tree, links and
+the menus, in the chrome's own face; every text at 4.5:1 or better in
+both themes; the current row a tint with a bar that outranks hover; a
+2px ring with the tint kept under it; a new `visible.test.ts` case that
+failed 40 checks in light and 41 in dark on the base) with four of the
+items CSS could not do (the note's title left out of the outline; the
+tree without `.md` and without the internal `comments/` folder; menus
+marking the pointed-at row apart from the keyboard's; the outline's
+first row clear of the rail's fold); **pane bar A in part** (tabs say
+their notes' names, with the shortest folder that tells two same-named
+notes apart, which gives way before the name; the floor a token, still
+four characters; mission 8's `pane-bar.test.ts`, 22 cases, unchanged);
+**the rail in part** (the outline's current row follows the pane's own
+scroll, where it had marked the window's last heading; type-ahead in
+the tree; the outline one Tab stop with arrows; the two lists scroll
+apart). Its whole Chromium suite: 1,403 passed, 3 failed (two fail on
+this branch too; the third passed alone); eznote's `test:all` with E's
+rules passed. 112 before and after shots. Still being worked on while
+the window lasts: the fold into "N more", the shown tab's label, the
+strip's keys, the rail's narrow layout.
+
 ### Mission 9's reviews, and where each finding went
 
 Four kinds of reader, each fresh: the host's reviewer on E (m100, in
