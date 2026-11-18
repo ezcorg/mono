@@ -174,12 +174,45 @@ pub fn read_install_record(home: &Path) -> anyhow::Result<Option<InstallRecord>>
     Ok(Some(record))
 }
 
+/// Whether `home`'s parent can vouch for the home's absence: it exists, is
+/// a directory, is this uid's and is writable by no group and no one else.
+fn parent_passes(home: &Path) -> Result<(), String> {
+    let Some(parent) = home.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return Err("it has no parent directory".to_string());
+    };
+    let meta = std::fs::metadata(parent)
+        .map_err(|err| format!("its parent {} cannot be read ({err})", parent.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("its parent {} is not a directory", parent.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let own = crate::own_uid().map_err(|err| format!("this process's uid is unknown ({err})"))?;
+        if meta.uid() != own {
+            return Err(format!(
+                "its parent {} is owned by uid {}, not {own}",
+                parent.display(),
+                meta.uid()
+            ));
+        }
+        if meta.mode() & 0o022 != 0 {
+            return Err(format!(
+                "its parent {} is writable by group or others (mode {:o})",
+                parent.display(),
+                meta.mode() & 0o7777
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Whether the daemon that served `home`'s socket is still installed
 /// (the table in `modes.md`, "What 'no longer installed' means"):
 ///
 /// | the home shows | |
 /// |---|---|
-/// | no home, or no `identity.pub` in it | [`Installed::Gone`] |
+/// | no home under a parent that passes the checks, or no `identity.pub` in a home that does | [`Installed::Gone`] |
 /// | a record none of whose programs exists | [`Installed::Gone`] |
 /// | a record one of whose programs exists | [`Installed::Present`] |
 /// | no record, the identity there | [`Installed::Unrecorded`] |
@@ -195,8 +228,19 @@ pub fn installed(home: &Path) -> Installed {
     // the record's evidence or forge it.
     let meta = match std::fs::metadata(home) {
         Ok(meta) => meta,
+        // No such file is a removal only where it can only be one: under
+        // a parent that exists, is a directory and passes the same checks
+        // (critique A 4). A missing parent (an unmounted volume), or one
+        // others can write (`/tmp`: anyone could have removed the home, or
+        // never made it), cannot tell.
         Err(err) if not_found(&err) => {
-            return Installed::Gone(format!("its home {} no longer exists", home.display()));
+            return match parent_passes(home) {
+                Ok(()) => Installed::Gone(format!("its home {} no longer exists", home.display())),
+                Err(why) => Installed::Doubt(format!(
+                    "its home {} does not exist, and {why}",
+                    home.display()
+                )),
+            };
         }
         Err(err) => {
             return Installed::Doubt(format!(
@@ -428,5 +472,99 @@ mod install_tests {
         let got = installed(home.path());
         chmod(&closed, 0o700);
         assert!(matches!(got, Installed::Doubt(_)), "{got:?}");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod install_doubt_tests {
+    //! Critique A 4: the rows where "no such file" is not a removal.
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fn chmod(path: &Path, mode: u32) {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    }
+
+    fn is_doubt(got: &Installed, what: &str) {
+        assert!(matches!(got, Installed::Doubt(_)), "{what}: {got:?}");
+    }
+
+    #[test]
+    fn a_missing_home_is_gone_only_under_a_parent_that_passes_the_checks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        chmod(dir.path(), 0o700);
+        // The parent passes: gone.
+        assert!(matches!(installed(&dir.path().join("home")), Installed::Gone(_)));
+        // A sticky world-writable parent (`/tmp`): anyone could have removed
+        // it, or never made it.
+        let tmp = dir.path().join("tmp");
+        std::fs::create_dir(&tmp).expect("dir");
+        chmod(&tmp, 0o1777);
+        is_doubt(&installed(&tmp.join("home")), "a sticky world-writable parent");
+        // A parent writable by its group.
+        let shared = dir.path().join("shared");
+        std::fs::create_dir(&shared).expect("dir");
+        chmod(&shared, 0o770);
+        is_doubt(&installed(&shared.join("home")), "a group-writable parent");
+        // No parent either (an unmounted volume's mount point is gone too).
+        is_doubt(
+            &installed(&dir.path().join("volume").join("home")),
+            "a missing parent",
+        );
+        // The parent is not a directory: ENOTDIR on the home.
+        let file = dir.path().join("a-file");
+        std::fs::write(&file, b"").expect("a file");
+        is_doubt(&installed(&file.join("home")), "ENOTDIR on the home");
+        // A symlink loop: ELOOP on the home.
+        let a = dir.path().join("loop-a");
+        let b = dir.path().join("loop-b");
+        std::os::unix::fs::symlink(&b, &a).expect("link");
+        std::os::unix::fs::symlink(&a, &b).expect("link");
+        is_doubt(&installed(&a), "ELOOP on the home");
+    }
+
+    /// A home as a daemon leaves it, its record naming `program`.
+    fn home_naming(program: &Path) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        chmod(dir.path(), 0o700);
+        let identity = dir.path().join(crate::session::IDENTITY_FILE);
+        std::fs::write(&identity, "a key").expect("identity");
+        chmod(&identity, 0o600);
+        let record = InstallRecord {
+            version: INSTALL_RECORD_VERSION,
+            programs: vec![program.to_path_buf()],
+            kind: "icanhazd".to_string(),
+            started: 0,
+        };
+        let path = dir.path().join(INSTALL_RECORD);
+        std::fs::write(&path, serde_json::to_vec(&record).expect("encodes")).expect("record");
+        chmod(&path, 0o600);
+        dir
+    }
+
+    #[test]
+    fn enotdir_and_eloop_on_a_program_and_another_owner_are_doubts() {
+        let programs = tempfile::tempdir().expect("tempdir");
+        let file = programs.path().join("a-file");
+        std::fs::write(&file, b"").expect("a file");
+        let home = home_naming(&file.join("icanhazd"));
+        is_doubt(&installed(home.path()), "ENOTDIR on a program");
+        let a = programs.path().join("loop-a");
+        let b = programs.path().join("loop-b");
+        std::os::unix::fs::symlink(&b, &a).expect("link");
+        std::os::unix::fs::symlink(&a, &b).expect("link");
+        let home = home_naming(&a);
+        is_doubt(&installed(home.path()), "ELOOP on a program");
+        // A record owned by another uid (as root: `chown`).
+        if crate::own_uid().expect("uid") == 0 {
+            let home = home_naming(&programs.path().join("gone"));
+            std::os::unix::fs::chown(home.path().join(INSTALL_RECORD), Some(4242), None)
+                .expect("chown");
+            match installed(home.path()) {
+                Installed::Doubt(why) => assert!(why.contains("owned by uid 4242"), "{why}"),
+                other => panic!("another owner: {other:?}"),
+            }
+        }
+        // TODO: without root, the other-owner row needs a second account.
     }
 }
