@@ -55,12 +55,12 @@ is ever part of one), the first that holds:
 |---|---|
 | icanhaz could not be reached | `ytfilter is off: icanhaz is not reachable.` |
 | no annotator or no local storage is granted (without storage nothing new is ever asked), or the call was denied or revoked, or every item that came back was | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
-| the budget is spent, for every item that came back | `ytfilter is off: today's budget is spent.` |
+| the budget is spent, for every item that came back | `ytfilter is off: the budget is spent.` |
 | the provider answered an error or nothing, for every item that came back | `ytfilter is off: the model cannot be reached.` |
 | the model's replies could not be used, for every item that came back | `ytfilter is off: the model's replies could not be used.` |
 | every video asked about was still being checked, on the third response in a row (`deadline-ms` above 0) | `ytfilter: videos here have not been checked yet (answers are slow).` |
 | some videos were filtered, others denied or revoked | `ytfilter: some videos here were not checked (its grant at icanhaz was refused or revoked).` |
-| some videos were filtered, the budget spent for others | `ytfilter: some videos here were not checked (today's budget is spent).` |
+| some videos were filtered, the budget spent for others | `ytfilter: some videos here were not checked (the budget is spent).` |
 | some videos were filtered, the model unreachable for others | `ytfilter: some videos here were not checked (the model cannot be reached).` |
 | some videos were filtered, the model's replies for others could not be used | `ytfilter: some videos here were not checked (the model's replies could not be used).` |
 | new videos were left unasked by `fresh-asks-per-minute` | `ytfilter: some new videos here were not checked (too many this minute).` |

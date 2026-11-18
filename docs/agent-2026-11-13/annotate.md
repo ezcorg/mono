@@ -865,11 +865,15 @@ item.
 
 **How the daemon knows a budget.** Not by reading the scope's text. When
 the gate refuses a call as out of scope, it evaluates the same scope
-once more with the grant's `state.*` counters at zero. If that admits,
-the refusal is the spend's: `Denied::OutOfScope` carries `spent: true`.
-A request that would be refused with nothing spent (too large by
-itself, a model the scope does not allow) is not a budget. One more
-evaluation, on the refusal path only.
+once more with every `state.*` counter at zero. A refusal is the
+budget's when the same scope admits with every counter at zero: what was
+spent, or what this call would spend, is what refused it. So a budget
+smaller than one request reads as spent from the first call. A clause
+over the request itself (a model the scope does not allow) is not a
+budget. The refusal's text carries the spent tag (as built: a prefix of
+`out-of-scope`'s sentences, not a field). One more evaluation, on the
+refusal path only. (Rewritten after the code, critique A5 4: this
+paragraph first said a request too large by itself was not a budget.)
 
 **How it travels.** The daemon's own annotate interface
 (`icanhaz:annotate@0.1.0`: `annotated`, `pending`, `denied`, `failed`,
@@ -924,9 +928,12 @@ digest alone.
   the text reads `out of scope: budget spent: …`. `spent` is a tag, not a
   field of `Denied::OutOfScope`: `denied` is `icanhaz:nocap`'s variant, and
   a field would be a new version for every application. Every counter is
-  zeroed, the inference gate's own reservation for the call included, so
-  a budget smaller than one request reads as spent (a clause over
-  `call.args` alone never does).
+  zeroed, the inference gate's own reservation for the call included:
+  what was spent, or what this call would spend, is what refused it, so
+  a budget smaller than one request reads as spent from the first call;
+  a clause over the request itself (`call.args`, a model) never does.
+  The plugin's sentence names no counter ("the budget is spent"): the tag
+  does not say whether a day's or a lifetime's clause refused.
 - **The tags** (`annotate_core::refusal`): `SPENT` beside `OUT_OF_SCOPE`,
   `PROVIDER` (`provider: `), `is_spent`, `is_provider_error`. The
   annotator tags a `failed` with `PROVIDER` when inference ends in an

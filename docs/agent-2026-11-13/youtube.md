@@ -624,7 +624,7 @@ maintainer's answer to question 7 of mission 6.
 |---|---|---|
 | `Unreachable` | the annotate call could not reach icanhaz | `ytfilter is off: icanhaz is not reachable.` |
 | `Refused` | no annotator or no local storage was handed out (without storage nothing new is asked), or the call or an item was denied or revoked | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
-| `Budget` | an item `budget` (plugin WIT 0.0.10, mission 8): the grant's budget is spent | `ytfilter is off: today's budget is spent.` |
+| `Budget` | an item `budget` (plugin WIT 0.0.10, mission 8): the grant's budget is spent | `ytfilter is off: the budget is spent.` |
 | `ModelUnreachable` | an item `unreachable` (0.0.10, mission 8): the provider answered an error or none, or the host lost icanhaz mid-task | `ytfilter is off: the model cannot be reached.` |
 | `Unusable` | the model's replies could not be used (`failed`) | `ytfilter is off: the model's replies could not be used.` |
 | `AsksCap` | fresh items were left unasked by `fresh-asks-per-minute` | `ytfilter: some new videos here were not checked (too many this minute).` |
@@ -1165,15 +1165,19 @@ plugin's reasons are now eleven, in this precedence (`Off`'s `Ord`):
 |---|---|---|
 | `Unreachable` | the annotate call could not reach icanhaz | `ytfilter is off: icanhaz is not reachable.` |
 | `Refused` | no annotator or storage, the call refused, or an item `denied` / `unavailable` | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
-| `Budget` | an item `budget` | `ytfilter is off: today's budget is spent.` |
+| `Budget` | an item `budget` | `ytfilter is off: the budget is spent.` |
 | `ModelUnreachable` | an item `unreachable` | `ytfilter is off: the model cannot be reached.` |
 | `Unusable` | an item `failed`, the call failed, or outcomes not about the items | `ytfilter is off: the model's replies could not be used.` |
 | `Slow` | every asked item `pending`, the third response in a row | `ytfilter: videos here have not been checked yet (answers are slow).` |
 | `PartlyRefused` | `Refused`'s items beside a decided one | `ytfilter: some videos here were not checked (its grant at icanhaz was refused or revoked).` |
-| `PartlyBudget` | `budget` items beside a decided one | `ytfilter: some videos here were not checked (today's budget is spent).` |
+| `PartlyBudget` | `budget` items beside a decided one | `ytfilter: some videos here were not checked (the budget is spent).` |
 | `PartlyModelUnreachable` | `unreachable` items beside a decided one | `ytfilter: some videos here were not checked (the model cannot be reached).` |
 | `PartlyUnusable` | `failed` items beside a decided one | `ytfilter: some videos here were not checked (the model's replies could not be used).` |
 | `AsksCap` | fresh items left unasked by the cap | `ytfilter: some new videos here were not checked (too many this minute).` |
+
+The budget's sentence names no day (critique A5 4): the daemon's tag
+does not say whether a `state.day_tokens` or a lifetime `state.tokens`
+clause refused, so "the budget is spent" fits both.
 
 The order keeps the table's rule: every whole reason before every
 partial one, and within each, a refusal, then the budget, then the

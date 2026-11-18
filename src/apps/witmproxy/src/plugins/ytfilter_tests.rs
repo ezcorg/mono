@@ -611,7 +611,7 @@ fn assert_filtered(name: &str, body: &[u8], expected: &[&str]) {
 const UNREACHABLE: &str = "ytfilter is off: icanhaz is not reachable.";
 const REFUSED: &str = "ytfilter is off: its grant at icanhaz was refused or revoked.";
 // Plugin WIT 0.0.10 (mission 8).
-const BUDGET: &str = "ytfilter is off: today's budget is spent.";
+const BUDGET: &str = "ytfilter is off: the budget is spent.";
 const MODEL_UNREACHABLE: &str = "ytfilter is off: the model cannot be reached.";
 const ASKS_CAP: &str = "ytfilter: some new videos here were not checked (too many this minute).";
 
