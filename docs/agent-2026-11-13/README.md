@@ -328,9 +328,9 @@ tested and not reached `docs/agent-2026-11-13/designs-9/built.md` on
 that branch. Nothing in this document's tables depends on it, and the
 gates and the final pass here were run without it.
 
-As of 12:20Z it holds 39 commits (tip `bf5fa360`; the bundle verified),
-214 shots and has been read once by a fresh Opus reader as a user of
-the app, with one fix round after. `built.md` on that branch opens with
+As of 12:37Z it holds 43 commits (tip `0713cd7f`, the last code
+`bff8fc68`; the bundle verified), 218 shots and has been read once by
+a fresh Opus reader as a user of the app, with one fix round after. `built.md` on that branch opens with
 the same account, item by item.
 
 **Finished** (built, a test that failed first, shots before and after):
@@ -359,14 +359,18 @@ the same account, item by item.
   glyph on tabs; tabs are not 28px; the head is not in the chrome's
   face: tried and reverted, because the strip's floors are in `ch`.]
 - **The floor and the fold** (2.2): tabs that do not fit at the floor
-  fold into "N more", farthest from the shown tab first. **Opt-in**
+  fold into "N more", farthest from the shown tab first; its list
+  closes a tab by Delete and finds one by letters. **Opt-in**
   (`createWorkspace({ foldTabs: true })`, the demo's `?tabs&fold`), off
   by default, so mission 8's three stages (C6) remain what a user gets
-  until the maintainer picks the fold. [The list cannot close a tab and
-  has no type-ahead; the floor is a token still at four characters.]
+  until the maintainer picks the fold. [The floor is a token still at
+  four characters; at 480 in a split, beside the theme switch, the
+  shown tab is still its glyph alone.]
 - **The strip's keys** (2.3): one Tab stop, arrows from the field's
-  ends, Home and End, Delete with the focus kept, Escape to the note.
-  [End lands on "+"; the focus order from pane to pane is unchecked.]
+  ends, Home and End, Delete with the focus kept, Escape to the note;
+  Tab out closes the field's list; the strip keeps still when the field
+  takes the focus and after a close by the pointer. [The focus order
+  from pane to pane is unchecked.]
 - **The rail's surface** (1.4): the controls are off the rows. [The
   surface's colour is a token only.]
 
@@ -389,19 +393,22 @@ confuse the focus."
 | 3 | two menus open at once when Tab left the field | fixed, `debcc07e` |
 | 4 | the strip jumped when the field took the focus | fixed, `1b9571a2`: the field keeps its width until something is typed |
 | 5 | at 480 in a split the count took the shown tab's name | half-done, `c9182d3e`: the count shortens to "N ▾"; the left pane shows "S…", the right pane beside the theme switch is still its glyph alone |
-| 6 | the fold's list cannot close a tab; no type-ahead | not done |
-| 7 | End lands on "+", not the last tab | not done |
-| 8 | a click on a shrunk tab's end hits its hidden × and closes it; the tabs then widen under the pointer | not done |
+| 6 | the fold's list cannot close a tab; no type-ahead | fixed, `bff8fc68`: Delete closes the row's tab and keeps the list open; letters find a row |
+| 7 | End lands on "+", not the last tab | fixed, `f4035b0d` |
+| 8 | a click on a shrunk tab's end hits its hidden × and closes it; the tabs then widen under the pointer | fixed, `66dc2fd4`: widths held until the pointer leaves the strip; a × takes no click on a tab the pointer was not over before the press |
 | 9 | minor: the rail's fold button's Tab order; "+" and the chevron of the tree not visible at 700; Escape in the tree hides the tree; Escape after "New folder" keeps the folder | the Tab order fixed (`81903cb6`); the rest not done |
 
-**Gates there.** After the fix round: the workspace's and the pane
-bar's five test files (45 tests) and codeblock's `tab-strip.test.ts`
-(4) pass; both typechecks clean. The whole Chromium suite was last run
-before the round, on `0f3fc992`: 1,417 passed, 5 failed (two
-`codeblock-shadow` cases that fail on this branch too; three that
-passed when run alone); eznote's `test:all` passed there (3 and 20).
-Mission 8's `pane-bar.test.ts` cases run with the fold off, as a user
-gets it.
+**Gates there, on the final code** (`bff8fc68`, after the fix round):
+the editor's whole Chromium suite, 1,428 passed, 3 failed, 7 expected
+fails. Two of the three are `codeblock-shadow` cases that fail on this
+branch too. The third, `live/components`' "a second fence as a tab",
+passed alone (62 of 62 in its file, on the tip and on the base's
+sources) but has failed in every whole run since the branch's second
+half and in none before: counted as load, not explained. eznote's
+`test:all`: 3 and 20 passed. Both typechecks clean. Each fix of the
+round has a test that failed first (some confirmed by reasoning, not by
+running the parent). Mission 8's `pane-bar.test.ts` cases run with the
+fold off, as a user gets it.
 
 **To try it**: `git fetch /work/handoff/panes.bundle
 agent/panes-2026-11-18` into a clone that has this branch; in
@@ -1489,6 +1496,13 @@ go on, and would take back on a word.
     answering "denied". The router answering with the function's own
     denied error (my pick), or `held` reporting counters to the
     application?
+33. **The panes branch (`agent/panes-2026-11-18`): take it, part of it,
+    or leave it?** It is an offer beside this branch, never merged
+    ("An offer beside the branch" above says what on it is finished and
+    what is half-done). If you take it: the fold into "N more" or
+    mission 8's scroll for a bar with no room (the fold is off by
+    default); four characters or eight for a tab's floor; and whether
+    to ship Inter.
 
 Mission 8's:
 
