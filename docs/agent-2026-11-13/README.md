@@ -317,9 +317,9 @@ to ship come from the container route".
 
 At the operator's word (m103), with the window's remaining budget: P's
 "what I would build first" (the system's colours and rows, then pane
-bar A, then the rail) is being **built on a separate branch,
-`agent/panes-2026-11-18`**, cut from this branch's tip and **never
-merged into it**: the maintainer asked for proposals only, so this is
+bar A, then the rail) was **built on a separate branch,
+`agent/panes-2026-11-18`**, cut from this branch at `d202109c` and
+**never merged into it**: the maintainer asked for proposals only, so this is
 an offer he can take or leave. Its bundle is
 `/work/handoff/panes.bundle` (`agent/icanhaz-2026-11-13..agent/panes-2026-11-18`,
 refreshed and verified at every commit there), its before and after
@@ -328,8 +328,9 @@ tested and not reached `docs/agent-2026-11-13/designs-9/built.md` on
 that branch. Nothing in this document's tables depends on it, and the
 gates and the final pass here were run without it.
 
-As of 14:35Z it holds 79 commits (tip `0457d87f`, the last code
-`a847fab5`; the bundle verified), 282 shots and has been read once by
+**It stops at 80 commits** (tip `2040bb24`, the last code `a847fab5`;
+the bundle verified at that tip, 14:45Z; the operator's word m109), with
+282 shots, the four readers' own in `reader*/`. It has been read once by
 a fresh Opus reader as a user of the app, with one fix round after;
 then, at the operator's word (m107), the leftovers of P's first three
 picks, then "Comments A", then "Links B" (in part), each further pick
@@ -422,7 +423,7 @@ read by a fresh reader from its shots.
   the rail's edge.]
 
 **Not started**: shipping Inter (1.6, an open question on P's page),
-the menus' redesign, history A.
+the selection and block menus, history A.
 
 **The reader's verdict and findings** (its own worktree at `0f3fc992`;
 the seeded vault plus twins, a deep note and a 70-character name; both
@@ -487,7 +488,7 @@ own mark before the name, `a847fab5`); the backlink's sentence missing
 (not done, above); the self-link row in no shot (not done). This round
 was not read again.
 
-**Gates there, on the tip** (`0457d87f`, code `a847fab5`, 14:34Z, run
+**Gates there, on the final code** (`a847fab5`, 14:34Z and 14:42Z, run
 by me): the editor's whole Chromium suite, **1,455 passed, 3 failed**,
 7 expected fails. Two of the three are `codeblock-shadow` cases that
 fail on this branch too. The third is a case of `live/components.test.ts`
@@ -499,9 +500,8 @@ sources), **and it is not explained**. What is known: a press on a
 suggestion's reject button in a single editor is not heard, with no
 timeout; raising the test's frame for the press did not cure it (tried,
 removed); the tabs' hidden × is not involved. Whoever takes the branch
-should start there. eznote's `test:all` (on `b576d1b1`, before Links
-B's last five small fixes): 3 and 20 passed. Typecheck clean on the
-tip. Each fix has a test that failed first (some confirmed by
+should start there. eznote's `test:all` on the same code: 3 and 20
+passed. Typecheck clean. Each fix has a test that failed first (some confirmed by
 reasoning, not by running the parent). Mission 8's `pane-bar.test.ts`
 cases run with the fold off, as a user gets it.
 
