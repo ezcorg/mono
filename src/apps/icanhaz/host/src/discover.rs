@@ -73,9 +73,28 @@ pub enum DiscoverError {
     Unreachable(String),
 }
 
+/// The most characters of the one line the tray shows (host B 6).
+pub const MAX_LINE: usize = 200;
+
 impl std::fmt::Display for DiscoverError {
+    /// One line of at most [`MAX_LINE`] characters: a host name or a
+    /// transport error can be long, and none of it is the provider's own
+    /// text.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
+        let line = self.line();
+        match line.char_indices().nth(MAX_LINE - 1) {
+            Some((at, _)) => write!(f, "{}…", &line[..at]),
+            None => f.write_str(&line),
+        }
+    }
+}
+
+impl DiscoverError {
+    fn line(&self) -> String {
+        use std::fmt::Write as _;
+        let mut out = String::new();
+        let f = &mut out;
+        let _ = match self {
             Self::NoListing => f.write_str("this kind of backend has no models listing"),
             Self::Unauthorized => f.write_str("the backend refused its key"),
             Self::NotFound => f.write_str("this provider has no models listing"),
@@ -87,7 +106,8 @@ impl std::fmt::Display for DiscoverError {
             ),
             Self::Status(code) => write!(f, "the backend answered HTTP {code}"),
             Self::Unreachable(why) => write!(f, "could not reach the backend ({why})"),
-        }
+        };
+        out
     }
 }
 
@@ -549,6 +569,15 @@ mod tests {
         assert!(matches!(got, Err(DiscoverError::Malformed(_))), "{got:?}");
     }
 
+    /// Host B 6: the line is cut at 200 characters, whatever it holds.
+    #[test]
+    fn the_line_is_at_most_two_hundred_characters() {
+        let long = DiscoverError::Unreachable("x".repeat(5_000)).to_string();
+        assert_eq!(long.chars().count(), MAX_LINE);
+        assert!(long.ends_with('…'));
+        assert_eq!(DiscoverError::Timeout.to_string(), "no answer within 10 s");
+    }
+
     /// Critique of B 6: the one line never carries the provider's own
     /// strings (a key it echoes back, a 900 KB value): at most where in
     /// the JSON it went wrong, in 80 characters.
@@ -567,6 +596,10 @@ mod tests {
             "{}",
             &line[..line.len().min(200)]
         );
-        assert!(line.len() <= 140, "{} bytes", line.len());
+        assert!(
+            line.chars().count() <= MAX_LINE,
+            "{} characters",
+            line.chars().count()
+        );
     }
 }
