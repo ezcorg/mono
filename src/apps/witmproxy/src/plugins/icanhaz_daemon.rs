@@ -404,8 +404,8 @@ impl ChildDaemon {
     }
 
     /// [`ChildDaemon::start_with`], its client answering the daemon's
-    /// forwarded calls with `serving`'s server and declaring its declaration
-    /// on every socket it opens ([`icanhaz_client::MuxClient::serving`],
+    /// forwarded calls with `serving`'s server and declaring its declarations
+    /// (in order) on every socket it opens ([`icanhaz_client::MuxClient::serving`],
     /// [`icanhaz_client::MuxClient::declaring`]). Only with an `owner`: an
     /// anonymous socket is never sent a call.
     // Eight: what a child is started with, each its own; a struct for one
@@ -420,7 +420,7 @@ impl ChildDaemon {
         extra: &[(&str, OsString)],
         serving: Option<(
             Arc<icanhaz_client::ProvidedServer>,
-            icanhaz_client::applications::Declaration,
+            Vec<icanhaz_client::applications::Declaration>,
         )>,
         deadline: Duration,
     ) -> Result<Self> {
@@ -571,7 +571,11 @@ impl ChildDaemon {
                 ),
             )
             .map(|client| match serving {
-                Some((server, declaration)) => client.serving(server).declaring(declaration),
+                Some((server, declarations)) => declarations
+                    .into_iter()
+                    .fold(client.serving(server), |client, declaration| {
+                        client.declaring(declaration)
+                    }),
                 None => client,
             }),
             None => icanhaz_client::MuxClient::lazy(&url),

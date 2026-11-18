@@ -263,7 +263,7 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
 
     // No argument names a plugin: every parameter after the grant is a key,
     // a value or a prefix, in the very WIT the daemon serves by.
-    let resolve = ezcap::env::resolve_package(icanhaz::DECLARED_WIT).expect("the declaration");
+    let resolve = ezcap::env::resolve_package(icanhaz::HOST_DECLARED_WIT).expect("the host world");
     let parts = ezcap::Kind::new(PLUGIN_STORAGE).parse().expect("a kind");
     let iface = ezcap::env::find_interface(
         &resolve,
@@ -604,6 +604,136 @@ async fn a_one_off_command_leaves_the_route_with_the_proxy() {
         .expect("still forwarded to the proxy")
         .expect("served");
     assert!(keys.is_empty(), "{keys:?}");
+    feed.abort();
+    proxy.shutdown().await;
+    daemon.stop().await;
+}
+
+/// W2 through witmproxy and a real daemon (provided.md, "Mission 8"): the
+/// one-time stop at the switch from mission 7's combined declaration, and
+/// from then on another program's storage grant outlives the plugin world
+/// moving, whether a witmproxy session declares it with other bytes (what a
+/// plugin WIT bump looks like to the daemon) or the proxy restarts and
+/// declares it again.
+#[tokio::test]
+async fn a_storage_grant_stops_once_at_the_switch_and_then_outlives_the_plugin_world() {
+    use icanhaz_client::applications::{Declaration, declare};
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    let tray_dir = dir.path().join("tray");
+    let daemon = super::modes_tests::tray_daemon(&tray_dir).await;
+    let url = super::modes_tests::ws_of(daemon.ready());
+    let options = super::modes_tests::remote_at(&url, &tray_dir);
+    let stranger = Client::mux(&url).expect("url");
+    let first = icanhaz::start_with(&options, &root, &overrides())
+        .await
+        .expect("started")
+        .expect("not off")
+        .icanhaz;
+    let (ca, config) = create_ca_and_config().await;
+    let (db, _db_dir) = create_db().await;
+    let (registry, mut proxy, feed) = witmproxy_over(&first, db.clone(), &ca, config.clone()).await;
+    first.serve(&registry);
+    let id = install(&registry, &test_component_path().expect("built"), true).await;
+    let subject = registry.plugins().get(&id).expect("installed").subject();
+    let value = bytes::Bytes::from_static(b"v");
+    let declared = async |client: &Client, declaration: &Declaration| {
+        Client::call(CONTROL_DEADLINE, declare(client, (), declaration))
+            .await
+            .expect("the daemon answers")
+            .expect("declared")
+    };
+
+    // As a proxy of mission 7 left it: the one combined declaration, on the
+    // serving socket, and a program holding a grant checked against it.
+    let combined = declared(
+        first.client(),
+        &Declaration {
+            wit: bytes::Bytes::from_static(icanhaz::COMBINED_DECLARED_WIT),
+            serve: crate::plugins::provided::served(),
+            ..icanhaz::declaration()
+        },
+    )
+    .await;
+    let before = grant(&stranger, PLUGIN_STORAGE, Some(&subject), "true")
+        .await
+        .expect("granted");
+    Client::call(
+        CALL,
+        plugin_storage::set(&stranger, (), &before, "k", &value),
+    )
+    .await
+    .expect("forwarded under the combined declaration")
+    .expect("written");
+    // The switch: the plugin world, then the host world. The grant checked
+    // against the combined digest stops, once; a fresh one reads.
+    let plugin = first.declare_kinds().await.expect("both worlds declared");
+    assert_ne!(plugin, combined);
+    unanswered(
+        Client::call(CALL, plugin_storage::get(&stranger, (), &before, "k")).await,
+        "a grant on the combined declaration, after the switch",
+    );
+    let held = grant(&stranger, PLUGIN_STORAGE, Some(&subject), "true")
+        .await
+        .expect("asked again");
+    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &held, "k"))
+        .await
+        .expect("forwarded under the host world")
+        .expect("read");
+    assert_eq!(got.as_deref(), Some(&b"v"[..]));
+
+    // A witmproxy session (a one-off command's) declares the plugin world
+    // with other bytes: the grant reads on.
+    let command = icanhaz::start_for_command(&options, &root)
+        .await
+        .expect("connected")
+        .expect("not off")
+        .icanhaz;
+    let other = declared(
+        command.client(),
+        &Declaration {
+            wit: bytes::Bytes::from_static(icanhaz::PLUGIN_DECLARED_WIT_OTHER),
+            ..icanhaz::declaration()
+        },
+    )
+    .await;
+    assert_ne!(other, plugin, "other bytes, another digest");
+    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &held, "k"))
+        .await
+        .expect("still forwarded after the plugin world moved")
+        .expect("read");
+    assert_eq!(got.as_deref(), Some(&b"v"[..]));
+    let Client::Mux(mux) = command.client() else {
+        panic!("a socket")
+    };
+    mux.close().await;
+    drop(command);
+
+    // The proxy restarts, declaring its own plugin world again (the bytes
+    // before the move): the grant is served by the new process.
+    feed.abort();
+    proxy.shutdown().await;
+    drop(registry);
+    drop(first);
+    let second = icanhaz::start_with(&options, &root, &overrides())
+        .await
+        .expect("started again")
+        .expect("not off")
+        .icanhaz;
+    let (registry, mut proxy, feed) = witmproxy_over(&second, db, &ca, config).await;
+    second.serve(&registry);
+    assert!(
+        registry
+            .await_first_reconcile(Duration::from_secs(10))
+            .await,
+        "reconciled"
+    );
+    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &held, "k"))
+        .await
+        .expect("served by the restarted proxy")
+        .expect("read");
+    assert_eq!(got, None, "storage is in memory: it went with the process");
     feed.abort();
     proxy.shutdown().await;
     daemon.stop().await;

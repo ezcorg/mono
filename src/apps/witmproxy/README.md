@@ -461,10 +461,14 @@ one plugin's storage, under that plugin's own quotas. The owned daemon's
 `auto` consent refuses these requests (they are not witmproxy's own): use
 `surface`, or the tray's daemon. Over iroh nothing is served yet. Removing
 a plugin (or replacing it by another publisher's) revokes every grant other
-programs hold on its storage. One caveat: any change under `wit/` changes
-witmproxy's declaration, and after such an upgrade every grant other
-programs hold on these interfaces stops working until asked for again
-(`provided.md`, "Limits of this design"). witmproxy trusts the daemon it
+programs hold on its storage. witmproxy declares two worlds at the
+daemon, its plugin world (`wit/`) and the world it serves (`wit/host/`), and
+the daemon keeps one current declaration per world: a plugin WIT bump moves
+the first only, and the grants other programs hold on these interfaces read
+on. A change to `wit/host/` (or a `wit-component` bump that encodes it
+otherwise) still stops them until asked for again; so did, once, the
+upgrade from the single declaration of mission 7 (`provided.md`, "Mission 8
+(W2)"). witmproxy trusts the daemon it
 pinned for who a call is for, so that daemon can reach every
 storage-holding plugin's storage; witmproxy answers at most 64 of its
 calls at once and refuses parameters past 4 MiB. From the command line:

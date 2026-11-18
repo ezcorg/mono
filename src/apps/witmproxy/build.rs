@@ -59,47 +59,94 @@ fn ezcap_envs() {
     );
 }
 
-/// What witmproxy declares at icanhaz (`applications.declare`), as one
-/// binary WIT package: the plugin world's capabilities (`./wit`), so the
-/// daemon builds the same admission environments for the provider kinds
-/// that `ezcap_envs` builds here and the tray can type-check a narrowing,
-/// and the interfaces witmproxy serves to other programs (`./wit/host`,
-/// `witmproxy:host`). Generated here rather than at start: the bytes (and
-/// so the declaration's digest) are fixed per build, and a start needs no
-/// WIT on disk.
+/// What witmproxy declares at icanhaz (`applications.declare`): two binary
+/// WIT packages, one per world, because the daemon keeps one current
+/// declaration per world (provided.md, "Mission 8 (W2)") and a grant on one
+/// is not stopped by a change of the other.
 ///
-/// A declaration is one package, and these are two: the plugin world's
-/// (versioned with the plugin ABI, which plugin authors build against) and
-/// `witmproxy:host` (its own version, for callers). So the package encoded
-/// is a third, `witmproxy:declaration`, whose one world imports the plugin
-/// capabilities and exports the served interfaces; an encoded package
-/// carries what its worlds name, whole (resources with their methods), so
-/// the daemon resolves both from it. Keeping `witmproxy:host` out of the
-/// plugin package leaves the plugin world exactly what it was.
+/// - `declared-plugin-wit.wasm`: the plugin world's capabilities (`./wit`),
+///   so the daemon builds the same admission environments for the provider
+///   kinds that `ezcap_envs` builds here and the tray can type-check a
+///   narrowing. Its digest moves with the plugin WIT (the ABI plugin authors
+///   build against). Its world keeps the name the one combined declaration
+///   had before (`witmproxy:declaration/declaration`), so the first declare
+///   of an upgraded proxy replaces that one in its own slot.
+/// - `declared-host-wit.wasm`: the interfaces witmproxy serves to other
+///   programs (`./wit/host`, `witmproxy:host`), resolved from `./wit/host`
+///   alone, so its digest moves only when `host.wit` does, and another
+///   program's grant on them outlives a plugin WIT bump.
+///
+/// Each is a package of its own, `witmproxy:declaration`, whose one world
+/// imports (or exports) what is declared: an encoded package carries what
+/// its world names, whole (resources with their methods), so the daemon
+/// resolves it from the bytes. Keeping `witmproxy:host` out of the plugin
+/// package leaves the plugin world exactly what it was. Generated here
+/// rather than at start: the bytes (and so the digests) are fixed per
+/// build, and a start needs no WIT on disk.
+///
+/// Two more, for tests only, are written beside them: the plugin world with
+/// other bytes (a marker interface: what a plugin WIT bump looks like to the
+/// daemon), and mission 7's one combined declaration (to test the switch
+/// from it).
 fn plugin_declaration() {
     let wit = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("wit");
-    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default())
-        .join("declared-wit.wasm");
-    let mut resolve = wit_parser::Resolve::default();
-    resolve
-        .push_dir(&wit)
-        .unwrap_or_else(|e| panic!("plugin WIT: resolving {}: {e:#}", wit.display()));
     let host = wit.join("host");
-    resolve
-        .push_dir(&host)
-        .unwrap_or_else(|e| panic!("host WIT: resolving {}: {e:#}", host.display()));
-    let package = resolve
-        .push_str("declaration.wit", DECLARATION_WIT)
-        .unwrap_or_else(|e| panic!("declaration WIT: {e:#}"));
-    let bytes = wit_component::encode(&resolve, package)
-        .unwrap_or_else(|e| panic!("declaration WIT: encoding the package: {e:#}"));
-    std::fs::write(&out, bytes)
-        .unwrap_or_else(|e| panic!("declaration WIT: writing {}: {e}", out.display()));
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default());
+    let encode = |dirs: &[&std::path::Path], text: &str, file: &str| {
+        let mut resolve = wit_parser::Resolve::default();
+        for dir in dirs {
+            resolve
+                .push_dir(dir)
+                .unwrap_or_else(|e| panic!("resolving {}: {e:#}", dir.display()));
+        }
+        let package = resolve
+            .push_str("declaration.wit", text)
+            .unwrap_or_else(|e| panic!("{file}: {e:#}"));
+        let bytes = wit_component::encode(&resolve, package)
+            .unwrap_or_else(|e| panic!("{file}: encoding the package: {e:#}"));
+        std::fs::write(out.join(file), bytes)
+            .unwrap_or_else(|e| panic!("{file}: writing it in {}: {e}", out.display()));
+    };
+    encode(&[&wit], PLUGIN_WORLD, "declared-plugin-wit.wasm");
+    encode(&[&host], HOST_WORLD, "declared-host-wit.wasm");
+    encode(
+        &[&wit],
+        &PLUGIN_WORLD.replace(
+            "world declaration",
+            "interface test-marker {}\n\nworld declaration",
+        ),
+        "declared-plugin-wit-other.wasm",
+    );
+    encode(
+        &[&wit, &host],
+        COMBINED_FOR_TESTS,
+        "declared-combined-wit.wasm",
+    );
 }
 
-/// The package [`plugin_declaration`] encodes. The versions are the plugin
-/// world's and `witmproxy:host`'s (a mismatch fails the build here).
-const DECLARATION_WIT: &str = r#"
+/// The plugin world [`plugin_declaration`] encodes. The version is the
+/// plugin world's (a mismatch fails the build here).
+const PLUGIN_WORLD: &str = r#"
+package witmproxy:declaration@0.1.0;
+
+world declaration {
+    import witmproxy:plugin/capabilities@0.0.9;
+}
+"#;
+
+/// The host world [`plugin_declaration`] encodes: `witmproxy:host`'s
+/// version.
+const HOST_WORLD: &str = r#"
+package witmproxy:declaration@0.1.0;
+
+world host {
+    export witmproxy:host/plugin-storage@0.1.0;
+    export witmproxy:host/plugins@0.1.0;
+}
+"#;
+
+/// What witmproxy declared up to mission 7: both in one world. Tests only.
+const COMBINED_FOR_TESTS: &str = r#"
 package witmproxy:declaration@0.1.0;
 
 world declaration {
