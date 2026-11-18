@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// ==============================================================================
+// The page: index.html from the critique's text (content.mjs), the
+// measurements (shots/measurements.json, capture.mjs) and the mock-ups'
+// renders (shots/, render.mjs)
+// ==============================================================================
+//
+//   node build-page.mjs                 designs-9/index.html, images in shots/
+//   node build-page.mjs --to <dir>      <dir>/index.html with every PNG beside
+//                                       it (the hand-off: flat, file:// safe)
+//
+// The page is static: inline CSS, no script, no network.
+import fs from 'node:fs'
+import path from 'node:path'
+import { designs } from './lib.mjs'
+import { contrast, parseColor } from './measure.mjs'
+import * as content from './content.mjs'
+
+const args = process.argv.slice(2)
+const toAt = args.indexOf('--to')
+const target = toAt >= 0 ? path.resolve(args[toAt + 1]) : designs
+const flat = toAt >= 0
+const shots = path.join(designs, 'shots')
+const m = JSON.parse(fs.readFileSync(path.join(shots, 'measurements.json'), 'utf8'))
+
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const img = (file) => (flat ? file : `shots/${file}`)
+const exists = (file) => fs.existsSync(path.join(shots, file))
+
+/** A figure: the PNG, linked to itself at full size, and its caption. */
+function figure(file, caption) {
+    if (!exists(file)) return `<figure class="missing"><div>not shot: ${esc(file)}</div><figcaption>${caption}</figcaption></figure>`
+    return `<figure><a href="${img(file)}"><img src="${img(file)}" alt="${esc(caption.replace(/<[^>]+>/g, ''))}" loading="lazy"></a><figcaption>${caption}</figcaption></figure>`
+}
+
+/** The four conditions of a scene, wide first. */
+function fourShots(scene) {
+    const conds = [
+        ['light-wide', 'light, 1440'],
+        ['dark-wide', 'dark, 1440'],
+        ['light-narrow', 'light, 700'],
+        ['dark-narrow', 'dark, 700'],
+    ].filter(([key]) => exists(`${scene}-${key}.png`))
+    return `<div class="grid g${conds.length}">${conds.map(([key, label]) => figure(`${scene}-${key}.png`, label)).join('')}</div>`
+}
+
+// ------------------------------------------------------------------------------
+// The consistency table, from the measurements
+// ------------------------------------------------------------------------------
+
+/** A computed colour as a short rgba(), for the table. */
+const short = (text) => {
+    const c = parseColor(text)
+    if (!c) return text
+    const r = (v) => Math.round(v)
+    return c.a === 1 ? `rgb(${r(c.r)},${r(c.g)},${r(c.b)})` : `rgba(${r(c.r)},${r(c.g)},${r(c.b)},${+c.a.toFixed(2)})`
+}
+const px = (v) => (v == null ? '–' : `${Math.round(v * 10) / 10}`)
+const uniq = (xs) => [...new Set(xs)]
+
+function paneRow(name, scene, notes) {
+    const light = m[scene]?.['light-wide']
+    const dark = m[scene]?.['dark-wide']
+    const p = light?.pane
+    if (!p) return `<tr><th>${name}</th><td colspan="10">not drawn at 1440 in the shot</td></tr>`
+    const rows = p.rows
+    const heights = uniq(rows.map((r) => r.height)).sort((a, b) => a - b)
+    const sizes = uniq(rows.map((r) => `${r.fontSize} ${r.fontFamily}${r.fontWeight !== '400' ? ' ' + r.fontWeight : ''}`))
+    const lefts = rows.map((r) => r.textLeft).filter((v) => v != null)
+    const inset = lefts.length ? Math.min(...lefts) : null
+    const hover = light.hover ? (light.hover.before.bg === light.hover.after.bg ? 'none' : `fill ${short(light.hover.after.bg)}`) : '–'
+    const sel = p.selected ? `${short(p.selected.background)} / ${short(p.selected.color)}` : '–'
+    const f = light.focus
+    const focus = !f ? '–' : !f.focusable ? 'not focusable' : f.boxShadow !== 'none' ? `ring (box-shadow)` : !/^none/.test(f.outline) ? `outline ${f.outline.split(' ').slice(0, 2).join(' ')}` : f.background !== 'rgba(0, 0, 0, 0)' ? 'fill only' : 'nothing visible'
+    // The rows' text against the pane, both themes (WCAG AA: 4.5 under 18px).
+    const ratio = (cond) => {
+        const c = cond?.pane
+        if (!c?.rows.length) return '–'
+        // Each row against what it is drawn on: its own fill if it has one
+        // (the selected row's accent), else the pane's.
+        const scored = c.rows.map((x) => ({ x, ratio: contrast(x.color, (parseColor(x.background)?.a ?? 0) > 0 ? x.background : c.background, c.background) }))
+        const worst = scored.reduce((a, b) => (b.ratio < a.ratio ? b : a))
+        return `<span class="${worst.ratio < 4.5 ? 'bad' : 'ok'}" title="${esc(worst.x.text)}">${worst.ratio.toFixed(2)}</span> <small>(${esc(worst.x.text.slice(0, 18))})</small>`
+    }
+    return `<tr><th>${name}</th><td>${heights.map(px).join(', ')}</td><td>${sizes.map(esc).join('<br>')}</td><td>${px(inset)}</td><td>${notes.header}</td><td>${notes.icons}</td><td>${esc(hover)}</td><td>${esc(sel)}</td><td>${esc(focus)}</td><td>${ratio(light)} / ${ratio(dark)}</td><td>${notes.empty}</td><td>${notes.error}</td></tr>`
+}
+
+function consistencyTable() {
+    const body = content.consistency.map(([name, scene, notes]) => paneRow(name, scene, notes)).join('\n')
+    return `<div class="scroll"><table class="measure">
+<thead><tr><th>pane</th><th>row height px</th><th>type (size, face, weight)</th><th>text inset px</th><th>header</th><th>icons</th><th>hover</th><th>selected bg / ink</th><th>focus</th><th>worst row contrast light / dark</th><th>empty state</th><th>error state</th></tr></thead>
+<tbody>${body}</tbody></table></div>`
+}
+
+/** One pane's rows, measured: where each row's text starts and its box. */
+function rowsTable(scene, cond = 'light-wide') {
+    const p = m[scene]?.[cond]?.pane
+    if (!p?.rows.length) return ''
+    const rows = p.rows
+        .map((r) => `<tr><td>${esc(r.text)}</td><td>${px(r.top)}</td><td>${px(r.height)}</td><td>${px(r.textLeft)}</td><td>${esc(r.fontSize)} ${esc(r.fontFamily)} ${esc(r.fontWeight)}</td><td>${esc(r.lineHeight)}</td></tr>`)
+        .join('')
+    return `<details><summary>The rows, measured (${cond}, px from the pane's box: ${p.rect.width}×${p.rect.height} at ${p.rect.left},${p.rect.top})</summary><table class="measure small"><thead><tr><th>text</th><th>top</th><th>height</th><th>text left</th><th>type</th><th>line height</th></tr></thead><tbody>${rows}</tbody></table></details>`
+}
+
+function keyboard() {
+    const k = m.keyboard
+    if (!k) return '<p>Not run.</p>'
+    const list = (xs) => `<ol class="keys">${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`
+    return `<div class="cols"><div><h4>Tab ×20 from the note (tree and links open)</h4>${list(k.tab)}</div><div><h4>Shift+Tab ×12 from the note</h4>${list(k.back)}</div><div><h4>The tree: its open file focused, then</h4>${list(k.tree)}<h4>The outline: its first link focused, then</h4>${list(k.outline)}</div></div>`
+}
+
+// ------------------------------------------------------------------------------
+// The page
+// ------------------------------------------------------------------------------
+
+const helpers = { figure, fourShots, rowsTable, consistencyTable, keyboard, esc, contrast, parseColor, exists, m }
+const sections = content.sections(helpers)
+const nav = sections.map((s) => `<li><a href="#${s.id}">${esc(s.title)}</a>${s.children ? `<ol>${s.children.map((c) => `<li><a href="#${c.id}">${esc(c.title)}</a></li>`).join('')}</ol>` : ''}</li>`).join('')
+const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>eznote's panes: critique and redesign proposals (mission 9)</title>
+<style>${fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), 'page.css'), 'utf8')}</style></head>
+<body><main>
+${content.intro(helpers)}
+<nav class="toc"><h2>Contents</h2><ol>${nav}</ol></nav>
+${sections.map((s) => `<section id="${s.id}"><h2>${esc(s.title)}</h2>${s.html}${(s.children ?? []).map((c) => `<section id="${c.id}" class="pane"><h3>${esc(c.title)}</h3>${c.html}</section>`).join('\n')}</section>`).join('\n')}
+</main></body></html>
+`
+fs.mkdirSync(target, { recursive: true })
+fs.writeFileSync(path.join(target, 'index.html'), html)
+if (flat) for (const file of fs.readdirSync(shots)) if (file.endsWith('.png')) fs.copyFileSync(path.join(shots, file), path.join(target, file))
+console.log('wrote', path.join(target, 'index.html'), flat ? `and ${fs.readdirSync(shots).filter((f) => f.endsWith('.png')).length} PNGs` : '')
