@@ -310,3 +310,170 @@ foot.addEventListener('click', (e) => {
 `
 fs.writeFileSync(path.join(here, 'links.html'), links)
 console.log('wrote links.html')
+
+// ------------------------------------------------------------------------------
+// 3. The selection and block menus
+// ------------------------------------------------------------------------------
+
+const menus = `${head('Prototype: the selection and block menus', `
+.pane .note { bottom: 0; overflow-y: auto; left: 300px; padding-left: 52px; }
+/* (The note scrolls, so it clips: the gutter's handles are inside its padding.) */
+@media (max-width: 760px) { .pane .note { left: 0; padding-left: 52px; } }
+.notebody p, .notebody li { position: relative; }
+.handle { position: absolute; left: -40px; top: 4px; width: 24px; height: 22px; border: 0; border-radius: 5px; background: transparent; color: color-mix(in srgb, var(--ezco-mde-fg) 35%, var(--ezco-mde-bg)); font: 400 13px/22px var(--cm-font-family); text-align: center; cursor: default; }
+.notebody > :hover > .handle, .handle.is-pressed { color: var(--ezco-mde-fg); background: var(--ezco-mde-context-menu-item-bg-hover); }
+.handle:focus-visible { box-shadow: var(--ezco-mde-focus-ring); outline: none; }
+.menu { position: absolute; z-index: 9; min-width: 240px; padding: 4px; background: var(--ezco-mde-context-menu-bg); border: 1px solid var(--ezco-mde-context-menu-border); border-radius: 8px; box-shadow: var(--ezco-mde-chrome-shadow); font-family: var(--ezco-mde-chrome-font); outline: none; }
+.menu .sep { height: 1px; background: var(--ezco-mde-divider); margin: 4px 6px; }
+.mi { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: var(--ezco-mde-row-radius); font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-context-menu-color); cursor: default; outline: none; white-space: nowrap; }
+.mi .k { margin-left: auto; font-size: 11px; color: var(--ezco-mde-ink-muted); }
+.mi .glyph { color: var(--ezco-mde-ink-muted); }
+/* The pointer's row and the keyboard's are two marks: hover is the faint
+   fill and moves nothing; the keyboard's row (the one Enter acts on) is the
+   strong accent under white. */
+.mi.is-hover { background: var(--ezco-mde-context-menu-item-bg-hover); }
+.mi.is-key { background: var(--ezco-mde-accent-strong); color: #fff; }
+.mi.is-key .k, .mi.is-key .glyph { color: rgba(255, 255, 255, 0.85); }
+.mi.danger { color: var(--ezco-mde-danger); }
+.mi.danger .glyph { color: var(--ezco-mde-danger); }
+.mi.is-key.danger { background: var(--ezco-mde-danger); color: #fff; }
+.mi[aria-disabled="true"] { opacity: 0.4; }
+.mi[aria-disabled="true"].is-hover { background: transparent; }
+.bar { position: absolute; z-index: 9; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--ezco-mde-context-menu-bg); border: 1px solid var(--ezco-mde-context-menu-border); border-radius: 8px; box-shadow: var(--ezco-mde-chrome-shadow); font-family: var(--ezco-mde-chrome-font); }
+.bar .mi .glyph { width: auto; color: inherit; }
+.bar .mi { height: 28px; min-width: 30px; justify-content: center; padding: 0 7px; }
+.bar .vsep { width: 1px; height: 18px; background: var(--ezco-mde-divider); margin: 0 4px; }
+.notebody ::selection { background: color-mix(in srgb, var(--ezco-mde-accent) 30%, transparent); }
+`)}
+<body><div class="win">${tabRow('Pruning plan')}
+<div class="body"><div class="pane"><div class="gutter"></div><div class="note"><div class="notebody" id="note" contenteditable="true" spellcheck="false">
+<h2 data-g="H2" style="margin-top:8px">Tools and timing</h2>
+<p data-b="1">Most of the work waits until the leaves are down, but two jobs cannot.</p>
+<ul data-g="–"><li>Secateurs, cleaned and sharpened</li><li>The long-handled loppers<ul><li>New blades ordered from Hedgerow nursery<ul><li>Expected before the 30th</li><li>Fit them the weekend after</li></ul></li></ul></li><li>A pruning saw for anything over 2 cm</li></ul>
+<p data-b="2">Is it worth grafting a second variety onto the Bramley? Marek thinks so; the research is less sure.</p>
+<p data-b="3">Cut the hawthorn back before the birds start nesting in March.</p>
+</div></div></div></div></div>${status}
+<script>
+const note = document.getElementById('note')
+const said = (t) => (document.getElementById('said').textContent = t)
+// A handle in the gutter of each paragraph: the pointer's way to a block's
+// menu. (Not a Tab stop: Ctrl / is the keyboard's way, from the caret.)
+for (const p of note.querySelectorAll('p[data-b]')) { const h = document.createElement('button'); h.className = 'handle'; h.contentEditable = 'false'; h.tabIndex = -1; h.textContent = '¶'; h.setAttribute('aria-label', 'Block actions'); p.prepend(h) }
+const G = { heading: '\\uf1dc', list: '\\uf0ca', quote: '\\uf10d', comment: '\\uf0e5', fold: '\\uf0d7', copy: '\\uf0c5', trash: '\\uf1f8' }
+const BLOCK = [
+  { label: 'Turn into heading', g: G.heading, sub: ['Heading 1', 'Heading 2', 'Heading 3'] },
+  { label: 'Turn into list', g: G.list, sub: ['Bullets', 'Numbers', 'Tasks'] },
+  { label: 'Turn into quote', g: G.quote },
+  '-',
+  { label: 'Comment', g: G.comment, k: 'Ctrl Alt M' },
+  { label: 'Fold', g: G.fold, disabled: 'nothing under this paragraph to fold' },
+  { label: 'Copy link to block', g: G.copy },
+  '-',
+  { label: 'Delete block', g: G.trash, k: 'Ctrl Shift K', danger: true },
+]
+const BAR = [
+  { label: 'Bold', short: '<b>B</b>', k: 'Ctrl B', wrap: 'b' }, { label: 'Italic', short: '<i>I</i>', k: 'Ctrl I', wrap: 'i' }, { label: 'Strikethrough', short: '<s>S</s>', wrap: 's' }, { label: 'Code', short: '‹›', wrap: 'code' }, { label: 'Link', short: '<span class="glyph">\\uf0c1</span>', k: 'Ctrl K' },
+  '|', { label: 'Nested list', short: 'Nested list ▾', sub: ['Nested list to bullets', 'Nested list to numbers', 'Nested list to letters', 'Nested list to tasks'] },
+  '|', { label: 'Comment', short: '<span class="glyph">\\uf0e5</span>', k: 'Ctrl Alt M' },
+]
+// One open menu at a time, with a submenu at most. Each level keeps its
+// keyboard row (key: -1 is none: a menu opened by the pointer) apart from
+// the row the pointer is over (hover).
+let stack = [], saved = null
+const rowsOf = (lvl) => [...lvl.el.querySelectorAll('.mi')]
+function draw(lvl) {
+  rowsOf(lvl).forEach((r, i) => { r.classList.toggle('is-key', i === lvl.key); r.classList.toggle('is-hover', i === lvl.hover) })
+  const r = rowsOf(lvl)[lvl.key]
+  if (r) r.focus(); else lvl.el.focus()
+}
+function build(items, horizontal) {
+  const el = document.createElement('div')
+  el.className = horizontal ? 'bar' : 'menu'
+  el.setAttribute('role', horizontal ? 'menubar' : 'menu'); el.tabIndex = -1
+  el.setAttribute('aria-orientation', horizontal ? 'horizontal' : 'vertical')
+  el.innerHTML = items.map((it) => it === '-' ? '<div class="sep" role="separator"></div>' : it === '|' ? '<span class="vsep"></span>' : '<div class="mi' + (it.danger ? ' danger' : '') + '" role="menuitem" tabindex="-1"' + (it.disabled ? ' aria-disabled="true"' : '') + (it.sub ? ' aria-haspopup="menu"' : '') + ' title="' + it.label + (it.k ? '  ' + it.k : '') + '" aria-label="' + it.label + '">' + (horizontal ? it.short : (it.g ? '<span class="glyph">' + it.g + '</span>' : '') + it.label + (it.k ? '<span class="k">' + it.k + '</span>' : '') + (it.sub ? '<span class="k">›</span>' : '')) + '</div>').join('')
+  document.body.appendChild(el)
+  return el
+}
+const itemsOf = (lvl) => lvl.items.filter((x) => typeof x === 'object')
+function openMenu(items, at, { horizontal = false, byKey = false, sub = false } = {}) {
+  if (!sub) { closeAll(false); saveSel() }
+  const el = build(items, horizontal)
+  const r = el.getBoundingClientRect(), W = innerWidth
+  el.style.left = Math.max(8, Math.min(at.x, W - r.width - 8)) + 'px'; el.style.top = Math.max(40, at.y) + 'px'
+  const lvl = { el, items, horizontal, key: byKey ? 0 : -1, hover: -1 }
+  stack.push(lvl)
+  el.addEventListener('mousemove', (e) => { const row = e.target.closest('.mi'); const i = rowsOf(lvl).indexOf(row); if (i !== lvl.hover) { lvl.hover = i; draw(lvl); clearTimeout(lvl.t); if (row && itemsOf(lvl)[i]?.sub) lvl.t = setTimeout(() => openSub(lvl, i, false), 300) } })
+  el.addEventListener('mouseleave', () => { lvl.hover = -1; draw(lvl) })
+  el.addEventListener('click', (e) => { const i = rowsOf(lvl).indexOf(e.target.closest('.mi')); if (i >= 0) act(lvl, i, false) })
+  draw(lvl)
+  said((horizontal ? 'Selection bar' : sub ? 'Submenu' : 'Block menu') + ' opened by the ' + (byKey ? 'keys: its first row chosen' : 'pointer: nothing chosen'))
+  return lvl
+}
+function openSub(lvl, i, byKey) {
+  while (stack.at(-1) !== lvl) stack.pop().el.remove()
+  const row = rowsOf(lvl)[i].getBoundingClientRect()
+  // A submenu beside its row; the selection bar's goes beside the selection
+  // (never over the words it acts on).
+  const at = lvl.horizontal ? { x: Math.max(row.left, selRect()?.right + 12 || 0), y: row.bottom + 4 } : { x: row.right + 2, y: row.top - 4 }
+  openMenu(itemsOf(lvl)[i].sub.map((label) => ({ label })), at, { byKey, sub: true })
+}
+function act(lvl, i, byKey) {
+  const it = itemsOf(lvl)[i]
+  if (it.disabled) { said('Not available: ' + it.disabled); return }
+  if (it.sub) { lvl.key = byKey ? i : lvl.key; draw(lvl); openSub(lvl, i, byKey); return }
+  const name = it.label
+  if (it.wrap) { restoreSel(); document.execCommand(it.wrap === 'b' ? 'bold' : it.wrap === 'i' ? 'italic' : it.wrap === 's' ? 'strikeThrough' : 'bold') }
+  closeAll(true)
+  said('Did: ' + name)
+}
+function closeAll(back) {
+  clearTimeout(stack.at(-1)?.t)
+  while (stack.length) stack.pop().el.remove()
+  document.querySelectorAll('.handle.is-pressed').forEach((h) => h.classList.remove('is-pressed'))
+  if (back) { note.focus(); restoreSel() }
+}
+function saveSel() { const s = getSelection(); saved = s.rangeCount ? s.getRangeAt(0).cloneRange() : null }
+function restoreSel() { if (!saved) return; const s = getSelection(); s.removeAllRanges(); s.addRange(saved) }
+function selRect() { return saved && !saved.collapsed ? saved.getBoundingClientRect() : null }
+function blockAt(node) { while (node && node !== note && !(node.matches?.('p[data-b]'))) node = node.parentNode; return node && node !== note ? node : null }
+
+// ---- Opening: by the pointer (nothing chosen) and by the keys (the first row).
+note.addEventListener('mousedown', (e) => { const h = e.target.closest('.handle'); if (!h) return; e.preventDefault(); const r = h.getBoundingClientRect(); h.classList.add('is-pressed'); const p = h.parentNode; const range = document.createRange(); range.setStart(p.childNodes[1] ?? p, 0); range.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(range); openMenuAtBlock(p, false) })
+function openMenuAtBlock(p, byKey) {
+  const r = p.getBoundingClientRect(), narrow = innerWidth < 600
+  // Beside the block in the gutter's side; under 600px, under its first line.
+  const at = narrow ? { x: r.left, y: r.top + 32 } : { x: Math.max(8, r.left - 300), y: r.top - 4 }
+  openMenu(BLOCK, at, { byKey })
+}
+note.addEventListener('mouseup', () => setTimeout(() => {
+  const s = getSelection(); if (stack.length || !s.rangeCount || s.isCollapsed || !note.contains(s.anchorNode)) return
+  saveSel(); const r = selRect(); const lvl = openMenu(BAR, { x: r.left, y: r.top - 46 }, { horizontal: true, byKey: false }); note.focus(); restoreSel(); void lvl
+}, 0))
+note.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === '/') { e.preventDefault(); const p = blockAt(getSelection().anchorNode); if (p) openMenuAtBlock(p, true); else said('No block menu here: put the caret in a paragraph') }
+  else if (e.shiftKey && e.key === 'F10') { e.preventDefault(); const s = getSelection(); if (s.isCollapsed) { said('Nothing selected'); return } saveSel(); const r = selRect(); openMenu(BAR, { x: r.left, y: r.top - 46 }, { horizontal: true, byKey: true }) }
+  else if (e.key === 'Escape' && stack.length) { e.preventDefault(); closeAll(true); said('Closed; the selection kept') }
+})
+// ---- The keys in a menu: the arrows along it (←/→ in the bar), Home End,
+// Enter (or → on a row with a submenu) acts or opens; ← or Escape in a
+// submenu goes back to its row; Escape in the menu goes back to the note,
+// the selection kept; Tab too closes it.
+document.addEventListener('keydown', (e) => {
+  const lvl = stack.at(-1); if (!lvl || !lvl.el.contains(document.activeElement)) return
+  const n = rowsOf(lvl).length
+  const next = lvl.horizontal ? 'ArrowRight' : 'ArrowDown', prev = lvl.horizontal ? 'ArrowLeft' : 'ArrowUp'
+  if (e.key === next) { e.preventDefault(); lvl.key = (lvl.key + 1) % n; draw(lvl) }
+  else if (e.key === prev) { e.preventDefault(); lvl.key = lvl.key <= 0 ? n - 1 : lvl.key - 1; draw(lvl) }
+  else if (e.key === 'Home') { e.preventDefault(); lvl.key = 0; draw(lvl) }
+  else if (e.key === 'End') { e.preventDefault(); lvl.key = n - 1; draw(lvl) }
+  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (lvl.key < 0) { lvl.key = 0; draw(lvl) } else act(lvl, lvl.key, true) }
+  else if (!lvl.horizontal && e.key === 'ArrowRight' && itemsOf(lvl)[lvl.key]?.sub) { e.preventDefault(); openSub(lvl, lvl.key, true) }
+  else if ((e.key === 'ArrowLeft' && stack.length > 1 && !lvl.horizontal) || (e.key === 'Escape' && stack.length > 1)) { e.preventDefault(); stack.pop().el.remove(); const up = stack.at(-1); draw(up); said('Back to ' + itemsOf(up)[up.key]?.label) }
+  else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeAll(true); said('Closed; the selection kept') }
+})
+document.addEventListener('mousedown', (e) => { if (stack.length && !stack.some((l) => l.el.contains(e.target)) && !e.target.closest('.handle')) closeAll(false) })
+</script></body></html>
+`
+fs.writeFileSync(path.join(here, 'menus.html'), menus)
+console.log('wrote menus.html')

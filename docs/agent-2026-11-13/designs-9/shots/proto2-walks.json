@@ -330,5 +330,193 @@
    "ring": false,
    "said": ""
   }
+ ],
+ "menus": [
+  {
+   "key": "press the paragraph’s handle",
+   "what": "menu \"Turn into heading›Turn into list›Turn int\"",
+   "ring": false,
+   "said": "Block menu opened by the pointer: nothing chosen {keys: none; pointer: none}"
+  },
+  {
+   "key": "point at “Copy link to block”",
+   "what": "menu \"Turn into heading›Turn into list›Turn int\"",
+   "ring": false,
+   "said": "Block menu opened by the pointer: nothing chosen {keys: none; pointer: Copy link to block}"
+  },
+  {
+   "key": "ArrowDown",
+   "what": "menuitem \"Turn into heading\"",
+   "ring": false,
+   "said": "Block menu opened by the pointer: nothing chosen {keys: Turn into heading; pointer: Copy link to block}"
+  },
+  {
+   "key": "ArrowDown",
+   "what": "menuitem \"Turn into list\"",
+   "ring": false,
+   "said": "Block menu opened by the pointer: nothing chosen {keys: Turn into list; pointer: Copy link to block}"
+  },
+  {
+   "key": "point at “Turn into heading”, wait",
+   "what": "menu \"Heading 1Heading 2Heading 3\"",
+   "ring": false,
+   "said": "Submenu opened by the pointer: nothing chosen {keys: Turn into list; pointer: Turn into heading}"
+  },
+  {
+   "key": "ArrowRight",
+   "what": "menu \"Heading 1Heading 2Heading 3\"",
+   "ring": false,
+   "said": "Submenu opened by the pointer: nothing chosen {keys: Turn into list; pointer: Turn into heading}"
+  },
+  {
+   "key": "ArrowDown",
+   "what": "menuitem \"Heading 1\"",
+   "ring": false,
+   "said": "Submenu opened by the pointer: nothing chosen {keys: Turn into list › Heading 1; pointer: Turn into heading}"
+  },
+  {
+   "key": "ArrowLeft",
+   "what": "menuitem \"Turn into list\"",
+   "ring": false,
+   "said": "Back to Turn into list {keys: Turn into list; pointer: Turn into heading}"
+  },
+  {
+   "key": "Escape",
+   "what": "div \"Tools and timing ¶Most of the work waits unt\"",
+   "ring": false,
+   "said": "Closed; the selection kept"
+  },
+  {
+   "key": "caret in the last paragraph",
+   "what": "div \"Tools and timing ¶Most of the work waits unt\"",
+   "ring": false,
+   "said": "Closed; the selection kept"
+  },
+  {
+   "key": "Control+/",
+   "what": "menuitem \"Turn into heading\"",
+   "ring": false,
+   "said": "Block menu opened by the keys: its first row chosen {keys: Turn into heading; pointer: none}"
+  },
+  {
+   "key": "ArrowDown",
+   "what": "menuitem \"Turn into list\"",
+   "ring": false,
+   "said": "Block menu opened by the keys: its first row chosen {keys: Turn into list; pointer: none}"
+  },
+  {
+   "key": "ArrowDown",
+   "what": "menuitem \"Turn into quote\"",
+   "ring": false,
+   "said": "Block menu opened by the keys: its first row chosen {keys: Turn into quote; pointer: none}"
+  },
+  {
+   "key": "ArrowDown",
+   "what": "menuitem \"Comment\"",
+   "ring": false,
+   "said": "Block menu opened by the keys: its first row chosen {keys: Comment; pointer: none}"
+  },
+  {
+   "key": "ArrowDown",
+   "what": "menuitem \"Fold\"",
+   "ring": false,
+   "said": "Block menu opened by the keys: its first row chosen {keys: Fold; pointer: none}"
+  },
+  {
+   "key": "Enter",
+   "what": "menuitem \"Fold\"",
+   "ring": false,
+   "said": "Not available: nothing under this paragraph to fold {keys: Fold; pointer: none}"
+  },
+  {
+   "key": "End",
+   "what": "menuitem \"Delete block\"",
+   "ring": false,
+   "said": "Not available: nothing under this paragraph to fold {keys: Delete block; pointer: none}"
+  },
+  {
+   "key": "Escape",
+   "what": "div \"Tools and timing ¶Most of the work waits unt\"",
+   "ring": false,
+   "said": "Closed; the selection kept"
+  },
+  {
+   "key": "select the nested list",
+   "what": "div \"Tools and timing ¶Most of the work waits unt\"",
+   "ring": false,
+   "said": "Closed; the selection kept"
+  },
+  {
+   "key": "Shift+F10",
+   "what": "menuitem \"Bold\"",
+   "ring": false,
+   "said": "Selection bar opened by the keys: its first row chosen {keys: Bold; pointer: none}"
+  },
+  {
+   "key": "ArrowRight",
+   "what": "menuitem \"Italic\"",
+   "ring": false,
+   "said": "Selection bar opened by the keys: its first row chosen {keys: Italic; pointer: none}"
+  },
+  {
+   "key": "ArrowRight",
+   "what": "menuitem \"Strikethrough\"",
+   "ring": false,
+   "said": "Selection bar opened by the keys: its first row chosen {keys: Strikethrough; pointer: none}"
+  },
+  {
+   "key": "ArrowRight",
+   "what": "menuitem \"Code\"",
+   "ring": false,
+   "said": "Selection bar opened by the keys: its first row chosen {keys: Code; pointer: none}"
+  },
+  {
+   "key": "ArrowRight",
+   "what": "menuitem \"Link\"",
+   "ring": false,
+   "said": "Selection bar opened by the keys: its first row chosen {keys: Link; pointer: none}"
+  },
+  {
+   "key": "ArrowRight",
+   "what": "menuitem \"Nested list\"",
+   "ring": false,
+   "said": "Selection bar opened by the keys: its first row chosen {keys: Nested list; pointer: none}"
+  },
+  {
+   "key": "Enter",
+   "what": "menuitem \"Nested list to bullets\"",
+   "ring": false,
+   "said": "Submenu opened by the keys: its first row chosen {keys: Nested list › Nested list to bullets; pointer: none}"
+  },
+  {
+   "key": "ArrowDown",
+   "what": "menuitem \"Nested list to numbers\"",
+   "ring": false,
+   "said": "Submenu opened by the keys: its first row chosen {keys: Nested list › Nested list to numbers; pointer: none}"
+  },
+  {
+   "key": "Escape",
+   "what": "menuitem \"Nested list\"",
+   "ring": false,
+   "said": "Back to Nested list {keys: Nested list; pointer: none}"
+  },
+  {
+   "key": "Escape",
+   "what": "div \"Tools and timing ¶Most of the work waits unt\"",
+   "ring": false,
+   "said": "Closed; the selection kept"
+  },
+  {
+   "key": "drag over a line",
+   "what": "div \"Tools and timing ¶Most of the work waits unt\"",
+   "ring": false,
+   "said": "Selection bar opened by the pointer: nothing chosen {keys: none; pointer: none}"
+  },
+  {
+   "key": "press Bold",
+   "what": "div \"Tools and timing ¶Most of the work waits unt\"",
+   "ring": false,
+   "said": "Did: Bold"
+  }
  ]
 }
