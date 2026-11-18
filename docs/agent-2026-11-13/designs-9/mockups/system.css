@@ -36,7 +36,8 @@
   --ezco-mde-accent-ink: #1a6fbf;         /* the accent as text: 5.16:1 */
   --ezco-mde-accent-strong: #1a6fbf;      /* a fill under white text: 5.16:1 */
   --ezco-mde-row-current-bg: #e3effc;     /* "you are here": fg on it 14.4:1 */
-  --ezco-mde-rail-bg: #f7f7f8;            /* the start side's surface */
+  --ezco-mde-rail-bg: #f4f4f6;            /* the start side's surface */
+  --ezco-mde-row-current-bar: #1a6fbf;    /* the bar: 4.43:1 on the tint, 4.8:1 on the rail */
   --ezco-mde-focus-ring: 0 0 0 2px var(--ezco-mde-accent);
   --ezco-mde-motion: 120ms ease-out;
 }
@@ -45,7 +46,8 @@
   --ezco-mde-accent-ink: #54a8f2;         /* 6.56:1 */
   --ezco-mde-accent-strong: #1d6fd0;      /* white on it 4.96:1 */
   --ezco-mde-row-current-bg: #1f3347;     /* fg on it 10.2:1 */
-  --ezco-mde-rail-bg: #232326;
+  --ezco-mde-rail-bg: #29292d;
+  --ezco-mde-row-current-bar: #3b9eef;    /* 4.51:1 on the tint */
 }
 
 /* ---- A row: the one idiom of every list and menu. */
@@ -71,10 +73,10 @@
 .row.is-hover { background: var(--ezco-mde-context-menu-item-bg-hover); }
 /* Where you are (the open note, the section in view): a tint and a bar,
    ink unchanged, so it reads at a glance and never shouts. */
-.row.is-current { background: var(--ezco-mde-row-current-bg); box-shadow: inset 2px 0 0 var(--ezco-mde-accent); color: var(--ezco-mde-fg); }
+.row.is-current { background: var(--ezco-mde-row-current-bg); box-shadow: inset 3px 0 0 var(--ezco-mde-row-current-bar); color: var(--ezco-mde-fg); }
 /* The keyboard's place: the same ring in every pane, menus included. */
 .row.is-focus { box-shadow: var(--ezco-mde-focus-ring) inset; }
-.row.is-current.is-focus { box-shadow: inset 2px 0 0 var(--ezco-mde-accent), var(--ezco-mde-focus-ring) inset; }
+.row.is-current.is-focus { box-shadow: inset 3px 0 0 var(--ezco-mde-row-current-bar), var(--ezco-mde-focus-ring) inset; }
 /* A menu's chosen row (the palette's, a menu's): the strong accent under
    white, which passes AA in both themes. */
 .row.is-active { background: var(--ezco-mde-accent-strong); color: #fff; }

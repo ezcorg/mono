@@ -18,6 +18,10 @@
 .tab.is-shown { color: var(--ezco-mde-fg); background: var(--ezco-mde-bg); border-color: var(--ezco-mde-divider); margin-bottom: -1px; height: 29px; }
 .pane-head.is-focused .tab.is-shown::before { content: ''; position: absolute; left: -1px; right: -1px; top: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--ezco-mde-accent); }
 .tab .dir { color: var(--ezco-mde-ink-muted); }
+/* A's narrow fallback (a pane narrower than its tabs' floors): the other
+   tabs fold into a count that opens them as a list (pane bar B's list). */
+.more { display: none; height: 24px; margin: 0 0 3px 4px; padding: 0 8px; align-items: center; border-radius: 5px; font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; box-shadow: 0 0 0 1px var(--ezco-mde-divider); }
+.fold-narrow .more { }
 .tab-add { height: 28px; width: 28px; display: inline-flex; align-items: center; justify-content: center; font-family: var(--cm-icon-font-family); font-size: 12px; color: var(--ezco-mde-ink-muted); flex: none; }
 .menu { position: absolute; padding: 4px; background: var(--ezco-mde-context-menu-bg); border: 1px solid var(--ezco-mde-context-menu-border); border-radius: 8px; box-shadow: var(--ezco-mde-chrome-shadow); z-index: 5; font-family: var(--ezco-mde-chrome-font); }
 .menu .sep { height: 1px; background: var(--ezco-mde-divider); margin: 4px 6px; }
@@ -28,21 +32,22 @@
 .bar .b.on { background: var(--ezco-mde-context-menu-item-bg-hover); }
 .bar .t { font: 400 12px/16px var(--ezco-mde-chrome-font); padding: 0 8px; height: 28px; display: inline-flex; align-items: center; border-radius: 5px; color: var(--ezco-mde-fg); }
 .bar .sep { width: 1px; height: 18px; background: var(--ezco-mde-divider); margin: 0 4px; }
+.note .pressed::before { color: var(--ezco-mde-fg); background: var(--ezco-mde-context-menu-item-bg-hover); border-radius: 4px; }
 .note .sel { background: color-mix(in srgb, var(--ezco-mde-accent) 28%, transparent); }
 .pane { overflow: visible; }</style></head>
-<body><div class="win"><div class="head"><div class="lights"><i></i><i></i><i></i></div><div class="panes-head"><div class="pane-head is-focused"><div class="tabs"><div class="strip"><div class="tab is-shown"><span class="name">Pruning plan</span><span class="x"></span></div><div class="tab"><span class="name">Inbox</span><span class="x"></span></div><div class="tab"><span class="name">Soil tests</span><span class="x"></span></div></div><span class="tab-add"></span></div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="body"><div class="pane"><div class="rail "></div><div class="gutter"></div><div class="note"><h3 style="margin-top:8px">The old Bramley</h3>
-<p>The Bramley by the gate carries most of the crop and most of the trouble. Last year's water shoots shaded the centre and the fruit there stayed small.</p>
-<h4>Leaders</h4>
-<p><mark>Take each leader back by a third</mark>, to an outward-facing bud.</p>
-<h5>Tip-bearers</h5>
-<p>Leave the tip-bearing laterals alone: cutting them removes next year's fruit.</p>
-<h6>Spur thinning on the north side</h6>
-<p>Thin the oldest spur systems to two or three buds, starting from the trunk.</p>
-<h3>The hedge line</h3>
-<p>Cut the hawthorn back before the birds start nesting in March.</p>
-<h2>The young trees</h2>
-<p>Formative pruning only: an open centre, three or four main branches.</p></div><div class="balance"></div></div><div class="menu" style="left:24px;top:80px;width:250px">
-<div class="row is-active"><span class="glyph" aria-hidden="true"></span><span class="name">Turn into heading</span><span class="kbd">›</span></div>
+<body><div class="win"><div class="head"><div class="panes-head"><div class="pane-head is-focused"><div class="tabs"><div class="strip"><div class="tab is-shown"><span class="name">Pruning plan</span><span class="x"></span></div><div class="tab"><span class="name">Inbox</span><span class="x"></span></div><div class="tab"><span class="name">Soil tests</span><span class="x"></span></div></div><span class="more">2 more ▾</span><span class="tab-add"></span></div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="body"><div class="pane"><div class="rail "></div><div class="gutter"></div><div class="note"><h3 data-g="H3" style="margin-top:8px">The old Bramley</h3>
+<p data-g="¶" class="pressed">The Bramley by the gate carries most of the crop and most of the trouble. Last year's water shoots shaded the centre and the fruit there stayed small.</p>
+<h4 data-g="H4">Leaders</h4>
+<div class="cwrap"><p data-g="¶"><mark>Take each leader back by a third</mark><span class="cchip"><span class="glyph"></span>2</span>, to an outward-facing bud.</p><aside class="card-at"><div class="card is-open"><div class="by">Ruth <span class="meta">21 h</span><span class="fold">⌄</span></div><div class="say">A third feels like a lot for a tree this old. Could we do a quarter this year?</div><div class="chips"><span class="chip">1 reply</span><span class="chip">👍 2</span></div></div></aside></div>
+<h5 data-g="H5">Tip-bearers</h5>
+<p data-g="¶">Leave the tip-bearing laterals alone: cutting them removes next year's fruit.</p>
+<h6 data-g="H6">Spur thinning on the north side</h6>
+<p data-g="¶">Thin the oldest spur systems to two or three buds, starting from the trunk.</p>
+<h3 data-g="H3">The hedge line</h3>
+<p data-g="¶">Cut the hawthorn back before the birds start nesting in March.</p>
+<h2 data-g="H2">The young trees</h2>
+<p data-g="¶">Formative pruning only: an open centre, three or four main branches.</p></div></div><div class="menu" style="left:40px;top:96px;width:250px">
+<div class="row"><span class="glyph" aria-hidden="true"></span><span class="name">Turn into heading</span><span class="kbd">›</span></div>
 <div class="row"><span class="glyph" aria-hidden="true"></span><span class="name">Turn into list</span><span class="kbd">›</span></div>
 <div class="row"><span class="glyph" aria-hidden="true"></span><span class="name">Turn into quote or callout</span><span class="kbd">›</span></div>
 <div class="sep"></div>

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>The states of a row, at rest and not</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="frame.css"><link rel="stylesheet" href="system.css">
+<style>
+.tabs { display: flex; align-items: flex-end; min-width: 0; height: 100%; }
+/* C6's stages kept: tabs at their width, then shrinking to a floor (four
+   characters and the ellipsis; the shown tab's higher), then the strip
+   scrolls with a faded end; "+" stands outside the scrolling part. */
+.strip { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; overflow: hidden; }
+.strip > .tab { flex: 0 1 auto; min-width: 62px; }
+.strip > .tab.is-shown { flex: 0 0.2 auto; min-width: 104px; }
+@media (max-width: 760px) { .strip { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); } }
+.tab { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; min-width: 0; max-width: 200px; border: 1px solid transparent; border-bottom: 0; position: relative; }
+.tab .name { overflow: hidden; text-overflow: ellipsis; }
+.tab .x { font-family: var(--cm-icon-font-family); font-size: 11px; color: var(--ezco-mde-ink-muted); width: 14px; text-align: center; visibility: hidden; }
+.tab.is-hover { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
+.tab.is-hover .x, .tab.is-shown .x { visibility: visible; }
+.tab.is-shown { color: var(--ezco-mde-fg); background: var(--ezco-mde-bg); border-color: var(--ezco-mde-divider); margin-bottom: -1px; height: 29px; }
+.pane-head.is-focused .tab.is-shown::before { content: ''; position: absolute; left: -1px; right: -1px; top: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--ezco-mde-accent); }
+.tab .dir { color: var(--ezco-mde-ink-muted); }
+/* A's narrow fallback (a pane narrower than its tabs' floors): the other
+   tabs fold into a count that opens them as a list (pane bar B's list). */
+.more { display: none; height: 24px; margin: 0 0 3px 4px; padding: 0 8px; align-items: center; border-radius: 5px; font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; box-shadow: 0 0 0 1px var(--ezco-mde-divider); }
+.fold-narrow .more { }
+.tab-add { height: 28px; width: 28px; display: inline-flex; align-items: center; justify-content: center; font-family: var(--cm-icon-font-family); font-size: 12px; color: var(--ezco-mde-ink-muted); flex: none; }
+.states { position: absolute; left: 40px; top: 60px; display: grid; grid-template-columns: repeat(2, 300px); gap: 24px 40px; }
+.states .surf { background: var(--ezco-mde-rail-bg); padding: 8px 4px; border-radius: 6px; }
+.states .lab { font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); margin: 0 0 6px 2px; }</style></head>
+<body><div class="win"><div class="head"><div class="panes-head"><div class="pane-head is-focused"><div class="tabs"><div class="strip"><div class="tab is-shown"><span class="name">Pruning plan</span><span class="x"></span></div></div><span class="more">0 more ▾</span><span class="tab-add"></span></div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="states"><div><div class="lab">On the rail: rest, hover, current, focus, current with focus</div><div class="surf"><div class="row">Before the first frost</div><div class="row is-hover">The old Bramley (hover)</div><div class="row is-current">Leaders (current)</div><div class="row is-focus">Tip-bearers (focus)</div><div class="row is-current is-focus">The hedge line (current, focus)</div></div></div>
+<div><div class="lab">In a menu: rest, hover, chosen, danger</div><div class="surf" style="background:var(--ezco-mde-context-menu-bg);box-shadow:var(--ezco-mde-chrome-shadow)"><div class="row">Comment</div><div class="row is-hover">Fold (hover)</div><div class="row is-active">Copy link to block (chosen)</div><div class="row danger"><span class="glyph danger" aria-hidden="true"></span>Delete block</div></div></div></div></div></body></html>

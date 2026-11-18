@@ -1,39 +1,40 @@
-/* The window the mock-ups stand in: eznote's layout as the demo measures it
-   (a 35px title row whose start keeps 80px for the window's lights and whose
-   end keeps 80px for the theme switch; the rail 220px; the block gutter
-   48px; the note's column 760px of Source Serif at 20/30; the end side
-   360px), so a mock-up and the current shot of the same pane line up. Only
-   what a pane's proposal changes is drawn differently. */
+/* The window the mock-ups stand in: eznote as the maintainer runs it, on
+   Hyprland in the `bare` mode (m9 E1: no window controls; the theme switch at
+   the row's end, a 4px gap under it), with the note's furniture the app
+   draws (the gutter's marks, a comment's chip and card) and the note's
+   column in ONE place in every mock-up: its text starts at 352px at 1440, as
+   on a note without comments today (m5's fixed column). The end side is
+   280px there, so a comment card or a pane beside the note never moves it
+   (today the comments' room moves the column 60px left: a proposal of its
+   own, stated on the page). Only what a pane's proposal changes is drawn
+   differently. */
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body { background: var(--ezco-mde-bg); color: var(--ezco-mde-fg); font-family: var(--ezco-mde-chrome-font); overflow: hidden; }
 .win { height: 100vh; display: flex; flex-direction: column; }
 
-/* ---- The title row: the lights, the panes' heads, the theme switch. */
+/* ---- The title row (`bare`): the panes' heads, the theme switch at the end. */
 .head { height: 35px; flex: none; display: flex; align-items: flex-end; border-bottom: 1px solid var(--ezco-mde-divider); position: relative; }
-.lights { position: absolute; left: 14px; top: 14px; display: flex; gap: 8px; }
-.lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
-.lights i:nth-child(1) { background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
-.toggle { position: absolute; right: 14px; top: 6px; height: 24px; width: 76px; border-radius: 6px; background: var(--ezco-mde-context-menu-item-bg-hover); display: flex; align-items: center; justify-content: space-around; font-size: 12px; color: var(--ezco-mde-ink-muted); }
-.toggle b { width: 22px; height: 20px; border-radius: 4px; background: var(--ezco-mde-bg); display: inline-flex; align-items: center; justify-content: center; font-weight: 400; color: var(--ezco-mde-fg); }
+.toggle { position: absolute; right: 8px; top: 4px; height: 27px; width: 76px; border-radius: 6px; background: var(--ezco-mde-context-menu-item-bg-hover); display: flex; align-items: center; justify-content: space-around; font-size: 12px; color: var(--ezco-mde-ink-muted); }
+.toggle b { width: 22px; height: 21px; border-radius: 4px; background: var(--ezco-mde-bg); display: inline-flex; align-items: center; justify-content: center; font-weight: 400; color: var(--ezco-mde-fg); }
 .panes-head { display: flex; flex: 1; height: 100%; min-width: 0; }
-/* Each head over its pane; the first keeps the lights' room, the last the
-   switch's (the library's --ezco-mde-head-inset-start/-end). */
 .pane-head { flex: 1 1 0; display: flex; align-items: flex-end; min-width: 0; position: relative; overflow: hidden; }
-.pane-head:first-child { padding-left: 80px; }
-.pane-head:last-child { padding-right: 100px; }
+.pane-head:first-child { padding-left: 8px; }
+.pane-head:last-child { padding-right: 92px; }
 .pane-head + .pane-head { border-left: 1px solid var(--ezco-mde-divider); padding-left: 8px; }
 
-/* ---- The body: one or two panes, each a row of rail, gutter, note, side. */
+/* ---- The body: one or two panes. In a pane, fixed columns at 1440: the
+   rail's surface 0–300 (its rows from 80, where they are today), the gutter
+   300–348, the note 348–1108 (text from 352), the end side 1140–1420. */
 .body { flex: 1; display: flex; min-height: 0; }
-.pane { flex: 1; display: flex; justify-content: center; min-width: 0; overflow: hidden; position: relative; }
+.pane { flex: 1; position: relative; min-width: 0; overflow: hidden; }
 .pane + .pane { border-left: 1px solid var(--ezco-mde-divider); }
-.rail { width: 220px; flex: none; padding: 8px 0 8px 0; overflow: hidden; }
-.rail.surface { background: var(--ezco-mde-rail-bg); padding: 8px 4px; }
-.gutter { width: 48px; flex: none; }
-.note { width: 760px; flex: 0 1 760px; min-width: 0; padding: 12px 8px 0 0; font-family: var(--ezco-mde-font); font-size: 20px; line-height: 30px; overflow: hidden; }
-.side { width: 360px; flex: none; padding: 4px 20px 0 12px; position: relative; }
-.balance { flex: 0 1 252px; }
+.rail { position: absolute; left: 0; top: 0; bottom: 0; width: 300px; padding: 8px 4px 8px 80px; overflow: hidden; }
+.rail.surface { background: var(--ezco-mde-rail-bg); }
+.gutter { position: absolute; left: 300px; top: 0; width: 48px; }
+.note { position: absolute; left: 348px; top: 0; width: 760px; padding: 12px 8px 0 4px; font-family: var(--ezco-mde-font); font-size: 20px; line-height: 30px; }
+.side { position: absolute; left: 1140px; top: 0; width: 280px; padding-top: 4px; }
+.pane.split .note { left: 48px; width: auto; right: 16px; }
 
 /* ---- The note's text, at the editor's sizes (the 1.25 scale on 20px). */
 .note h1 { font-size: 61px; line-height: 1.2; margin: 6px 0 12px; font-weight: 700; letter-spacing: -0.01em; }
@@ -44,15 +45,45 @@ body { background: var(--ezco-mde-bg); color: var(--ezco-mde-fg); font-family: v
 .note h6 { font-size: 20px; line-height: 1.5; margin: 16px 0 4px; font-weight: 700; }
 .note p { margin: 12px 0 0; }
 .note ul { margin: 8px 0 0; padding-left: 22px; list-style: '– '; }
+.note ul ul { margin-top: 0; }
 .note a { color: var(--ezco-mde-link-color); text-decoration: none; }
 .note a.new { color: color-mix(in srgb, var(--ezco-mde-link-color) 60%, var(--ezco-mde-bg)); text-decoration: underline dotted; text-underline-offset: 4px; }
 .note mark { background: var(--ezco-mde-comment-highlight); color: inherit; border-radius: 3px; padding: 0 2px; }
 
-/* ---- Narrow (700): one pane, no rail (the outline's container rule), the
-   note to the edges. */
+/* ---- The note's furniture, as the app draws it today: the gutter's mark
+   for each block (H1–H6, ¶, the list's dash), a comment's chip after its
+   words, and its card beside them (drawn as comments A's card, the system's). */
+.note [data-g] { position: relative; }
+.note [data-g]::before { content: attr(data-g); position: absolute; left: -40px; top: 0.5em; width: 28px; text-align: right; font: 400 11px/14px var(--cm-font-family); color: color-mix(in srgb, var(--ezco-mde-fg) 35%, var(--ezco-mde-bg)); }
+.note ul[data-g]::before { top: 0.3em; }
+.cchip { display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--ezco-mde-context-menu-item-bg-hover); font: 400 11px/14px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); vertical-align: 3px; margin-left: 2px; }
+.cchip .glyph { width: auto; font-size: 11px; }
+.cwrap { position: relative; }
+.card-at { position: absolute; left: calc(100% + 36px); top: 4px; width: 280px; font-family: var(--ezco-mde-chrome-font); }
+.card { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--ezco-mde-divider); background: var(--ezco-mde-bg); }
+.card + .card { margin-top: 12px; }
+.card.is-open { box-shadow: var(--ezco-mde-bubble-shadow); border-color: color-mix(in srgb, var(--ezco-mde-comment-color) 55%, var(--ezco-mde-divider)); }
+.by { display: flex; align-items: baseline; gap: 6px; font: 600 13px/18px var(--ezco-mde-chrome-font); }
+.by .meta { font-weight: 400; }
+.say { font-family: var(--ezco-mde-font); font-size: 16px; line-height: 24px; margin-top: 2px; }
+.reply { margin-top: 10px; padding-left: 10px; border-left: 2px solid var(--ezco-mde-divider); }
+.chips { display: flex; gap: 6px; margin-top: 8px; }
+.chip { font: 400 12px/16px var(--ezco-mde-chrome-font); padding: 2px 7px; border-radius: 10px; background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
+.chip.add { color: var(--ezco-mde-ink-muted); }
+.fold { margin-left: auto; color: var(--ezco-mde-ink-muted); }
+.quote { font-family: var(--ezco-mde-font); font-style: italic; font-size: 14px; line-height: 20px; color: var(--ezco-mde-ink-muted); border-left: 2px solid var(--ezco-mde-comment-color); padding-left: 8px; margin: 4px 0 2px; }
+
+/* ---- Narrow (700): one pane, no rail unless the tree was asked for (the
+   outline's container rule); the note from 52px; the end side, when a pane
+   is there, 240px at the window's end with the note beside it (as today). */
 @media (max-width: 760px) {
-  .rail:not(.keep), .balance { display: none; }
-  .note { flex: 1 1 auto; padding-left: 0; }
-  .gutter { width: 40px; }
-  .side { width: 240px; padding: 4px 12px 0 8px; }
+  .rail:not(.keep) { display: none; }
+  .rail.keep { width: 220px; padding-left: 4px; }
+  .gutter { left: 0; }
+  .note { left: 48px; width: auto; right: 8px; }
+  .rail.keep ~ .note { left: 268px; }
+  .rail.keep ~ .gutter { left: 220px; }
+  .pane.has-side .note { right: 248px; }
+  .side { left: auto; right: 8px; width: 232px; }
+  .card-at { display: none; }
 }

@@ -61,7 +61,7 @@ export const glyph = (code, extra = '') => `<span class="glyph${extra ? ' ' + ex
 export const chev = (open = false) => `<span class="chev"><svg viewBox="0 0 16 16" aria-hidden="true"${open ? ' style="transform: rotate(90deg)"' : ''}><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`
 
 // ---- The title row. `heads` is one HTML string per pane.
-export const titleRow = (heads, focused = 0) => `<div class="head"><div class="lights"><i></i><i></i><i></i></div><div class="panes-head">${heads.map((h, i) => `<div class="pane-head${i === focused ? ' is-focused' : ''}">${h}</div>`).join('')}</div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div>`
+export const titleRow = (heads, focused = 0) => `<div class="head"><div class="panes-head">${heads.map((h, i) => `<div class="pane-head${i === focused ? ' is-focused' : ''}">${h}</div>`).join('')}</div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div>`
 
 /** The pane bar as proposed (pane bar A): names, not paths; Inter; the
  *  shown tab joined to the note; × on the shown tab and on hover only; the
@@ -84,47 +84,67 @@ export const TABS_CSS = `
 .tab.is-shown { color: var(--ezco-mde-fg); background: var(--ezco-mde-bg); border-color: var(--ezco-mde-divider); margin-bottom: -1px; height: 29px; }
 .pane-head.is-focused .tab.is-shown::before { content: ''; position: absolute; left: -1px; right: -1px; top: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--ezco-mde-accent); }
 .tab .dir { color: var(--ezco-mde-ink-muted); }
+/* A's narrow fallback (a pane narrower than its tabs' floors): the other
+   tabs fold into a count that opens them as a list (pane bar B's list). */
+.more { display: none; height: 24px; margin: 0 0 3px 4px; padding: 0 8px; align-items: center; border-radius: 5px; font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; box-shadow: 0 0 0 1px var(--ezco-mde-divider); }
+.fold-narrow .more { }
 .tab-add { height: 28px; width: 28px; display: inline-flex; align-items: center; justify-content: center; font-family: var(--cm-icon-font-family); font-size: 12px; color: var(--ezco-mde-ink-muted); flex: none; }
 `
 export const tab = (name, { shown = false, hover = false, dir = null } = {}) =>
     `<div class="tab${shown ? ' is-shown' : ''}${hover ? ' is-hover' : ''}">${dir ? `<span class="dir">${esc(dir)} /</span>` : ''}<span class="name">${esc(name)}</span><span class="x">${NF.close}</span></div>`
-export const tabs = (items, focused = true) => `<div class="tabs"><div class="strip">${items.join('')}</div><span class="tab-add">${NF.plus}</span></div>`
+export const tabs = (items) => {
+    const others = items.filter((t) => !t.includes('is-shown')).length
+    return `<div class="tabs"><div class="strip">${items.join('')}</div><span class="more">${others} more ▾</span><span class="tab-add">${NF.plus}</span></div>`
+}
 
 // ---- The note's text, in parts: a mock-up shows the part its pane needs.
+const CARD = `<aside class="card-at"><div class="card is-open"><div class="by">Ruth <span class="meta">21 h</span><span class="fold">⌄</span></div><div class="say">A third feels like a lot for a tree this old. Could we do a quarter this year?</div><div class="chips"><span class="chip">1 reply</span><span class="chip">👍 2</span></div></div></aside>`
+const CHIP = `<span class="cchip"><span class="glyph"></span>2</span>`
+// The card beside its words: a sibling of the paragraph in one positioned
+// wrapper (an aside cannot sit inside a <p>).
+const mark = (card) => `<div class="cwrap"><p data-g="¶"><mark>Take each leader back by a third</mark>${CHIP}, to an outward-facing bud.</p>${card ? CARD : ''}</div>`
+const top = (card) => `<h1 data-g="H1">Pruning plan, winter 2026</h1>
+<p data-g="¶">The orchard needs a proper winter prune this year. The notes below follow the <a>Soil tests</a> from October and the frost window in <a>Frost dates</a>. Varieties are described in <a>Apples</a> and <a>Pears</a>; tools still to buy are in <a class="new">Pruning tools</a>, and Ruth wants a page on <a class="new">Ladder safety</a>.</p>
+<h2 data-g="H2">Before the first frost</h2>
+<p data-g="¶">Most of the work waits until the leaves are down, but two jobs cannot.</p>
+<h3 data-g="H3">The old Bramley</h3>
+<p data-g="¶">The Bramley by the gate carries most of the crop and most of the trouble. Last year's water shoots shaded the centre and the fruit there stayed small.</p>
+<h4 data-g="H4">Leaders</h4>
+${mark(card)}
+<h5 data-g="H5">Tip-bearers</h5>
+<p data-g="¶">Leave the tip-bearing laterals alone: cutting them removes next year's fruit.</p>`
+const bramley = (card) => `<h3 data-g="H3" style="margin-top:8px">The old Bramley</h3>
+<p data-g="¶">The Bramley by the gate carries most of the crop and most of the trouble. Last year's water shoots shaded the centre and the fruit there stayed small.</p>
+<h4 data-g="H4">Leaders</h4>
+${mark(card)}
+<h5 data-g="H5">Tip-bearers</h5>
+<p data-g="¶">Leave the tip-bearing laterals alone: cutting them removes next year's fruit.</p>
+<h6 data-g="H6">Spur thinning on the north side</h6>
+<p data-g="¶">Thin the oldest spur systems to two or three buds, starting from the trunk.</p>
+<h3 data-g="H3">The hedge line</h3>
+<p data-g="¶">Cut the hawthorn back before the birds start nesting in March.</p>
+<h2 data-g="H2">The young trees</h2>
+<p data-g="¶">Formative pruning only: an open centre, three or four main branches.</p>`
+
+/** The note's text in parts, with the furniture the app draws (gutter
+ *  marks, the comment's chip; its card beside it unless the end side holds
+ *  another pane: `…Bare`). */
 export const NOTE = {
-    top: `<h1>Pruning plan, winter 2026</h1>
-<p>The orchard needs a proper winter prune this year. The notes below follow the <a>Soil tests</a> from October and the frost window in <a>Frost dates</a>. Varieties are described in <a>Apples</a> and <a>Pears</a>; tools still to buy are in <a class="new">Pruning tools</a>, and Ruth wants a page on <a class="new">Ladder safety</a>.</p>
-<h2>Before the first frost</h2>
-<p>Most of the work waits until the leaves are down, but two jobs cannot.</p>
-<h3>The old Bramley</h3>
-<p>The Bramley by the gate carries most of the crop and most of the trouble. Last year's water shoots shaded the centre and the fruit there stayed small.</p>
-<h4>Leaders</h4>
-<p><mark>Take each leader back by a third</mark>, to an outward-facing bud.</p>
-<h5>Tip-bearers</h5>
-<p>Leave the tip-bearing laterals alone: cutting them removes next year's fruit.</p>`,
-    bramley: `<h3 style="margin-top:8px">The old Bramley</h3>
-<p>The Bramley by the gate carries most of the crop and most of the trouble. Last year's water shoots shaded the centre and the fruit there stayed small.</p>
-<h4>Leaders</h4>
-<p><mark>Take each leader back by a third</mark>, to an outward-facing bud.</p>
-<h5>Tip-bearers</h5>
-<p>Leave the tip-bearing laterals alone: cutting them removes next year's fruit.</p>
-<h6>Spur thinning on the north side</h6>
-<p>Thin the oldest spur systems to two or three buds, starting from the trunk.</p>
-<h3>The hedge line</h3>
-<p>Cut the hawthorn back before the birds start nesting in March.</p>
-<h2>The young trees</h2>
-<p>Formative pruning only: an open centre, three or four main branches.</p>`,
-    end: `<h2 style="margin-top:8px">Tools and timing</h2>
-<ul><li>Secateurs, cleaned and sharpened</li><li>The long-handled loppers<ul><li>New blades ordered from <a>Hedgerow nursery</a></li></ul></li><li>A pruning saw for anything over 2 cm</li></ul>
-<h2>Open questions</h2>
-<p>Is it worth grafting a second variety onto the Bramley? Marek thinks so; the research in <a>Grafting methods</a> is less sure.</p>`,
-    short: `<p style="margin-top:4px">She read the <a>Pruning plan</a> and wants the ladder section first.</p>`,
+    top: top(true),
+    topBare: top(false),
+    bramley: bramley(true),
+    bramleyBare: bramley(false),
+    end: `<h2 data-g="H2" style="margin-top:8px">Tools and timing</h2>
+<ul data-g="–"><li>Secateurs, cleaned and sharpened</li><li>The long-handled loppers<ul><li>New blades ordered from <a>Hedgerow nursery</a><ul><li>Expected before the 30th</li><li>Fit them the weekend after</li></ul></li><li>The old pair goes to the allotment shed</li></ul></li><li>A pruning saw for anything over 2 cm</li></ul>
+<h2 data-g="H2">Open questions</h2>
+<p data-g="¶">Is it worth grafting a second variety onto the Bramley? Marek thinks so; the research in <a>Grafting methods</a> is less sure.</p>`,
+    short: `<p data-g="¶" style="margin-top:4px">She read the <a>Pruning plan</a> and wants the ladder section first.</p>`,
 }
 
 /** One pane of the body: the rail (or none), the gutter, the note, the end
  *  side (or the balancing room). */
-export const pane = ({ rail = null, railClass = '', note, side = null, noteStyle = '' }) =>
-    `<div class="pane">${rail !== null ? `<div class="rail ${railClass}">${rail}</div>` : ''}<div class="gutter"></div><div class="note"${noteStyle ? ` style="${noteStyle}"` : ''}>${note}</div>${side !== null ? `<div class="side">${side}</div>` : '<div class="balance"></div>'}</div>`
+export const pane = ({ rail = null, railClass = '', note, side = null, split = false }) =>
+    `<div class="pane${side !== null ? ' has-side' : ''}${split ? ' split' : ''}">${rail !== null ? `<div class="rail ${railClass}">${rail}</div>` : ''}<div class="gutter"></div><div class="note">${note}</div>${side !== null ? `<div class="side">${side}</div>` : ''}</div>`
 
 /** The usual title row: one pane, the main note shown, two other tabs. */
 export const usualHead = () => titleRow([tabs([tab('Pruning plan', { shown: true }), tab('Inbox'), tab('Soil tests')])])
