@@ -27,9 +27,9 @@ export const WIDE = { width: 1440, height: 900 }
 // its room under about 700px); every pane is shot there.
 export const NARROW = { width: Number(process.env.NARROW ?? 700), height: 900 }
 
-export async function launch(viewport = WIDE) {
-    fs.mkdirSync(PROFILE, { recursive: true })
-    const context = await chromium.launchPersistentContext(PROFILE, {
+export async function launch(viewport = WIDE, profile = PROFILE) {
+    fs.mkdirSync(profile, { recursive: true })
+    const context = await chromium.launchPersistentContext(profile, {
         executablePath: process.env.PW_CHROMIUM_BIN ?? '/work/bin/pw-chromium',
         headless: true,
         viewport,
@@ -58,16 +58,19 @@ const AS_EZNOTE = `
 `
 
 /** A fresh page on the workspace (`?tabs`), the window as eznote's. */
-export async function openWorkspace(context, { dark = false, path: note = null, query = '' } = {}) {
+export async function openWorkspace(context, { dark = false, path: note = null, query = null } = {}) {
     const page = context.pages()[0] ?? (await context.newPage())
     page.removeAllListeners?.('pageerror')
     page.on('pageerror', (e) => console.error('page error:', e.message))
-    await page.goto(`${BASE}?tabs${query}`, { waitUntil: 'domcontentloaded' })
-    await page.waitForFunction(() => !!window.editor && !!window.workspace && !!document.querySelector('.ezco-mde-body'), null, { timeout: 120_000 })
+    // `query` names another mode of the demo (`ws`: sharing, which is the
+    // single editor, not the workspace).
+    const single = !!query
+    await page.goto(`${BASE}?${query ?? 'tabs'}`, { waitUntil: 'domcontentloaded' })
+    await page.waitForFunction((single) => !!window.editor && (single || !!window.workspace) && !!document.querySelector('.ezco-mde-body'), single, { timeout: 120_000 })
     await page.addStyleTag({ content: AS_EZNOTE })
     if (dark) await page.locator('.theme-toggle button[aria-label="Dark"]').click()
     else await page.locator('.theme-toggle button[aria-label="Light"]').click()
-    if (note) await openNote(page, note)
+    if (note && !single) await openNote(page, note)
     await settle(page)
     return page
 }

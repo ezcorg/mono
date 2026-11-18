@@ -8,8 +8,10 @@
 export function readPane(page, { pane, row, label = null, selected = null, limit = 14 }) {
     return page.evaluate(
         ({ pane, row, label, selected, limit }) => {
-            const root = document.querySelector(pane)
-            if (!root || root.hidden || root.getBoundingClientRect().width === 0) return null
+            // The first match that is drawn (a hidden tab's or pane's twin
+            // may come first in the DOM).
+            const root = [...document.querySelectorAll(pane)].find((el) => !el.hidden && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0)
+            if (!root) return null
             const box = root.getBoundingClientRect()
             const firstText = (el) => {
                 // A field (the shown tab's name): its text starts at its
@@ -132,6 +134,8 @@ export function parseColor(text) {
         const p = m[1].split(/[ /]+/).filter(Boolean).map(Number)
         return { r: p[0] * 255, g: p[1] * 255, b: p[2] * 255, a: p[3] ?? 1 }
     }
+    m = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(text.trim())
+    if (m) return { r: parseInt(m[1] + m[1], 16), g: parseInt(m[2] + m[2], 16), b: parseInt(m[3] + m[3], 16), a: 1 }
     m = /^#([0-9a-f]{6})$/i.exec(text.trim())
     if (m) return { r: parseInt(m[1].slice(0, 2), 16), g: parseInt(m[1].slice(2, 4), 16), b: parseInt(m[1].slice(4, 6), 16), a: 1 }
     return null

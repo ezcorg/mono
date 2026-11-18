@@ -3888,5 +3888,4665 @@
    "Tab → a.ezco-mde-sidebar-link \"The old Bramley\" in Document outline",
    "Enter → a.ezco-mde-sidebar-link \"The old Bramley\" in Document outline"
   ]
+ },
+ "settings": {
+  "light-wide": {
+   "file": "settings-light-wide.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 528,
+     "height": 218
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "Change settings for: this device",
+      "top": 5,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(36, 144, 233)",
+      "depth": ""
+     },
+     {
+      "text": "Open the settings file (.settings/theo/d",
+      "top": 27,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "The note › Font: default",
+      "top": 49,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "The note › Measure: 38",
+      "top": 72,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "The note › Css: default",
+      "top": 94,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Em dash: on",
+      "top": 116,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Ellipsis: on",
+      "top": 138,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Double quotes: on",
+      "top": 160,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Single quotes: on",
+      "top": 183,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Panel: on",
+      "top": 205,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Anchored: on",
+      "top": 227,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Show resolved: off",
+      "top": 249,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Open on click: off",
+      "top": 271,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Step: 32",
+      "top": 293,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "⭮Change settings for: this device",
+     "background": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer",
+     "text": "≡Open the settings file (.sett"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  },
+  "dark-wide": {
+   "file": "settings-dark-wide.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 528,
+     "height": 218
+    },
+    "background": "rgb(30, 30, 30)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "Change settings for: this device",
+      "top": 5,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(59, 158, 239)",
+      "depth": ""
+     },
+     {
+      "text": "Open the settings file (.settings/theo/d",
+      "top": 27,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "The note › Font: default",
+      "top": 49,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "The note › Measure: 38",
+      "top": 72,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "The note › Css: default",
+      "top": 94,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Em dash: on",
+      "top": 116,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Ellipsis: on",
+      "top": 138,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Double quotes: on",
+      "top": 160,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Single quotes: on",
+      "top": 183,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Panel: on",
+      "top": 205,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Anchored: on",
+      "top": 227,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Show resolved: off",
+      "top": 249,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Open on click: off",
+      "top": 271,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Step: 32",
+      "top": 293,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "⭮Change settings for: this device",
+     "background": "rgb(59, 158, 239)",
+     "color": "rgb(255, 255, 255)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(255, 255, 255)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(59, 158, 239)",
+     "color": "rgb(255, 255, 255)",
+     "cursor": "pointer",
+     "text": "≡Open the settings file (.sett"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  },
+  "light-narrow": {
+   "file": "settings-light-narrow.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 514,
+     "height": 218
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "Change settings for: this device",
+      "top": 5,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(36, 144, 233)",
+      "depth": ""
+     },
+     {
+      "text": "Open the settings file (.settings/theo/d",
+      "top": 27,
+      "height": 40.4,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "The note › Font: default",
+      "top": 68,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "The note › Measure: 38",
+      "top": 90,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "The note › Css: default",
+      "top": 112,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Em dash: on",
+      "top": 134,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Ellipsis: on",
+      "top": 156,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Double quotes: on",
+      "top": 179,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Single quotes: on",
+      "top": 201,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Panel: on",
+      "top": 223,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Anchored: on",
+      "top": 245,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Show resolved: off",
+      "top": 267,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Open on click: off",
+      "top": 289,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Step: 32",
+      "top": 312,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "⭮Change settings for: this device",
+     "background": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer",
+     "text": "≡Open the settings file (.sett"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  },
+  "dark-narrow": {
+   "file": "settings-dark-narrow.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 514,
+     "height": 218
+    },
+    "background": "rgb(30, 30, 30)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "Change settings for: this device",
+      "top": 5,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(59, 158, 239)",
+      "depth": ""
+     },
+     {
+      "text": "Open the settings file (.settings/theo/d",
+      "top": 27,
+      "height": 40.4,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "The note › Font: default",
+      "top": 68,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "The note › Measure: 38",
+      "top": 90,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "The note › Css: default",
+      "top": 112,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Em dash: on",
+      "top": 134,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Ellipsis: on",
+      "top": 156,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Double quotes: on",
+      "top": 179,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Typing › Single quotes: on",
+      "top": 201,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Panel: on",
+      "top": 223,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Anchored: on",
+      "top": 245,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Show resolved: off",
+      "top": 267,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Open on click: off",
+      "top": 289,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comments › Step: 32",
+      "top": 312,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "⭮Change settings for: this device",
+     "background": "rgb(59, 158, 239)",
+     "color": "rgb(255, 255, 255)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(255, 255, 255)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(59, 158, 239)",
+     "color": "rgb(255, 255, 255)",
+     "cursor": "pointer",
+     "text": "≡Open the settings file (.sett"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  }
+ },
+ "overview": {
+  "light-wide": {
+   "file": "overview-light-wide.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 260,
+     "height": 218
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "comments/",
+      "top": 5,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(36, 144, 233)",
+      "depth": ""
+     },
+     {
+      "text": "garden/",
+      "top": 27,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "journal/",
+      "top": 49,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "meetings/",
+      "top": 72,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "people/",
+      "top": 94,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "recipes/",
+      "top": 116,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "templates/",
+      "top": 138,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "writing/",
+      "top": 160,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Inbox.md",
+      "top": 183,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "orchard-map.svg",
+      "top": 205,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Reading list.md",
+      "top": 227,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Scratch.md",
+      "top": 249,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "comments/",
+     "background": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer",
+     "text": "garden/"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  },
+  "dark-wide": {
+   "file": "overview-dark-wide.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 260,
+     "height": 218
+    },
+    "background": "rgb(30, 30, 30)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "comments/",
+      "top": 5,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(59, 158, 239)",
+      "depth": ""
+     },
+     {
+      "text": "garden/",
+      "top": 27,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "journal/",
+      "top": 49,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "meetings/",
+      "top": 72,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "people/",
+      "top": 94,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "recipes/",
+      "top": 116,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "templates/",
+      "top": 138,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "writing/",
+      "top": 160,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Inbox.md",
+      "top": 183,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "orchard-map.svg",
+      "top": 205,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Reading list.md",
+      "top": 227,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Scratch.md",
+      "top": 249,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "comments/",
+     "background": "rgb(59, 158, 239)",
+     "color": "rgb(245, 245, 245)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(59, 158, 239)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "pointer",
+     "text": "garden/"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  },
+  "light-narrow": {
+   "file": "overview-light-narrow.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 260,
+     "height": 218
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "comments/",
+      "top": 5,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(36, 144, 233)",
+      "depth": ""
+     },
+     {
+      "text": "garden/",
+      "top": 27,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "journal/",
+      "top": 49,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "meetings/",
+      "top": 72,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "people/",
+      "top": 94,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "recipes/",
+      "top": 116,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "templates/",
+      "top": 138,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "writing/",
+      "top": 160,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Inbox.md",
+      "top": 183,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "orchard-map.svg",
+      "top": 205,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Reading list.md",
+      "top": 227,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Scratch.md",
+      "top": 249,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "comments/",
+     "background": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer",
+     "text": "garden/"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  },
+  "dark-narrow": {
+   "file": "overview-dark-narrow.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 260,
+     "height": 218
+    },
+    "background": "rgb(30, 30, 30)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "comments/",
+      "top": 5,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(59, 158, 239)",
+      "depth": ""
+     },
+     {
+      "text": "garden/",
+      "top": 27,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "journal/",
+      "top": 49,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "meetings/",
+      "top": 72,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "people/",
+      "top": 94,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "recipes/",
+      "top": 116,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "templates/",
+      "top": 138,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "writing/",
+      "top": 160,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Inbox.md",
+      "top": 183,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "orchard-map.svg",
+      "top": 205,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Reading list.md",
+      "top": 227,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Scratch.md",
+      "top": 249,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "comments/",
+     "background": "rgb(59, 158, 239)",
+     "color": "rgb(245, 245, 245)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(59, 158, 239)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "pointer",
+     "text": "garden/"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  }
+ },
+ "newtab": {
+  "light-wide": {
+   "file": "newtab-light-wide.png",
+   "pane": {
+    "rect": {
+     "left": 324,
+     "top": 34,
+     "width": 260,
+     "height": 128
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "Create new file",
+      "top": 5,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(36, 144, 233)",
+      "depth": ""
+     },
+     {
+      "text": "Open file",
+      "top": 27,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Import file(s)",
+      "top": 49,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Import folder",
+      "top": 72,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Settings",
+      "top": 101,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "Create new file",
+     "background": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer",
+     "text": "Open file"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  },
+  "dark-wide": {
+   "file": "newtab-dark-wide.png",
+   "pane": {
+    "rect": {
+     "left": 324,
+     "top": 34,
+     "width": 260,
+     "height": 128
+    },
+    "background": "rgb(30, 30, 30)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "Create new file",
+      "top": 5,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(59, 158, 239)",
+      "depth": ""
+     },
+     {
+      "text": "Open file",
+      "top": 27,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Import file(s)",
+      "top": 49,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Import folder",
+      "top": 72,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Settings",
+      "top": 101,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "Create new file",
+     "background": "rgb(59, 158, 239)",
+     "color": "rgb(255, 255, 255)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(255, 255, 255)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(59, 158, 239)",
+     "color": "rgb(255, 255, 255)",
+     "cursor": "pointer",
+     "text": "Open file"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  }
+ },
+ "doodle": {
+  "light-wide": {
+   "file": "doodle-light-wide.png",
+   "pane": null,
+   "hover": null,
+   "focus": null
+  },
+  "dark-wide": {
+   "file": "doodle-dark-wide.png",
+   "pane": null,
+   "hover": null,
+   "focus": null
+  },
+  "light-narrow": {
+   "file": "doodle-light-narrow.png",
+   "pane": null,
+   "hover": null,
+   "focus": null
+  },
+  "dark-narrow": {
+   "file": "doodle-dark-narrow.png",
+   "pane": null,
+   "hover": null,
+   "focus": null
+  }
+ },
+ "selection-menu": {
+  "light-wide": {
+   "file": "selection-menu-light-wide.png",
+   "pane": {
+    "rect": {
+     "left": 534,
+     "top": 159,
+     "width": 210,
+     "height": 430
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "B",
+      "top": 5,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20.9,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(36, 144, 233)",
+      "depth": ""
+     },
+     {
+      "text": "I",
+      "top": 36,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 23.2,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "S",
+      "top": 67,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.2,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "</>",
+      "top": 98,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 12.9,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Link",
+      "top": 129,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 45,
+      "fontSize": "13px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "16.9px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "⌫",
+      "top": 159,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.5,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "⇥",
+      "top": 199,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "⇤",
+      "top": 230,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "•",
+      "top": 261,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.5,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "1.",
+      "top": 292,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.3,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "a.",
+      "top": 323,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.4,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "☐",
+      "top": 354,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.6,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comment",
+      "top": 394,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 45,
+      "fontSize": "13px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "16.9px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": null
+   },
+   "hover": {
+    "before": {
+     "bg": "rgb(255, 255, 255)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "auto"
+    },
+    "after": {
+     "bg": "rgb(255, 255, 255)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "auto",
+     "text": "BBoldIItalicSStrikethrough</>I"
+    }
+   },
+   "focus": {
+    "focusable": true,
+    "tabIndex": -1,
+    "tag": "button",
+    "outline": "none 3px rgb(255, 255, 255)",
+    "outlineOffset": "0px",
+    "boxShadow": "none",
+    "background": "rgb(36, 144, 233)"
+   }
+  },
+  "dark-wide": {
+   "file": "selection-menu-dark-wide.png",
+   "pane": {
+    "rect": {
+     "left": 534,
+     "top": 159,
+     "width": 210,
+     "height": 430
+    },
+    "background": "rgb(37, 37, 37)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "B",
+      "top": 5,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20.9,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(59, 158, 239)",
+      "depth": ""
+     },
+     {
+      "text": "I",
+      "top": 36,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 23.2,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "S",
+      "top": 67,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.2,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "</>",
+      "top": 98,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 12.9,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Link",
+      "top": 129,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 45,
+      "fontSize": "13px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "16.9px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "⌫",
+      "top": 159,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.5,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "⇥",
+      "top": 199,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "⇤",
+      "top": 230,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "•",
+      "top": 261,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.5,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "1.",
+      "top": 292,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.3,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "a.",
+      "top": 323,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.4,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "☐",
+      "top": 354,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.6,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comment",
+      "top": 394,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 45,
+      "fontSize": "13px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "16.9px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": null
+   },
+   "hover": {
+    "before": {
+     "bg": "rgb(37, 37, 37)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "auto"
+    },
+    "after": {
+     "bg": "rgb(37, 37, 37)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "auto",
+     "text": "BBoldIItalicSStrikethrough</>I"
+    }
+   },
+   "focus": {
+    "focusable": true,
+    "tabIndex": -1,
+    "tag": "button",
+    "outline": "none 3px rgb(255, 255, 255)",
+    "outlineOffset": "0px",
+    "boxShadow": "none",
+    "background": "rgb(59, 158, 239)"
+   }
+  },
+  "light-narrow": {
+   "file": "selection-menu-light-narrow.png",
+   "pane": {
+    "rect": {
+     "left": 294,
+     "top": 69,
+     "width": 210,
+     "height": 430
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "B",
+      "top": 5,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20.9,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(36, 144, 233)",
+      "depth": ""
+     },
+     {
+      "text": "I",
+      "top": 36,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 23.2,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "S",
+      "top": 67,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.2,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "</>",
+      "top": 98,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 12.9,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Link",
+      "top": 129,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 45,
+      "fontSize": "13px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "16.9px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "⌫",
+      "top": 159,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.5,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "⇥",
+      "top": 199,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "⇤",
+      "top": 230,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "•",
+      "top": 261,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.5,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "1.",
+      "top": 292,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.3,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "a.",
+      "top": 323,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.4,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "☐",
+      "top": 354,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.6,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comment",
+      "top": 394,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 45,
+      "fontSize": "13px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "16.9px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": null
+   },
+   "hover": {
+    "before": {
+     "bg": "rgb(255, 255, 255)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "auto"
+    },
+    "after": {
+     "bg": "rgb(255, 255, 255)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "auto",
+     "text": "BBoldIItalicSStrikethrough</>I"
+    }
+   },
+   "focus": {
+    "focusable": true,
+    "tabIndex": -1,
+    "tag": "button",
+    "outline": "none 3px rgb(255, 255, 255)",
+    "outlineOffset": "0px",
+    "boxShadow": "none",
+    "background": "rgb(36, 144, 233)"
+   }
+  },
+  "dark-narrow": {
+   "file": "selection-menu-dark-narrow.png",
+   "pane": {
+    "rect": {
+     "left": 294,
+     "top": 69,
+     "width": 210,
+     "height": 430
+    },
+    "background": "rgb(37, 37, 37)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "B",
+      "top": 5,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20.9,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(59, 158, 239)",
+      "depth": ""
+     },
+     {
+      "text": "I",
+      "top": 36,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 23.2,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "S",
+      "top": 67,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.2,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "</>",
+      "top": 98,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 12.9,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Link",
+      "top": 129,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 45,
+      "fontSize": "13px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "16.9px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "⌫",
+      "top": 159,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.5,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "⇥",
+      "top": 199,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "⇤",
+      "top": 230,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "•",
+      "top": 261,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.5,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "1.",
+      "top": 292,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.3,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "a.",
+      "top": 323,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.4,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "☐",
+      "top": 354,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.6,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Comment",
+      "top": 394,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 45,
+      "fontSize": "13px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "16.9px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": null
+   },
+   "hover": {
+    "before": {
+     "bg": "rgb(37, 37, 37)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "auto"
+    },
+    "after": {
+     "bg": "rgb(37, 37, 37)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "auto",
+     "text": "BBoldIItalicSStrikethrough</>I"
+    }
+   },
+   "focus": {
+    "focusable": true,
+    "tabIndex": -1,
+    "tag": "button",
+    "outline": "none 3px rgb(255, 255, 255)",
+    "outlineOffset": "0px",
+    "boxShadow": "none",
+    "background": "rgb(59, 158, 239)"
+   }
+  }
+ },
+ "block-menu": {
+  "light-wide": {
+   "file": "block-menu-light-wide.png",
+   "pane": {
+    "rect": {
+     "left": 257,
+     "top": 156,
+     "width": 210,
+     "height": 421
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "H1",
+      "top": 5,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.7,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(36, 144, 233)",
+      "depth": ""
+     },
+     {
+      "text": "H2",
+      "top": 36,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.7,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "H3",
+      "top": 67,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.7,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "•",
+      "top": 98,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.5,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "–",
+      "top": 129,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "1.",
+      "top": 159,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.3,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "a.",
+      "top": 190,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.4,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "☐",
+      "top": 221,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.6,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "\"",
+      "top": 252,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22.2,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "!",
+      "top": 283,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22.6,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "❝",
+      "top": 323,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.8,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "▸",
+      "top": 354,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "✕",
+      "top": 385,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": null
+   },
+   "hover": {
+    "before": {
+     "bg": "rgb(255, 255, 255)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "auto"
+    },
+    "after": {
+     "bg": "rgb(255, 255, 255)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "auto",
+     "text": "H1Heading 1H2Heading 2H3Headin"
+    }
+   },
+   "focus": {
+    "focusable": true,
+    "tabIndex": -1,
+    "tag": "button",
+    "outline": "none 3px rgb(255, 255, 255)",
+    "outlineOffset": "0px",
+    "boxShadow": "none",
+    "background": "rgb(36, 144, 233)"
+   }
+  },
+  "dark-wide": {
+   "file": "block-menu-dark-wide.png",
+   "pane": {
+    "rect": {
+     "left": 257,
+     "top": 156,
+     "width": 210,
+     "height": 421
+    },
+    "background": "rgb(37, 37, 37)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "H1",
+      "top": 5,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.7,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(59, 158, 239)",
+      "depth": ""
+     },
+     {
+      "text": "H2",
+      "top": 36,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.7,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "H3",
+      "top": 67,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.7,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "•",
+      "top": 98,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.5,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "–",
+      "top": 129,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "1.",
+      "top": 159,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.3,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "a.",
+      "top": 190,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.4,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "☐",
+      "top": 221,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.6,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "\"",
+      "top": 252,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22.2,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "!",
+      "top": 283,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22.6,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "❝",
+      "top": 323,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.8,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "▸",
+      "top": 354,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "✕",
+      "top": 385,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": null
+   },
+   "hover": {
+    "before": {
+     "bg": "rgb(37, 37, 37)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "auto"
+    },
+    "after": {
+     "bg": "rgb(37, 37, 37)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "auto",
+     "text": "H1Heading 1H2Heading 2H3Headin"
+    }
+   },
+   "focus": {
+    "focusable": true,
+    "tabIndex": -1,
+    "tag": "button",
+    "outline": "none 3px rgb(255, 255, 255)",
+    "outlineOffset": "0px",
+    "boxShadow": "none",
+    "background": "rgb(59, 158, 239)"
+   }
+  },
+  "light-narrow": {
+   "file": "block-menu-light-narrow.png",
+   "pane": {
+    "rect": {
+     "left": 17,
+     "top": 186,
+     "width": 210,
+     "height": 421
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "H1",
+      "top": 5,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.7,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(36, 144, 233)",
+      "depth": ""
+     },
+     {
+      "text": "H2",
+      "top": 36,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.7,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "H3",
+      "top": 67,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.7,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "•",
+      "top": 98,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.5,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "–",
+      "top": 129,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "1.",
+      "top": 159,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.3,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "a.",
+      "top": 190,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.4,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "☐",
+      "top": 221,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.6,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "\"",
+      "top": 252,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22.2,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "!",
+      "top": 283,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22.6,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "❝",
+      "top": 323,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.8,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "▸",
+      "top": 354,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "✕",
+      "top": 385,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(0, 0, 0, 0.5)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": null
+   },
+   "hover": {
+    "before": {
+     "bg": "rgb(255, 255, 255)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "auto"
+    },
+    "after": {
+     "bg": "rgb(255, 255, 255)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "auto",
+     "text": "H1Heading 1H2Heading 2H3Headin"
+    }
+   },
+   "focus": {
+    "focusable": true,
+    "tabIndex": -1,
+    "tag": "button",
+    "outline": "none 3px rgb(255, 255, 255)",
+    "outlineOffset": "0px",
+    "boxShadow": "none",
+    "background": "rgb(36, 144, 233)"
+   }
+  },
+  "dark-narrow": {
+   "file": "block-menu-dark-narrow.png",
+   "pane": {
+    "rect": {
+     "left": 17,
+     "top": 186,
+     "width": 210,
+     "height": 421
+    },
+    "background": "rgb(37, 37, 37)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "H1",
+      "top": 5,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.7,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(59, 158, 239)",
+      "depth": ""
+     },
+     {
+      "text": "H2",
+      "top": 36,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.7,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "H3",
+      "top": 67,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 16.7,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "•",
+      "top": 98,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.5,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "–",
+      "top": 129,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "1.",
+      "top": 159,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.3,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "a.",
+      "top": 190,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.4,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "☐",
+      "top": 221,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 19.6,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "\"",
+      "top": 252,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22.2,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "!",
+      "top": 283,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22.6,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "❝",
+      "top": 323,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 21.8,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "▸",
+      "top": 354,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 22,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "✕",
+      "top": 385,
+      "height": 30.9,
+      "boxLeft": 5,
+      "textLeft": 20,
+      "fontSize": "12px",
+      "fontFamily": "Inter",
+      "fontWeight": "500",
+      "lineHeight": "15.6px",
+      "color": "rgba(245, 245, 245, 0.55)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": null
+   },
+   "hover": {
+    "before": {
+     "bg": "rgb(37, 37, 37)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "auto"
+    },
+    "after": {
+     "bg": "rgb(37, 37, 37)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "auto",
+     "text": "H1Heading 1H2Heading 2H3Headin"
+    }
+   },
+   "focus": {
+    "focusable": true,
+    "tabIndex": -1,
+    "tag": "button",
+    "outline": "none 3px rgb(255, 255, 255)",
+    "outlineOffset": "0px",
+    "boxShadow": "none",
+    "background": "rgb(59, 158, 239)"
+   }
+  }
+ },
+ "palette": {
+  "light-wide": {
+   "file": "palette-light-wide.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 473,
+     "height": 218
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "garden/Pruning plan.md",
+      "top": 5,
+      "height": 37.6,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(36, 144, 233)",
+      "depth": ""
+     },
+     {
+      "text": "comments/garden/Pruning plan/marek 2026-",
+      "top": 43,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Show 9 more results",
+      "top": 65,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Save as \"prun\"",
+      "top": 94,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Create new file \"prun\"",
+      "top": 116,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Rename to \"prun\"",
+      "top": 138,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Open file",
+      "top": 161,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Import file(s)",
+      "top": 183,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Import folder",
+      "top": 205,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Settings",
+      "top": 234,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "garden/Pruning plan.md1: # Pruning plan",
+     "background": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer",
+     "text": "comments/garden/Pruning plan/"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  },
+  "dark-wide": {
+   "file": "palette-dark-wide.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 473,
+     "height": 218
+    },
+    "background": "rgb(30, 30, 30)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "garden/Pruning plan.md",
+      "top": 5,
+      "height": 37.6,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(59, 158, 239)",
+      "depth": ""
+     },
+     {
+      "text": "comments/garden/Pruning plan/marek 2026-",
+      "top": 43,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Show 9 more results",
+      "top": 65,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Save as \"prun\"",
+      "top": 94,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Create new file \"prun\"",
+      "top": 116,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Rename to \"prun\"",
+      "top": 138,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Open file",
+      "top": 161,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Import file(s)",
+      "top": 183,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Import folder",
+      "top": 205,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Settings",
+      "top": 234,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "garden/Pruning plan.md1: # Pruning plan",
+     "background": "rgb(59, 158, 239)",
+     "color": "rgb(245, 245, 245)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(59, 158, 239)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "pointer",
+     "text": "comments/garden/Pruning plan/"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  },
+  "light-narrow": {
+   "file": "palette-light-narrow.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 473,
+     "height": 218
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "garden/Pruning plan.md",
+      "top": 5,
+      "height": 37.6,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(36, 144, 233)",
+      "depth": ""
+     },
+     {
+      "text": "comments/garden/Pruning plan/marek 2026-",
+      "top": 43,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Show 9 more results",
+      "top": 65,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Save as \"prun\"",
+      "top": 94,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Create new file \"prun\"",
+      "top": 116,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Rename to \"prun\"",
+      "top": 138,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Open file",
+      "top": 161,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Import file(s)",
+      "top": 183,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Import folder",
+      "top": 205,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Settings",
+      "top": 234,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "garden/Pruning plan.md1: # Pruning plan",
+     "background": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer",
+     "text": "comments/garden/Pruning plan/"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  },
+  "dark-narrow": {
+   "file": "palette-dark-narrow.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 473,
+     "height": 218
+    },
+    "background": "rgb(30, 30, 30)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "garden/Pruning plan.md",
+      "top": 5,
+      "height": 37.6,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(59, 158, 239)",
+      "depth": ""
+     },
+     {
+      "text": "comments/garden/Pruning plan/marek 2026-",
+      "top": 43,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(245, 245, 245)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Show 9 more results",
+      "top": 65,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Save as \"prun\"",
+      "top": 94,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Create new file \"prun\"",
+      "top": 116,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Rename to \"prun\"",
+      "top": 138,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Open file",
+      "top": 161,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Import file(s)",
+      "top": 183,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Import folder",
+      "top": 205,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Settings",
+      "top": 234,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "garden/Pruning plan.md1: # Pruning plan",
+     "background": "rgb(59, 158, 239)",
+     "color": "rgb(245, 245, 245)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(59, 158, 239)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "pointer",
+     "text": "comments/garden/Pruning plan/"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  }
+ },
+ "confirm": {
+  "light-wide": {
+   "file": "confirm-light-wide.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 278,
+     "height": 54
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "Delete \"garden/Soil tests.md\"",
+      "top": 5,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(36, 144, 233)",
+      "depth": ""
+     },
+     {
+      "text": "Cancel",
+      "top": 27,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(29, 29, 31)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "Delete \"garden/Soil tests.md\"",
+     "background": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(36, 144, 233)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "pointer",
+     "text": "Cancel"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  },
+  "dark-wide": {
+   "file": "confirm-dark-wide.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 278,
+     "height": 54
+    },
+    "background": "rgb(30, 30, 30)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [
+     {
+      "text": "Delete \"garden/Soil tests.md\"",
+      "top": 5,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgb(59, 158, 239)",
+      "depth": ""
+     },
+     {
+      "text": "Cancel",
+      "top": 27,
+      "height": 22.2,
+      "boxLeft": 5,
+      "textLeft": 39,
+      "fontSize": "13px",
+      "fontFamily": "Menlo",
+      "fontWeight": "400",
+      "lineHeight": "18.2px",
+      "color": "rgb(255, 255, 255)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     }
+    ],
+    "selected": {
+     "text": "Delete \"garden/Soil tests.md\"",
+     "background": "rgb(59, 158, 239)",
+     "color": "rgb(255, 255, 255)"
+    }
+   },
+   "hover": {
+    "before": {
+     "bg": "rgba(0, 0, 0, 0)",
+     "color": "rgb(255, 255, 255)",
+     "cursor": "pointer"
+    },
+    "after": {
+     "bg": "rgb(59, 158, 239)",
+     "color": "rgb(255, 255, 255)",
+     "cursor": "pointer",
+     "text": "Cancel"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  }
+ },
+ "share": {
+  "light-wide": {
+   "file": "share-light-wide.png",
+   "pane": null,
+   "hover": null,
+   "focus": null
+  },
+  "dark-wide": {
+   "file": "share-dark-wide.png",
+   "pane": null,
+   "hover": null,
+   "focus": null
+  }
+ },
+ "emptyvault": {
+  "light-wide": {
+   "file": "emptyvault-light-wide.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 51,
+     "width": 220,
+     "height": 40
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": "Files",
+    "heading": false,
+    "rows": [],
+    "selected": null
+   }
+  },
+  "dark-wide": {
+   "file": "emptyvault-dark-wide.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 51,
+     "width": 220,
+     "height": 40
+    },
+    "background": "rgb(30, 30, 30)",
+    "ariaLabel": "Files",
+    "heading": false,
+    "rows": [],
+    "selected": null
+   }
+  }
  }
 }
