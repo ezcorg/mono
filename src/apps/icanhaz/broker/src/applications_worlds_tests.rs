@@ -592,7 +592,7 @@ impl quickcheck::Arbitrary for Declares {
         for row in &mut table {
             for cell in row.iter_mut() {
                 let serves = u8::arbitrary(g) % (1 << IFACES);
-                let names = u8::arbitrary(g) % (1 << IFACES) & !serves;
+                let names = (u8::arbitrary(g) % (1 << IFACES)) & !serves;
                 *cell = (serves, names);
             }
         }
