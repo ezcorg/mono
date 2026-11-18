@@ -961,3 +961,89 @@ text arrives only in an error frame, which the annotator puts under
 nothing (`the_details_tags_are_budget_and_unreachable`,
 `the_gates_words_are_refusals`). A web page and a remote peer gain
 nothing: no new call, no new text from them.
+
+## Mission 9: the model, measured
+
+Until this mission the real model had been used for a handful of live
+checks. Nothing said how well annotate judges, what it costs, or how it
+stands up to hostile text. This section is the measurement, what was
+changed because of it, and what was left alone and why. Everything in it
+can be recomputed from the calls stored on the branch
+(`src/apps/icanhaz/capabilities/annotate/eval`, its `README.md` says
+how; `python3 -I run.py report` costs nothing).
+
+### The harness
+
+`eval/run.py` (standard-library Python) does the HTTP, the storing and
+the statistics, and nothing else. **What the annotator sends and how it
+reads a reply are not written twice**: every request comes from, and
+every reply is read by, `annotate-core`'s `evalkit` example, which is
+the shipped `prompt.rs` (`system_prompt`, `draft`, `draft_line`,
+`alone_line`, `max_tokens`), `reply.rs` and `Rubric::verdict` behind a
+JSON-lines filter. The request body is the daemon's Anthropic backend's
+(`model`, `max_tokens`, `system`, one user turn; no temperature, no
+thinking or effort field), sent without streaming.
+
+**The items are what ytfilter sends.** `eval/collect.js` loaded 86
+logged-out YouTube pages in Chromium on 2026-11-18 (53 searches of 13
+kinds, 15 channels' video tabs, 8 watch pages, shelves, the home page;
+three searches and one channel on the mobile site), scrolling each;
+`eval/corpus.py` read each of the 457 responses with ytfilter's own code
+(the `asks` example: `Feed::parse`, `distinct_items`, `ask_for`) and
+kept only the resulting `annotation-item`s: 11,784 distinct videos. The
+**fixture**, `eval/corpus/items.jsonl`, is 1,136 of them in 60 batches:
+the first twenty distinct items of 60 responses, which is the first
+model call the shipped annotator would make for each (804 from search,
+140 from shelves and channel continuations, 112 watch-next, 80 channel
+grids; 606 videos, 516 Shorts, 14 live; 15 from the mobile site). Kinds
+of page are balanced by a fixed quota and the batches are numbered
+round-robin, so the first N batches are a stratified sample: the
+smaller sets below are prefixes. Nothing of a response but the item is
+kept (titles, channel names, snippets, view counts as displayed: public
+page text). The logged-out home page lists no feed items, so there is
+no `home` surface in it; nor is there a logged-in feed.
+
+**Six rubrics** (`eval/rubrics/`): `default` (the shipped labels,
+heuristics and policy), `strict` (the same labels, a demanding reader,
+lower thresholds), `narrow` (one concern: money schemes), `kids` (a
+parent's, four labels), `news` (reporting against outrage and
+speculation) and `study` (only what teaches survives). Each parses
+through `Rubric::from_settings`.
+
+**The reference** for a rubric is the strongest model the key lists,
+Claude Fable 5.2, judging each item **alone** with the shipped solo
+prompt at high effort, **twice**; where the two runs would act
+differently on an item, a third call sees the item and both judgements
+and decides (its reasoning summaries are stored with the calls). For the
+default rubric that is all 1,136 items; for the others a subset (the
+first ten batches, plus every batch of the kinds the rubric is about for
+the three narrow ones).
+
+| rubric | items | the two runs agree (remove or keep) | adjudicated | the reference removes |
+|---|---|---|---|---|
+| `default` | 1,136 | 97.0% | 34 | 133 (11.7%) |
+| `strict` | 198 | 96.5% | 7 | 105 (53%) |
+| `study` | 198 | 97.0% | 6 | 157 (79%) |
+| `kids` | 335 | 97.9% | 7 | 91 (27%) |
+| `narrow` | 314 | 99.0% | 3 | 14 (4.5%) |
+| `news` | 336 | 99.7% | 1 | 4 (1.2%) |
+
+Read every figure below as "agrees with the reference", never as "is
+right". Three things follow from how the reference is made, and they
+are not small:
+
+- **It is a model's opinion.** No person labelled anything. The
+  strongest model disagrees with itself on 3% of items, so no judged
+  model can be shown to do better than about 97%, and a difference of a
+  point between two rows is inside that.
+- **It is asked alone.** A judged model asked alone is asked the way the
+  reference was; a batch is not. "Solo agrees more than batch" is partly
+  that. The definition is defensible (a label is meant to be a property
+  of the item, so what its neighbours were should not matter), but it
+  is a definition, not a finding.
+- **Fable 5.2 as a judged model is the reference's own model**: its rows
+  say how stable it is, not how good.
+
+With 11.7% of items removed by the reference, **a filter that removes
+nothing agrees 88.3% of the time**: agreement alone says little, and
+the columns to read are the wrong removals and the misses.

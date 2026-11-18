@@ -28,6 +28,12 @@
 //! answers
 //!   {"id", "answers": [null | {"labels": {name: score}, "reason", "verdict", "acts"}]}
 
+// A command-line filter: its output is its standard output, its complaints
+// go to standard error, and it indexes the JSON it was handed (`Value`'s
+// index gives `Null` for what is missing, it does not panic). The crate's
+// lints forbid all three in library code, where they would be mistakes.
+#![allow(clippy::print_stdout, clippy::print_stderr, clippy::indexing_slicing)]
+
 use std::io::{BufRead as _, Write as _};
 
 use annotate_core::confirm::acts;

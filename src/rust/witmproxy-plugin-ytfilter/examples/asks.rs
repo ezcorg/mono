@@ -23,6 +23,11 @@
 //! `text::clean` and the plugin's cuts before a model sees it, so the set
 //! must too.
 
+// A command-line program: its output is its standard output and its
+// complaints go to standard error. The crate's lints forbid both in the
+// plugin's own code, where they would be mistakes.
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
