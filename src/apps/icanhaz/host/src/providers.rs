@@ -295,8 +295,96 @@ pub fn redirect_host(response: &reqwest::Response) -> String {
         .unwrap_or_else(|| "an address it did not give".to_string())
 }
 
-/// The one line for a provider that answered a redirect (any 3xx, 307 and
-/// 308 included): the status and the host it pointed to (host B 1).
+// ==============================================================================
+// Sending a request: a rate limit waited out (M4 E)
+// ==============================================================================
+
+/// How many times a 429 or 529 is asked again before it is the answer.
+const RETRIES: u32 = 2;
+
+/// The waits before the first and the second retry, and the most a
+/// `retry-after` is waited. Short in tests, so a test waits what the code
+/// waits and no more.
+#[cfg(not(test))]
+const WAITS: [std::time::Duration; 3] = [
+    std::time::Duration::from_millis(500),
+    std::time::Duration::from_millis(1500),
+    std::time::Duration::from_secs(3),
+];
+#[cfg(test)]
+const WAITS: [std::time::Duration; 3] = [
+    std::time::Duration::from_millis(5),
+    std::time::Duration::from_millis(15),
+    std::time::Duration::from_millis(30),
+];
+
+/// The wait before retry `attempt` (0, then 1): the `retry-after` header
+/// when it is a number of seconds, at most the cap; else the fixed wait.
+/// Each with up to half again of jitter (`jitter` in 0..1), so callers
+/// refused together do not come back together.
+fn retry_wait(attempt: u32, retry_after: Option<&str>, jitter: f64) -> std::time::Duration {
+    let [first, second, cap] = WAITS;
+    let base = retry_after
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|seconds| std::time::Duration::from_secs(seconds).min(cap))
+        .unwrap_or(if attempt == 0 { first } else { second });
+    base.mul_f64(1.0 + jitter.clamp(0.0, 1.0) / 2.0)
+}
+
+/// Send `request`, and on a 429 (rate limited) or 529 (overloaded), which
+/// come before any output and mean "again in a moment", wait and send it
+/// again, at most [`RETRIES`] times (about 7 s of waits at most). No retry
+/// for any other status, nor once a stream has started (the caller reads
+/// the response; this returns before a byte of it is read). The caller
+/// gone (the sink closed) ends the wait. Any status but success in the end
+/// is [`refused`]: the call costs nothing (M4 D), retried or not.
+pub async fn send(
+    name: &str,
+    request: reqwest::RequestBuilder,
+    tx: &Sink,
+    progress: &Progress,
+) -> Result<reqwest::Response, String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut attempt = 0;
+    loop {
+        // A request about to be sent may be billed: not refused (yet).
+        progress.refused.store(0, Relaxed);
+        let this = request
+            .try_clone()
+            .ok_or_else(|| format!("{name}: the request cannot be sent again"))?;
+        let response = this.send().await.map_err(|e| format!("{name}: {e}"))?;
+        let status = response.status().as_u16();
+        if response.status().is_success() {
+            return Ok(response);
+        }
+        if !matches!(status, 429 | 529) || attempt >= RETRIES {
+            return Err(refused(name, response, progress).await);
+        }
+        // Refused so far: a caller that leaves during the wait pays nothing.
+        progress.refused.store(status, Relaxed);
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let [a, b, ..] = uuid::Uuid::new_v4().into_bytes();
+        let jitter = f64::from(u16::from_le_bytes([a, b])) / f64::from(u16::MAX);
+        let wait = retry_wait(attempt, retry_after.as_deref(), jitter);
+        tracing::debug!(
+            provider = name,
+            status,
+            ?wait,
+            "provider busy: asking again"
+        );
+        drop(response);
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = tx.closed() => return Err(format!("{name}: HTTP {status}, and the caller went away")),
+        }
+        attempt += 1;
+    }
+}
+
 /// A provider's answer that is not a stream (any status but success: a
 /// redirect, which is never followed, a 4xx, a 5xx): what to say, and
 /// `progress.refused` set to the status. No byte of a stream was read, so
@@ -315,6 +403,8 @@ pub async fn refused(name: &str, response: reqwest::Response, progress: &Progres
     format!("{name}: HTTP {status}: {text}")
 }
 
+/// The one line for a provider that answered a redirect (any 3xx, 307 and
+/// 308 included): the status and the host it pointed to (host B 1).
 pub fn redirect_refused(name: &str, response: &reqwest::Response) -> String {
     format!(
         "{name}: HTTP {}: the backend redirected to {}, and icanhaz does not follow redirects (its key would go along): check base_url",
@@ -962,13 +1052,7 @@ mod openai {
         if !provider.api_key.is_empty() {
             req = req.bearer_auth(&provider.api_key);
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| format!("{}: {e}", provider.name))?;
-        if !resp.status().is_success() {
-            return Err(super::refused(&provider.name, resp, progress).await);
-        }
+        let resp = super::send(&provider.name, req, tx, progress).await?;
         let mut parser = sse::Parser::default();
         let mut state = State::default();
         let mut body = resp.bytes_stream();
@@ -1258,17 +1342,12 @@ mod anthropic {
         progress: &super::Progress,
     ) -> Result<(), String> {
         let url = format!("{}/v1/messages", provider.base_url.trim_end_matches('/'));
-        let resp = http
+        let req = http
             .post(&url)
             .header("x-api-key", &provider.api_key)
             .header("anthropic-version", "2023-06-01")
-            .json(&body(request))
-            .send()
-            .await
-            .map_err(|e| format!("{}: {e}", provider.name))?;
-        if !resp.status().is_success() {
-            return Err(super::refused(&provider.name, resp, progress).await);
-        }
+            .json(&body(request));
+        let resp = super::send(&provider.name, req, tx, progress).await?;
         let mut parser = sse::Parser::default();
         let mut state = State::default();
         let mut body = resp.bytes_stream();
@@ -1386,6 +1465,20 @@ mod tests {
         })
         .encode();
         assert_eq!(f[0], 3);
+    }
+
+    /// M4 E: the wait before a retry: `retry-after` seconds at most the
+    /// cap, else the fixed waits; jitter adds up to half again.
+    #[test]
+    fn a_retry_waits_the_header_at_most_the_cap_else_the_fixed_waits() {
+        let [first, second, cap] = WAITS;
+        assert_eq!(retry_wait(0, None, 0.0), first);
+        assert_eq!(retry_wait(1, None, 0.0), second);
+        assert_eq!(retry_wait(1, Some("not a number"), 0.0), second);
+        assert_eq!(retry_wait(0, Some("30"), 0.0), cap);
+        assert_eq!(retry_wait(0, Some(" 0 "), 0.5), std::time::Duration::ZERO);
+        assert_eq!(retry_wait(0, None, 1.0), first.mul_f64(1.5));
+        assert_eq!(retry_wait(0, Some("30"), 7.0), cap.mul_f64(1.5));
     }
 
     #[test]

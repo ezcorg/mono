@@ -1906,6 +1906,69 @@ mod tests {
         assert!((5000..=5010).contains(&charged), "charged {charged}");
     }
 
+    /// M4 E: a 429 before any output is asked again; the call that then
+    /// answers is one completion, charged its usage once.
+    #[tokio::test]
+    async fn a_rate_limit_then_an_answer_is_one_completion_charged_once() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = asked.clone();
+        let backend = stand_in(move |_| {
+            if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                Script::Refuse(429, None)
+            } else {
+                answer(12, 30)
+            }
+        })
+        .await;
+        let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+        let grants = GrantStore::shared();
+        let token = inference_grant(&grants, "state.tokens < 100000000");
+        let (complete, _) = InferenceProvider::new(grants.clone(), providers).native_for_grants();
+        let frames = kinds(
+            complete(token.clone(), stand_in_request(64))
+                .await
+                .expect("admitted"),
+        )
+        .await;
+        assert_eq!(frames, vec![0, 1], "text, then usage");
+        assert_eq!(counter(&grants, &token, "tokens"), 42);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// M4 E: three 429s (a `retry-after` of 30 s each, waited at most the
+    /// cap): the error frame, nothing charged, three requests seen.
+    #[tokio::test]
+    async fn a_rate_limit_that_holds_is_asked_three_times_and_charged_nothing() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = asked.clone();
+        let backend = stand_in(move |_| {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Script::Refuse(529, Some(30))
+        })
+        .await;
+        let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+        let grants = GrantStore::shared();
+        let token = inference_grant(&grants, "state.tokens < 100000000");
+        let (complete, _) = InferenceProvider::new(grants.clone(), providers).native_for_grants();
+        let started = std::time::Instant::now();
+        let frames = kinds(
+            complete(token.clone(), stand_in_request(64))
+                .await
+                .expect("admitted"),
+        )
+        .await;
+        // Two waits of 30 s would be a minute; the cap makes it seconds.
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(frames, vec![2]);
+        assert_eq!(counter(&grants, &token, "tokens"), 0);
+        assert_eq!(counter(&grants, &token, "day_tokens"), 0);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
     /// What was true and untested: a thinking model's thinking is in its
     /// `output_tokens`, with no text frame for it, and is charged.
     #[tokio::test]

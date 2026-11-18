@@ -154,6 +154,17 @@ without a usage frame is charged the estimate as before (a connection
 that failed after the request was sent, a stream cut mid-way, a caller
 that left, a stream with no usage): the provider may have billed it.
 
+**A rate limit is waited out, twice at most** (M4 E). A 429 (rate
+limited) or 529 (overloaded) before any output means "again in a
+moment", so both backends (`providers::send`) send the same request
+again, at most twice: after the `retry-after` header's seconds when it
+is a number, at most 3 s, else 0.5 s then 1.5 s, each with up to half
+again of jitter (about 7 s of waits at most; the annotate component and
+ytfilter have their own deadlines above it). No retry for any other
+status, none once a byte of the stream was read, and none for a caller
+that has gone (the wait ends with it). A call refused in the end is
+charged nothing, as above; one that answers is charged its usage, once.
+
 ### The HTTP client's trust
 
 `reqwest` is built with `rustls-tls`: bundled webpki roots only, the
