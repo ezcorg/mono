@@ -2,7 +2,14 @@
 <html lang="en"><head><meta charset="utf-8"><title>Comments A: quieter cards at their text</title>
 <link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="frame.css"><link rel="stylesheet" href="system.css">
 <style>
-.tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; }
+.tabs { display: flex; align-items: flex-end; min-width: 0; height: 100%; }
+/* C6's stages kept: tabs at their width, then shrinking to a floor (four
+   characters and the ellipsis; the shown tab's higher), then the strip
+   scrolls with a faded end; "+" stands outside the scrolling part. */
+.strip { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; overflow: hidden; }
+.strip > .tab { flex: 0 1 auto; min-width: 62px; }
+.strip > .tab.is-shown { flex: 0 0.2 auto; min-width: 104px; }
+@media (max-width: 760px) { .strip { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); } }
 .tab { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; min-width: 0; max-width: 200px; border: 1px solid transparent; border-bottom: 0; position: relative; }
 .tab .name { overflow: hidden; text-overflow: ellipsis; }
 .tab .x { font-family: var(--cm-icon-font-family); font-size: 11px; color: var(--ezco-mde-ink-muted); width: 14px; text-align: center; visibility: hidden; }
@@ -24,7 +31,7 @@
 .chip.add { color: var(--ezco-mde-ink-muted); }
 .fold { margin-left: auto; color: var(--ezco-mde-ink-muted); }
 .quote { font-family: var(--ezco-mde-font); font-style: italic; font-size: 14px; line-height: 20px; color: var(--ezco-mde-ink-muted); border-left: 2px solid var(--ezco-mde-comment-color); padding-left: 8px; margin: 4px 0 2px; }</style></head>
-<body><div class="win"><div class="head"><div class="lights"><i></i><i></i><i></i></div><div class="panes-head"><div class="pane-head is-focused"><div class="tabs"><div class="tab is-shown"><span class="name">Pruning plan</span><span class="x"></span></div><div class="tab"><span class="name">Inbox</span><span class="x"></span></div><div class="tab"><span class="name">Soil tests</span><span class="x"></span></div><span class="tab-add"></span></div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="body"><div class="pane"><div class="rail "></div><div class="gutter"></div><div class="note"><h3 style="margin-top:8px">The old Bramley</h3>
+<body><div class="win"><div class="head"><div class="lights"><i></i><i></i><i></i></div><div class="panes-head"><div class="pane-head is-focused"><div class="tabs"><div class="strip"><div class="tab is-shown"><span class="name">Pruning plan</span><span class="x"></span></div><div class="tab"><span class="name">Inbox</span><span class="x"></span></div><div class="tab"><span class="name">Soil tests</span><span class="x"></span></div></div><span class="tab-add"></span></div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="body"><div class="pane"><div class="rail "></div><div class="gutter"></div><div class="note"><h3 style="margin-top:8px">The old Bramley</h3>
 <p>The Bramley by the gate carries most of the crop and most of the trouble. Last year's water shoots shaded the centre and the fruit there stayed small.</p>
 <h4>Leaders</h4>
 <p><mark>Take each leader back by a third</mark>, to an outward-facing bud.</p>

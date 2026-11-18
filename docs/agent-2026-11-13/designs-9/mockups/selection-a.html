@@ -2,7 +2,14 @@
 <html lang="en"><head><meta charset="utf-8"><title>Selection menu A: a bar above the selection</title>
 <link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="frame.css"><link rel="stylesheet" href="system.css">
 <style>
-.tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; }
+.tabs { display: flex; align-items: flex-end; min-width: 0; height: 100%; }
+/* C6's stages kept: tabs at their width, then shrinking to a floor (four
+   characters and the ellipsis; the shown tab's higher), then the strip
+   scrolls with a faded end; "+" stands outside the scrolling part. */
+.strip { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; overflow: hidden; }
+.strip > .tab { flex: 0 1 auto; min-width: 62px; }
+.strip > .tab.is-shown { flex: 0 0.2 auto; min-width: 104px; }
+@media (max-width: 760px) { .strip { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); } }
 .tab { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; min-width: 0; max-width: 200px; border: 1px solid transparent; border-bottom: 0; position: relative; }
 .tab .name { overflow: hidden; text-overflow: ellipsis; }
 .tab .x { font-family: var(--cm-icon-font-family); font-size: 11px; color: var(--ezco-mde-ink-muted); width: 14px; text-align: center; visibility: hidden; }
@@ -23,7 +30,7 @@
 .bar .sep { width: 1px; height: 18px; background: var(--ezco-mde-divider); margin: 0 4px; }
 .note .sel { background: color-mix(in srgb, var(--ezco-mde-accent) 28%, transparent); }
 .pane { overflow: visible; }</style></head>
-<body><div class="win"><div class="head"><div class="lights"><i></i><i></i><i></i></div><div class="panes-head"><div class="pane-head is-focused"><div class="tabs"><div class="tab is-shown"><span class="name">Pruning plan</span><span class="x"></span></div><div class="tab"><span class="name">Inbox</span><span class="x"></span></div><div class="tab"><span class="name">Soil tests</span><span class="x"></span></div><span class="tab-add"></span></div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="body"><div class="pane"><div class="rail "></div><div class="gutter"></div><div class="note"><h2 style="margin-top:8px">Tools and timing</h2>
+<body><div class="win"><div class="head"><div class="lights"><i></i><i></i><i></i></div><div class="panes-head"><div class="pane-head is-focused"><div class="tabs"><div class="strip"><div class="tab is-shown"><span class="name">Pruning plan</span><span class="x"></span></div><div class="tab"><span class="name">Inbox</span><span class="x"></span></div><div class="tab"><span class="name">Soil tests</span><span class="x"></span></div></div><span class="tab-add"></span></div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="body"><div class="pane"><div class="rail "></div><div class="gutter"></div><div class="note"><h2 style="margin-top:8px">Tools and timing</h2>
 <ul><li>Secateurs, cleaned and sharpened</li><li>The <span class="sel">long-handled loppers</span><ul><li><span class="sel">New blades ordered from </span><a class="sel">Hedgerow nursery</a></li><li><span class="sel">Expected before the 30th</span></li></ul></li><li>A pruning saw for anything over 2 cm</li></ul>
 <h2>Open questions</h2>
 <p>Is it worth grafting a second variety onto the Bramley? Marek thinks so; the research in <a>Grafting methods</a> is less sure.</p></div><div class="balance"></div></div><div class="bar" style="left:330px;top:150px"><span class="b is-focus" title="Bold Ctrl B"></span><span class="b" title="Italic Ctrl I"></span><span class="b" title="Strikethrough"></span><span class="b" title="Code"></span><span class="b" title="Link Ctrl K"></span><span class="sep"></span><span class="t">Nested list ▾</span><span class="sep"></span><span class="b" title="Comment Ctrl Alt M"></span><span class="b" title="More (Shift F10)">⋯</span></div>

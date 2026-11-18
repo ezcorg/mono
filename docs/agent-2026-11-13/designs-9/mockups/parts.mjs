@@ -68,7 +68,14 @@ export const titleRow = (heads, focused = 0) => `<div class="head"><div class="l
  *  focused pane's shown tab marked by a 2px accent line. Used by every
  *  mock-up, so the set reads as one design. */
 export const TABS_CSS = `
-.tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; }
+.tabs { display: flex; align-items: flex-end; min-width: 0; height: 100%; }
+/* C6's stages kept: tabs at their width, then shrinking to a floor (four
+   characters and the ellipsis; the shown tab's higher), then the strip
+   scrolls with a faded end; "+" stands outside the scrolling part. */
+.strip { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; overflow: hidden; }
+.strip > .tab { flex: 0 1 auto; min-width: 62px; }
+.strip > .tab.is-shown { flex: 0 0.2 auto; min-width: 104px; }
+@media (max-width: 760px) { .strip { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); } }
 .tab { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; min-width: 0; max-width: 200px; border: 1px solid transparent; border-bottom: 0; position: relative; }
 .tab .name { overflow: hidden; text-overflow: ellipsis; }
 .tab .x { font-family: var(--cm-icon-font-family); font-size: 11px; color: var(--ezco-mde-ink-muted); width: 14px; text-align: center; visibility: hidden; }
@@ -81,7 +88,7 @@ export const TABS_CSS = `
 `
 export const tab = (name, { shown = false, hover = false, dir = null } = {}) =>
     `<div class="tab${shown ? ' is-shown' : ''}${hover ? ' is-hover' : ''}">${dir ? `<span class="dir">${esc(dir)} /</span>` : ''}<span class="name">${esc(name)}</span><span class="x">${NF.close}</span></div>`
-export const tabs = (items, focused = true) => `<div class="tabs">${items.join('')}<span class="tab-add">${NF.plus}</span></div>`
+export const tabs = (items, focused = true) => `<div class="tabs"><div class="strip">${items.join('')}</div><span class="tab-add">${NF.plus}</span></div>`
 
 // ---- The note's text, in parts: a mock-up shows the part its pane needs.
 export const NOTE = {

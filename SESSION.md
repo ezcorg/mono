@@ -2794,3 +2794,28 @@ Store busy (`store-busy`), found while fixing:
   a resize by an edge and a double press were not tried there.
 - eznote has no `typecheck` script; the gate's "pnpm typecheck" is
   `pnpm exec tsc --noEmit -p tsconfig.json` in `src/apps/eznote`.
+
+## Mission 9, P (found on the way)
+
+- The outline's current-section mark is not the section in view in the
+  workspace (eznote's layout): at the note's top it marks the sixth
+  heading, after a wheel scroll it stayed or jumped to a heading off
+  screen (`designs-9`, critique 1.3; shots `outline-*`, `block-menu-*`).
+- Tab from the note into the tab's field opens the palette's list, and
+  the list stays drawn over the note after Tab moves the focus on; a
+  click on the note's first heading is then blocked by it.
+- The note's column moves between notes at 1440: its heading starts at
+  292px (the main note, comments beside it), 352px (no comments) and
+  532px (a note with a doodle). m5's rule was a fixed column.
+- `--ezco-mde-chrome-font` names Inter, which the package does not ship:
+  the chrome renders in whatever sans the system has.
+- Seeded reactions (`comments/<note>/<who>.reactions.jsonl`, the format
+  `reactions.ts` documents) did not show on the comment cards at rest;
+  not looked into whether the panel draws them only for an open thread.
+- The demo's `?tabs` palette: "Toggle comments panel" typed after ⇧⌘P
+  once ran nothing in a scripted run (the dark one of a pair); the
+  editor command worked. Not reproduced by hand.
+- `workspace.open('no/such/note.md')` is ignored without a word.
+- The demo's dev server logs "Failed to run dependency scan" when
+  `@joinezco/iroh-web` has no `dist/` (a worktree that skipped the Rust
+  wasm build); the demo still runs, without pre-bundling.

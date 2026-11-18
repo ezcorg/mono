@@ -41,9 +41,10 @@ mock(
 mock(
     'panebar-b',
     'Pane bar B: a title and a switcher',
-    `.title { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; height: 34px; font: 600 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-fg); min-width: 0; }
+    `.title { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding-left: 76px; white-space: nowrap; overflow: hidden; font: 600 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-fg); min-width: 0; }
 .title .dir { font-weight: 400; color: var(--ezco-mde-ink-muted); }
-.count { position: absolute; left: 0; top: 5px; height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 5px; font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); }
+.pane-head:first-child .count { left: 80px; }
+.count { position: absolute; left: 8px; top: 5px; height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 5px; font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); }
 .count.is-hover { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
 .pane-head { align-items: stretch; }
 .pane-head.is-focused .title::after { content: ''; position: absolute; left: 50%; bottom: 0; width: 24px; margin-left: -12px; height: 2px; border-radius: 2px; background: var(--ezco-mde-accent); }

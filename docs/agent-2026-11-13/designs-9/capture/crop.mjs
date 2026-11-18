@@ -11,10 +11,10 @@ import { chromium, OUT } from './lib.mjs'
 
 // The region of the 1440×900 window each pane lives in, by file prefix.
 export const REGIONS = {
-    'panebar-': { x: 0, y: 0, width: 1440, height: 140 },
-    'tabs8-': { x: 0, y: 0, width: 1440, height: 140 },
-    'mock-panebar-a-': { x: 0, y: 0, width: 1440, height: 140 },
-    'mock-panebar-b-': { x: 0, y: 0, width: 1440, height: 240 },
+    'panebar-': { x: 0, y: 0, width: 900, height: 240 },
+    'tabs8-': { x: 0, y: 0, width: 900, height: 240 },
+    'mock-panebar-a-': { x: 0, y: 0, width: 900, height: 240 },
+    'mock-panebar-b-': { x: 0, y: 0, width: 900, height: 240 },
     'files-': { x: 0, y: 0, width: 700, height: 900 },
     'mock-files-': { x: 0, y: 0, width: 700, height: 900 },
     'outline-': { x: 0, y: 0, width: 700, height: 520 },

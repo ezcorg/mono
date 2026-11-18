@@ -2,7 +2,14 @@
 <html lang="en"><head><meta charset="utf-8"><title>The overview A: a new tab shows the vault</title>
 <link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="frame.css"><link rel="stylesheet" href="system.css">
 <style>
-.tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; }
+.tabs { display: flex; align-items: flex-end; min-width: 0; height: 100%; }
+/* C6's stages kept: tabs at their width, then shrinking to a floor (four
+   characters and the ellipsis; the shown tab's higher), then the strip
+   scrolls with a faded end; "+" stands outside the scrolling part. */
+.strip { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; overflow: hidden; }
+.strip > .tab { flex: 0 1 auto; min-width: 62px; }
+.strip > .tab.is-shown { flex: 0 0.2 auto; min-width: 104px; }
+@media (max-width: 760px) { .strip { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); } }
 .tab { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; min-width: 0; max-width: 200px; border: 1px solid transparent; border-bottom: 0; position: relative; }
 .tab .name { overflow: hidden; text-overflow: ellipsis; }
 .tab .x { font-family: var(--cm-icon-font-family); font-size: 11px; color: var(--ezco-mde-ink-muted); width: 14px; text-align: center; visibility: hidden; }
@@ -22,7 +29,7 @@
 .ov .folders { display: flex; flex-wrap: wrap; gap: 6px; }
 .ov .folders span { font: 400 13px/18px var(--ezco-mde-chrome-font); padding: 4px 10px; border-radius: 14px; box-shadow: 0 0 0 1px var(--ezco-mde-divider); }
 .ov .folders span i { font-style: normal; color: var(--ezco-mde-ink-muted); margin-left: 4px; }</style></head>
-<body><div class="win"><div class="head"><div class="lights"><i></i><i></i><i></i></div><div class="panes-head"><div class="pane-head is-focused"><div class="tabs"><div class="tab"><span class="name">Pruning plan</span><span class="x"></span></div><div class="tab is-shown"><span class="name">New tab</span><span class="x"></span></div><span class="tab-add"></span></div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="body"><div class="ov"><div class="find"><span class="glyph" aria-hidden="true"></span> Find or make a note <span class="spacer"></span><span class="kbd">Ctrl P</span></div>
+<body><div class="win"><div class="head"><div class="lights"><i></i><i></i><i></i></div><div class="panes-head"><div class="pane-head is-focused"><div class="tabs"><div class="strip"><div class="tab"><span class="name">Pruning plan</span><span class="x"></span></div><div class="tab is-shown"><span class="name">New tab</span><span class="x"></span></div></div><span class="tab-add"></span></div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="body"><div class="ov"><div class="find"><span class="glyph" aria-hidden="true"></span> Find or make a note <span class="spacer"></span><span class="kbd">Ctrl P</span></div>
 <div class="grp">Recent</div>
 <div class="row two is-hover"><div class="top"><b>Pruning plan</b><span class="meta">garden</span><span class="spacer"></span><span class="meta">yesterday</span></div><div class="passage">The orchard needs a proper winter prune this year.</div></div><div class="row two"><div class="top"><b>Notes from Ruth</b><span class="meta">writing</span><span class="spacer"></span><span class="meta">yesterday</span></div><div class="passage">She read the Pruning plan and wants the ladder section first.</div></div><div class="row two"><div class="top"><b>Tuesday 18 November</b><span class="meta">journal / 2026</span><span class="spacer"></span><span class="meta">today</span></div><div class="passage">Frost forecast for Thursday.</div></div><div class="row two"><div class="top"><b>Soil tests</b><span class="meta">garden</span><span class="spacer"></span><span class="meta">3 days ago</span></div><div class="passage">pH 6.4 by the gate, 6.9 under the walnut.</div></div>
 <div class="grp">Folders</div>
