@@ -197,9 +197,17 @@ describe('What the editor draws can be seen', () => {
         note(blank(message(bob).querySelector('.ezco-mde-comment-reactions > .is-react'), 'a reply’s React'))
         note(blank(message(bob).querySelector('.ezco-mde-comment-tool-button.is-reply'), 'a reply’s Reply'))
         note(blank(message(bob).querySelector('.ezco-mde-comment-menu-button'), 'a reply’s menu'))
-        ;(message(bob).querySelector('.ezco-mde-comment-tool-button.is-reply') as HTMLButtonElement).click()
+        // Pressed as a person presses it (m9 U5): a script's `.click()` left
+        // the focus in the note, where the test had put it, and the
+        // composer takes the focus a frame later (`Composer.focus`), so an
+        // Escape sent at once reached the note and closed the card, with
+        // the reply still open in it (6 runs in 20 alone on a busy machine).
+        await userEvent.click(message(bob).querySelector('.ezco-mde-comment-tool-button.is-reply') as HTMLButtonElement)
         await waitFor(() => !!card.querySelector('.ezco-mde-comment-reply.is-nested .ezco-mde-comment-text'), 2000)
         note(unseen(card.querySelector('.ezco-mde-comment-reply.is-nested .ezco-mde-comment-reply-field'), 'the reply’s field'))
+        // Escape in the reply's field, once it holds the caret, as a
+        // person sees it before pressing.
+        await waitFor(() => !!document.activeElement?.closest('.ezco-mde-comment-reply.is-nested .ezco-mde-comment-reply-field'), 2000)
         // The panel's card, beside the note, not looked at (its quote and
         // its replies' count): Escape puts the composer away, then the card.
         await userEvent.keyboard('{Escape}')
