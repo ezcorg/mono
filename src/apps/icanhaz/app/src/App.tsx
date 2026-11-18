@@ -217,6 +217,7 @@ export function App() {
   const [tab, setTab] = createSignal<Tab>("grants");
   const [page, setPage] = createSignal<Page>({ view: "list" });
   const [annotateModel, setAnnotateModel] = createSignal<ModelResolution | null>(null);
+  const [showShipped, setShowShipped] = createSignal(false);
   // A page opens at its top, not where the last one was scrolled to.
   createEffect(on(page, () => window.scrollTo(0, 0), { defer: true }));
   const [newHost, setNewHost] = createSignal("");
@@ -362,7 +363,10 @@ export function App() {
 
       <Show when={tab() === "capabilities"}>
         <Show when={page().view === "list"}>
-          <p class="intro">A capability is something that can be granted: a kind of permission, with its settings. Open one for who provides it and how it is used.</p>
+          <p class="intro">
+            What an application or a page can be granted: a kind of permission, with its settings. <code>watch</code> and{" "}
+            <code>workspace</code> come with a filesystem grant.
+          </p>
           <For each={caps()} fallback={<p class="empty">No capabilities installed.</p>}>
             {(c) => (
               <button class="row nav" onClick={() => setPage({ view: "capability", id: c.id })}>
@@ -381,7 +385,21 @@ export function App() {
           </For>
           <div class="section-label">components</div>
           <p class="intro">A component is code that provides a capability's interface: WebAssembly, kept by its hash. Adding one grants nothing.</p>
-          <For each={components()} fallback={<p class="empty">No components in the store.</p>}>
+          {/* The shipped components are the code behind the capabilities above,
+              one each: one quiet line, not seven rows of the same weight as the
+              capabilities (host B 3). A component someone added is a full row. */}
+          <Show when={components().some((c) => c.shipped)}>
+            <div class="shipped-line dim">
+              {components().filter((c) => c.shipped).length} shipped with icanhaz, one behind each capability above:{" "}
+              <button class="link" aria-expanded={showShipped()} onClick={() => setShowShipped(!showShipped())}>
+                {showShipped() ? "hide" : "show"}
+              </button>
+            </div>
+          </Show>
+          <For
+            each={components().filter((c) => !c.shipped || showShipped())}
+            fallback={<Show when={!components().some((c) => c.shipped)}><p class="empty">No components in the store.</p></Show>}
+          >
             {(c) => (
               <button class="row nav" onClick={() => setPage({ view: "component", hash: c.hash })}>
                 <span class="ico">🧩</span>
@@ -739,7 +757,8 @@ function ProviderLine(props: { c: CapabilityView }) {
       {(p) => (
         <div class="provider dim">
           {props.c.granted_as ? `with a ${props.c.granted_as} grant · ` : ""}
-          provided by {titleOf(p())} ({componentOrigin(p())})
+          {p().shipped ? "through the " : "through "}
+          {titleOf(p())} ({componentOrigin(p())})
           {props.c.served_by.length > 1 ? ` and ${props.c.served_by.length - 1} more` : ""}
           {props.c.relies_on.length > 0 ? ` · relies on ${props.c.relies_on.join(", ")}` : ""}
         </div>
@@ -1613,6 +1632,7 @@ p.small { font-size: .85em; margin: .2rem 0 .4rem; }
 .form-err { color: var(--danger); font-size: .9em; }
 .warn { color: var(--warn); opacity: 1; }
 .provider { font-size: .9em; }
+.shipped-line { margin: .2rem 0 .6rem; }
 .link { font: inherit; background: none; border: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; margin-right: .6rem; }
 .form .actions { margin-top: .2rem; }
 .discover { display: block; }

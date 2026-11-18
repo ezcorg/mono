@@ -267,7 +267,7 @@ mod tests {
         let inference = view(&views, "inference");
         assert_eq!(inference.served_by.len(), 2);
         assert!(inference.served_by[0].shipped, "the shipped one first");
-        assert_eq!(inference.served_by[0].title, "inference");
+        assert_eq!(inference.served_by[0].title, "inference provider");
         assert_eq!(inference.served_by[1].hash, "sha256:0000hostile");
         assert_eq!(
             inference.granted_as, None,

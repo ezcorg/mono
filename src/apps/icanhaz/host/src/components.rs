@@ -198,8 +198,9 @@ pub fn capabilities_wrapped(info: &ComponentInfo) -> Vec<String> {
 
 /// What a person reads `info` by, everywhere a component is named (the
 /// tray's lists, a grant's "via", the consent prompt's providers, the
-/// command line). In order: the name the daemon ships it under
-/// (`shipped`); else the capabilities whose interface it exports; else its
+/// command line). In order: "<name> provider" for the name the daemon
+/// ships it under (`shipped`); else the capabilities whose interface it
+/// exports ("<capability> provider" when shipped); else its
 /// first servable export, without the version (`icanhaz:annotate/annotate`);
 /// else the hash's first twelve digits. Never the decoded world's name:
 /// the decoder names every component's world `root` (the name is not in
@@ -211,8 +212,11 @@ pub fn capabilities_wrapped(info: &ComponentInfo) -> Vec<String> {
 /// so a brought wrapper of inference cannot pass for the shipped one in
 /// a grant's "via" or a consent prompt.
 pub fn title_of(info: &ComponentInfo, shipped: Option<&str>, is_shipped: bool) -> String {
+    // A shipped component is the provider of a capability of the same
+    // name: titled "<capability> provider" (host B 3), so a capability and
+    // the code behind it never read alike.
     if let Some(name) = shipped.filter(|n| !n.is_empty()) {
-        return name.to_string();
+        return format!("{name} provider");
     }
     let hash12: String = info
         .hash
@@ -224,7 +228,7 @@ pub fn title_of(info: &ComponentInfo, shipped: Option<&str>, is_shipped: bool) -
     if !provides.is_empty() {
         let names = provides.join(", ");
         return if is_shipped {
-            names
+            format!("{names} provider")
         } else {
             format!("{names} (not shipped, {hash12})")
         };
@@ -1243,12 +1247,12 @@ mod title_tests {
     fn the_shipped_components_are_titled_by_what_they_provide() {
         // (component, title without the shipped name, provides)
         let table: [(&str, &str, &[&str]); 7] = [
-            ("filesystem", "filesystem", &["filesystem"]),
-            ("process", "process", &["process"]),
-            ("terminal", "terminal", &["terminal"]),
-            ("watch", "watch", &["watch"]),
-            ("workspace", "workspace", &["workspace"]),
-            ("inference", "inference", &["inference"]),
+            ("filesystem", "filesystem provider", &["filesystem"]),
+            ("process", "process provider", &["process"]),
+            ("terminal", "terminal provider", &["terminal"]),
+            ("watch", "watch provider", &["watch"]),
+            ("workspace", "workspace provider", &["workspace"]),
+            ("inference", "inference provider", &["inference"]),
             ("annotate", "icanhaz:annotate/annotate", &[]),
         ];
         let infos: Vec<(&str, ComponentInfo)> = table
@@ -1259,7 +1263,7 @@ mod title_tests {
             assert_eq!(info.name.as_deref(), Some(DEFAULT_WORLD), "{name}'s world");
             assert_eq!(
                 title_of(info, Some(name), true),
-                *name,
+                format!("{name} provider"),
                 "{name} by its shipped name"
             );
             assert_eq!(title_of(info, None, true), *title, "{name} without one");
@@ -1305,7 +1309,7 @@ mod title_tests {
     fn a_brought_component_never_takes_a_shipped_title() {
         let info = shipped("inference");
         let hash = &info.hash.trim_start_matches("sha256:")[..12];
-        assert_eq!(title_of(&info, None, true), "inference");
+        assert_eq!(title_of(&info, None, true), "inference provider");
         assert_eq!(
             title_of(&info, None, false),
             format!("inference (not shipped, {hash})")
@@ -1329,7 +1333,7 @@ mod title_tests {
         store.register_shipped_provider("annotate", &annotate);
         let described = store.described(inference.clone());
         assert!(described.shipped);
-        assert_eq!(described.title, "inference");
+        assert_eq!(described.title, "inference provider");
         assert!(store.described(annotate.clone()).shipped);
         let mut brought = inference;
         brought.hash = "sha256:0000brought".into();
