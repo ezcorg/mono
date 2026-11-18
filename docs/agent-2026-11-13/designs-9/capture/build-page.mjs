@@ -30,23 +30,24 @@ const exists = (file) => fs.existsSync(path.join(shots, file))
 /** A figure: the PNG, linked to itself at full size, and its caption. */
 function figure(file, caption) {
     if (!exists(file)) return `<figure class="missing"><div>not shot: ${esc(file)}</div><figcaption>${caption}</figcaption></figure>`
-    return `<figure><a href="${img(file)}"><img src="${img(file)}" alt="${esc(caption.replace(/<[^>]+>/g, ''))}" loading="lazy"></a><figcaption>${caption}</figcaption></figure>`
+    return `<figure><a href="${img(file)}" target="_blank" rel="noopener"><img src="${img(file)}" alt="${esc(caption.replace(/<[^>]+>/g, ''))}" loading="lazy"></a><figcaption>${caption}</figcaption></figure>`
 }
 
 /** A figure showing `shown` and linking to `whole`. */
 function figureOf(shown, whole, caption) {
-    return `<figure><a href="${img(whole)}"><img src="${img(shown)}" alt="${esc(caption.replace(/<[^>]+>/g, ''))}" loading="lazy"></a><figcaption>${caption} <a href="${img(whole)}">(whole window)</a></figcaption></figure>`
+    return `<figure><a href="${img(whole)}" target="_blank" rel="noopener"><img src="${img(shown)}" alt="${esc(caption.replace(/<[^>]+>/g, ''))}" loading="lazy"></a><figcaption>${caption} <a href="${img(whole)}" target="_blank" rel="noopener">(whole window)</a></figcaption></figure>`
 }
 
-/** The four conditions of a scene, wide first. */
+/** A shot as its pane's crop when there is one (crop.mjs), linked to the
+ *  whole window. */
+const pic = (file, caption) => (exists(`crop-${file}`) ? figureOf(`crop-${file}`, file, caption) : figure(file, caption))
+
+/** The four conditions of a scene: the wide two as the pane's crop, two
+ *  across (readable at the page's width), then the narrow two. */
 function fourShots(scene) {
-    const conds = [
-        ['light-wide', 'light, 1440'],
-        ['dark-wide', 'dark, 1440'],
-        ['light-narrow', 'light, 700'],
-        ['dark-narrow', 'dark, 700'],
-    ].filter(([key]) => exists(`${scene}-${key}.png`))
-    return `<div class="grid g${conds.length}">${conds.map(([key, label]) => figure(`${scene}-${key}.png`, label)).join('')}</div>`
+    const wide = ['light-wide', 'dark-wide'].filter((k) => exists(`${scene}-${k}.png`)).map((k) => pic(`${scene}-${k}.png`, k === 'light-wide' ? 'light, 1440' : 'dark, 1440'))
+    const narrow = ['light-narrow', 'dark-narrow'].filter((k) => exists(`${scene}-${k}.png`)).map((k) => figure(`${scene}-${k}.png`, k === 'light-narrow' ? 'light, 700' : 'dark, 700'))
+    return `<div class="grid g2">${wide.join('')}</div>${narrow.length ? `<div class="grid g3n">${narrow.join('')}</div>` : ''}`
 }
 
 // ------------------------------------------------------------------------------
@@ -118,18 +119,15 @@ function keyboard() {
 // The page
 // ------------------------------------------------------------------------------
 
-/** A pane's current shot beside its alternatives, row by condition. */
+/** A pane's current shot beside its alternatives: light at 1440 large,
+ *  two across (now, A, then B), then the other conditions small. */
 function compare(scene, alts, { conds = ['light-wide', 'dark-wide', 'light-narrow', 'dark-narrow'] } = {}) {
     const label = { 'light-wide': 'light, 1440', 'dark-wide': 'dark, 1440', 'light-narrow': 'light, 700', 'dark-narrow': 'dark, 700' }
-    return conds
-        .map((cond) => {
-            // The wide shots as their pane's crop (crop.mjs), linked to the
-            // whole window.
-            const pic = (file, caption) => (exists(`crop-${file}`) ? figureOf(`crop-${file}`, file, caption) : figure(file, caption))
-            const cells = [pic(`${scene}-${cond}.png`, `<b>now</b> · ${label[cond]}`), ...alts.map(([name, title]) => pic(`mock-${name}-${cond}.png`, `<b>${esc(title)}</b> · ${label[cond]}`))]
-            return `<div class="grid g${cells.length}">${cells.join('')}</div>`
-        })
-        .join('')
+    const cellsOf = (cond) => [pic(`${scene}-${cond}.png`, `<b>now</b> · ${label[cond]}`), ...alts.map(([name, title]) => pic(`mock-${name}-${cond}.png`, `<b>${esc(title)}</b> · ${label[cond]}`))]
+    const [first, ...rest] = conds
+    const big = `<div class="grid g2">${cellsOf(first).join('')}</div>`
+    const small = rest.map((cond) => `<div class="grid g${alts.length + 1} small">${cellsOf(cond).join('')}</div>`).join('')
+    return big + (small ? `<details open><summary>The other conditions</summary>${small}</details>` : '')
 }
 
 /** The new tokens, each with its values and the ratios it is used at. */

@@ -3,16 +3,7 @@
 // proposals. build-page.mjs lays them out with the shots and the tables
 // made from the measurements. Plain HTML in template strings.
 
-export const STAGE = 'Stage 3 of 4: every pane critiqued and proposed for. Waiting on the fresh reader\'s criticism of the set (section 5).'
-
-export const intro = ({ esc }) => `
-<h1>eznote's panes: what is wrong, and what to do instead</h1>
-<p class="lede">Mission 9, item P. Proposals only: nothing here changes the editor's or eznote's shipped code or styles. Made on 2026-11-18 from <code>agent/icanhaz-2026-11-13</code> at 8bf0991b, on branch <code>wip/m9-p</code>.</p>
-<p class="status">${esc(STAGE)}</p>
-<div class="note"><p><b>How the shots were made.</b> eznote is the markdown editor's library in a Tauri window, with <code>createWorkspace({ chrome: 'window' })</code>: the panes' heads of tabs are the window's title row. The library's demo in its workspace mode (<code>?tabs</code>) is built the same way (<code>chrome: 'window'</code>, the same options for the rail, comments, history, settings), so it stands for eznote here; it was run in Chromium, not in WebKitGTK. The demo's page around its window (its header, the rounded frame) is hidden by a capture-only style sheet so the window fills the viewport as eznote's does; nothing else is changed. One difference: eznote passes no <code>history</code> option, only <code>versions</code>, so its history panel reads the vault's version log directly; the demo's panel is drawn by the same code.</p>
-<p>The vault is the capture's own: forty notes in nested folders (a garden, a book in progress, a journal), written through the demo's vault so the indexes take them in. The main note, <i>garden/Pruning plan.md</i>, has headings six deep, links out to notes that exist and to two that do not, five notes linking to it, two comment threads (one with a reply) with reactions, and a day of saved versions (written under Playwright's clock, 08:05 to 17:10 on 17 November). <i>Scratch.md</i> has none of these: the empty states. Light and dark; wide is 1440×900, narrow is 700×900 (the outline is not drawn under 720px, so its narrow shot shows its absence). Every number in the tables is read from the DOM by the capture script (<code>capture/capture.mjs</code>, <code>capture/measure.mjs</code>), not judged by eye; a click on a shot opens it at full size.</p>
-<p><b>To remake it</b> (from <code>docs/agent-2026-11-13/designs-9/capture/</code>, the demo served by <code>pnpm dev --port 5191 --strictPort</code> in <code>src/typescript/markdown-editor</code>, Chromium by <code>/work/bin/pw-chromium</code> or <code>PW_CHROMIUM_BIN</code>): <code>node seed.mjs</code> (a fresh profile under the worktree's <code>tmp/</code>, the vault written), <code>node capture.mjs</code> (the current shots and <code>shots/measurements.json</code>), <code>node ../mockups/make.mjs &amp;&amp; node build-tokens.mjs &amp;&amp; node render.mjs</code> (the mock-ups' HTML, the app's tokens for them, their PNGs), <code>node crop.mjs</code> (the panes' crops), <code>node build-page.mjs</code> (this page; <code>--to &lt;dir&gt;</code> for a copy with every PNG beside it).</p></div>
-`
+const STAGE = 'Stage 3 of 4: every pane critiqued and proposed for. Waiting on the fresh reader\'s criticism of the set (section 5).'
 
 // ------------------------------------------------------------------------------
 // The consistency table's hand-filled columns (what the DOM cannot say)
@@ -36,7 +27,7 @@ export const consistency = [
 // The sections
 // ------------------------------------------------------------------------------
 
-export const sections = (h) => [
+const parts = (h) => [
     {
         id: 'critique',
         title: '1. Critique: each pane as it is',
@@ -112,7 +103,7 @@ ${h.rowsTable('links')}`,
 <li><b>The quote and the comment compete.</b> The quoted passage is italic serif in amber's rule, the comment upright serif at the same size; the author is Inter 600 12px with an “@”. Three type treatments in a 240px card.</li>
 <li><b>Initials discs</b> (“RU” orange, “MA” blue) beside a handle that says the same name: two identity cues per card.</li>
 <li><b>No reactions on the cards.</b> The vault holds a 🌱 on Marek's comment and two 👍 on Theo's reply; neither card's text has them (read from the DOM). Either the panel draws reactions only when a thread is open, or it did not take the seeded file in: not looked into, a question for the comments' owner.</li>
-<li><b>Nothing for no comments</b>: the panel simply does not open on Scratch.md (its command, ⌘⇧M's, draws nothing).</li>
+<li><b>Nothing for no comments</b>: the panel simply does not open on Scratch.md (its command, Ctrl+Shift+M's, draws nothing).</li>
 </ul></div>
 ${h.rowsTable('comments')}`,
             },
@@ -236,12 +227,12 @@ ${h.keyboard()}
 <div class="grid g4">
 ${h.figure('empty-outline-light-wide.png', 'outline: nothing drawn, the column kept')}
 ${h.figure('empty-links-light-wide.png', 'links: “No notes link here yet.” at the window\'s foot')}
-${h.figure('empty-comments-dark-wide.png', 'comments: ⌘⇧M, nothing opens')}
+${h.figure('empty-comments-dark-wide.png', 'comments: Ctrl+Shift+M, nothing opens')}
 ${h.figure('empty-history-dark-wide.png', 'history: one entry, “Created the note”')}
 </div>
 <div class="wrong"><h4>What is wrong</h4><ul>
 <li><b>Four empties, four behaviours</b>: blank column, a sentence, nothing at all, a misleading entry. A person who opened a pane by its key and sees nothing cannot tell “empty” from “broken” from “the key did not work”.</li>
-<li>The empty vault and a failed load are not shot yet (stage 2).</li>
+<li>The empty vault is shot in 2.8 (the overview); a failed note load could not be provoked (section 6).</li>
 </ul></div>`,
     },
 
@@ -249,14 +240,14 @@ ${h.figure('empty-history-dark-wide.png', 'history: one entry, “Created the no
         id: 'system',
         title: '3. One system for every pane',
         html: `
-<p>The proposals below are one design. This is what they share, built from the app's own tokens (<code>--ezco-mde-*</code> in <code>src/typescript/markdown-editor/src/lib/editor/styles.ts</code>, copied as computed into the mock-ups' <code>mockups/tokens.css</code> by <code>capture/build-tokens.mjs</code>) and eight new ones. Every mock-up loads <code>tokens.css</code>, then <code>mockups/system.css</code> (this section as CSS), then its own few rules.</p>
+<p>The proposals are one design. This is what they share, built from the app's own tokens (<code>--ezco-mde-*</code> in <code>src/typescript/markdown-editor/src/lib/editor/styles.ts</code>, copied as computed into the mock-ups' <code>mockups/tokens.css</code> by <code>capture/build-tokens.mjs</code>) and nine new ones. Every mock-up loads <code>tokens.css</code>, then <code>mockups/system.css</code> (this section as CSS), then its own few rules.</p>
 
 <h3>Principles</h3>
 <ul>
 <li><b>The text first.</b> The note is the only thing in full ink at rest. Panes speak in the chrome's face, one size smaller than the note's quoted words, in ink or the muted ink, never in colour unless the colour means something (the accent is "here" and "go", amber is comments, green and red are added and taken out).</li>
 <li><b>One idiom for a list.</b> The tree, the outline, the links, the history and every menu are rows: the same height, padding, corner, hover, current mark and focus ring. Cards (a comment, a version's words) are for people's words only.</li>
 <li><b>Sides mean something.</b> The start side (the rail) holds what takes you elsewhere: the outline, the files, the links. The end side holds what is said about this note: comments, history. One pane a side at a time by default.</li>
-<li><b>No pane headings</b> (C4 stands). A pane is told from its neighbour by its <i>place</i> (the side), its <i>surface</i> (the rail is a faint surface of its own; the end side is the note's), and the <i>shape</i> of its rows (chevrons are files; indented plain names are the outline; names with a sentence under them are links). Where two panes must share the rail, a 12px gap and a hairline divide them; where a person must choose among them, a control does it (below), not a title.</li>
+<li><b>No pane headings</b> (C4 stands). A pane is told from its neighbour by its <i>place</i> (the side), its <i>surface</i> (the rail is a faint surface of its own; the end side is the note's), and the <i>shape</i> of its rows (chevrons are files; indented plain names are the outline; names with a sentence under them are links). Where two panes must share the rail, a 12px gap and a hairline divide them; where a person must choose among them, a control does it (below), not a title. Every label that might read as a heading is listed with its decision in section 5, finding 8.</li>
 <li><b>Dark is designed, not inverted.</b> Every colour below has a dark value chosen for its own ratio on the dark surfaces.</li>
 </ul>
 
@@ -290,11 +281,12 @@ ${h.figure('empty-history-dark-wide.png', 'history: one entry, “Created the no
 <table class="measure"><thead><tr><th>state</th><th>look</th><th>tokens</th></tr></thead><tbody>
 <tr><td>rest</td><td>ink, or the muted ink for secondary rows</td><td><code>--ezco-mde-fg</code>, <code>--ezco-mde-ink-muted</code> (new)</td></tr>
 <tr><td>hover</td><td>a faint fill, 120ms</td><td><code>--ezco-mde-context-menu-item-bg-hover</code>, <code>--ezco-mde-motion</code> (new)</td></tr>
-<tr><td>current ("you are here": the open note, the section in view, the shown version)</td><td>a tint and a 2px accent bar at the row's start; the ink unchanged</td><td><code>--ezco-mde-row-current-bg</code> (new), <code>--ezco-mde-accent</code></td></tr>
+<tr><td>current ("you are here": the open note, the section in view, the shown version)</td><td>a tint and a 3px bar at the row's start (4.4:1 or more on the tint); the ink unchanged; it outranks hover, which is a grey fill with no bar</td><td><code>--ezco-mde-row-current-bg</code>, <code>--ezco-mde-row-current-bar</code> (new)</td></tr>
 <tr><td>focus (the keyboard's place)</td><td>a 2px accent ring inside the row, in every pane and menu, on <code>:focus-visible</code></td><td><code>--ezco-mde-focus-ring</code> (new)</td></tr>
 <tr><td>active (a menu's or the palette's chosen row)</td><td>the strong accent under white</td><td><code>--ezco-mde-accent-strong</code> (new)</td></tr>
 <tr><td>destructive</td><td>the danger ink on the row, never pre-selected</td><td><code>--ezco-mde-danger</code></td></tr>
 </tbody></table>
+<div class="grid g2">${h.figure('mock-states-light-wide.png', 'the states, light (the only picture with hover in it)')}${h.figure('mock-states-dark-wide.png', 'the states, dark')}</div>
 <p>Current and focus are different things and look different: today the tree draws both and the outline draws neither as a ring, and the accent fill means "here" in the tree and "chosen" in a menu.</p>
 
 <h3>Icons</h3>
@@ -317,20 +309,21 @@ ${h.figure('empty-history-dark-wide.png', 'history: one entry, “Created the no
 <h3>Colour, and the new tokens</h3>
 <p>The tokens the system uses, unchanged: <code>--ezco-mde-bg</code>, <code>-fg</code>, <code>-divider</code>, <code>-accent</code>, <code>-chrome-font</code>, <code>-font</code>, <code>-chrome-shadow</code>, <code>-bubble-shadow</code>, <code>-context-menu-bg</code>, <code>-context-menu-border</code>, <code>-context-menu-item-bg-hover</code>, <code>-row-radius</code>, <code>-row-inset</code>, <code>-danger</code>, <code>-comment-color</code>, <code>-comment-highlight</code>, <code>-suggestion-color</code>, <code>-link-color</code>, <code>--cm-icon-font-family</code>, <code>--cm-font-family</code>. Retired by the system: <code>--ezco-mde-context-menu-item-color-muted</code> as a text colour (it is the 3.95:1 grey; <code>-ink-muted</code> replaces it). The new ones, with every ratio computed (WCAG 2; text needs 4.5, a ring or bar 3):</p>
 ${h.tokenTable([
-    ['--ezco-mde-ink-muted', '#6b6b70', '#a1a1aa', 'secondary text that passes AA: today\'s muted grey is a 50% alpha black, 3.95:1', [['on the note', '#6b6b70', '#ffffff', '#a1a1aa', '#1e1e1e', 4.5], ['on the rail', '#6b6b70', '#f7f7f8', '#a1a1aa', '#232326', 4.5], ['on a current row', '#6b6b70', '#e3effc', '#a1a1aa', '#1f3347', 4.5]]],
+    ['--ezco-mde-ink-muted', '#6b6b70', '#a1a1aa', 'secondary text that passes AA: today\'s muted grey is a 50% alpha black, 3.95:1', [['on the note', '#6b6b70', '#ffffff', '#a1a1aa', '#1e1e1e', 4.5],  ['on a current row', '#6b6b70', '#e3effc', '#a1a1aa', '#1f3347', 4.5]]],
     ['--ezco-mde-accent-ink', '#1a6fbf', '#54a8f2', 'the accent used as text (links, a menu\'s act): #2490e9 on white is 3.36:1. The light value is today\'s link hover, the dark today\'s link colour', [['on the note', '#1a6fbf', '#ffffff', '#54a8f2', '#1e1e1e', 4.5]]],
     ['--ezco-mde-accent-strong', '#1a6fbf', '#1d6fd0', 'a fill under white text (a menu\'s chosen row, the one primary button): white on #2490e9 is 3.36:1, on #3b9eef 2.87:1', [['white on it', '#ffffff', '#1a6fbf', '#ffffff', '#1d6fd0', 4.5]]],
-    ['--ezco-mde-row-current-bg', '#e3effc', '#1f3347', '"you are here" without a block of colour; ink stays legible on it', [['ink on it', '#1d1d1f', '#e3effc', '#e4e4e7', '#1f3347', 4.5], ['its bar (accent) on it', '#2490e9', '#e3effc', '#3b9eef', '#1f3347', 3]]],
-    ['--ezco-mde-rail-bg', '#f7f7f8', '#232326', 'the start side\'s surface: how the rail is told from the note without a heading', [['ink on it', '#1d1d1f', '#f7f7f8', '#e4e4e7', '#232326', 4.5], ['the focus ring on it', '#2490e9', '#f7f7f8', '#3b9eef', '#232326', 3]]],
+    ['--ezco-mde-row-current-bg', '#e3effc', '#1f3347', '"you are here" without a block of colour; ink stays legible on it', [['ink on it', '#1d1d1f', '#e3effc', '#e4e4e7', '#1f3347', 4.5]]],
+    ['--ezco-mde-rail-bg', '#f4f4f6', '#29292d', 'the start side\'s surface, from the window\'s edge to the gutter: how the rail is told from the note without a heading (1.11:1 and 1.15:1 against the note: a surface, not a line)', [['ink on it', '#1d1d1f', '#f4f4f6', '#e4e4e7', '#29292d', 4.5], ['muted ink on it', '#6b6b70', '#f4f4f6', '#a1a1aa', '#29292d', 4.5], ['the focus ring on it', '#2490e9', '#f4f4f6', '#3b9eef', '#29292d', 3]]],
+    ['--ezco-mde-row-current-bar', '#1a6fbf', '#3b9eef', 'the current mark\'s 3px bar: the accent is 2.89:1 on the tint, under 3:1 for a mark that must outrank hover', [['on the tint', '#1a6fbf', '#e3effc', '#3b9eef', '#1f3347', 3], ['on the rail', '#1a6fbf', '#f4f4f6', '#3b9eef', '#29292d', 3]]],
     ['--ezco-mde-focus-ring', '0 0 0 2px accent', '0 0 0 2px accent', 'one focus ring for every pane and menu (today: four looks)', [['ring on the note', '#2490e9', '#ffffff', '#3b9eef', '#1e1e1e', 3]]],
     ['--ezco-mde-row-height / -compact', '28px / 24px', '28px / 24px', 'one row height for every list and menu (today: 26.2, 27.6, 30.9)', []],
     ['--ezco-mde-space-1…7, --ezco-mde-motion', '2–32px; 120ms ease-out', 'same', 'the spacing scale and the one transition', []],
 ])}
 <p>Also proposed, without a new token: the note's link colour in light from <code>#2490e9</code> to <code>#1a6fbf</code> (3.36 to 5.16:1), and the history's and suggestions' added words drawn as ink with a green underline and tint rather than green text (<code>#1f9d55</code> on white is 3.49:1).</p>
 <div class="cost"><h4>What it costs</h4><ul>
-<li>The tokens, both themes, in <code>styles.ts</code>, and the contrast fixes where the accent is text or a fill under white (links, the palette's chosen row via codeblock's <code>--cm-search-result-select-bg</code>, menus, the tree, the outline): <b>small to medium, about 2 h</b>. A test that reads the computed colours of each pane's rows and a menu's chosen row in both themes and asserts 4.5:1 (the capture's <code>contrast()</code> is that test's core).</li>
-<li>Shipping Inter: <b>small, under 1 h</b> (the font file, <code>fonts.css</code>, eznote's import).</li>
-<li>The rail switcher: <b>medium, about 3 h</b>: <code>extensions/rail.ts</code> (one panel at a time, the switcher, ⌘⇧E and the links key select a panel rather than stack one), <code>links-panel.ts</code> mounted in the rail, styles; tests in <code>nav-layout.test.ts</code>/<code>rail.test.ts</code> that the right panel shows for each key, the note's column does not move, and the switcher's buttons are one Tab stop with arrows.</li>
+<li>The tokens, both themes, in <code>styles.ts</code>, and the contrast fixes where the accent is text or a fill under white (links, the palette's chosen row via codeblock's <code>--cm-search-result-select-bg</code>, menus, the tree, the outline): <b>about 3 h</b>. A test that reads the computed colours of each pane's rows and a menu's chosen row in both themes and asserts 4.5:1 (the capture's <code>contrast()</code> is that test's core).</li>
+<li>Shipping Inter: <b>about 0.5 h</b> (the font file, <code>fonts.css</code>, eznote's import).</li>
+<li>The rail switcher: <b>medium, about 3 h</b>: <code>extensions/rail.ts</code> (one panel at a time, the switcher, Ctrl+Shift+E and the links key select a panel rather than stack one), <code>links-panel.ts</code> mounted in the rail, styles; tests in <code>nav-layout.test.ts</code>/<code>rail.test.ts</code> that the right panel shows for each key, the note's column does not move, and the switcher's buttons are one Tab stop with arrows.</li>
 </ul></div>`,
     },
     {
@@ -347,17 +340,18 @@ ${h.tokenTable([
 <div class="why"><ul>
 <li>A tab says the note's name: no folder, no <code>.md</code>, no glyph (a glyph returns only for a file that is not a note). Two tabs with one name show their folders, muted, before it (<i>journal / 2026-11-17</i>). Answers: paths, the cut-off names, the Markdown arrow.</li>
 <li>The chrome's face at 13px, not Menlo. Answers: monospace for names.</li>
+<li><b>Narrow:</b> when a pane is narrower than its tabs' floors (two panes at 700), the other tabs fold into a count, “4 more ▾”, which opens them as B's list; the shown tab keeps its whole name. So A covers 700px with B's list as its fallback, without B's model change.</li>
 <li>Tabs at rest are text on the bar, the shown tab a raised box joined to its note (one height, 28px, the shown one reaching the note's edge); the focused pane's shown tab carries a 2px accent line on top. Answers: which pane has the focus; the 28/31px step.</li>
 <li>× only on the shown tab and on hover. Answers: eight loud ×.</li>
 <li>Kept: the field is still the shown tab (a click on its name still searches); C6's three stages (natural width, shrink with an ellipsis to a floor, scroll) are unchanged, and the floor now holds a name's start, not a folder's.</li>
 <li>Gives up: the path at a glance (it is in the tooltip and in the palette); the per-type colour.</li></ul></div>
-<div class="cost"><ul><li><b>Medium, about 2–3 h.</b> codeblock's <code>panels/tab-strip.ts</code> (the strip is shared with code fences, which keep their file names and mono: the pane head opts in), <code>workspace/tabs.ts</code> (a label of the base name, disambiguated by the shortest distinct folder suffix), the pane head's rules in <code>styles.ts</code>. Tests in <code>pane-bar.test.ts</code>: C6's five widths and no-overlap rules again; labels are base names; two same-named notes show folders; the focused pane's line is on its shown tab only and moves with the focus; the × of a tab at rest is hidden and shows on hover and focus. eznote's <code>title-row.browser.tsx</code> suite again.</li></ul></div>
+<div class="cost"><ul><li><b>About 4 h</b> (the shared strip is the risk). codeblock's <code>panels/tab-strip.ts</code> (the strip is shared with code fences, which keep their file names and mono: the pane head opts in), <code>workspace/tabs.ts</code> (a label of the base name, disambiguated by the shortest distinct folder suffix), the pane head's rules in <code>styles.ts</code>. Tests in <code>pane-bar.test.ts</code>: C6's five widths and no-overlap rules again; labels are base names; two same-named notes show folders; the focused pane's line is on its shown tab only and moves with the focus; the × of a tab at rest is hidden and shows on hover and focus. eznote's <code>title-row.browser.tsx</code> suite again.</li></ul></div>
 <h4>B: a title and a switcher</h4>
 <div class="why"><ul>
 <li>A pane's head is one centred title (the folder muted before the name, in the chrome's face) and, at its start, a count of its tabs that opens them as a list (the menu's rows: current, focus ring, folders as meta, New tab with its key). The window's title row becomes a title row again; nothing is cut off at any width, because only one name is drawn a pane.</li>
 <li>Answers every point A answers, and the narrow pane's problem entirely.</li>
 <li>Gives up: seeing the other tabs at a glance and switching by one click (it takes two, or Ctrl Tab); dragging tabs to reorder or between panes. It changes the workspace's model as people use it, which A does not.</li></ul></div>
-<div class="cost"><ul><li><b>Large, about 4–5 h.</b> A new head in <code>workspace/workspace.ts</code> (the title, the count, the list as the context menu's rows), the field moved out of the tab (the palette would open from a key or the title), drag and drop of tabs removed or moved into the list. Tests: the list's keyboard (arrows, Enter, Escape back to the note), the title's centring against the lights and the toggle (C2's centre line), a long name's ellipsis at 360px.</li></ul></div>
+<div class="cost"><ul><li><b>About 6 h.</b> A new head in <code>workspace/workspace.ts</code> (the title, the count, the list as the context menu's rows), the field moved out of the tab (the palette would open from a key or the title), drag and drop of tabs removed or moved into the list. Tests: the list's keyboard (arrows, Enter, Escape back to the note), the title's centring against the lights and the toggle (C2's centre line), a long name's ellipsis at 360px.</li></ul></div>
 <p><b>I would build A.</b> It fixes what is wrong without changing how the workspace works.</p>
 </div>`,
             },
@@ -373,13 +367,13 @@ ${h.tokenTable([
 <li>The open note: the current tint and bar, ink unchanged (14.4:1). Hover: the faint fill. Focus: the one ring. Answers: the loud accent block, its 3.36:1 white text.</li>
 <li>The rail's surface says "this is the rail" without a heading; the "+" moves into the empty line and the switcher's row (Files: New note, New folder), out of the first row's corner.</li>
 <li>Gives up: the folder glyphs some people scan by; seeing comment documents as files (they remain in the palette).</li></ul></div>
-<div class="cost"><ul><li><b>Small to medium, about 1.5 h.</b> <code>extensions/file-tree.ts</code> (a filter for the vault's own folders, the extension dropped for notes, the glyph only for non-notes), its rules in <code>styles.ts</code>. Tests in <code>file-tree.test.ts</code>: rows 24px; no <code>comments</code> row; the current row's computed background and bar; the names' contrast in both themes; the arrows and Home/End unchanged; ← on a closed folder goes to its parent (the tree pattern, missing today).</li></ul></div>
+<div class="cost"><ul><li><b>About 2 h.</b> <code>extensions/file-tree.ts</code> (a filter for the vault's own folders, the extension dropped for notes, the glyph only for non-notes), its rules in <code>styles.ts</code>. Tests in <code>file-tree.test.ts</code>: rows 24px; no <code>comments</code> row; the current row's computed background and bar; the names' contrast in both themes; the arrows and Home/End unchanged; ← on a closed folder goes to its parent (the tree pattern, missing today).</li></ul></div>
 <h4>B: a calmer list with a line of each note</h4>
 <div class="why"><ul>
 <li>Notes as two-line rows: the name in 600, under it when it was last edited and how long it is, or its first line; folders as plain chevron rows. The rail is 260px. The tree becomes a place to find a note by what it says, not by a name you must remember.</li>
 <li>Answers: density (by being deliberate about it), "where am I" (the current row), glyph noise.</li>
 <li>Gives up: about half as many rows a screen as A; needs each note's first line and time from the vault's index, which the tree does not read today.</li></ul></div>
-<div class="cost"><ul><li><b>Medium, about 3 h.</b> <code>file-tree.ts</code> rows of two lines, the excerpt and time from <code>@joinezco/vault</code>'s search or files index (a field to add if it is not there), the rail's width token for this mode. Tests: the row's two lines never wrap (ellipsis), the excerpt updates after a save, keyboard as A.</li></ul></div>
+<div class="cost"><ul><li><b>About 4 h.</b> <code>file-tree.ts</code> rows of two lines, the excerpt and time from <code>@joinezco/vault</code>'s search or files index (a field to add if it is not there), the rail's width token for this mode. Tests: the row's two lines never wrap (ellipsis), the excerpt updates after a save, keyboard as A.</li></ul></div>
 <p><b>I would build A</b>, and keep B's excerpt for the palette.</p>
 </div>`,
             },
@@ -394,13 +388,13 @@ ${h.tokenTable([
 <li>The section in view: the current tint and bar, not a white-on-accent block; and computed from the pane's own scroll (the bug above). Answers: the loud and wrong mark.</li>
 <li>↑/↓ move a roving focus, Enter goes to the heading, Escape back to the note: one Tab stop instead of twelve. Answers: the keyboard.</li>
 <li>Gives up: the serif's echo of the note's headings.</li></ul></div>
-<div class="cost"><ul><li><b>Small, about 1 h for the look, 1 h for the current-section fix, 1 h for the keys.</b> <code>extensions/sidebar.ts</code> (H1 left out, the indent cap, the scroll source: the nearest scrolling ancestor, not the window; a roving tabindex), its rules in <code>styles.ts</code>. Tests: the current row is the last heading above the pane's top third after a wheel scroll in the workspace (in a pane body that scrolls, not the window); one Tab stop; ↓ moves the focus; rows 28px and Inter.</li></ul></div>
+<div class="cost"><ul><li><b>About 4 h: 1 h for the look, 2 h for the current-section fix (the scroll source in a workspace pane body is the risk), 1 h for the keys.</b> <code>extensions/sidebar.ts</code> (H1 left out, the indent cap, the scroll source: the nearest scrolling ancestor, not the window; a roving tabindex), its rules in <code>styles.ts</code>. Tests: the current row is the last heading above the pane's top third after a wheel scroll in the workspace (in a pane body that scrolls, not the window); one Tab stop; ↓ moves the focus; rows 28px and Inter.</li></ul></div>
 <h4>B: a ruler, opened when pointed at</h4>
 <div class="why"><ul>
 <li>At rest, a 40px column of short ticks at the note's start edge, one a heading, longer for higher levels, the section in view in the accent; pointed at (or by a key), the list A describes opens over it. The note gets the rail's 180px back.</li>
 <li>Answers: the outline's weight at rest ("nothing shows beside the note until asked for" is the owner's rule); still shows the note's shape.</li>
 <li>Gives up: reading the headings without pointing; touch (needs a tap to open); it is another hover-revealed control, which the critique counts against the tree's "+".</li></ul></div>
-<div class="cost"><ul><li><b>Medium, about 3 h.</b> A ruler view in <code>sidebar.ts</code>, the popover on the context menu's surface, its key; the rail's reserve rule (m5's column that does not move) re-derived for a 40px rail. Tests: ticks a heading, the current tick, the popover's rows and keys, the note's column unmoved.</li></ul></div>
+<div class="cost"><ul><li><b>About 4 h.</b> A ruler view in <code>sidebar.ts</code>, the popover on the context menu's surface, its key; the rail's reserve rule (m5's column that does not move) re-derived for a 40px rail. Tests: ticks a heading, the current tick, the popover's rows and keys, the note's column unmoved.</li></ul></div>
 <p><b>I would build A</b> with the switcher; B is the better answer if the maintainer wants the rail gone at rest.</p>
 </div>`,
             },
@@ -415,13 +409,13 @@ ${h.tokenTable([
 <li>Comment documents are not backlinks (they are the note's own threads: the comments pane has them). Answers: comments listed as notes.</li>
 <li>Links that lead nowhere: rows with a dashed ring and "not written"; Enter makes the note. Answers: two lists told apart only by a hairline.</li>
 <li>Gives up: seeing the outline and the links at once.</li></ul></div>
-<div class="cost"><ul><li><b>Medium, about 3 h</b> (after the switcher). <code>extensions/links-panel.ts</code> rows of two lines, the sentence from the link index (it has the line; the line's text is read from the file, or kept in the index), comment documents filtered by the vault's comments folder. Tests: no row from <code>comments/</code>; the sentence contains the link's text; Enter on a not-written row creates the note in the note's folder (as "create" does now).</li></ul></div>
+<div class="cost"><ul><li><b>About 4 h</b> (after the switcher). <code>extensions/links-panel.ts</code> rows of two lines, the sentence from the link index (it has the line; the line's text is read from the file, or kept in the index), comment documents filtered by the vault's comments folder. Tests: no row from <code>comments/</code>; the sentence contains the link's text; Enter on a not-written row creates the note in the note's folder (as "create" does now).</li></ul></div>
 <h4>B: one line under the note, opened</h4>
 <div class="why"><ul>
-<li>Under the note, where it is now, but as one line at rest: "Linked from 5 notes · 2 links lead nowhere yet"; opened, two columns of backlinks with their sentences, and the unwritten ones as a sentence of links.</li>
+<li>Under the note, where it is now, but as one line at rest: "Linked from 5 notes · 2 links lead nowhere yet"; opened, two columns of backlinks with their sentences, and the unwritten ones as links behind a dashed ring with “not written” (no label over them).</li>
 <li>Answers: the noise at rest, comments as notes, "line 4", the unlabelled second list.</li>
 <li>Gives up: the links beside the text while writing; still a scroll away.</li></ul></div>
-<div class="cost"><ul><li><b>Small to medium, about 2 h.</b> <code>links-panel.ts</code> (a summary row that toggles, kept open per reader), the same sentence and filter as A. Tests: the summary's counts, opened and closed by Enter and click, no comment documents.</li></ul></div>
+<div class="cost"><ul><li><b>About 2.5 h.</b> <code>links-panel.ts</code> (a summary row that toggles, kept open per reader), the same sentence and filter as A. Tests: the summary's counts, opened and closed by Enter and click, no comment documents.</li></ul></div>
 <p><b>I would build A</b> once the switcher exists; B alone if it does not.</p>
 </div>`,
             },
@@ -435,13 +429,13 @@ ${h.tokenTable([
 <li>A card's byline is the name in 600 and the time as meta: no disc, no "@". The fold is a chevron button, not "[–]". The passage quote is dropped when the card stands level with its text (the amber highlight shows it) and kept when the card has had to move (Marek's). Replies sit under a rule, inside the card. Reactions show at rest as chips, with one quiet chip to add.</li>
 <li>The open thread's card carries the comments' amber in its border; the others are hairline cards. Answers: three type treatments, two identity cues, the ASCII control, reactions hidden.</li>
 <li>Gives up: the discs' colour as a way to spot one person's comments down a long note.</li></ul></div>
-<div class="cost"><ul><li><b>Medium, about 2–3 h.</b> <code>extensions/comment-margin.ts</code> (the card's markup: byline, fold button, chips at rest, the quote's condition), <code>comment-render.ts</code>, styles. Tests in <code>comment-margin.test.ts</code>: a card level with its text has no quote, a moved one has; the fold is a button with a name; reaction chips present with counts; card heights do not overlap (the existing layout checks).</li></ul></div>
+<div class="cost"><ul><li><b>About 3 h.</b> <code>extensions/comment-margin.ts</code> (the card's markup: byline, fold button, chips at rest, the quote's condition), <code>comment-render.ts</code>, styles. Tests in <code>comment-margin.test.ts</code>: a card level with its text has no quote, a moved one has; the fold is a button with a name; reaction chips present with counts; card heights do not overlap (the existing layout checks).</li></ul></div>
 <h4>B: one list of threads</h4>
 <div class="why"><ul>
 <li>The end side lists threads, one row each: the first comment's words (two lines, the note's face), who, on which words, when, replies, reactions. The thread whose words are on screen is current. A filter row: open, resolved, all notes. A thread opens in place (not drawn).</li>
 <li>Answers: the empty 360px band when no thread is on screen; gives one place to read all of a note's discussion, and the vault's.</li>
 <li>Gives up: the card beside its words; a second step to reply.</li></ul></div>
-<div class="cost"><ul><li><b>Large, about 5 h.</b> A list mode in <code>comment-margin.ts</code> beside the anchored one, a filter, the thread opened in place with the existing card. Tests: the list's order by position, current follows the scroll, the filter, the keys.</li></ul></div>
+<div class="cost"><ul><li><b>About 6 h.</b> A list mode in <code>comment-margin.ts</code> beside the anchored one, a filter, the thread opened in place with the existing card. Tests: the list's order by position, current follows the scroll, the filter, the keys.</li></ul></div>
 <p><b>I would build A.</b></p>
 </div>`,
             },
@@ -453,17 +447,17 @@ ${h.compare('history', [['history-a', 'A'], ['history-b', 'B']], { conds: ['ligh
 <div class="proposal">
 <h4>A: a day of rows, and a frame over the shown version</h4>
 <div class="why"><ul>
-<li>Entries are rows, not cards, grouped under a quiet day line ("Yesterday, 17 November · 5 versions"). A row: the time as meta, what changed in words ("Added 26 words under “Open questions”"), and under it the words themselves as the note shows them (no <code>##</code>, no <code>-</code>): added as ink with a green underline, taken out struck through in red. With one writer there is no disc and no name; with several, the name leads the row. Answers: five identical "You" cards, raw Markdown, two time formats, no days.</li>
+<li>Entries are rows, not cards; a day's first row carries the day as meta at its end (“yesterday”), so no day line stands over them like a heading. A row: the time as meta, what changed in words ("Added 26 words under “Open questions”"), and under it the words themselves as the note shows them (no <code>##</code>, no <code>-</code>): added as ink with a green underline, taken out struck through in red. With one writer there is no disc and no name; with several, the name leads the row. Answers: five identical "You" cards, raw Markdown, two time formats, no days.</li>
 <li>The shown version: the current tint and bar on its row, and a banner over the note: when, "read only", Undo this change, Restore this version (the one primary), Esc. Answers: no frame for the shown version.</li>
 <li>Empty: "No saved versions yet; one is kept each time the note is saved." Answers: "Created the note".</li>
-<li>Gives up: the bordered card's separation (the day lines and the rows' rhythm do it).</li></ul></div>
-<div class="cost"><ul><li><b>Medium, about 3 h.</b> <code>extensions/history-panel.ts</code> (entries grouped by day, a row's markup, the passage rendered without Markdown's syntax: the diff's words through the inline renderer, or the syntax stripped), the preview's head (<code>.ezco-mde-history-preview-head</code>, which exists) restyled as the banner with the acts moved into it. Tests in <code>history.test.ts</code>: no <code>#</code> or list marker in a row's passage; the day line; one time format; the banner's acts work by keyboard; Esc restores the note.</li></ul></div>
+<li>Gives up: the bordered card's separation (the rows' rhythm does it) and a day's count at a glance.</li></ul></div>
+<div class="cost"><ul><li><b>About 6 h</b> (the summaries without Markdown's syntax are the risk: the diff is of source). <code>extensions/history-panel.ts</code> (entries grouped by day, a row's markup, the passage rendered without Markdown's syntax: the diff's words through the inline renderer, or the syntax stripped), the preview's head (<code>.ezco-mde-history-preview-head</code>, which exists) restyled as the banner with the acts moved into it. Tests in <code>history.test.ts</code>: no <code>#</code> or list marker in a row's passage; the day on a day's first row; one time format; the banner's acts work by keyboard; Esc restores the note.</li></ul></div>
 <h4>B: a scrubber over the note</h4>
 <div class="why"><ul>
 <li>No list. A line of the day's versions across the note's top, a stop each, the shown one in the accent; ← and → step through them, the note redrawn as it was with the change marked, the banner naming the step and its acts.</li>
 <li>Answers: the same points as A, and puts the history in the note's place rather than beside it (the end side stays the comments').</li>
 <li>Gives up: reading the day's summary as a list; many versions crowd the line (it would need zoom by day).</li></ul></div>
-<div class="cost"><ul><li><b>Large, about 5 h.</b> A scrubber view in place of the panel, its keys, crowding rules. Tests: stops a version, ←/→ step and redraw, the banner.</li></ul></div>
+<div class="cost"><ul><li><b>About 6 h.</b> A scrubber view in place of the panel, its keys, crowding rules. Tests: stops a version, ←/→ step and redraw, the banner.</li></ul></div>
 <p><b>I would build A.</b></p>
 </div>`,
             },
@@ -474,12 +468,12 @@ ${h.compare('history', [['history-a', 'A'], ['history-b', 'B']], { conds: ['ligh
 <h4>The error, in the same pane</h4><div class="grid g2">${h.figure('settings-broken-light-wide.png', '<b>now</b>: the repair notice')}${h.figure('mock-settings-error-a-light-wide.png', '<b>A</b>: the error line over the settings')}</div>
 <div class="proposal">
 <div class="why"><ul>
-<li>Settings open as a pane on the end side (where the comments and the history are), the note still beside them. The scope is a segmented control at the top (This device, All my devices, Everyone in the vault), not a row. Groups as quiet labels; each setting a name, a line saying what it does, and its control (a switch, a choice). The file is named once, at the foot, with “Open the file”. At 700 the pane takes the window. Answers: settings as a search mode, keys not choices, mono, file paths, the scope as a row.</li>
+<li>Settings open as a pane on the end side (where the comments and the history are), the note still beside them. The scope is a segmented control at the top (This device, All my devices, The vault), not a row. No group labels: groups are told by a gap, and each setting's name carries its group (“Notes' font”, “Em dash as you type”); each has a line saying what it does, and its control (a switch, a choice). It takes the end side's 280px, so the note does not move. The file is named once, at the foot, with “Open the file”. At 700 the pane takes the window. Answers: settings as a search mode, keys not choices, mono, file paths, the scope as a row.</li>
 <li>The error: an error line at the pane's top in the reader's terms (“a line that could not be read … the measure is back to its default”), with Open the old file and Dismiss; the settings stay visible under it. Answers: the file's error.</li>
 <li>Kept: <code>settings/</code> in the palette still finds a setting by name (and opens this pane at it); the settings stay files.</li>
 <li>Gives up: changing a setting without leaving the keyboard's field (the pane is keyboard-reachable instead: Tab through, Space toggles).</li></ul></div>
-<div class="cost"><ul><li><b>Large, about 4–5 h.</b> A settings pane (new, beside <code>history-panel.ts</code>, the end side's second tenant), built from the settings schema the palette already reads (<code>settings.ts</code>: names, descriptions if the schema has them, kinds), the scope switch, the repair notice routed to the pane. Tests: every setting in the schema has a row; a switch writes the file in the chosen scope; the error line names the setting that fell back; keyboard order.</li></ul></div>
-<p>No second alternative: a better palette mode (the system's rows, a taller list) is the cheaper half of A and is in 4.11's palette.</p>
+<div class="cost"><ul><li><b>About 6 h.</b> A settings pane (new, beside <code>history-panel.ts</code>, the end side's second tenant), built from the settings schema the palette already reads (<code>settings.ts</code>: names, descriptions if the schema has them, kinds), the scope switch, the repair notice routed to the pane. Tests: every setting in the schema has a row; a switch writes the file in the chosen scope; the error line names the setting that fell back; keyboard order.</li></ul></div>
+<p>No second alternative: a better palette mode (the system's rows, a taller list) is the cheaper half of A and is in 2.11's palette.</p>
 </div>`,
             },
             {
@@ -488,9 +482,9 @@ ${h.compare('history', [['history-a', 'A'], ['history-b', 'B']], { conds: ['ligh
                 html: `<div class="grid g3">${h.figure('newtab-light-wide.png', '<b>now</b>: a new tab')}${h.figure('mock-overview-a-light-wide.png', '<b>A</b>: a new tab shows the vault')}${h.figure('mock-overview-a-dark-wide.png', 'A, dark')}</div>
 <div class="grid g3">${h.figure('overview-light-narrow.png', '<b>now</b>: browsing at /, 700')}${h.figure('mock-overview-a-light-narrow.png', 'A, 700')}${h.figure('mock-overview-a-dark-narrow.png', 'A, dark, 700')}</div>
 <div class="proposal"><div class="why"><ul>
-<li>A new tab (and an empty window) shows the vault in the note's place: the find field, focused; the recent notes, each with its folder, when, and its first line in the note's face; the folders with their counts; three ways to start. An empty vault shows the field and “Start” alone. Answers: the blank tab, the blank empty vault, the folder list in mono.</li>
+<li>A new tab (and an empty window) shows the vault in the note's place: the find field, focused; the recent notes, newest first, each with its folder, when, and its first line in the note's face; the folders with their counts; three ways to start. No labels over the three groups: their shapes differ (two-line rows, chips, rows with keys) and a gap divides them. An empty vault shows the field and “Start” alone. Answers: the blank tab, the blank empty vault, the folder list in mono.</li>
 <li>Gives up: nothing the menu offered (its five acts are here or in the palette).</li></ul></div>
-<div class="cost"><ul><li><b>Medium, about 3 h.</b> A new-tab view in <code>workspace/workspace.ts</code> for a tab with no file (today an empty editor and the dropdown), recent notes from the vault (versions or modified times), counts from the files index. Tests: a new tab shows it and takes the focus in the field; Enter on a recent row opens the note in that tab; the empty vault's version.</li></ul></div>
+<div class="cost"><ul><li><b>About 4 h.</b> A new-tab view in <code>workspace/workspace.ts</code> for a tab with no file (today an empty editor and the dropdown), recent notes from the vault (versions or modified times), counts from the files index. Tests: a new tab shows it and takes the focus in the field; Enter on a recent row opens the note in that tab; the empty vault's version.</li></ul></div>
 <p>No second alternative: the other kind (a vault map, a graph) is a feature, not a redesign.</p></div>`,
             },
             {
@@ -500,7 +494,7 @@ ${h.compare('history', [['history-a', 'A'], ['history-b', 'B']], { conds: ['ligh
 <div class="proposal"><div class="why"><ul>
 <li>A doodle is framed as a drawing, not a code window: no tab, no ×, no “+”, no <code>&lt;/&gt;</code>; the file's name moves to the tools' row as meta. A faint dot grid says the sheet is for drawing (exported without it). The tools: round swatches with the chosen one ringed, “+” for another colour, three widths as dots, the brush as a pencil glyph, Undo; one 36px row in the system's sizes. In dark the default ink is the theme's ink. Answers: the code window's chrome, the mixed tools, the blank sheet.</li>
 <li>Gives up: the code window's tab menu for a doodle (rename the file from the palette instead).</li></ul></div>
-<div class="cost"><ul><li><b>Small to medium, about 2 h.</b> <code>extensions/doodle.ts</code> (the fence's chrome off for <code>doodle</code>, the tools' markup), styles. Tests: no tab strip on a doodle fence; the grid not in the written SVG; the tools' row height; keyboard reach of every tool.</li></ul></div></div>`,
+<div class="cost"><ul><li><b>About 2.5 h.</b> <code>extensions/doodle.ts</code> (the fence's chrome off for <code>doodle</code>, the tools' markup), styles. Tests: no tab strip on a doodle fence; the grid not in the written SVG; the tools' row height; keyboard reach of every tool.</li></ul></div></div>`,
             },
             {
                 id: 'p-menus',
@@ -510,15 +504,15 @@ ${h.compare('block-menu', [['blockmenu-a', 'A: the system list beside the block'
 <div class="proposal">
 <h4>The selection menu A: a bar above the selection</h4>
 <div class="why"><ul>
-<li>The common marks as a row of icon buttons above the selection (never over it): Bold, Italic, Strike, Code, Link, then “Nested list ▾” when the selection is in a list, then Comment, then ⋯ for the rest. Each button's tooltip names its key. Shift+F10 opens it with the focus on the first button (the ring), ←/→ move. The list kinds open as a short menu of the system's rows, keys as meta.</li>
+<li>The common marks as a row of icon buttons above the selection (never over it): Bold, Italic, Strike, Code, Link, then “Nested list ▾” when the selection is in a list, then Comment, then ⋯ for the rest. Each button's tooltip names its key. Shift+F10 opens it with the focus on the first button (the ring), ←/→ move. The list kinds open as a short menu of the system's rows beside the selection (to its right, as drawn), never over it.</li>
 <li>Answers: covering the selection, one long list, no keys, the mixed glyph column.</li>
 <li>Gives up: labels at rest for the marks (icons need learning; the tooltips teach); a second press for the list kinds.</li></ul></div>
-<div class="cost"><ul><li><b>Medium, about 3 h.</b> <code>extensions/selection-menu.ts</code> (a bar mode on <code>ui/context-menu.ts</code>'s keyboard model, placed above the selection's rect, the list kinds as its submenu). Tests: the bar's rect does not intersect the selection's; ←/→ and Escape; every act reachable by key; C3/H1's nested-list conversions still offered.</li></ul></div>
+<div class="cost"><ul><li><b>About 4 h.</b> <code>extensions/selection-menu.ts</code> (a bar mode on <code>ui/context-menu.ts</code>'s keyboard model, placed above the selection's rect, the list kinds as its submenu). Tests: the bar's rect does not intersect the selection's; ←/→ and Escape; every act reachable by key; C3/H1's nested-list conversions still offered.</li></ul></div>
 <h4>The block menu A: the system list, beside the block</h4>
 <div class="why"><ul>
-<li>Opened beside the handle, not over the block. Three “Turn into …” rows with submenus replace nine conversion rows; Comment with its key; Fold; Copy link to block; Delete block last, in the danger ink with its key. Nothing is chosen before a key is pressed (the focus ring marks the first row when opened by key). 28px rows: 9 rows, about 270px against 421.</li>
+<li>Opened by a press on the block's handle (drawn pressed), beside it in the gutter's side, not over the block. Three “Turn into …” rows with submenus replace nine conversion rows; Comment with its key; Fold; Copy link to block; Delete block last, in the danger ink with its key. Nothing is chosen before a key is pressed (the focus ring marks the first row when opened by key). 28px rows: 9 rows, about 270px against 421.</li>
 <li>Gives up: one-press conversion to a list kind (two presses now).</li></ul></div>
-<div class="cost"><ul><li><b>Small to medium, about 2 h.</b> <code>extensions/block-actions.ts</code> (the entries regrouped, submenus from <code>ui/context-menu.ts</code>, Delete's class), styles. Tests: the menu's rect does not cover its block's text; Delete has the danger colour and is last; no row is active on a pointer open.</li></ul></div>
+<div class="cost"><ul><li><b>About 2.5 h.</b> <code>extensions/block-actions.ts</code> (the entries regrouped, submenus from <code>ui/context-menu.ts</code>, Delete's class), styles. Tests: the menu's rect does not cover its block's text; Delete has the danger colour and is last; no row is active on a pointer open.</li></ul></div>
 </div>`,
             },
             {
@@ -530,14 +524,14 @@ ${h.compare('block-menu', [['blockmenu-a', 'A: the system list beside the block'
 <div class="proposal">
 <h4>The palette A</h4>
 <div class="why"><ul>
-<li>Results are notes, by name: the name in 600, its folder as meta, and the line that matched in the note's face with the match in bold, Markdown's syntax left out. Comment documents are not results. A note that does not exist yet but is linked to is offered (“not written · Enter makes it”). “6 more notes mention …” as a quiet row. Commands under a quiet “Commands” label. The chosen row in the strong accent (5.16:1). The list as tall as it needs, up to 60% of the window.</li>
+<li>Results are notes, by name: the name in 600, its folder as meta, and the line that matched in the note's face with the match in bold, Markdown's syntax left out. Comment documents are not results. A note that does not exist yet but is linked to is offered (“not written · Enter makes it”). “6 more notes mention …” as a quiet row. Commands after a hairline (as today), each with its glyph: no label. The chosen row in the strong accent (5.16:1). The list as tall as it needs, up to 60% of the window.</li>
 <li>Answers: paths, Markdown, comment documents, mono, the short list, the failing contrast.</li>
 <li>Gives up: the path at a glance for files of the same name (the folder is meta).</li></ul></div>
-<div class="cost"><ul><li><b>Medium, about 3 h</b>, most of it in codeblock's toolbar (<code>ToolbarCore</code>'s result rows are shared with code windows' search: the editor's palette opts in to two-line rows), the match line rendered without syntax, comment documents filtered. Tests: no result under <code>comments/</code>; no <code>#</code> in a result's line; the list's height; the chosen row's contrast.</li></ul></div>
+<div class="cost"><ul><li><b>About 4 h</b>, most of it in codeblock's toolbar (<code>ToolbarCore</code>'s result rows are shared with code windows' search: the editor's palette opts in to two-line rows), the match line rendered without syntax, comment documents filtered. Tests: no result under <code>comments/</code>; no <code>#</code> in a result's line; the list's height; the chosen row's contrast.</li></ul></div>
 <h4>A confirmation A</h4>
-<div class="why"><ul><li>Asked in the same list, as today (the README's design: no modal), but the question is a sentence naming the note and what links to it; “Keep it” first and focused (Esc); the act last, in the danger ink, by Ctrl Enter or its row. Gives up: deleting by a bare Enter. <b>Small, about 1 h</b> (<code>askInList</code>'s order and the danger class in codeblock, the sentence in the editor). Tests: Enter alone does not delete; the act's colour; the count of links.</li></ul></div>
+<div class="why"><ul><li>Asked in the same list, as today (the README's design: no modal), but the question is a sentence naming the note and what links to it; “Keep it” first and focused (Esc); the act last, in the danger ink, by Ctrl Enter or its row. Gives up: deleting by a bare Enter. <b>About 1.5 h</b> (<code>askInList</code>'s order and the danger class in codeblock, the sentence in the editor). Tests: Enter alone does not delete; the act's colour; the count of links.</li></ul></div>
 <h4>Sharing A</h4>
-<div class="why"><ul><li>The title names the note; the options are radio rows with a line saying what each covers (counts from the link graph); the keyboard's place is the ring, the choice the radio, never the same mark; one primary button, Make the link, and Cancel. Gives up: nothing. <b>Small to medium, about 1.5 h</b> (<code>live/share-dialog.ts</code> markup and styles). Tests: the radios' roles and arrow keys (as today), the ring and the choice drawn differently, the counts. Not in eznote until sharing is.</li></ul></div>
+<div class="why"><ul><li>The title names the note; the options are radio rows with a line saying what each covers (counts from the link graph); the keyboard's place is the ring, the choice the radio, never the same mark; one primary button, Make the link, and Cancel. Gives up: nothing. <b>About 2 h</b> (<code>live/share-dialog.ts</code> markup and styles). Tests: the radios' roles and arrow keys (as today), the ring and the choice drawn differently, the counts. Not in eznote until sharing is.</li></ul></div>
 </div>`,
             },
         ],
@@ -547,9 +541,9 @@ ${h.compare('block-menu', [['blockmenu-a', 'A: the system list beside the block'
         title: '5. What to build first, and what is not here',
         html: `<h3>The three I would build first</h3>
 <ol>
-<li><b>The system's colours and rows</b> (section 3): the eight tokens, the contrast fixes, one row height, one current mark, one focus ring. About 2 h. Every pane gets better at once, it fixes the AA failures (white on the accent, the accent as text, the muted grey), and every later proposal is cheaper on top of it.</li>
-<li><b>Pane bar A</b> (4.1): names, not paths. About 2–3 h. The tab strip is the first thing seen and the most broken by use: with a few tabs open its names are unreadable today.</li>
-<li><b>The outline A with its current-section fix, and the tree A</b> (4.3, 4.2): about 3 h and 1.5 h. The rail is beside every note; one face, one row, a mark that is right, and the internal folder gone.</li>
+<li><b>The system's colours and rows</b> (section 1): the nine tokens, the contrast fixes, one row height, one current mark, one focus ring. About 2 h. Every pane gets better at once, it fixes the AA failures (white on the accent, the accent as text, the muted grey), and every later proposal is cheaper on top of it.</li>
+<li><b>Pane bar A</b> (2.1): names, not paths. About 2–3 h. The tab strip is the first thing seen and the most broken by use: with a few tabs open its names are unreadable today.</li>
+<li><b>The outline A with its current-section fix, and the tree A</b> (2.3, 2.2): about 4 h and 2 h, drawn together as they build without the switcher. The rail is beside every note; one face, one row, a mark that is right, and the internal folder gone.</li>
 </ol>
 <p>Then the rail switcher with links A, history A, comments A, the palette A and the confirmation; settings and the overview are the largest and the most new.</p>
 <h3>Not here</h3>
@@ -562,3 +556,117 @@ ${h.compare('block-menu', [['blockmenu-a', 'A: the system list beside the block'
 </ul>`,
     },
 ]
+
+// ------------------------------------------------------------------------------
+// The top of the page: the answer first (finding 6)
+// ------------------------------------------------------------------------------
+
+/** What each proposal would cost, and the risk in it (finding 12). The
+ *  first column says whether it is in the set I would build. */
+export const COSTS = [
+    // [build, item, hours, risk]
+    ['first', 'The system: nine tokens, the contrast fixes, one row, one current mark, one focus ring (1)', 3, 'codeblock\'s palette and menu colours are shared with code windows; every pane\'s tests see new computed colours'],
+    ['first', 'Pane bar A: names, not paths, and its narrow fold (2.1)', 4, 'the tab strip is shared with code fences (they must keep paths and mono); C6\'s width stages and their tests'],
+    ['first', 'Outline A: the chrome list, the current-section fix, the keys (2.3)', 4, 'the scroll source: a workspace pane\'s body, not the window, with a sticky rail; the m5 column rule re-tested'],
+    ['first', 'Tree A: the dense list, the vault\'s own folders hidden (2.2)', 2, 'hiding comments/ needs the vault to say which folders are its own (a setting to show them)'],
+    ['then', 'Shipping Inter (1)', 0.5, 'none: a font file and an import'],
+    ['then', 'The rail switcher (1)', 3, 'keys that today stack a panel now choose one; nav-layout and rail tests'],
+    ['then', 'Links A beside the note, with sentences (2.4)', 4, 'the sentence is read from each linking file, or kept in the link index'],
+    ['then', 'Comments A: quieter cards (2.5)', 3, 'the margin\'s layout tests (card heights, overlap) all move'],
+    ['then', 'History A: rows, the banner (2.6)', 6, 'summaries without Markdown\'s syntax: the diff is of source text'],
+    ['then', 'Settings A: a pane of its own (2.7)', 6, 'descriptions for each setting may not exist in the schema yet'],
+    ['then', 'The overview A: a new tab shows the vault (2.8)', 4, 'recent notes need a modified time per note from the vault'],
+    ['then', 'Doodle A (2.9)', 2.5, 'the fence\'s chrome is the code window\'s; a doodle must opt out of it without losing its file'],
+    ['then', 'Selection menu A: the bar (2.10)', 4, 'placement against long, multi-line and near-edge selections'],
+    ['then', 'Block menu A (2.10)', 2.5, 'submenus in the shared context menu'],
+    ['then', 'Palette A (2.11)', 4, 'codeblock\'s result rows are shared with code windows\' search'],
+    ['then', 'Confirmation A (2.11)', 1.5, 'askInList is codeblock\'s; its order changes for code windows too'],
+    ['then', 'Sharing A (2.11)', 2, 'not in eznote until sharing is'],
+    ['other', 'Pane bar B (2.1)', 6, 'changes how the workspace is used (no visible tabs, no drag)'],
+    ['other', 'Tree B (2.2)', 4, 'an excerpt and a time per note from the index'],
+    ['other', 'Outline B (2.3)', 4, 'hover-revealed; touch'],
+    ['other', 'Links B (2.4)', 2.5, 'as links A, under the note'],
+    ['other', 'Comments B (2.5)', 6, 'a second mode of the margin'],
+    ['other', 'History B (2.6)', 6, 'crowding on a busy day'],
+]
+const sum = (rows) => rows.reduce((a, r) => a + r[2], 0)
+
+export const intro = () => {
+    const first = COSTS.filter((r) => r[0] === 'first')
+    const mine = COSTS.filter((r) => r[0] !== 'other')
+    return `
+<h1>eznote's panes: what is wrong, and what to do instead</h1>
+<p class="lede">Mission 9, item P: proposals only; nothing here changes shipped code. <b>One question for you first:</b> your list names “the overview”, and no pane in the editor or eznote has that name. I read it as <i>the vault seen whole</i> (what a new tab, browsing at <code>/</code> and an empty vault show) and proposed for that in 2.8; if you meant something else, say what, and that section is redone.</p>
+<div class="answer"><h2 style="margin-top:0;border:0;padding:0">What I would build first</h2>
+<ol>
+<li><b>The system's colours and rows</b> (section 1), <b>${first[0][2]} h</b>. White on the accent fails AA (3.36:1 light, 2.87:1 dark), so do the accent as text (3.36:1) and the muted grey (3.95:1). One row height, one current mark, one focus ring for every pane, and every later proposal is cheaper on top of it.</li>
+<li><b>Pane bar A: names, not paths</b> (2.1), <b>${first[1][2]} h</b>. Today a tab shows its folder first, so with two panes every tab reads “gard…”; at 700px A folds the other tabs into a count.</li>
+<li><b>The rail: outline A over tree A</b> (2.3, 2.2), <b>${first[2][2]} + ${first[3][2]} h</b>, drawn as it builds without the switcher. One face, one row height, a current mark that is right (today's is wrong in eznote's layout), the internal <code>comments/</code> folder gone.</li>
+</ol>
+<p><b>Together about ${sum(first)} h</b> of builder time as missions 6 to 8 went; everything I would build (the A's, the switcher, Inter) about <b>${sum(mine)} h</b>; every alternative on the page about <b>${sum(COSTS)} h</b>. The table with a risk per item is <a href="#costs">section 4</a>; the reader's thirteen findings and what changed are <a href="#findings">section 5</a>; how the shots and mock-ups were made is <a href="#how">section 7</a>.</p></div>
+`
+}
+
+export const sections = (h) => {
+    const [crit, across, system, props, later] = parts(h)
+    const strip = (t) => t.replace(/^\d+\.\d+ /, '')
+    const panes = crit.children.map((c, i) => ({
+        id: c.id.replace(/^c-/, 'pane-'),
+        title: `2.${i + 1} ${strip(c.title)}`,
+        html: `<h4 class="part">As it is</h4>${c.html}<h4 class="part">What to do instead</h4>${props.children[i].html}`,
+    }))
+    const costRows = COSTS.map(([b, item, hours, risk]) => `<tr${b === 'first' ? ' class="first"' : ''}><td>${b === 'first' ? 'first three' : b === 'then' ? 'then' : 'alternative'}</td><td>${item}</td><td>${hours}</td><td>${risk}</td></tr>`).join('')
+    const total = (k) => sum(COSTS.filter((r) => (k === 'all' ? true : k === 'mine' ? r[0] !== 'other' : r[0] === k)))
+    return [
+        { ...system, title: '1. One system for every pane' },
+        {
+            id: 'panes',
+            title: '2. Pane by pane: as it is, and what to do instead',
+            html: `<p>Each pane in the brief's order: the current shots (the pane's part of the window, light and dark at 1440, then 700) and what is wrong, then the alternatives beside the current one, with what each answers, gives up and costs. Every mock-up is drawn in the whole system, over the same note and its furniture (the gutter's marks, the comment's chip and card), with the note's column at one place, 352px at 1440. That is one proposal of its own, stated once: today the comments' room moves the column 60px left on a note with comments; in every mock-up the end side is 280px at 1440, so the column never moves. Each picture links to the whole window, opened in a new tab.</p>`,
+            children: panes,
+        },
+        { ...across, title: '3. Across the panes' },
+        {
+            id: 'costs',
+            title: '4. What it costs',
+            html: `<p>Builder-hours as missions 6 to 8 went (a C5-sized redesign of one panel was about an hour with its tests), revised up after the reader's finding 12: the shared tab strip, the outline's scroll source and history's summaries are each more than first said.</p>
+<div class="scroll"><table class="measure"><thead><tr><th></th><th>item (section)</th><th>hours</th><th>the risk in it</th></tr></thead><tbody>${costRows}
+<tr><th></th><th>the first three</th><th>${total('first')}</th><th></th></tr><tr><th></th><th>everything I would build</th><th>${total('mine')}</th><th></th></tr><tr><th></th><th>every alternative on the page</th><th>${total('all')}</th><th></th></tr></tbody></table></div>`,
+        },
+        { id: 'findings', title: '5. The fresh reader\'s findings, and what changed', html: FINDINGS },
+        { ...later, id: 'later', title: '6. What is not here', html: later.html.replace(/<h3>The three I would build first<\/h3>[\s\S]*?<h3>Not here<\/h3>/, '') },
+        { id: 'how', title: '7. How this was made', html: HOW },
+    ]
+}
+
+const HOW = `<div class="note"><p><b>How the shots were made.</b> eznote is the markdown editor's library in a Tauri window, with <code>createWorkspace({ chrome: 'window' })</code>: the panes' heads of tabs are the window's title row. The library's demo in its workspace mode (<code>?tabs</code>) is built the same way (<code>chrome: 'window'</code>, the same options for the rail, comments, history, settings), so it stands for eznote here; it was run in Chromium, not in WebKitGTK. The demo's page around its window (its header, the rounded frame) is hidden by a capture-only style sheet so the window fills the viewport as eznote's does; nothing else is changed. <b>The current shots therefore show the demo's chrome</b>, its drawn macOS lights included: the demo is the one place here where the panes can be driven and measured by script. eznote on the maintainer's Hyprland runs in the <code>bare</code> mode (mission 9, E1: no window controls at all; the theme switch at the row's end with a 4px gap under it), and <b>every mock-up draws that row</b>. Keys are written as on Linux (Ctrl, not ⌘). One difference: eznote passes no <code>history</code> option, only <code>versions</code>, so its history panel reads the vault's version log directly; the demo's panel is drawn by the same code.</p>
+<p>The vault is the capture's own: forty notes in nested folders (a garden, a book in progress, a journal), written through the demo's vault so the indexes take them in. The main note, <i>garden/Pruning plan.md</i>, has headings six deep, links out to notes that exist and to two that do not, five notes linking to it, two comment threads (one with a reply) with reactions, and a day of saved versions (written under Playwright's clock, 08:05 to 17:10 on 17 November). <i>Scratch.md</i> has none of these: the empty states. Light and dark; wide is 1440×900, narrow is 700×900 (the outline is not drawn under 720px, so its narrow shot shows its absence). Every number in the tables is read from the DOM by the capture script (<code>capture/capture.mjs</code>, <code>capture/measure.mjs</code>), not judged by eye; a click on a shot opens it at full size.</p>
+<p><b>To remake it</b> (from <code>docs/agent-2026-11-13/designs-9/capture/</code>, the demo served by <code>pnpm dev --port 5191 --strictPort</code> in <code>src/typescript/markdown-editor</code>, Chromium by <code>/work/bin/pw-chromium</code> or <code>PW_CHROMIUM_BIN</code>): <code>node seed.mjs</code> (a fresh profile under the worktree's <code>tmp/</code>, the vault written), <code>node capture.mjs</code> (the current shots and <code>shots/measurements.json</code>), <code>node ../mockups/make.mjs &amp;&amp; node build-tokens.mjs &amp;&amp; node render.mjs</code> (the mock-ups' HTML, the app's tokens for them, their PNGs), <code>node crop.mjs</code> (the panes' crops), <code>node build-page.mjs</code> (this page; <code>--to &lt;dir&gt;</code> for a copy with every PNG beside it).</p></div>`
+
+const FINDINGS = `<p>A fresh Opus reader looked at the page as the maintainer would. One bounded round; each finding as numbered there.</p>
+<ol class="findings">
+<li><b>The mock-ups won partly by removing things.</b> Changed: every mock-up now has the gutter's marks (H1–H6, ¶, the list's dash), the comment's chip and its card beside the note, over the same note; the block menu opens from a drawn, pressed paragraph handle; tree B lists every folder the vault has. What a proposal does remove is said in it (the doodle's code-window chrome and <code>&lt;/&gt;</code>; the internal <code>comments/</code> folder; the discs).</li>
+<li><b>The note's column jumped from mock to mock.</b> Changed: one place in every mock-up, text at 352px at 1440 (where it is today on a note without comments), the end side 280px. Said as a proposal of its own (section 2's opening), since today the comments' room moves the column.</li>
+<li><b>Pick 3 assumed the switcher.</b> Changed: pick 3 is now outline A over tree A in one rail, drawn (2.2, 2.3) and costed without the switcher; the switcher is later.</li>
+<li><b>It was not his window.</b> Changed: every mock-up draws eznote's <code>bare</code> row (no window controls, the theme switch at the row's end, a 4px gap under it); the current shots are said to be the demo's chrome and why (section 7); keys are Linux's (Ctrl).</li>
+<li><b>Hover baked into pictures of rest; a weak current mark.</b> Changed: no hover in any mock-up of rest; the states are drawn once, side by side (section 1). The current mark's bar is 3px in a new <code>--ezco-mde-row-current-bar</code> (4.43:1 light, 4.51:1 dark on the tint, against the accent's 2.89:1), so it outranks hover's grey fill.</li>
+<li><b>The answer came last.</b> Changed: the three to build first, with hours and totals, and the question about “the overview” are the page's top; the process notes are section 7.</li>
+<li><b>Section 1's evidence could not be read.</b> Changed: each pane's critique stands beside its proposals (section 2), and its shots are the pane's crop of the window, two across, linked to the whole window.</li>
+<li><b>Headings back under other names.</b> Each, decided:
+<ul>
+<li><i>The rail switcher's words</i> (Outline · Files · Links): kept, a named exception. It is a control, not a heading: it does something (it chooses the pane), it is one row naming three choices with the current one marked, and without it the outline and the tree stack as today. If the maintainer counts it as a heading, the icon column is the alternative drawn beside it.</li>
+<li><i>Links B's summary</i> (“Linked from 5 notes · 2 links lead nowhere yet”): kept as the control that opens the list (a button that says what it opens); its “Not written yet” label is gone: those links are rows behind a dashed ring.</li>
+<li><i>Comments B's filter</i> (Open 2 · Resolved 1 · All notes): kept, a control (it filters), the same argument as the switcher.</li>
+<li><i>History A's day lines</i>: gone; a day's first row carries the day as meta.</li>
+<li><i>Settings' group names</i>: gone; groups by a gap, names that carry their group. The scope control is a control.</li>
+<li><i>The overview's Recent / Folders / Start</i>: gone; the three groups differ in shape and a gap divides them.</li>
+<li><i>The palette's “Commands”</i>: gone; a hairline, as today.</li>
+<li><i>The share dialog's “What” and “Who may”</i>: kept. Dialogs kept their titles in C4, and your question 19 (should dialogs' titles go too) is still open; they go with it if you say so.</li>
+</ul></li>
+<li><b>Mock-ups contradicted their text.</b> Changed: the block menu shows nothing chosen on a pointer open; the selection bar's submenu opens beside the selection, not over it, and the selection is the current shot's four lines; the overview's recent notes are newest first; the empty-state text no longer says the empty vault is not shot. Every proposal's text was re-read against its picture (history's day, links B's unwritten, settings' groups, the palette's commands now say what the pictures show).</li>
+<li><b>Pane bar A did not fix 700px.</b> Changed: A has a narrow fallback, the other tabs folded into a count that opens B's list; drawn at 700. A stays the pick: it fixes the wide case without B's change of model, and borrows B's list only where the room runs out.</li>
+<li>(Part of 6.)</li>
+<li><b>Costs optimistic, no total.</b> Changed: one table with a risk per item and totals (section 4); history A, the outline's current-section fix and pane bar A are raised (6, 2 and 4 h). The first three come to 13 h, not the reader's 9; everything on the page to about 85 h, of which my set is about 56.</li>
+<li><b>Smaller.</b> Changed: the dark rail surface is lighter (<code>#29292d</code>, 1.15:1 against the note, was 1.06:1) and the light one a touch darker (<code>#f4f4f6</code>); the rail's surface runs from the window's edge; a pane's current shot and its mock-ups are cropped to the same region; every image opens in a new tab.</li>
+</ol>
+<p><b>What a second reader would still say:</b> the mock-ups are still pictures (a person cannot press anything), the current shots are Chromium's and the demo's, and no proposal has been tried on the maintainer's desktop.</p>`
