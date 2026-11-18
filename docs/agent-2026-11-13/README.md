@@ -206,6 +206,32 @@ place somewhere (fixed); and **the costs were optimistic: the system is
 8 h, not 3, and the first three picks 18 h, not 13**, counted from
 what the override could not do.
 
+### Mission 9's reviews, and where each finding went
+
+Four kinds of reader, each fresh: the host's reviewer on E (m100, in
+table E above: eight findings, all landed); a critic of M's harness
+(ten findings, answered in the harness and in annotate.md, "How far to
+trust these numbers"); two readers of P "as a user" (thirteen and nine
+findings, answered on the page's section 5); and a code critic of U8
+and of M4's Rust, who mutated both (below). Sound, by its mutations:
+the reply's head reader and its duplicate-key rule; the cached prompt
+in the budget's sum; `Hold` settling exactly once on every path; a 200
+with an error body charged and not retried; four decoders ignoring the
+usage frame's new keys; the gate's magic bytes; the provider keys kept
+out of the container and the CA a build secret.
+
+| finding | what | commit | state |
+|---|---|---|---|
+| code 1 | a refused call was free for *every* status, so a caller's own malformed requests (400, 413, 422) cost nothing and a tiny budget no longer bounded them | fix round M4 | **in the fix round**: free only where the provider or the operator caused it (401, 403, 407, 408, 429, 529, 5xx, a refused redirect); every other 4xx keeps the estimate |
+| code 2 | clearing the refused flag before a resend was untested (deleting the line failed no test) | fix round M4 | in the fix round |
+| code 3 | a line cut at the output bound just after a quoted `"}` looked closed and was recovered | fix round M4 | in the fix round: the last line of a reply that reached its bound answers nothing |
+| code 4 | the release image downloaded the AppImage runtime (it goes into every shipped AppImage) from a rolling release unverified; node, rustup, the base image unpinned | fix round U8 | in the fix round |
+| code 5, 6 | the end check and the copy-out could both be removed without the script's test failing; only bundles the build reported were checked | fix round U8 | in the fix round |
+| code 7 | the linkage check passed paths it could not read | fix round U8 | in the fix round |
+| code 8, 9 | the container built with the host's network, as root; a relative `--out` did not land on the host | fix round U8 | in the fix round |
+| code 10, 11 | old bundles stayed in `dist/release/`; the smoke step's Mesa workaround fired on Ubuntu with Nix installed | fix round U8 | in the fix round |
+| code 12 | the longest retry wait is 9 s, not 7; an arm that decides nothing; an unbounded error body; `Hold` has no `Drop` (older) | fix round M4 | in the fix round |
+
 ## Mission 8 (2026-11-17): the maintainer used the release builds
 
 The maintainer built release binaries of `witm`, icanhaz (daemon, CLI,
