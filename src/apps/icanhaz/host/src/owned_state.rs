@@ -333,7 +333,10 @@ mod private_tests {
     #[tokio::test]
     async fn saving_and_loading_the_goals_logs_none_of_them() {
         const GOALS: &str = "goals-only-i-should-know-7c1f";
-        const POLICY: &str = "worth-it: policy-only-i-should-know-9b2e >= 1";
+        // A policy that parses (U4: saving checks the rubric), the marker in
+        // its comment line.
+        const POLICY: &str = "# policy-only-i-should-know-9b2e\nworth-it: nourishing >= 1";
+        const BAD_POLICY: &str = "worth-it: policy-only-i-should-know-9b2e >= 1";
         let captured = Captured::default();
         let writer = captured.clone();
         let subscriber = tracing_subscriber::fmt()
@@ -386,6 +389,22 @@ mod private_tests {
             .await
             .expect_err("a secret is not a goal");
         assert!(!format!("{refused:#}").contains(GOALS), "{refused:#}");
+        // A policy that does not parse is refused without quoting it (U4).
+        let refused = registry
+            .configure(
+                crate::annotate::NAME,
+                "default",
+                &[UserInput {
+                    name: "policy".into(),
+                    value: text(BAD_POLICY),
+                }],
+            )
+            .await
+            .expect_err("a policy over an undeclared label");
+        assert!(
+            !format!("{refused:#}").contains("policy-only-i-should-know"),
+            "{refused:#}"
+        );
 
         // The tray's own listing shows them (the user's channel).
         let listing = format!("{:?}", registry.configuration().await.unwrap());

@@ -122,7 +122,8 @@ pub fn declared() -> Declared {
 
 /// The rubric a save would store parses (U4), checked where every save
 /// goes through ([`Declared::set`]): the tray, the command line and a
-/// `configuration` grant then show the parser's own line, and nothing is
+/// `configuration` grant then show the parser's own line (a `policy` line's
+/// quoted text withheld, as that field is private), and nothing is
 /// stored. A rubric stored before this check (an older install) is not
 /// touched: it still loads, and the tray still warns that it does not
 /// parse ([`ModelResolution::unparsed`]).
@@ -139,7 +140,21 @@ fn rubric_parses(rows: &[(String, Value)]) -> Result<(), String> {
             Some((name.clone(), setting))
         })
         .collect();
-    rubric::Rubric::from_settings(&settings).map(|_| ())
+    // The parser's own line, except that a line about `policy` (private:
+    // never in an error or a log, `Field::private`) does not quote it: the
+    // quoted part is the user's text, or a label their stored policy names.
+    rubric::Rubric::from_settings(&settings)
+        .map(|_| ())
+        .map_err(|line| {
+            if !line.starts_with("policy") {
+                return line;
+            }
+            line.split('`')
+                .enumerate()
+                .map(|(i, part)| if i % 2 == 1 { "[private]" } else { part })
+                .collect::<Vec<_>>()
+                .join("`")
+        })
 }
 
 // ==============================================================================
@@ -882,9 +897,11 @@ mod model_tests {
             )
             .await
             .expect_err("the default policy names `addictive`");
+        // The parser's line, its quoted part withheld: `policy` is private,
+        // and the label it names may be from the user's stored policy.
         assert_eq!(
             err.to_string(),
-            "policy, line 2: `addictive` is not a declared label"
+            "policy, line 2: `[private]` is not a declared label"
         );
         assert!(store.configuration(&owner).await.expect("read").is_empty());
 
