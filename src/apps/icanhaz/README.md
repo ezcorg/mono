@@ -384,7 +384,11 @@ or more will do), never its bearer token: no output carries a token. The
 listing groups grants by holder and, under an application, by plugin, and
 shows each one's scope as sentences and as canonical text, what it has
 spent (every `state.*` counter it has, `day_tokens` with its UTC day),
-when it was issued and the handle it was narrowed from.
+when it was issued and the handle it was narrowed from. `tokens` and
+`day_tokens` count every token the provider processed for a call: the
+prompt whether fresh, written to the provider's cache or read from it,
+and the output, thinking included; one token is one token whatever it
+cost (`docs/agent-2026-11-13/inference.md`, "What a budget counts").
 
 Capping the YouTube plugin's labelling budget, then reading what it spent:
 

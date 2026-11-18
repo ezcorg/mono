@@ -124,6 +124,7 @@ impl InferenceProvider {
             providers: self.providers.clone(),
             token: token.to_string(),
             provider: provider.to_string(),
+            model: String::new(),
             day,
             reservation,
         })
@@ -185,7 +186,7 @@ impl InferenceProvider {
                     Frame::Text(text) => relayed += text.len(),
                     Frame::ToolCall(_) => {}
                     Frame::Usage { .. } if frame.tokens() > 0 => {
-                        hold.settle(frame.tokens()).await;
+                        hold.settle(&frame).await;
                         settled = true;
                     }
                     // No real figure: a server that does not report usage.
@@ -297,7 +298,9 @@ impl InferenceProvider {
                     })?;
                 let admit = admit_under(provider.max_output);
                 let reservation = Reservation::of(&request, provider.max_output);
-                let hold = me.admit_and_reserve(&token, &provider.name, day, admit, reservation)?;
+                let mut hold =
+                    me.admit_and_reserve(&token, &provider.name, day, admit, reservation)?;
+                hold.model.clone_from(&request.model);
                 hold.persist(reservation.total()).await;
                 // The request is sent the bound it was reserved at: a
                 // provider's own default may be far larger than the ceiling,
@@ -629,6 +632,9 @@ struct Hold {
     /// The inference grant charged (a component's lent grant, resolved).
     token: String,
     provider: String,
+    /// The model asked for, for the settle's log line (empty where the
+    /// caller did not say).
+    model: String,
     /// The day the reservation was made on: a completion running past
     /// midnight settles against the day it was charged to.
     day: i64,
@@ -637,17 +643,36 @@ struct Hold {
 
 impl Hold {
     /// The usage frame: correct the reservation to the real figure, which
-    /// may be less or more.
-    async fn settle(&self, real: i64) {
+    /// may be less or more. The figure is [`Frame::tokens`]: every token
+    /// the provider processed, the prompt whether fresh, written to its
+    /// cache or read from it, and the output (M4 C).
+    async fn settle(&self, usage: &Frame) {
+        let real = usage.tokens();
         // The one place a call's real cost is known: said in the log (when
-        // tracing is on) so that spend can be read without the tray. No
-        // grant token and nothing of the request: the provider, the figure.
-        tracing::debug!(
-            provider = %self.provider,
-            tokens = real,
-            reserved = self.reservation.total(),
-            "inference call settled on the provider's usage"
-        );
+        // tracing is on) so that spend, and what the cache saved, can be
+        // read without the tray (the soak reads it). No grant token and
+        // nothing of the request but its model: the provider's figures.
+        if let Frame::Usage {
+            input_tokens,
+            output_tokens,
+            cache_write_tokens,
+            cache_read_tokens,
+        } = usage
+        {
+            tracing::debug!(
+                provider = %self.provider,
+                model = %self.model,
+                fresh_input = input_tokens
+                    .saturating_sub(*cache_write_tokens)
+                    .saturating_sub(*cache_read_tokens),
+                cache_written = cache_write_tokens,
+                cache_read = cache_read_tokens,
+                output = output_tokens,
+                tokens = real,
+                reserved = self.reservation.total(),
+                "inference call settled on the provider's usage"
+            );
+        }
         self.adjust(real - self.reservation.total()).await;
     }
 
@@ -1219,10 +1244,7 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(10), frames.closed())
             .await
             .expect("the relay stops");
-        let _ = frames.send(Frame::Usage {
-            input_tokens: 2,
-            output_tokens: 2,
-        });
+        let _ = frames.send(Frame::usage(2, 2));
         // Settling runs as the relay ends; wait for it.
         tokio::time::timeout(Duration::from_secs(10), async {
             while counter(&grants, &token, "tokens") == HELLO_RESERVED {
@@ -1249,12 +1271,7 @@ mod tests {
         assert_eq!(counter(&grants, &token, "tokens"), HELLO_INPUT + 5);
 
         let (frames, out) = held(&grants, &token).await;
-        frames
-            .send(Frame::Usage {
-                input_tokens: 0,
-                output_tokens: 0,
-            })
-            .unwrap();
+        frames.send(Frame::usage(0, 0)).unwrap();
         drain(out).await;
         assert_eq!(
             counter(&grants, &token, "tokens"),
@@ -1726,6 +1743,71 @@ mod tests {
         let mut at_cap = alternating(MAX_MESSAGES);
         at_cap.model = "echo".to_string();
         drain(complete(token.clone(), at_cap).await.expect("at the cap")).await;
+    }
+
+    /// M4 C: a budget counts every token the provider processed: the
+    /// prompt fresh, written to the cache or read from it, and the output.
+    /// A completion answered with 12 fresh input tokens, 700 read from the
+    /// cache and 30 output moves `state.tokens` and `state.day_tokens` by
+    /// 742; and the request's system prompt went out marked for the cache.
+    #[tokio::test]
+    async fn a_budget_counts_the_prompt_read_from_the_cache() {
+        let seen = Arc::new(Mutex::new(serde_json::Value::Null));
+        let saw = seen.clone();
+        let backend = stand_in(move |body| {
+            *saw.lock().unwrap() = body.clone();
+            Script::Answer(vec![
+                r#"{"type":"message_start","message":{"usage":{"input_tokens":12,"cache_creation_input_tokens":0,"cache_read_input_tokens":700,"output_tokens":1}}}"#.to_string(),
+                r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}"#.to_string(),
+                r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":30}}"#.to_string(),
+                r#"{"type":"message_stop"}"#.to_string(),
+            ])
+        })
+        .await;
+        let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+        let grants = GrantStore::shared();
+        let token = inference_grant(&grants, "state.tokens < 100000000");
+        let (complete, _) = InferenceProvider::new(grants.clone(), providers).native_for_grants();
+        let request = ClientRequest {
+            system: Some("You label feed items.".to_string()),
+            ..stand_in_request(64)
+        };
+        drain(complete(token.clone(), request).await.expect("admitted")).await;
+        assert_eq!(counter(&grants, &token, "tokens"), 12 + 700 + 30);
+        assert_eq!(counter(&grants, &token, "day_tokens"), 12 + 700 + 30);
+        assert_eq!(
+            seen.lock().unwrap()["system"],
+            serde_json::json!([{"type": "text", "text": "You label feed items.", "cache_control": {"type": "ephemeral"}}])
+        );
+    }
+
+    /// What was true and untested: a thinking model's thinking is in its
+    /// `output_tokens`, with no text frame for it, and is charged.
+    #[tokio::test]
+    async fn thinking_is_charged_though_no_text_carries_it() {
+        let backend = stand_in(|_| {
+            Script::Answer(vec![
+                r#"{"type":"message_start","message":{"usage":{"input_tokens":30,"output_tokens":1}}}"#.to_string(),
+                r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}"#.to_string(),
+                r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"The user wants labels."}}"#.to_string(),
+                r#"{"type":"content_block_stop","index":0}"#.to_string(),
+                r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":212}}"#.to_string(),
+                r#"{"type":"message_stop"}"#.to_string(),
+            ])
+        })
+        .await;
+        let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+        let grants = GrantStore::shared();
+        let token = inference_grant(&grants, "state.tokens < 100000000");
+        let (complete, _) = InferenceProvider::new(grants.clone(), providers).native_for_grants();
+        drain(
+            complete(token.clone(), stand_in_request(512))
+                .await
+                .expect("admitted"),
+        )
+        .await;
+        assert_eq!(counter(&grants, &token, "tokens"), 30 + 212);
+        assert_eq!(counter(&grants, &token, "day_tokens"), 30 + 212);
     }
 
     fn stand_in_request(max_tokens: u32) -> ClientRequest {

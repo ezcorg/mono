@@ -157,9 +157,18 @@ pub struct Request {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Frame {
     Text(String),
+    /// What the call processed (M4 C, "What a budget counts" in
+    /// `docs/agent-2026-11-13/inference.md`): `input_tokens` is the whole
+    /// prompt, fresh, written to the provider's cache or read from it (as
+    /// an OpenAI-compatible backend's `prompt_tokens` is); `output_tokens`
+    /// what was generated, thinking included. The two cache figures are the
+    /// parts of `input_tokens` that were written and read, so the cost can
+    /// be told afterwards; zero for a backend that reports none.
     Usage {
         input_tokens: u64,
         output_tokens: u64,
+        cache_write_tokens: u64,
+        cache_read_tokens: u64,
     },
     Error(String),
     /// The model stopped to call a tool; the caller runs it and continues
@@ -168,17 +177,44 @@ pub enum Frame {
 }
 
 impl Frame {
+    /// A usage frame with no cache figures.
+    pub fn usage(input_tokens: u64, output_tokens: u64) -> Self {
+        Frame::Usage {
+            input_tokens,
+            output_tokens,
+            cache_write_tokens: 0,
+            cache_read_tokens: 0,
+        }
+    }
+
     /// `[kind: u8] [len: u32 BE] [payload]`.
+    ///
+    /// The usage payload carries the cache figures as two more keys, only
+    /// when they are not zero: every decoder of it (annotate-core's
+    /// `frames.rs`, witmproxy's `usage_of`, the web client, the remote
+    /// path's `FrameDecoder`, the client crate passes the bytes on) reads
+    /// the keys it knows and ignores the rest, and a backend without a
+    /// cache sends the payload byte for byte as before.
     pub fn encode(&self) -> Bytes {
         let (kind, payload): (u8, String) = match self {
             Frame::Text(t) => (0, t.clone()),
             Frame::Usage {
                 input_tokens,
                 output_tokens,
-            } => (
-                1,
-                format!("{{\"input_tokens\":{input_tokens},\"output_tokens\":{output_tokens}}}"),
-            ),
+                cache_write_tokens,
+                cache_read_tokens,
+            } => {
+                let mut usage =
+                    format!("{{\"input_tokens\":{input_tokens},\"output_tokens\":{output_tokens}");
+                if *cache_write_tokens > 0 {
+                    usage.push_str(&format!(",\"cache_write_tokens\":{cache_write_tokens}"));
+                }
+                if *cache_read_tokens > 0 {
+                    usage.push_str(&format!(",\"cache_read_tokens\":{cache_read_tokens}"));
+                }
+                usage.push('}');
+                (1, usage)
+            }
             Frame::Error(e) => (2, e.clone()),
             Frame::ToolCall(call) => (3, serde_json::to_string(call).unwrap_or_default()),
         };
@@ -196,7 +232,8 @@ impl Frame {
             Frame::Usage {
                 input_tokens,
                 output_tokens,
-            } => i64::try_from(input_tokens + output_tokens).unwrap_or(i64::MAX),
+                ..
+            } => i64::try_from(input_tokens.saturating_add(*output_tokens)).unwrap_or(i64::MAX),
             _ => 0,
         }
     }
@@ -719,10 +756,7 @@ mod echo {
                     arguments: serde_json::json!({ "input": user }).to_string(),
                 };
                 let _ = tx.send(Frame::ToolCall(call));
-                let _ = tx.send(Frame::Usage {
-                    input_tokens: input,
-                    output_tokens: 1,
-                });
+                let _ = tx.send(Frame::usage(input, 1));
                 return Ok(());
             }
             (_, Some(answer)) => answer.content.clone(),
@@ -735,10 +769,7 @@ mod echo {
                 return Ok(());
             }
         }
-        let _ = tx.send(Frame::Usage {
-            input_tokens: input,
-            output_tokens: output,
-        });
+        let _ = tx.send(Frame::usage(input, output));
         Ok(())
     }
 }
@@ -879,16 +910,16 @@ mod openai {
             }
         }
         if let Some(usage) = v.get("usage").filter(|u| !u.is_null()) {
-            out.push(Frame::Usage {
-                input_tokens: usage
+            out.push(Frame::usage(
+                usage
                     .get("prompt_tokens")
                     .and_then(|n| n.as_u64())
                     .unwrap_or(0),
-                output_tokens: usage
+                usage
                     .get("completion_tokens")
                     .and_then(|n| n.as_u64())
                     .unwrap_or(0),
-            });
+            ));
         }
         out
     }
@@ -946,10 +977,7 @@ mod openai {
             // than guess, but still terminate the stream properly. (A usage
             // of zero is no figure: the call is charged its estimate, see
             // `inference::Hold::settle_estimate`.)
-            let _ = tx.send(Frame::Usage {
-                input_tokens: 0,
-                output_tokens: 0,
-            });
+            let _ = tx.send(Frame::usage(0, 0));
         }
         Ok(())
     }
@@ -1072,12 +1100,43 @@ mod anthropic {
     /// emitted whole at `content_block_stop`.
     #[derive(Default)]
     pub struct State {
+        /// The prompt after the last cache breakpoint (`input_tokens`).
         input: u64,
+        /// The prompt written to the cache (`cache_creation_input_tokens`).
+        cache_write: u64,
+        /// The prompt read from the cache (`cache_read_input_tokens`).
+        cache_read: u64,
         output: u64,
         call: Option<ToolCall>,
         /// Output bytes generated that no frame carries yet: thinking, and
         /// a `tool_use` block's name and JSON before the block is emitted.
         pub unseen: usize,
+    }
+
+    impl State {
+        /// The whole prompt: with caching on, `input_tokens` is only the
+        /// part after the last breakpoint, and the cached part is in the
+        /// two cache figures, counted in neither; a budget counts all three
+        /// (M4 C).
+        pub fn prompt(&self) -> u64 {
+            self.input
+                .saturating_add(self.cache_write)
+                .saturating_add(self.cache_read)
+        }
+
+        /// The input figures of a `usage` object, those it has.
+        fn read_input(&mut self, usage: Option<&serde_json::Value>) {
+            let figure = |key: &str| usage.and_then(|u| u.get(key)).and_then(|n| n.as_u64());
+            if let Some(n) = figure("input_tokens") {
+                self.input = n;
+            }
+            if let Some(n) = figure("cache_creation_input_tokens") {
+                self.cache_write = n;
+            }
+            if let Some(n) = figure("cache_read_input_tokens") {
+                self.cache_read = n;
+            }
+        }
     }
 
     pub fn frames(state: &mut State, data: &str) -> Vec<Frame> {
@@ -1086,10 +1145,7 @@ mod anthropic {
         };
         match v.get("type").and_then(|t| t.as_str()) {
             Some("message_start") => {
-                state.input = v
-                    .pointer("/message/usage/input_tokens")
-                    .and_then(|n| n.as_u64())
-                    .unwrap_or(0);
+                state.read_input(v.pointer("/message/usage"));
                 state.output = v
                     .pointer("/message/usage/output_tokens")
                     .and_then(|n| n.as_u64())
@@ -1156,11 +1212,15 @@ mod anthropic {
                 if let Some(n) = v.pointer("/usage/output_tokens").and_then(|n| n.as_u64()) {
                     state.output = n;
                 }
+                // Cumulative, where the API repeats them here.
+                state.read_input(v.get("usage"));
                 Vec::new()
             }
             Some("message_stop") => vec![Frame::Usage {
-                input_tokens: state.input,
+                input_tokens: state.prompt(),
                 output_tokens: state.output,
+                cache_write_tokens: state.cache_write,
+                cache_read_tokens: state.cache_read,
             }],
             Some("error") => vec![Frame::Error(
                 v.pointer("/error/message")
@@ -1204,7 +1264,7 @@ mod anthropic {
             for data in parser.push(&String::from_utf8_lossy(&chunk)) {
                 let frames = frames(&mut state, &data);
                 progress.unseen.store(state.unseen, Ordering::Relaxed);
-                progress.input.store(state.input, Ordering::Relaxed);
+                progress.input.store(state.prompt(), Ordering::Relaxed);
                 progress.output.store(state.output, Ordering::Relaxed);
                 for frame in frames {
                     let done = matches!(frame, Frame::Usage { .. } | Frame::Error(_));
@@ -1241,13 +1301,7 @@ mod tests {
             vec![Frame::Text("Hel".to_string())]
         );
         let usage = r#"{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}"#;
-        assert_eq!(
-            openai::frames(&mut st, usage),
-            vec![Frame::Usage {
-                input_tokens: 7,
-                output_tokens: 3
-            }]
-        );
+        assert_eq!(openai::frames(&mut st, usage), vec![Frame::usage(7, 3)]);
         assert!(openai::frames(&mut st, "[DONE]").is_empty());
         let body = openai::body(&Request {
             model: "m".to_string(),
@@ -1343,10 +1397,7 @@ mod tests {
         .is_empty());
         assert_eq!(
             anthropic::frames(&mut st, r#"{"type":"message_stop"}"#),
-            vec![Frame::Usage {
-                input_tokens: 11,
-                output_tokens: 4
-            }]
+            vec![Frame::usage(11, 4)]
         );
         let body = anthropic::body(&Request {
             model: "m".to_string(),
@@ -1374,6 +1425,64 @@ mod tests {
             ..Default::default()
         });
         assert!(openai.get("temperature").is_some());
+    }
+
+    /// M4 C: with caching on, `input_tokens` is only the prompt after the
+    /// last cache breakpoint; the cached part is in the two cache figures.
+    /// The usage frame's input is all three (what a budget counts), from
+    /// `message_start`, and from `message_delta` where it repeats them.
+    #[test]
+    fn anthropic_usage_counts_the_cached_prompt_as_input() {
+        let usage = |events: &[&str]| -> (u64, u64) {
+            let mut st = anthropic::State::default();
+            let frames: Vec<Frame> = events
+                .iter()
+                .flat_map(|e| anthropic::frames(&mut st, e))
+                .collect();
+            match frames.last() {
+                Some(Frame::Usage {
+                    input_tokens,
+                    output_tokens,
+                    ..
+                }) => (*input_tokens, *output_tokens),
+                other => panic!("no usage frame: {other:?}"),
+            }
+        };
+        let start = r#"{"type":"message_start","message":{"usage":{"input_tokens":12,"cache_creation_input_tokens":300,"cache_read_input_tokens":700,"output_tokens":1}}}"#;
+        let delta = r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":30}}"#;
+        let stop = r#"{"type":"message_stop"}"#;
+        assert_eq!(usage(&[start, delta, stop]), (12 + 300 + 700, 30));
+        // `message_delta` repeating the cumulative input figures.
+        let repeated = r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":12,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":30}}"#;
+        assert_eq!(usage(&[start, repeated, stop]), (12 + 1000, 30));
+        // No cache figures: as before.
+        let plain =
+            r#"{"type":"message_start","message":{"usage":{"input_tokens":12,"output_tokens":1}}}"#;
+        assert_eq!(usage(&[plain, delta, stop]), (12, 30));
+
+        // The frame carries the two cache figures, and the payload has them
+        // as two more keys, only when not zero.
+        let mut st = anthropic::State::default();
+        let frames: Vec<Frame> = [start, delta, stop]
+            .iter()
+            .flat_map(|e| anthropic::frames(&mut st, e))
+            .collect();
+        let frame = Frame::Usage {
+            input_tokens: 1012,
+            output_tokens: 30,
+            cache_write_tokens: 300,
+            cache_read_tokens: 700,
+        };
+        assert_eq!(frames, vec![frame.clone()]);
+        assert_eq!(frame.tokens(), 1042);
+        assert_eq!(
+            &frame.encode()[5..],
+            br#"{"input_tokens":1012,"output_tokens":30,"cache_write_tokens":300,"cache_read_tokens":700}"#
+        );
+        assert_eq!(
+            &Frame::usage(12, 30).encode()[5..],
+            br#"{"input_tokens":12,"output_tokens":30}"#
+        );
     }
 
     /// M4 B: the system prompt (the request's and its `system` messages,
@@ -1438,13 +1547,7 @@ mod tests {
             .collect();
         assert_eq!(
             frames,
-            vec![
-                Frame::Text("{\"i\":0}".to_string()),
-                Frame::Usage {
-                    input_tokens: 30,
-                    output_tokens: 212
-                }
-            ]
+            vec![Frame::Text("{\"i\":0}".to_string()), Frame::usage(30, 212)]
         );
     }
 
@@ -1532,10 +1635,7 @@ mod tests {
         assert_eq!(f[0], 0);
         assert_eq!(u32::from_be_bytes([f[1], f[2], f[3], f[4]]), 6);
         assert_eq!(&f[5..], "héllo".as_bytes());
-        let u = Frame::Usage {
-            input_tokens: 1,
-            output_tokens: 2,
-        };
+        let u = Frame::usage(1, 2);
         assert_eq!(u.tokens(), 3);
         assert_eq!(u.encode()[0], 1);
     }
@@ -1577,10 +1677,7 @@ mod tests {
             vec![
                 Frame::Text("two ".to_string()),
                 Frame::Text("words".to_string()),
-                Frame::Usage {
-                    input_tokens: 3,
-                    output_tokens: 2
-                }
+                Frame::usage(3, 2)
             ]
         );
         assert!(providers.resolve("nope").is_none());

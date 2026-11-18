@@ -101,6 +101,43 @@ it:
   spends at most N today"); `state.tokens` is the grant's own. Both are
   documented as such in `inference.wit`.
 
+### What a budget counts (m9 M4 C)
+
+**A budget counts every token the provider processed for the call:
+prompt tokens whether fresh, written to the cache or read from it, and
+output tokens, thinking included.** One token is one token whatever it
+cost: a budget is a bound on work, and the conservative reading of
+"tokens"; dollars are the cost model's business (annotate.md). It
+matters since the Anthropic backend marks the system prompt for the
+provider's prompt cache (M4 B): with caching on, Anthropic's
+`input_tokens` is only the prompt after the last cache breakpoint, and a
+budget charged from it alone would count less than the model read
+(`state.day_tokens < 500000` would admit several times the work).
+
+| figure | Anthropic's `usage` | in the usage frame | charged |
+|---|---|---|---|
+| fresh input | `input_tokens` | part of `input_tokens` | yes |
+| written to the cache | `cache_creation_input_tokens` | part of `input_tokens`, and `cache_write_tokens` | yes |
+| read from the cache | `cache_read_input_tokens` | part of `input_tokens`, and `cache_read_tokens` | yes |
+| output (thinking included) | `output_tokens` | `output_tokens` | yes |
+
+So the usage frame's `input_tokens` is the whole prompt (what an
+OpenAI-compatible backend's `prompt_tokens` already means: it includes
+cached tokens), and `state.tokens` and `state.day_tokens` are charged
+`input_tokens + output_tokens` as before. The two cache figures travel
+beside it so the cost can be told afterwards, in the frame's JSON as
+`cache_write_tokens` and `cache_read_tokens`, present only when not zero
+(every decoder of that payload reads the keys it knows: annotate-core's
+`frames.rs`, witmproxy's `usage_of`, the web client, the remote path's
+`FrameDecoder`). The daemon logs one debug line a settled call
+(`icanhaz_host::inference`): provider, model, fresh input, cache
+written, cache read, output, the tokens charged. A stream dropped before
+its usage frame is charged at least the whole prompt Anthropic reported
+at `message_start`, cached parts included. The reservation is
+unchanged: it bounds the whole prompt, cached or not. The `echo`
+backend and OpenAI-compatible backends report no cache figures and
+count as before.
+
 ### The HTTP client's trust
 
 `reqwest` is built with `rustls-tls`: bundled webpki roots only, the
