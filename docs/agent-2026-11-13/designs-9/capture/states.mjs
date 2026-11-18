@@ -55,17 +55,32 @@ try {
             await settle(page, 200)
             const chosen = menu.locator('.ezco-mde-context-menu-item:focus')
             if (await chosen.count()) await around(page, chosen, `state-selected-${theme}.png`)
-            // A menu row pointed at: hover, apart from the keyboard's row.
-            const pointed = menu.locator('.ezco-mde-context-menu-item').nth(5)
-            await pointed.hover()
-            await settle(page, 200)
-            await around(page, pointed, `state-menuhover-${theme}.png`)
+
             // Disabled: a real menu row given aria-disabled by the script
             // (no menu row is disabled in this note), shot as the sheet draws it.
             const other = menu.locator('.ezco-mde-context-menu-item').nth(3)
             await other.evaluate((el) => el.setAttribute('aria-disabled', 'true'))
             await around(page, other, `state-disabled-${theme}.png`)
             await page.keyboard.press('Escape')
+            // A menu row pointed at, in a menu opened by the pointer (the
+            // block's handle): hover, apart from the keyboard's row. (In a menu
+            // the keys have been used in, the browser keeps :focus-visible on
+            // a pointed-at row: the CSS stand-in fails there; the page says so.)
+            await page.keyboard.press('Escape')
+            const para = page.locator('.ezco-mde-body p', { hasText: 'The orchard needs' }).first()
+            await para.hover()
+            await settle(page, 300)
+            const handle = page.locator('.ezco-mde-block-icon:visible, .ezco-mde-block-action-btn:visible').first()
+            if (await handle.count()) {
+                await handle.click()
+                await settle(page, 400)
+                const pmenu = page.locator('.ezco-mde-context-menu').last()
+                const pointed = pmenu.locator('.ezco-mde-context-menu-item').nth(5)
+                await pointed.hover()
+                await settle(page, 250)
+                await around(page, pointed, `state-menuhover-${theme}.png`)
+                await page.keyboard.press('Escape')
+            }
         }
         if (theme === 'light') {
             // The anatomy: what the DOM says of a tree row's box.
