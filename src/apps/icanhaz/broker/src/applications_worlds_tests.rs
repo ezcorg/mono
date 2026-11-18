@@ -630,7 +630,10 @@ fn iface(i: usize) -> String {
 #[derive(Clone, Debug)]
 struct Declares {
     table: [[(u8, u8); VARIANTS]; WORLDS],
-    steps: Vec<(usize, usize)>,
+    /// Each step: the world and variant declared, and the interface (if
+    /// any) a program then takes a grant on and holds to the end, so the
+    /// declaration it was checked against outlives `prune` (critique A5 2).
+    steps: Vec<(usize, usize, Option<usize>)>,
 }
 
 impl quickcheck::Arbitrary for Declares {
@@ -645,7 +648,13 @@ impl quickcheck::Arbitrary for Declares {
         }
         let len = 1 + usize::arbitrary(g) % 12;
         let steps = (0..len)
-            .map(|_| (usize::arbitrary(g) % WORLDS, usize::arbitrary(g) % VARIANTS))
+            .map(|_| {
+                (
+                    usize::arbitrary(g) % WORLDS,
+                    usize::arbitrary(g) % VARIANTS,
+                    bool::arbitrary(g).then(|| usize::arbitrary(g) % IFACES),
+                )
+            })
             .collect();
         Declares { table, steps }
     }
@@ -714,7 +723,9 @@ fn forwarded_iff_the_latest_naming_world_serves(case: Declares) -> quickcheck::T
         let bit = |mask: u8, i: usize| mask & (1 << i) != 0;
         // The model: each world's latest declare (step, variant).
         let mut latest: [Option<(usize, usize)>; WORLDS] = [None; WORLDS];
-        for (step, &(w, v)) in case.steps.iter().enumerate() {
+        // Grants held: (token, interface, the digest it was checked against).
+        let mut held: Vec<(String, usize, String)> = Vec::new();
+        for (step, &(w, v, hold)) in case.steps.iter().enumerate() {
             let (serves, names) = case.table[w][v];
             let declaration = ServerDeclaration {
                 wit: world_bytes()[w][v].clone(),
@@ -735,7 +746,7 @@ fn forwarded_iff_the_latest_naming_world_serves(case: Declares) -> quickcheck::T
                 }
             }
             latest[w] = Some((step, v));
-            for i in 0..IFACES {
+            let expected_of = |i: usize| {
                 let owner = (0..WORLDS)
                     .filter_map(|w| latest[w].map(|(step, v)| (step, w, v)))
                     .filter(|&(_, w, v)| {
@@ -743,21 +754,63 @@ fn forwarded_iff_the_latest_naming_world_serves(case: Declares) -> quickcheck::T
                         bit(serves | names, i)
                     })
                     .max();
-                let expected = owner
+                owner
                     .filter(|&(_, w, v)| bit(case.table[w][v].0, i))
-                    .map(|(_, w, v)| digest(w, v));
-                let routed = d.apps.provider(&iface(i)).map(|s| s.digest);
-                // What `broker.request` would check a new grant against.
-                let granted = d.apps.serving(&ProvidedRequest {
-                    kind: iface(i),
+                    .map(|(_, w, v)| digest(w, v))
+            };
+            let serving = |kind: String| {
+                d.apps.serving(&ProvidedRequest {
+                    kind,
                     app: "proxy".into(),
                     pinned: None,
                     declaration: None,
-                });
-                if routed != expected || granted.as_ref().ok() != expected.as_ref() {
+                })
+            };
+            if let Some(i) = hold {
+                if let Some(expected) = expected_of(i) {
+                    let token = d
+                        .broker
+                        .request(
+                            ReqCtx::default(),
+                            provided("proxy", &iface(i), None),
+                            "held".into(),
+                            None,
+                        )
+                        .await
+                        .expect("invoke request")
+                        .expect("a served interface is granted")
+                        .token;
+                    held.push((token, i, expected));
+                }
+            }
+            for i in 0..IFACES {
+                let expected = expected_of(i);
+                let routed = d.apps.provider(&iface(i)).map(|s| s.digest);
+                // What `broker.request` would check a new grant against,
+                // for the interface and for its function: a function
+                // belongs to the declaration its interface belongs to
+                // (critique A5 3).
+                let granted = serving(iface(i));
+                let function = serving(format!("{}.f", iface(i)));
+                if routed != expected
+                    || granted.as_ref().ok() != expected.as_ref()
+                    || function.as_ref().ok() != expected.as_ref()
+                {
                     return quickcheck::TestResult::error(format!(
                         "after step {step} ({w}/{v}), interface {i}: routed {routed:?}, \
-                         granted {granted:?}, expected {expected:?}"
+                         granted {granted:?}, its function {function:?}, expected {expected:?}"
+                    ));
+                }
+            }
+            // Every grant held: forwarded if and only if the model says
+            // its digest is the one serving its interface now.
+            for (token, i, was) in &held {
+                let model = expected_of(*i).as_ref() == Some(was);
+                if forwards(&d, token, &iface(*i)) != model {
+                    return quickcheck::TestResult::error(format!(
+                        "after step {step} ({w}/{v}), a grant on interface {i} checked \
+                         against {was}: forwarded {}, the model says {model}",
+                        !model
                     ));
                 }
             }
