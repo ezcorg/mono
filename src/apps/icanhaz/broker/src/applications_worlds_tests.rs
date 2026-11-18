@@ -780,6 +780,116 @@ async fn a_restart_keeps_both_worlds_current() {
     assert!(forwards(&d, &held, PLUGINS));
 }
 
+/// U3 fix 4: restore retires a world whose last grant went before the
+/// daemon stopped, with nothing pruned since: world 0 (slot 0) is held by
+/// `proxy`'s own grant while world 1 takes slot 0; the grant is released
+/// (durably) and the daemon stops before any declare. At the restart,
+/// `settle`'s prune forgets world 0, its row with it, and world 1 serves
+/// slot 0.
+#[tokio::test]
+async fn restore_retires_a_world_whose_last_grant_went() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open_db(&dir).await;
+    let identity = ezcap::Keypair::generate().unwrap();
+    let key = ezcap::Keypair::generate().unwrap();
+    let configured = [("proxy", key.public())];
+    let mut d = start(&db, &identity, &configured, Consent::AutoApprove).await;
+    let s = bind(&mut d, "proxy", &key).await;
+    let zero = slot_world(0, 0);
+    client::declare(&s, (), &zero)
+        .await
+        .unwrap()
+        .expect("world 0");
+    let held = own_token(&s, &slot_iface(0)).await;
+    let one = slots_world(1, &[0, 1]);
+    client::declare(&s, (), &one)
+        .await
+        .unwrap()
+        .expect("world 1");
+    assert!(kept(&d, "proxy").contains(&digest_of_bytes(&zero)), "held");
+    assert!(client::release(&s, (), &held).await.unwrap().unwrap());
+    // Nothing pruned yet: world 0 is retired, and kept until a declare.
+    assert!(kept(&d, "proxy").contains(&digest_of_bytes(&zero)));
+    drop(d);
+
+    let d = start(&db, &identity, &configured, Consent::AutoApprove).await;
+    assert!(
+        !kept(&d, "proxy").contains(&digest_of_bytes(&zero)),
+        "retired at restore"
+    );
+    let row = db
+        .state_get(
+            "broker",
+            &format!("appdecl:proxy:{}", digest_of_bytes(&zero)),
+        )
+        .await
+        .unwrap();
+    assert!(row.is_none(), "its row deleted");
+    let serving = d.apps.serving(&ProvidedRequest {
+        kind: slot_iface(0),
+        app: "proxy".into(),
+        pinned: None,
+        declaration: None,
+    });
+    assert_eq!(serving.ok(), Some(digest_of_bytes(&one)));
+}
+
+/// U3 fix 4, next.md's case: a superseded declaration that a grant still
+/// holds, in another world than its successor's, is current and counted
+/// across a restart while held (it owns none of the names the successor
+/// took), and is forgotten at the first declare after the grant goes.
+#[tokio::test]
+async fn a_held_superseded_world_is_counted_across_a_restart_and_retires_after() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open_db(&dir).await;
+    let identity = ezcap::Keypair::generate().unwrap();
+    let key = ezcap::Keypair::generate().unwrap();
+    let configured = [("proxy", key.public())];
+    let mut d = start(&db, &identity, &configured, Consent::AutoApprove).await;
+    let s = bind(&mut d, "proxy", &key).await;
+    let old = slot_world(0, 0);
+    client::declare(&s, (), &old)
+        .await
+        .unwrap()
+        .expect("the old world");
+    let held = own_token(&s, &slot_iface(0)).await;
+    let successor = slots_world(1, &[0, 1]);
+    client::declare(&s, (), &successor)
+        .await
+        .unwrap()
+        .expect("its successor, another world");
+    drop(d);
+
+    let mut d = start(&db, &identity, &configured, Consent::AutoApprove).await;
+    let s = bind(&mut d, "proxy", &key).await;
+    let both = kept(&d, "proxy");
+    assert!(
+        both.contains(&digest_of_bytes(&old)),
+        "held: kept, and counted"
+    );
+    assert_eq!(both.len(), 2);
+    let serving = d.apps.serving(&ProvidedRequest {
+        kind: slot_iface(0),
+        app: "proxy".into(),
+        pinned: None,
+        declaration: None,
+    });
+    assert_eq!(
+        serving.ok(),
+        Some(digest_of_bytes(&successor)),
+        "the successor owns slot 0"
+    );
+    assert!(client::release(&s, (), &held).await.unwrap().unwrap());
+    client::declare(&s, (), &successor)
+        .await
+        .unwrap()
+        .expect("the successor again");
+    assert!(
+        !kept(&d, "proxy").contains(&digest_of_bytes(&old)),
+        "retired once released"
+    );
+}
+
 /// Mission 7's combined declaration (one world importing the plugin
 /// capabilities and exporting the served interfaces), as its row was
 /// written: it loads into its own world, `proxy:declaration/declaration`.

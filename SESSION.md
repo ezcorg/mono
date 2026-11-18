@@ -2896,3 +2896,16 @@ Store busy (`store-busy`), found while fixing:
   `anthropic` without a key hides `ICANHAZ_ANTHROPIC_API_KEY`.
 - `check-release.sh`'s `--only tray` still rebuilds the wasm guests
   every run (2 to 4 minutes warm) though nothing changed.
+
+## Mission 9, U3 (found on the way)
+
+- The route race mission 8 names is a little wider with retirement: a
+  route recorded after a concurrent declare's `forget_unused` forgot its
+  digest is never removed (`retain_routes` clears only what that call
+  forgot: `broker/src/applications.rs`, `forget_unused` and the routes
+  written after `declare`'s lock), and world names are now a dimension
+  an application can grow over its life. Memory only: `provider` asks a
+  current declaration and never matches such a route. Not fixed: the
+  routes are written outside the declarations' lock, after the served
+  hook awaits; re-checking at route time that the digest is kept is the
+  small fix.
