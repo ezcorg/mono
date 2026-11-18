@@ -34,6 +34,17 @@ Recapturing changes the fixtures and the manifest together; the tests
 compare `feed` with the manifest, so re-run them, and `verify.py` with
 the new `raw/`, before committing a new capture.
 
+**Three manifest entries are corrected by hand** (m9 Y1): the
+collaborations on Veritasium's grid (`kS-CGkiPetQ` in
+`desktop-channel-videos.html`, `x32Zq-XvID4` and `20vUNgRdB4o` in its
+continuation). Their one metadata row is the two channels, then the
+views, then the age; the reference reader (`tools/feed.py`) reads that
+row by position and gave `views: "Veritasium"`, `published: "and
+2swap"`. The manifest has their counts and ages, as `feed` reads them.
+`scrub.py` regenerates the old values until `tools/feed.py` reads the
+row by what each part says: fix it there, or correct the three again,
+before committing a regenerated manifest.
+
 `cut/` holds pieces of later captures, cut to the items a test needs and
 scrubbed by the same `scrub_json` (not in `MANIFEST.json`, which lists
 the twenty above): `desktop-channel-videos-members.continuation.json`,
