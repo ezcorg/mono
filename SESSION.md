@@ -2681,6 +2681,7 @@ Store busy (`store-busy`), found while fixing:
   maximize under openbox in either mode (the first press's window move
   takes its release), as it would not with Tauri's own drag region.
   Both to check under mutter.
+
 ## Mission 8, fix round B (found on the way)
 
 - annotate's settings save without the rubric being parsed: labels that
@@ -2730,3 +2731,12 @@ Store busy (`store-busy`), found while fixing:
 - Three agents building Rust at once filled the disk twice (two debug
   targets of 28 GB and a release one); test executables under
   `target/debug/deps` are the bulk and can be deleted between gates.
+
+## Mission 8, A5 (found on the way)
+
+- A grant a local program gets with `broker.request` (a `provided` kind)
+  is not restored after a daemon restart; one an application gets with
+  `request-for` is. Not documented either way.
+- The broker's `restore` keeps a declaration row whose key's digest
+  matches its `digest` field, but never checks that digest against its
+  own `wit` bytes.

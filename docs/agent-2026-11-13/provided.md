@@ -899,3 +899,55 @@ Through witmproxy: `witm host storage get` holds a grant, the
 proxy restarts declaring a plugin world with other bytes (a test build
 of the declaration), the grant still reads; and the one-time stop at
 the switch from the combined declaration.
+
+### As built (mission 8, A5 part 1)
+
+The rule as designed, in `broker/src/applications.rs`:
+`State::current_worlds` (the latest declared of each world) and
+`State::current_for(app, name)`, which `request_for`, `serving` and
+`provider` (and so the host's `(interface, digest)` routes) ask. The
+gate (`provided_serve::gate`) is unchanged. The world is `world_of`
+(the bytes decoded, `ns:pkg/world`); a row's `world` is
+`#[serde(skip)]` and read from its bytes at restore. At most
+`MAX_CURRENT_WORLDS` (8) worlds. Where the code met the rule:
+
+- **Bytes that are no WIT package.** A declaration of opaque kinds
+  alone was never decoded, so its bytes may be anything (a test sends
+  `b"not wasm"`). They share one slot, the empty world. No application
+  in the tree does this.
+- **Routes per world.** The daemon kept one route per interface; with
+  two worlds naming one interface, the route of the world it belongs to
+  could have been overwritten by the other's. Routes are now kept per
+  interface and world (`State::routes`), so `provider` finds the
+  current declaration's own route. The property test found nothing
+  else.
+- **The same bytes again.** Unchanged and owning every name they name,
+  they record nothing (a reconnect, as before); if another world took a
+  name meanwhile, they become the latest again and take it back.
+- **The existing bound on declarations per application** is not a
+  count: non-current declarations are kept while a grant names them,
+  as before. The new bound is on worlds.
+- `MuxClient::declaring` adds one declaration per call; a socket
+  declares them all, in order.
+
+witmproxy (`build.rs`): `declared-plugin-wit.wasm` (world
+`witmproxy:declaration/declaration`, `wit/` only) and
+`declared-host-wit.wasm` (world `witmproxy:declaration/host`,
+`wit/host/` only), plus two test encodings (the plugin world with other
+bytes, and mission 7's combined one). `icanhaz::declarations(serving)`
+is what a connection declares, plugin world first; `declare_kinds`
+returns the plugin world's digest.
+
+Tests: `broker/src/applications_worlds_tests.rs` (each point above,
+failing first where it could: the held grant across a change of the
+other world; the property, 200 random cases);
+`host/src/provided_tests.rs`
+`a_held_grant_is_forwarded_across_a_change_of_another_world` (real
+forwarding, failing first); witmproxy
+`a_storage_grant_stops_once_at_the_switch_and_then_outlives_the_plugin_world`
+(a real daemon: the stop at the switch, then a witmproxy session
+declaring other plugin bytes and a proxy restart, the grant reading
+throughout). The design asked for `icanhaz witmproxy storage get` as the
+holder; that command asks and releases a grant per call, so it holds
+nothing across a restart: the holder is a program with its own grant,
+as `served_through_*` use.
