@@ -977,36 +977,68 @@ daemon should is not something this branch changed or examined.
 
 ## Unfinished
 
-Known, and not fixed on this branch, as of the end of mission 8. Each is
-in the stream's note or SESSION.md with more detail. What a mission
-closed is struck from this list, not kept (mission 8: the tray compiled
-and gated, the four plugin-pages tests, the release builds, W2, the two
-statuses).
+Known, and not fixed on this branch, as of mission 9. Each is in the
+stream's note or SESSION.md with more detail. What a mission closed is
+struck from this list, not kept (mission 9: the release gate off Nix
+and the lost AppImage; the click on a shrunk tab at the strip's end;
+the comment thread's test; `plain`'s resize edge over the scrollbar;
+the models endpoint reached; "judged alone, the model is milder" is
+question 15, answered with numbers).
+
+From mission 9:
+
+- **Not seen on a real desktop, still.** Hyprland itself and a GPU: the
+  `bare` mode was seen under headless sway on Wayland with software
+  rendering, and no pointer input reached the app there, so moving a
+  floating window by the row and the toggle's presses were not tried
+  on Wayland. Ubuntu's real override of GNOME's button layout was not
+  read (a stand-in reproduced the lone Close). eznote's `client` mode
+  under mutter, the real keychain and the macOS Keychain are as
+  mission 8 left them. The container route was run with rootful podman
+  only (not docker, not rootless, not without the extra CA), and the
+  AppImages it made were not started.
+- **The reference the model was measured against is a model.** Two
+  thirds of its removals are within 100 points of a threshold; a
+  person's labels for those two or three hundred items would turn
+  "agrees with Fable 5.2" into "is right". The corpus is one hour, one
+  address, logged out; thumbnails are not judged.
+- **A description that lies about the content is believed** (a bait
+  title "explained" as a parody: kept every time, by every model). A
+  prompt sentence halves it alone and not in a batch; not shipped
+  (question 28).
+- **A hostile neighbour can turn off the batch's half of the double
+  check** for items near a threshold (they are then removed or kept by
+  their own solo judgement, as if never batched). Making a batch keep
+  what it would have removed is not confirmed and so would stand; it
+  was not observed.
+- **The default day budget is one ordinary day** on the default model
+  and eleven minutes of scripted browsing (question 27). The daemon's
+  budgets count tokens, not dollars: a cached token counts as one.
+- **Still lost replies**: about 1% of Haiku 5.5's solo answers are cut
+  or malformed past the new head-reader; Sonnet 5.5's batches drop a
+  line in 2% of items. Those items are kept and asked again later.
+- **A page through the proxy with ytfilter waits about two seconds
+  longer for its document** than without (the soak's pairs; M5): the
+  plugin holds the response while it asks.
+- **Tauri stays on 2.10**: 2.12 moves tao, wry and two crates other
+  workspace members share (SESSION.md). ezfilter keeps the version
+  mismatch the tray had.
+- **P is proposals**: nothing of the pane redesigns is built; the
+  mock-ups and prototypes are Chromium, not WebKitGTK.
+- **Being closed as this is written** (struck when their rows land in
+  table U): the discover button and the unsaved draft (U2); annotate's
+  settings checked, `max_output` shown (U4); a declared world never
+  retires (U3); one proxy per instance (U7); a whole annotate call
+  refused for its budget reads "refused" in ytfilter (U9); ytfilter's
+  cleaning and a misread channel (Y1).
 
 From mission 8:
 
-- **Not seen on a real desktop.** This VM has no GPU, no compositor, no
-  mutter, no Wayland session, no Secret Service and no route to a
-  provider's models endpoint. So, for the maintainer to try: eznote's
-  `client` mode under GNOME (the shadow, resizing by the edge, a double
-  click on the row maximizing, the layout following GNOME Tweaks) and a
-  Wayland session; the real keychain (install.md's three commands) and
-  the macOS Keychain; `icanhaz capability models <backend>` with a real
-  key (discovery sends `x-api-key` and the `2023-06-01` version, as the
-  messages call does); the AppImage bundles (they fail on NixOS: deb and
-  rpm were built here).
 - **Why eznote's wheel scrolling is laggier is not explained** (D3): the
   page's own work a frame is small here, one listener of ours that
   could matter on a GPU was removed, and
   `src/apps/eznote/scripts/measure-scroll.sh $(which eznote) --compare`
   is the instrument for his machine.
-- **A click on a shrunk tab at the strip's very end still moves the
-  strip under the pointer** (host review m92, H9): room at the end did
-  not stop it; the scroll has to be held across the switch. The scenario
-  that covers it clicks 120px before the end.
-- **The discover button follows the unsaved draft** while discovery asks
-  the saved backend (m93, H10): no "save first", and a missing backend
-  or a 401 with no key read as the wrong sentence.
 - **A plugin all of whose grants were revoked at a daemon is asked for
   again at a changed binding** (a step up or down): the daemon keeps no
   record of a revocation, and "holds nothing" is what triggers the
@@ -1015,39 +1047,22 @@ From mission 8:
   a Nix store path, the program on no `PATH`), stopped and collected
   before it next starts, reads as gone unless its unit sets
   `ICANHAZ_INSTALLED_AT`.
-- **In eznote's `plain` mode the window's resize edge overlaps the right
-  pane's scrollbar** by its outer pixels. eznote leaves sharing and live
-  mode off (no transport in the Tauri shell) and prose actions off (no
-  model host).
-- **Saving annotate's settings does not check the rubric parses**: three
-  labels stored with the default policy (which names a label they lack)
-  leave the annotator with no rubric; the page now says so, after the
-  fact. A backend's `max_output` shows blank in the tray though stored.
-- **Tests**: one mutation of `auto` still survives (a Unix `connect`
-  never waits on Linux, so the "timeout means absent" branch cannot be
-  produced); the tray's DOM test was not seen to fail on the old markup;
-  two `codeblock-shadow` stand-in tests fail on mission 7's tip too, and `visible.test.ts`'s "a comment's thread" case (Escape in a nested reply's field does not put the reply away) failed both of the final pass's runs and one of four on mission 7's tip: not looked into.
-- **A world, once declared, never retires** (m95, H2): an application
-  can declare eight in its lifetime, and a renamed world's names stay
-  grantable against the old bytes, though unserved (next.md has the
-  rule to build).
-- **A whole annotate call refused for its budget** (rather than item by
-  item) still reads "refused" in ytfilter; `budget` and `unreachable`
-  are prefixes of `detail` at the daemon, not cases of its own
-  interface (question 16); the encoding of a declaration is
-  `wit-component`'s, so a toolchain bump that changes it moves both of
-  witmproxy's digests (next.md); a local program's own `broker.request`
-  grant is not restored after a daemon restart, and restore does not
-  check a stored declaration's digest against its bytes (SESSION.md).
-- **Not moved**: both Tauri apps stay on 2.10 (2.12 resolves now, and
-  would rewrite the lockfile they share); ezfilter has the version
-  mismatch the tray had; `check-icanhaz.sh` does not run `build-wasm.sh
-  --check` (it would fail whenever CI's floating `stable` gets ahead of
-  the dev shell: the fixtures are reproducible per compiler, not across
-  compilers).
 - **`/dev/null` was once a regular file on this VM** (found by B's
   builder; it explained four "rustc could not be executed" failures).
   Recreated; what replaced it is not known (SESSION.md).
+- **Tests**: one mutation of `auto` still survives (a Unix `connect`
+  never waits on Linux, so the "timeout means absent" branch cannot be
+  produced); the tray's DOM test was not seen to fail on the old markup;
+  two `codeblock-shadow` stand-in tests fail on mission 7's tip too.
+- **`budget` and `unreachable` are prefixes of `detail` at the daemon**,
+  not cases of its own interface (question 16); the encoding of a
+  declaration is `wit-component`'s, so a toolchain bump that changes it
+  moves both of witmproxy's digests (next.md); a local program's own
+  `broker.request` grant is not restored after a daemon restart
+  (SESSION.md).
+- **`check-icanhaz.sh` does not run `build-wasm.sh --check`** (it would
+  fail whenever CI's floating `stable` gets ahead of the dev shell: the
+  fixtures are reproducible per compiler, not across compilers).
 
 From mission 7:
 
@@ -1073,12 +1088,6 @@ From mission 7:
 - **One proxy per instance is not enforced**: a second `witm run` on the
   same instance with free ports takes over `services.json` and the
   operator token.
-- **Judged alone, the model is milder than in a batch.** In the live run
-  nine of nine solo confirmations on an ordinary search kept what the
-  batch would have removed; on a clickbait-heavy search five were
-  removed. The confirmation does what it was built for; the batch
-  prompt's inflation is now visible and the rubric's wording may want a
-  look.
 - **`icanhaz capability new` still reads the WIT from the source tree**;
   the shipped components do not.
 - **The grid notice uses another renderer** (`backgroundPromoRenderer`
