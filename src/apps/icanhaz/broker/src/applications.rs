@@ -447,12 +447,6 @@ pub struct Served {
     pub iface: wit_parser::InterfaceId,
 }
 
-/// Called with each interface a `declare` serves, and awaited before it
-/// replies ([`Applications::on_served`]).
-///
-/// A hook that fails (the daemon could not serve the interface's functions)
-/// fails the `declare`, and the route it would have taken is dropped (host
-/// review of provided, item 10).
 /// Asks backend `name` which models it lists (`icanhaz_host::discover`).
 pub type DiscoveryHook = Arc<
     dyn Fn(
@@ -463,6 +457,12 @@ pub type DiscoveryHook = Arc<
         + Sync,
 >;
 
+/// Called with each interface a `declare` serves, and awaited before it
+/// replies ([`Applications::on_served`]).
+///
+/// A hook that fails (the daemon could not serve the interface's functions)
+/// fails the `declare`, and the route it would have taken is dropped (host
+/// review of provided, item 10).
 pub type ServedHook =
     Arc<dyn Fn(Served) -> futures::future::BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
@@ -1106,14 +1106,6 @@ impl Applications {
         }
     }
 
-    /// Call `hook` after each successful `declare` (outside every lock),
-    /// once per interface it serves, a re-declare of bytes already declared
-    /// included: a reconnecting application declares the same bytes on a new
-    /// socket, and the route must move to it. `declare` awaits every hook
-    /// before it replies, so whatever a hook registers (the daemon's
-    /// dispatchers) is in place when the application hears its declaration
-    /// stands; a caller right after cannot race it. Hooks accumulate, and run
-    /// one after another in the order they were added.
     /// Model discovery for the operator interface (`discover-models`): the
     /// daemon's providers live in `icanhaz-host`, out of this crate's
     /// reach, so the daemon hands it in once. Kept here because the
@@ -1127,6 +1119,14 @@ impl Applications {
         self.inner.discovery.get()
     }
 
+    /// Call `hook` after each successful `declare` (outside every lock),
+    /// once per interface it serves, a re-declare of bytes already declared
+    /// included: a reconnecting application declares the same bytes on a new
+    /// socket, and the route must move to it. `declare` awaits every hook
+    /// before it replies, so whatever a hook registers (the daemon's
+    /// dispatchers) is in place when the application hears its declaration
+    /// stands; a caller right after cannot race it. Hooks accumulate, and run
+    /// one after another in the order they were added.
     pub fn on_served(&self, hook: ServedHook) {
         self.inner
             .served_hooks
