@@ -688,8 +688,30 @@ impl Hold {
     /// Keeping the whole reservation instead let a holder pin the
     /// provider's day by asking for a large `max-tokens` and dropping each
     /// stream at once.
+    ///
+    /// Except a call the provider refused with an HTTP status before any
+    /// byte of a stream was read (`progress.refused`, M4 D): it gave the
+    /// call nothing and billed nothing, so the whole reservation is given
+    /// back. Not a hole: the reservation still bounds what is in flight,
+    /// a caller cannot make the provider refuse, and a budget bounds work
+    /// done. Everything else that ends without a usage frame (a connection
+    /// that failed after the request was sent, a stream cut mid-way, a
+    /// caller that left, a stream with no usage) is charged as above: the
+    /// provider may have billed it.
     async fn settle_estimate(&self, relayed: usize, progress: &Progress) {
         use std::sync::atomic::Ordering::Relaxed;
+        let refused = progress.refused.load(Relaxed);
+        if refused != 0 {
+            tracing::debug!(
+                provider = %self.provider,
+                model = %self.model,
+                status = refused,
+                reserved = self.reservation.total(),
+                "inference call refused by the provider (HTTP {refused}): nothing charged"
+            );
+            self.adjust(-self.reservation.total()).await;
+            return;
+        }
         let generated = relayed.saturating_add(progress.unseen.load(Relaxed));
         let estimated_output = i64::try_from(generated)
             .unwrap_or(i64::MAX)
@@ -1531,6 +1553,9 @@ mod tests {
         /// Send these, then repeat the last one every 10 ms until the client
         /// goes away (a model that keeps thinking).
         Keep(Vec<String>),
+        /// Answer with this HTTP status and no stream, with a `retry-after`
+        /// of so many seconds when given (M4 D, E).
+        Refuse(u16, Option<u64>),
     }
 
     /// An Anthropic Messages backend on loopback, for what `echo` never
@@ -1586,17 +1611,30 @@ mod tests {
                     let body: serde_json::Value =
                         serde_json::from_slice(&buf[head_end..head_end + length])
                             .unwrap_or_default();
+                    let answer = script(&body);
+                    if let Script::Refuse(status, retry_after) = &answer {
+                        let text = r#"{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}"#;
+                        let retry =
+                            retry_after.map_or(String::new(), |s| format!("retry-after: {s}\r\n"));
+                        let refusal = format!(
+                            "HTTP/1.1 {status} Refused\r\ncontent-type: application/json\r\n{retry}content-length: {}\r\nconnection: close\r\n\r\n{text}",
+                            text.len()
+                        );
+                        let _ = socket.write_all(refusal.as_bytes()).await;
+                        return;
+                    }
                     let header = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
                     if socket.write_all(header.as_bytes()).await.is_err() {
                         return;
                     }
                     let event = |data: &str| format!("data: {data}\n\n");
-                    match script(&body) {
+                    match answer {
                         Script::Answer(events) => {
                             for e in events {
                                 let _ = socket.write_all(event(&e).as_bytes()).await;
                             }
                         }
+                        Script::Refuse(..) => {}
                         Script::Keep(events) => {
                             for e in &events {
                                 let _ = socket.write_all(event(e).as_bytes()).await;
@@ -1779,6 +1817,93 @@ mod tests {
             seen.lock().unwrap()["system"],
             serde_json::json!([{"type": "text", "text": "You label feed items.", "cache_control": {"type": "ephemeral"}}])
         );
+    }
+
+    /// The kinds of the frames a completion's stream carried, in order.
+    async fn kinds(stream: crate::session::ByteStream) -> Vec<u8> {
+        tokio::time::timeout(Duration::from_secs(30), stream.collect::<Vec<_>>())
+            .await
+            .expect("the completion ends")
+            .iter()
+            .filter_map(|frame| frame.first().copied())
+            .collect()
+    }
+
+    /// M4 D: a call the provider refused with an HTTP status, no byte of a
+    /// stream read, is charged nothing: `state.tokens` and
+    /// `state.day_tokens` do not move, and a following call under a budget
+    /// that fits one call is admitted. (A 429 is waited out twice first,
+    /// E, and refused in the end.)
+    #[tokio::test]
+    async fn a_call_the_provider_refused_with_a_status_is_charged_nothing() {
+        for status in [429, 500, 401] {
+            let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let seen = asked.clone();
+            let backend = stand_in(move |_| {
+                if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 3 {
+                    Script::Refuse(status, None)
+                } else {
+                    answer(5, 5)
+                }
+            })
+            .await;
+            let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+            let grants = GrantStore::shared();
+            // Room for one call's reservation, not for two.
+            let token =
+                inference_grant(&grants, &format!("state.tokens < {}", HELLO_RESERVED + 10));
+            let (complete, _) =
+                InferenceProvider::new(grants.clone(), providers).native_for_grants();
+            let refused = kinds(
+                complete(token.clone(), stand_in_request(10))
+                    .await
+                    .expect("admitted"),
+            )
+            .await;
+            assert_eq!(refused, vec![2], "HTTP {status}: an error frame");
+            assert_eq!(counter(&grants, &token, "tokens"), 0, "HTTP {status}");
+            assert_eq!(counter(&grants, &token, "day_tokens"), 0, "HTTP {status}");
+            // Asked until it answers: 429 three times (E), the others once.
+            while asked.load(std::sync::atomic::Ordering::SeqCst) < 3 {
+                drain(
+                    complete(token.clone(), stand_in_request(10))
+                        .await
+                        .expect("admitted"),
+                )
+                .await;
+                assert_eq!(counter(&grants, &token, "tokens"), 0, "HTTP {status}");
+            }
+            let answered = complete(token.clone(), stand_in_request(10))
+                .await
+                .expect("a call that fits is admitted");
+            drain(answered).await;
+            assert_eq!(counter(&grants, &token, "tokens"), 10, "HTTP {status}");
+        }
+    }
+
+    /// M4 D, what stays: a stream the provider cut after `message_start`
+    /// (the provider may have billed) is charged its estimate, at least
+    /// the input it reported.
+    #[tokio::test]
+    async fn a_stream_cut_after_message_start_is_still_charged() {
+        let backend = stand_in(|_| {
+            Script::Answer(vec![
+                r#"{"type":"message_start","message":{"usage":{"input_tokens":5000,"output_tokens":1}}}"#.to_string(),
+            ])
+        })
+        .await;
+        let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+        let grants = GrantStore::shared();
+        let token = inference_grant(&grants, "state.tokens < 100000000");
+        let (complete, _) = InferenceProvider::new(grants.clone(), providers).native_for_grants();
+        drain(
+            complete(token.clone(), stand_in_request(10))
+                .await
+                .expect("admitted"),
+        )
+        .await;
+        let charged = counter(&grants, &token, "tokens");
+        assert!((5000..=5010).contains(&charged), "charged {charged}");
     }
 
     /// What was true and untested: a thinking model's thinking is in its

@@ -18,7 +18,7 @@
 //! environment entries let a headless daemon serve inference with no store.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, RwLock};
 
 use futures::Stream;
@@ -84,6 +84,11 @@ pub struct Progress {
     pub input: AtomicU64,
     /// Output tokens the provider reported so far.
     pub output: AtomicU64,
+    /// The HTTP status the provider refused the call with, before any byte
+    /// of a stream was read (0: not refused). Set in the one place each
+    /// backend checks the status ([`refused`]); the hold then charges
+    /// nothing (M4 D).
+    pub refused: AtomicU16,
 }
 
 /// [`ProviderConfig::max_output`] when the configuration leaves it unset.
@@ -292,6 +297,24 @@ pub fn redirect_host(response: &reqwest::Response) -> String {
 
 /// The one line for a provider that answered a redirect (any 3xx, 307 and
 /// 308 included): the status and the host it pointed to (host B 1).
+/// A provider's answer that is not a stream (any status but success: a
+/// redirect, which is never followed, a 4xx, a 5xx): what to say, and
+/// `progress.refused` set to the status. No byte of a stream was read, so
+/// the provider billed nothing for the call, and the hold charges nothing
+/// (M4 D). The one place each backend checks the status calls this; an
+/// error's words are not read for it.
+pub async fn refused(name: &str, response: reqwest::Response, progress: &Progress) -> String {
+    let status = response.status();
+    progress
+        .refused
+        .store(status.as_u16(), std::sync::atomic::Ordering::Relaxed);
+    if status.is_redirection() {
+        return redirect_refused(name, &response);
+    }
+    let text = response.text().await.unwrap_or_default();
+    format!("{name}: HTTP {status}: {text}")
+}
+
 pub fn redirect_refused(name: &str, response: &reqwest::Response) -> String {
     format!(
         "{name}: HTTP {}: the backend redirected to {}, and icanhaz does not follow redirects (its key would go along): check base_url",
@@ -943,13 +966,8 @@ mod openai {
             .send()
             .await
             .map_err(|e| format!("{}: {e}", provider.name))?;
-        if resp.status().is_redirection() {
-            return Err(super::redirect_refused(&provider.name, &resp));
-        }
         if !resp.status().is_success() {
-            let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(format!("{}: HTTP {status}: {text}", provider.name));
+            return Err(super::refused(&provider.name, resp, progress).await);
         }
         let mut parser = sse::Parser::default();
         let mut state = State::default();
@@ -1248,13 +1266,8 @@ mod anthropic {
             .send()
             .await
             .map_err(|e| format!("{}: {e}", provider.name))?;
-        if resp.status().is_redirection() {
-            return Err(super::redirect_refused(&provider.name, &resp));
-        }
         if !resp.status().is_success() {
-            let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(format!("{}: HTTP {status}: {text}", provider.name));
+            return Err(super::refused(&provider.name, resp, progress).await);
         }
         let mut parser = sse::Parser::default();
         let mut state = State::default();

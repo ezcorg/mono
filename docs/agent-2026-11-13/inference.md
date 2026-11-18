@@ -138,6 +138,22 @@ unchanged: it bounds the whole prompt, cached or not. The `echo`
 backend and OpenAI-compatible backends report no cache figures and
 count as before.
 
+**A call the provider refused with an HTTP status is charged nothing**
+(M4 D, from a live run under a rate limit: 19 answers of 429 had been
+charged 84,652 tokens of input reservation, for calls the provider
+billed nothing). When a backend's answer is any status but success (a
+4xx, a 5xx, a redirect, which is never followed) and no byte of a
+stream was read, the backend says so to the hold (`Progress::refused`,
+set where each backend checks the status, not read from the error's
+words), and the whole reservation is given back: `state.tokens` and
+`state.day_tokens` do not move; the debug line says "refused by the
+provider (HTTP 429): nothing charged". Not a hole: the reservation
+still bounds what is in flight, a caller cannot make the provider
+refuse, and a refused call is no work done. Everything else that ends
+without a usage frame is charged the estimate as before (a connection
+that failed after the request was sent, a stream cut mid-way, a caller
+that left, a stream with no usage): the provider may have billed it.
+
 ### The HTTP client's trust
 
 `reqwest` is built with `rustls-tls`: bundled webpki roots only, the
