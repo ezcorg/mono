@@ -328,8 +328,8 @@ tested and not reached `docs/agent-2026-11-13/designs-9/built.md` on
 that branch. Nothing in this document's tables depends on it, and the
 gates and the final pass here were run without it.
 
-As of 14:18Z it holds 72 commits (tip `739248ca`, the last code
-`33046042`; the bundle verified), 278 shots and has been read once by
+As of 14:35Z it holds 79 commits (tip `0457d87f`, the last code
+`a847fab5`; the bundle verified), 282 shots and has been read once by
 a fresh Opus reader as a user of the app, with one fix round after;
 then, at the operator's word (m107), the leftovers of P's first three
 picks, then "Comments A", then "Links B" (in part), each further pick
@@ -395,14 +395,18 @@ read by a fresh reader from its shots.
   word, the tab's glyph, then "+" (the count is then named "N more
   tabs, new tab"); at 480 in a split the panes read "Soil te…" and
   "Note…". [The floor is a token still at four characters.]
-- **Links B** (a third, fresh builder; `94f8bf47`, `fae054ad`,
-  `33046042`): the links panel opens closed as one summary row ("5
-  notes link here · 2 not written", a button with `aria-expanded`, the
-  panel's one Tab stop); Enter or Space opens it, ↓ goes into the rows,
-  ↑ on the first row comes back, Escape steps back a level at a time to
-  the note; a link to a note not written has a dashed ring, a dotted
-  underline and the words "not written", never faded (4.5:1, both
-  themes); a note's link to itself is a last row, "this note". [The
+- **Links B** (a third, fresh builder; `94f8bf47` to `a847fab5`): the
+  links panel is one summary row ("5 notes link here · 2 not written",
+  a button with `aria-expanded`, the panel's one Tab stop, in the
+  text's colour on a 28px row); it opens closed the first time and
+  **keeps its open state across reloads**; Enter or Space opens it, ↓
+  goes into the rows, ↑ on the first row comes back, Escape steps back
+  a level at a time to the note; with nothing to list the summary is
+  plain text, no control; a link to a note not written has a dashed
+  mark before its name, a dotted underline and the words "not written,
+  Enter makes it", never faded (4.5:1, both themes); a note's link to
+  itself is a last row, "this note" (no shot: the demo's vault has no
+  such note). [The
   sentence that holds each backlink is not shown: the vault's link
   index keeps only line numbers, so `@joinezco/vault` would have to
   change; "40 rows scroll, none is one line" follows from it and is
@@ -471,21 +475,35 @@ every `comments-*-after` retaken on the final code, with
 `comments-open-*` and `comments-overlap-*` added (no "before" for
 those two); Tab past the last card not fixed (above).
 
-**Gates there, on `c16e940a`** (after Comments A's round, 14:08Z): the
-editor's whole Chromium suite, 1,446 passed, 3 failed, 7 expected
-fails; eznote's `test:all`, 3 and 20 passed; typecheck clean. Two of
-the three are `codeblock-shadow` cases that fail on this branch too.
-The third, `live/components`' "a second fence as a tab",
-passes alone (62 of 62 in its file, on the tip and on the base's
-sources) but **has failed in every whole run since the branch's second
-half and in none before, and is not explained**: Alice's press on a ×
-is not heard, with no timeout; raising the test's frame for the press
-did not cure it (tried, removed), and it is a suggestion's reject
-button in a single editor, not a tab's ×. Whoever takes the branch
-should start there.
-Each fix has a test that failed first (some confirmed by reasoning, not
-by running the parent). Mission 8's `pane-bar.test.ts` cases run with
-the fold off, as a user gets it.
+**Links B's reader** (a fourth fresh reader, 14:24Z, from the shots;
+the demo was slow under a whole run, so it reached only an empty note
+live: "take it after these"; seven findings) and where each went: the
+panel forgot it had been opened (fixed, `754d16db`); the empty summary
+was a toggle (plain text now, `2972792c`); the closed summary had the
+weight of meta text and no shot (a row's weight, `befc0094`;
+`linksb-closed-*-after`); "not written" lost what to do ("not written,
+Enter makes it", `81aafc7b`); the dashed ring read as a focus ring (its
+own mark before the name, `a847fab5`); the backlink's sentence missing
+(not done, above); the self-link row in no shot (not done). This round
+was not read again.
+
+**Gates there, on the tip** (`0457d87f`, code `a847fab5`, 14:34Z, run
+by me): the editor's whole Chromium suite, **1,455 passed, 3 failed**,
+7 expected fails. Two of the three are `codeblock-shadow` cases that
+fail on this branch too. The third is a case of `live/components.test.ts`
+(this time "a fence named by a file"; in earlier whole runs "a second
+fence as a tab"): **one case of that file has failed in every whole
+run since the branch's second half and in none before, each passes
+when the file runs alone** (62 of 62, on the tip and on the base's
+sources), **and it is not explained**. What is known: a press on a
+suggestion's reject button in a single editor is not heard, with no
+timeout; raising the test's frame for the press did not cure it (tried,
+removed); the tabs' hidden × is not involved. Whoever takes the branch
+should start there. eznote's `test:all` (on `b576d1b1`, before Links
+B's last five small fixes): 3 and 20 passed. Typecheck clean on the
+tip. Each fix has a test that failed first (some confirmed by
+reasoning, not by running the parent). Mission 8's `pane-bar.test.ts`
+cases run with the fold off, as a user gets it.
 
 **To try it**: `git fetch /work/handoff/panes.bundle
 agent/panes-2026-11-18` into a clone that has this branch; in
