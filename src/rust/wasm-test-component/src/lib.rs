@@ -345,6 +345,8 @@ async fn probe_annotate(
                     AnnotationStatus::Denied => "denied",
                     AnnotationStatus::Failed => "failed",
                     AnnotationStatus::Unavailable => "unavailable",
+                    AnnotationStatus::Budget => "budget",
+                    AnnotationStatus::Unreachable => "unreachable",
                 };
                 let source = match o.source {
                     Some(AnnotationSource::Model) => "model",

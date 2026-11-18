@@ -130,7 +130,7 @@ const PLUGIN_WORLD: &str = r#"
 package witmproxy:declaration@0.1.0;
 
 world declaration {
-    import witmproxy:plugin/capabilities@0.0.9;
+    import witmproxy:plugin/capabilities@0.0.10;
 }
 "#;
 
@@ -146,11 +146,14 @@ world host {
 "#;
 
 /// What witmproxy declared up to mission 7: both in one world. Tests only.
+/// At the plugin WIT's version of this build (mission 7's was 0.0.9, which
+/// no longer resolves here): it stands for the shape, not the bytes, of
+/// that declaration.
 const COMBINED_FOR_TESTS: &str = r#"
 package witmproxy:declaration@0.1.0;
 
 world declaration {
-    import witmproxy:plugin/capabilities@0.0.9;
+    import witmproxy:plugin/capabilities@0.0.10;
     export witmproxy:host/plugin-storage@0.1.0;
     export witmproxy:host/plugins@0.1.0;
 }

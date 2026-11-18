@@ -732,10 +732,10 @@ The witmproxy plugin WIT interface is automatically published to [GitHub Contain
 
 ```sh
 # Fetch the WIT interface for plugin development
-wkg get --format wit witmproxy:plugin@0.0.9 --output plugin.wit
+wkg get --format wit witmproxy:plugin@0.0.10 --output plugin.wit
 ```
 
-What a plugin can ask for (`capability-kind` in `witmproxy:plugin@0.0.9`),
+What a plugin can ask for (`capability-kind` in `witmproxy:plugin@0.0.10`),
 and where its scope's `allow` is admitted:
 
 | Capability | Resource | Served by | `allow` is evaluated |

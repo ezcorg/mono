@@ -1,4 +1,4 @@
-package witmproxy:plugin@0.0.9;
+package witmproxy:plugin@0.0.10;
 
 interface capabilities {
     use wasi:http/types@0.3.0.{request, response};
@@ -146,14 +146,30 @@ interface capabilities {
         annotated,
         /// Not stored yet, and not ready within the wait: ask again later.
         pending,
-        /// Inference refused this item's batch (a budget, a model); `detail`
-        /// is the gate's sentence.
+        /// Inference refused this item's batch (a model, a clause over the
+        /// request, no inference grant); `detail` is the gate's sentence.
+        /// A spent budget is `budget`, not this.
         denied,
+        /// The model answered and its answer could not be used.
         failed,
         /// The annotator grant is gone (revoked, or never usable): what a
         /// call would have answered as `capability(unavailable)`, for work
         /// that went on in the background.
         unavailable,
+        /// The grant's own scope refused the item, and would have admitted
+        /// it had nothing been spent: a clause over what the grant has used
+        /// (`state.tokens`, `state.day_tokens`, `state.calls`, …). Since
+        /// 0.0.10.
+        budget,
+        /// No answer could be had from the model: the provider answered an
+        /// error or did not answer, or the host's call to icanhaz ended
+        /// without one. Since 0.0.10.
+        ///
+        /// TODO: `budget` and `unreachable` travel from icanhaz as fixed
+        /// prefixes of the outcome's `detail` (`icanhaz:annotate@0.1.0` has
+        /// no such cases); make them real cases there when that interface
+        /// next takes a version for its own reasons.
+        unreachable,
     }
 
     enum annotation-source { model, rules, store }

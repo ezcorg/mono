@@ -2766,9 +2766,13 @@ mod tests {
         let resolve = ezcap::env::resolve_package(&declared.wit).expect("a WIT package");
         // The plugin capabilities, whole: the resources' methods are what
         // the daemon's environments are built from.
-        let capabilities =
-            ezcap::env::find_interface(&resolve, "witmproxy:plugin", "capabilities", Some("0.0.9"))
-                .expect("the plugin capabilities");
+        let capabilities = ezcap::env::find_interface(
+            &resolve,
+            "witmproxy:plugin",
+            "capabilities",
+            Some("0.0.10"),
+        )
+        .expect("the plugin capabilities");
         assert!(
             resolve.interfaces[capabilities]
                 .functions

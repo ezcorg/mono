@@ -1,6 +1,6 @@
 [package]
 name = "witmproxy"
-version = "0.0.9"
+version = "0.0.10"
 edition = "2024"
 authors = ["Theodore Brockman <iam@theo.lol>"]
 description = "A WASM-in-the-middle proxy"
