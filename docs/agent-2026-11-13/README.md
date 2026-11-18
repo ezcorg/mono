@@ -328,8 +328,8 @@ tested and not reached `docs/agent-2026-11-13/designs-9/built.md` on
 that branch. Nothing in this document's tables depends on it, and the
 gates and the final pass here were run without it.
 
-As of 13:00Z it holds 49 commits (tip `b0e188cd`, the last code
-`ebfedcc7`; the bundle verified), 234 shots and has been read once by
+As of 13:22Z it holds 54 commits (tip `6f9c6779`, the last code
+`74da8f22`; the bundle verified), 238 shots and has been read once by
 a fresh Opus reader as a user of the app, with one fix round after;
 then, at the operator's word (m107), the leftovers of P's first three
 picks, each further pick read by a fresh reader from its shots.
@@ -365,10 +365,11 @@ picks, each further pick read by a fresh reader from its shots.
   closes a tab by Delete and finds one by letters. **Opt-in**
   (`createWorkspace({ foldTabs: true })`, the demo's `?tabs&fold`), off
   by default, so mission 8's three stages (C6) remain what a user gets
-  until the maintainer picks the fold. In a folded bar "+" gives its
-  room to the shown tab's name (the list has "New tab"). [The floor is
-  a token still at four characters; at 480 in a split the right pane's
-  shown tab, beside the theme switch, reads "N…".]
+  until the maintainer picks the fold. A folded bar gives way in order
+  before the shown tab's name goes under four characters: the count's
+  word, the tab's glyph, then "+" (the count is then named "N more
+  tabs, new tab"); at 480 in a split the panes read "Soil te…" and
+  "Note…". [The floor is a token still at four characters.]
 - **The strip's keys** (2.3): one Tab stop, arrows from the field's
   ends, Home and End, Delete with the focus kept, Escape to the note;
   Tab out closes the field's list; the strip keeps still when the field
@@ -377,8 +378,12 @@ picks, each further pick read by a fresh reader from its shots.
   passed as written: nothing to fix). **Finished** since the leftovers.
 - **The rail's surface** (1.4): the controls are off the rows, and the
   rail is drawn in its token's colour over the pane's height, every
-  row's text 4.5:1 or better on it in both themes. **Finished** since
-  the leftovers.
+  row's text 4.5:1 or better on it in both themes; the tree's "+" and
+  the rail's fold button show at rest where the rail lies over the note
+  (under 600px) and on screens with no hover. [Under 600px the rail is
+  a floating card that ends after its last row, a choice, not the
+  full-height column of 1.4; the current row's fill runs flush into
+  the rail's edge.]
 
 **Not started**: shipping Inter (1.6, an open question on P's page), comments A,
 links B, the menus' redesign, history A.
@@ -404,7 +409,27 @@ confuse the focus."
 | 8 | a click on a shrunk tab's end hits its hidden × and closes it; the tabs then widen under the pointer | fixed, `66dc2fd4`: widths held until the pointer leaves the strip; a × takes no click on a tab the pointer was not over before the press |
 | 9 | minor: the rail's fold button's Tab order; "+" and the chevron of the tree not visible at 700; Escape in the tree hides the tree; Escape after "New folder" keeps the folder | the Tab order fixed (`81903cb6`); Escape in the tree returns to the note and leaves the tree shown, and an unnamed new folder goes (`4f132af9`; two older tests that expected Escape to hide the tree changed on purpose); at 700 "+" and the chevron still show only on hover or focus: not done |
 
-**Gates there, on the last code** (`ebfedcc7`): the editor's whole
+**The leftovers' reader** (a second fresh reader, from the shots and
+the demo, 13:00Z: "take it after these"; six findings) and where each
+went: the right pane's 480 bar read "N…" and "New tab" was out of sight
+in a folded bar (both fixed, `c773d41d`; the test now uses the demo's
+insets); the tree's "+" and the fold button at rest (fixed for the
+overlaid rail and no-hover screens, `74da8f22`; at 700 with a mouse
+still on hover or focus); the 560 shots showed the note squeezed to
+250px (retaken in one state, **still so in the shots and not
+explained**: the rail's own test holds the note's width at 560, so it
+is the captured note's state, read by me as its comments' column; the
+Comments A pick starts there); the current row's fill and the
+divider's empty band (not done); the 560 rail said plainly to be a
+card (built.md). On the way the builder found and fixed a real bug of
+the fix round: **a tap on a pane tab's × did not close it** (finding
+8's guard counted only a pointer's move; a touch has none), `d7bf8561`,
+with a touch-press test.
+
+**Gates there.** After the leftovers' round (`adad36ff`): the touched
+suites 135 of 135, codeblock's `tab-strip.test.ts` 4 of 4, eznote's
+`test:all` 3 and 20, both typechecks clean. The whole suite was last
+run on `ebfedcc7`: the editor's whole
 Chromium suite, 1,430 passed, 5 failed. Two are `codeblock-shadow`
 cases that fail on this branch too; two (the emoji picker's grid, the
 history's key walk) timed out and passed alone right after (33 of 33 in
@@ -413,8 +438,9 @@ passes alone (62 of 62 in its file, on the tip and on the base's
 sources) but **has failed in every whole run since the branch's second
 half and in none before, and is not explained**: Alice's press on a ×
 is not heard, with no timeout; raising the test's frame for the press
-did not cure it (tried, removed). Whoever takes the branch should start
-there. eznote's `test:all`: 3 and 20 passed. Both typechecks clean.
+did not cure it (tried, removed), and it is a suggestion's reject
+button in a single editor, not a tab's ×. Whoever takes the branch
+should start there.
 Each fix has a test that failed first (some confirmed by reasoning, not
 by running the parent). Mission 8's `pane-bar.test.ts` cases run with
 the fold off, as a user gets it.
