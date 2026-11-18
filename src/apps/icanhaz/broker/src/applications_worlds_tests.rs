@@ -150,12 +150,12 @@ fn digest_of(d: &Daemon, token: &str) -> String {
 }
 
 /// Whether the daemon's route forwards a call on `interface` with `token`:
-/// what `provided_serve::route` and `gate` decide together, the gate's
-/// equality as it stands (the grant's digest is the one served now).
+/// what `provided_serve::route` and `gate` decide together, through the
+/// gate's own check ([`Served::admits_grant_of`]), not a copy of it.
 fn forwards(d: &Daemon, token: &str, interface: &str) -> bool {
     d.apps
         .provider(interface)
-        .is_some_and(|served| served.digest == digest_of(d, token))
+        .is_some_and(|served| served.admits_grant_of(Some(&digest_of(d, token))))
 }
 
 /// `proxy`'s own `request-for` of `kind`, and the digest the daemon named.

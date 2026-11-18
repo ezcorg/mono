@@ -950,6 +950,74 @@ async fn a_held_grant_is_forwarded_across_a_change_of_another_world() {
     d.stop().await;
 }
 
+/// Critique A5 1: the gate's equality is what refuses a grant checked
+/// against another declaration of the same interface, even when that
+/// declaration's signatures are the same and the grant's own scope would
+/// admit the call. `kvapp` declares its world again with other bytes (one
+/// more interface beside `kv`, `kv` untouched): the grant asked under the
+/// first is not forwarded, with the gate's sentence; one asked now is.
+#[tokio::test]
+async fn a_grant_on_other_bytes_of_the_same_signatures_is_refused_by_the_gate() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = ezcap::Keypair::generate().expect("key");
+    let d = start(dir.path(), &key, "embedded").await;
+    let (provider, _task) = ws_provider(&d, &key, Kv::default()).await;
+    let caller = Client::mux(&d.ws_url()).expect("url");
+    let before = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
+    Client::call(CALL, kv::set(&caller, (), &before, "k", "v"))
+        .await
+        .expect("forwarded")
+        .expect("set");
+
+    let text = format!("{KV_WIT}\ninterface unrelated {{ ping: func(); }}\n");
+    let mut resolve = wit_parser::Resolve::default();
+    let pkg = resolve.push_str("kv.wit", &text).expect("parses");
+    let moved = apps_client::declare(
+        &provider,
+        (),
+        &apps_client::Declaration {
+            wit: bytes::Bytes::from(wit_component::encode(&resolve, pkg).expect("encodes")),
+            ..kv_declaration()
+        },
+    )
+    .await
+    .expect("invoke declare")
+    .expect("declared");
+    let apps = d.apps.get().expect("the daemon runs");
+    assert_eq!(apps.provider(KV).expect("served").digest, moved);
+
+    let call = Client::call(CALL, kv::get(&caller, (), &before, "k")).await;
+    assert!(
+        matches!(call, Err(icanhaz_client::CallError::Unreachable(_))),
+        "a grant on the first bytes is refused: {call:?}"
+    );
+    let sentence = format!("the grant was checked against another declaration of {KV}");
+    let deadline = Instant::now() + START;
+    while !crate::provided_serve::FAILURES
+        .lock()
+        .expect("test lock")
+        .iter()
+        .any(|f| f.contains(&sentence))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "the gate's sentence was not logged"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let after = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
+    let got = Client::call(CALL, kv::get(&caller, (), &after, "k"))
+        .await
+        .expect("a grant asked now is forwarded")
+        .expect("get");
+    assert_eq!(
+        got.as_deref(),
+        Some("v"),
+        "the same provider, its data kept"
+    );
+    d.stop().await;
+}
+
 /// Host review of provided, item 4: a map (`list<tuple<string, T>>`) took
 /// the last of duplicate keys when bound for the clause, while the provider
 /// is handed every entry: `[host=evil, host=api.example.com]` passed

@@ -138,6 +138,12 @@ pub const DEADLINE: Duration = Duration::from_secs(10);
 /// (one attempt); a caller dribbling bytes is refused after this many.
 const MAX_DECODE_ATTEMPTS: usize = 32;
 
+/// Why each forwarded call failed, as this log says it: what a test reads
+/// to tell the gate's refusal from any other (the caller sees only an
+/// unanswered call).
+#[cfg(test)]
+pub(crate) static FAILURES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// The served functions of one declaration of one interface.
 struct Route {
     served: Served,
@@ -364,6 +370,8 @@ impl ProvidedServe {
                 match outcome {
                     Ok(Ok(())) => {}
                     Ok(Err(err)) => {
+                        #[cfg(test)]
+                        lock(&FAILURES).push(format!("{err:#}"));
                         tracing::info!(%instance, %func, "forwarded call failed: {err:#}")
                     }
                     Err(_) => {
@@ -528,7 +536,7 @@ impl ProvidedServe {
         // application declared changed WIT names another digest, and its
         // clause would read arguments laid out by the old one.
         anyhow::ensure!(
-            grant.request.declaration.as_deref() == Some(served.digest.as_str()),
+            served.admits_grant_of(grant.request.declaration.as_deref()),
             "the grant was checked against another declaration of {} than the one served now",
             served.interface
         );

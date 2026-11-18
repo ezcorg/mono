@@ -457,6 +457,19 @@ pub type DiscoveryHook = Arc<
         + Sync,
 >;
 
+impl Served {
+    /// The gate's equality (provided.md, "the gate does not move"): a call
+    /// is forwarded only on a grant whose recorded digest is this
+    /// declaration's, the one whose signatures decode the call. A grant
+    /// checked against other WIT of the interface (a declaration before the
+    /// application changed it) is refused, whatever its own scope says.
+    /// The host's gate (`provided_serve::gate`) asks this, and the broker's
+    /// tests ask the same function.
+    pub fn admits_grant_of(&self, declaration: Option<&str>) -> bool {
+        declaration == Some(self.digest.as_str())
+    }
+}
+
 /// Called with each interface a `declare` serves, and awaited before it
 /// replies ([`Applications::on_served`]).
 ///
