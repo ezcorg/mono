@@ -222,9 +222,15 @@ fn a_keychain_read_that_never_answers_is_the_one_error() {
         .resolve_password(&instance)
         .expect_err("refused");
     fake().stall_reads(&app, false);
-    assert!(started.elapsed() < std::time::Duration::from_secs(30), "bounded");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(30),
+        "bounded"
+    );
     let err = format!("{err:#}");
-    assert!(err.contains("keychain of the session that created it"), "{err}");
+    assert!(
+        err.contains("keychain of the session that created it"),
+        "{err}"
+    );
     assert!(err.contains("did not answer"), "{err}");
 }
 
@@ -240,7 +246,10 @@ fn a_service_install_creates_the_key_in_the_file() {
         db: db(dir.path(), None),
         ..Default::default()
     };
-    assert!(crate::cli::service::for_a_service(&mut config), "said: the file");
+    assert!(
+        crate::cli::service::for_a_service(&mut config),
+        "said: the file"
+    );
     config.db.resolve_password(&instance).expect("a key");
     assert_eq!(marker(dir.path(), &app).as_deref(), Some("file"));
     assert_eq!(item(&app), None, "not the keychain");
@@ -267,8 +276,14 @@ fn an_empty_or_unknown_marker_says_what_it_may_hold() {
             .expect_err("refused");
         let err = format!("{err:#}");
         assert!(err.contains("`keychain` or `file`"), "{content:?}: {err}");
-        assert!(!err.contains("DB_PASSWORD"), "{content:?}: no password advice: {err}");
-        assert!(!dir.path().join(format!("{app}.key")).exists(), "no key made");
+        assert!(
+            !err.contains("DB_PASSWORD"),
+            "{content:?}: no password advice: {err}"
+        );
+        assert!(
+            !dir.path().join(format!("{app}.key")).exists(),
+            "no key made"
+        );
     }
 }
 
@@ -281,4 +296,3 @@ fn an_explicit_choice_against_the_record_is_said() {
     assert!(choice_ignored(KeySourceChoice::File, "file").is_none());
     assert!(choice_ignored(KeySourceChoice::Auto, "keychain").is_none());
 }
-

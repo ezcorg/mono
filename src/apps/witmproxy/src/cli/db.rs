@@ -107,7 +107,8 @@ pub(crate) async fn run(command: &DbKeyCommands) -> Result<()> {
             // open the database with (`verify`).
             let moved = tokio::task::spawn_blocking(move || move_key(&db, &instance, &to, None))
                 .await
-                .context("run the move")??;
+                .context("run the move")?
+                .context("move the database's key")?;
             println!("{moved}");
             Ok(())
         }
@@ -398,10 +399,16 @@ mod tests {
                 })
                 .collect();
             mover.join().expect("joined").expect("moved");
-            readers.into_iter().map(|r| r.join().expect("joined")).unzip()
+            readers
+                .into_iter()
+                .map(|r| r.join().expect("joined"))
+                .unzip()
         });
         let ended = ended.lock().expect("unpoisoned").expect("the move ended");
-        assert!(started.iter().all(|s| *s < ended), "every reader began mid-move");
+        assert!(
+            started.iter().all(|s| *s < ended),
+            "every reader began mid-move"
+        );
         assert!(keys.iter().all(|k| *k == key));
         assert_eq!(label(&db_path, &instance), "file");
     }
@@ -421,10 +428,15 @@ mod tests {
         std::fs::write(crate::config::key_marker(dir, &app), "keychain\n").expect("hand-edited");
         {
             use ezdb::Keychain as _;
-            fake().set(&app, "database", "a-stale-key").expect("a stale item");
+            fake()
+                .set(&app, "database", "a-stale-key")
+                .expect("a stale item");
         }
         let err = move_key(&db_path, &instance, "file", None).expect_err("refused");
-        assert!(format!("{err:#}").contains("does not open the database"), "{err:#}");
+        assert!(
+            format!("{err:#}").contains("does not open the database"),
+            "{err:#}"
+        );
         assert_eq!(std::fs::read(&file).expect("still there"), real);
         assert_eq!(fake().accounts(&app), vec!["database".to_string()]);
         assert_eq!(label(&db_path, &instance), "keychain", "nothing changed");
@@ -450,8 +462,14 @@ mod tests {
         let err = move_key(&db_path, &instance, "file", None).expect_err("refused");
         let err = format!("{err:#}");
         assert!(err.contains("already holds another key"), "{err}");
-        assert!(err.contains("key file") && err.contains("keychain item"), "{err}");
-        assert_eq!(std::fs::read_to_string(&file).expect("kept"), "another-key\n");
+        assert!(
+            err.contains("key file") && err.contains("keychain item"),
+            "{err}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("kept"),
+            "another-key\n"
+        );
         assert_eq!(label(&db_path, &instance), "keychain");
     }
 

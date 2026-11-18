@@ -735,7 +735,8 @@ impl DbConfig {
                 }
                 let choice = KeySourceChoice::parse(self.db_key_source.as_deref())
                     .context("read --db-key-source")?;
-                let key = resolve_key(&dir, &self.db_path, &instance.keychain_app(), choice)?;
+                let key = resolve_key(&dir, &self.db_path, &instance.keychain_app(), choice)
+                    .context("resolve the database's key")?;
                 Ok(Secret::from(key.expose()))
             }
         }

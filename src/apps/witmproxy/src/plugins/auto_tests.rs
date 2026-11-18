@@ -1072,7 +1072,10 @@ async fn gone_with_no_icanhazd_is_none_and_a_daemon_back_is_stepped_up_to() {
     let asked = crate::plugins::rebind::ask_again(&registry, &root)
         .await
         .expect("nothing to ask");
-    assert!(asked.is_empty(), "the returning daemon holds its grants: {asked:?}");
+    assert!(
+        asked.is_empty(),
+        "the returning daemon holds its grants: {asked:?}"
+    );
     drop(registry);
     drop(running);
     daemon.stop().await;
@@ -1229,7 +1232,11 @@ async fn a_step_down_cut_between_copy_and_pin_finishes_at_the_next_start() {
     crate::plugins::mirror::forget_saved(&db)
         .await
         .expect("the copy removed");
-    assert_eq!(pin_of(&root, &home), Some(identity), "the pin survives the cut");
+    assert_eq!(
+        pin_of(&root, &home),
+        Some(identity),
+        "the pin survives the cut"
+    );
     let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at_with(&home, &db))
         .await
         .expect("witm starts")
@@ -1285,7 +1292,10 @@ async fn a_step_up_asks_the_new_daemon_once_for_what_it_holds_nothing_for() {
         .expect("bound")
         .expect("not none");
     assert!(running.daemon.is_none(), "the user's daemon");
-    assert!(crate::plugins::rebind::pending(&root), "the change is recorded");
+    assert!(
+        crate::plugins::rebind::pending(&root),
+        "the change is recorded"
+    );
     let registry = registry_over(&db, running.icanhaz.clone());
     registry.load_plugins().await.expect("loaded");
     crate::plugins::mirror::reconcile_once(registry.mirror().expect("a mirror"), &running.icanhaz)

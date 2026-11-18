@@ -1391,7 +1391,9 @@ impl ResolvedCli {
                 let (registry, app_dir) = (Arc::clone(&registry), app_dir.clone());
                 tokio::spawn(async move {
                     if let Err(err) = crate::plugins::rebind::ask_again(&registry, &app_dir).await {
-                        warn!("icanhaz: the installed plugins could not be asked for again: {err:#}");
+                        warn!(
+                            "icanhaz: the installed plugins could not be asked for again: {err:#}"
+                        );
                     }
                 });
             }

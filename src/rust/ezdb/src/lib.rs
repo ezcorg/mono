@@ -202,7 +202,9 @@ mod tests {
         let key = "a-key-that-must-not-be-logged-0123456789";
         let db = Db::from_path(dir.path().join("logged.db"), key).await?;
         sqlx::query("CREATE TABLE t (x)").execute(&db.pool).await?;
-        sqlx::query("SELECT COUNT(*) FROM t").fetch_one(&db.pool).await?;
+        sqlx::query("SELECT COUNT(*) FROM t")
+            .fetch_one(&db.pool)
+            .await?;
         db.pool.close().await;
         let text = String::from_utf8_lossy(
             &captured

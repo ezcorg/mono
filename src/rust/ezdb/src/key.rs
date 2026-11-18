@@ -577,7 +577,10 @@ impl MemoryKeychain {
 
     /// Make every `get` on `service` wait (`true`) until released (`false`).
     pub fn stall_reads(&self, service: &str, stall: bool) {
-        let mut stalled = self.stalled.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut stalled = self
+            .stalled
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if stall {
             stalled.insert(service.to_string());
         } else {
@@ -588,7 +591,10 @@ impl MemoryKeychain {
     /// Make `get` of `service`'s `database` item return another secret than
     /// it holds (the probe's own items read back true).
     pub fn lie_on_reads(&self, service: &str, lie: bool) {
-        let mut lying = self.lying.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut lying = self
+            .lying
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if lie {
             lying.insert(service.to_string());
         } else {
@@ -598,7 +604,8 @@ impl MemoryKeychain {
 
     /// Make the fake's collection locked (`true`) or not, for every service.
     pub fn lock_collection(&self, locked: bool) {
-        self.locked.store(locked, std::sync::atomic::Ordering::SeqCst);
+        self.locked
+            .store(locked, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Make every `set` on `service` fail (`true`) or not.
@@ -674,7 +681,13 @@ impl Keychain for MemoryKeychain {
             && account == "database";
         Ok(items
             .get(&(service.to_string(), account.to_string()))
-            .map(|secret| if lying { format!("{secret}-not") } else { secret.clone() }))
+            .map(|secret| {
+                if lying {
+                    format!("{secret}-not")
+                } else {
+                    secret.clone()
+                }
+            }))
     }
 
     fn set(&self, service: &str, account: &str, secret: &str) -> Result<(), keyring::Error> {
@@ -966,9 +979,9 @@ pub fn move_key(
         return Err(e);
     }
     // 3. The marker: from here the new source is the database's.
-    if let Err(e) = inject(MoveStep::Marker).and_then(|()| {
-        write_marker(marker, target.label()).map_err(marker_io)
-    }) {
+    if let Err(e) = inject(MoveStep::Marker)
+        .and_then(|()| write_marker(marker, target.label()).map_err(marker_io))
+    {
         undo(target);
         return Err(e);
     }
@@ -1226,4 +1239,3 @@ mod tests {
         set_keychain(std::sync::Arc::new(PlatformKeychain));
     }
 }
-

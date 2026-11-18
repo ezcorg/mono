@@ -194,8 +194,8 @@ mod tests {
         std::fs::write(other.join("icanhazd"), b"another").expect("another");
         let path = std::env::join_paths([Path::new("relative"), &other, &profile]).expect("PATH");
         let stable = dir.path().join("opt/icanhazd");
-        let installed_at = std::env::join_paths([stable.as_path(), Path::new("not-absolute")])
-            .expect("a list");
+        let installed_at =
+            std::env::join_paths([stable.as_path(), Path::new("not-absolute")]).expect("a list");
         let tray = dir.path().join("Applications/icanhaz");
         std::fs::create_dir_all(&tray).expect("the tray's");
         let previous = vec![

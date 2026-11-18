@@ -183,12 +183,16 @@ fn parent_passes(home: &Path) -> Result<(), String> {
     let meta = std::fs::metadata(parent)
         .map_err(|err| format!("its parent {} cannot be read ({err})", parent.display()))?;
     if !meta.is_dir() {
-        return Err(format!("its parent {} is not a directory", parent.display()));
+        return Err(format!(
+            "its parent {} is not a directory",
+            parent.display()
+        ));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
-        let own = crate::own_uid().map_err(|err| format!("this process's uid is unknown ({err})"))?;
+        let own =
+            crate::own_uid().map_err(|err| format!("this process's uid is unknown ({err})"))?;
         if meta.uid() != own {
             return Err(format!(
                 "its parent {} is owned by uid {}, not {own}",
@@ -494,13 +498,19 @@ mod install_doubt_tests {
         let dir = tempfile::tempdir().expect("tempdir");
         chmod(dir.path(), 0o700);
         // The parent passes: gone.
-        assert!(matches!(installed(&dir.path().join("home")), Installed::Gone(_)));
+        assert!(matches!(
+            installed(&dir.path().join("home")),
+            Installed::Gone(_)
+        ));
         // A sticky world-writable parent (`/tmp`): anyone could have removed
         // it, or never made it.
         let tmp = dir.path().join("tmp");
         std::fs::create_dir(&tmp).expect("dir");
         chmod(&tmp, 0o1777);
-        is_doubt(&installed(&tmp.join("home")), "a sticky world-writable parent");
+        is_doubt(
+            &installed(&tmp.join("home")),
+            "a sticky world-writable parent",
+        );
         // A parent writable by its group.
         let shared = dir.path().join("shared");
         std::fs::create_dir(&shared).expect("dir");

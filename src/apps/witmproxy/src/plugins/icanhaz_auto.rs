@@ -123,7 +123,8 @@ pub async fn resolve(search: &Search<'_>) -> Result<Resolution> {
              user's daemon (set HOME, or ICANHAZ_DATA_DIR to an absolute path)",
             search.home.display()
         )];
-        return without_user_daemon(search, "the icanhaz home is relative".to_string(), warnings);
+        return without_user_daemon(search, "the icanhaz home is relative".to_string(), warnings)
+            .context("resolve the rest of the table");
     }
     // The pin is keyed by the canonical socket path
     // (`icanhaz_client::normalized_address`), so `x/../.icanhaz` or a
@@ -206,7 +207,8 @@ pub async fn resolve(search: &Search<'_>) -> Result<Resolution> {
                             socket.display()
                         ),
                         Vec::new(),
-                    )?;
+                    )
+                    .context("resolve the rest of the table")?;
                     resolution.gone = Some(Gone {
                         socket: socket.clone(),
                         pinned: identity,

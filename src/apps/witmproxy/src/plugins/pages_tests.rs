@@ -1498,4 +1498,3 @@ fn a_backslash_in_a_page_path_is_refused() {
     assert!(crate::web::plugin_pages::page_request("/a/b", None).is_some());
     assert!(crate::web::plugin_pages::page_request("/", None).is_some());
 }
-
