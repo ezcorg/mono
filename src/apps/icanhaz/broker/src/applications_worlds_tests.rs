@@ -590,6 +590,41 @@ world declaration {
     assert!(forwards(&d, &fresh, PLUGINS), "and not after the switch");
 }
 
+/// Critique A5 6: a stored row whose bytes do not hash to its digest
+/// (its key and its `digest` agree, its `wit` is other bytes) is dropped
+/// at restore, with its row, rather than standing under a name it is not.
+#[tokio::test]
+async fn a_row_whose_bytes_are_not_its_digest_is_dropped_at_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open_db(&dir).await;
+    let identity = ezcap::Keypair::generate().unwrap();
+    let key = ezcap::Keypair::generate().unwrap();
+    let configured = [("proxy", key.public())];
+    drop(start(&db, &identity, &configured, Consent::AutoApprove).await);
+    let claimed = format!("sha256:{:x}", Sha256::digest(b"other bytes"));
+    let row = serde_json::json!({
+        "digest": claimed,
+        "kinds": [PLUGIN_KV],
+        "opaque": [],
+        "seq": 1,
+        "wit": base64::engine::general_purpose::STANDARD.encode(encoded(&[], PLUGIN_WORLD)),
+    });
+    let key_name = format!("appdecl:proxy:{claimed}");
+    db.state_set("broker", &key_name, &serde_json::to_vec(&row).unwrap())
+        .await
+        .unwrap();
+    let mut d = start(&db, &identity, &configured, Consent::AutoApprove).await;
+    assert!(d
+        .apps
+        .state()
+        .declarations
+        .get("proxy")
+        .is_none_or(HashMap::is_empty));
+    assert_eq!(db.state_get("broker", &key_name).await.unwrap(), None);
+    let s = bind(&mut d, "proxy", &key).await;
+    assert!(own_grant(&s, PLUGIN_KV).await.is_err());
+}
+
 #[test]
 fn a_world_is_read_from_the_bytes() {
     assert_eq!(

@@ -927,6 +927,14 @@ impl Applications {
                         continue;
                     }
                 };
+                // A row is its digest's only if its bytes hash to it: the
+                // world, the environments and every grant's check are read
+                // from these bytes under that name.
+                if format!("sha256:{:x}", Sha256::digest(&wit)) != digest {
+                    tracing::warn!(%app, %digest, "a stored declaration's bytes are not its digest's; dropped");
+                    stale.push(key);
+                    continue;
+                }
                 let mut decl = decl;
                 // Its world, from its own bytes: rows carry none.
                 decl.world = world_of(&wit);
