@@ -539,4 +539,23 @@ describe("eznote's title row", () => {
     }
     expect(found).toEqual([]);
   });
+
+  // m100 H5: the toggle's buttons and the window controls are drawn
+  // smaller than a 24px target (the row's gap bounds their boxes), so each
+  // takes a press over 24px of height: a press 11.5px above or below its
+  // centre lands on it.
+  it("takes a press over 24px of height on each toggle button and window control", async () => {
+    const { app } = await windowWith(900, [["a.md", "b.md"]], false, { mode: "plain", layout: UBUNTU });
+    const found: string[] = [];
+    for (const button of app.querySelectorAll<HTMLElement>(".theme-toggle button, .window-control")) {
+      const r = button.getBoundingClientRect();
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      for (const dy of [-11.5, 0, 11.5]) {
+        const hit = document.elementFromPoint(x, y + dy)?.closest("button");
+        if (hit !== button) found.push(`${button.getAttribute("aria-label")}: a press ${dy}px from its centre lands on ${hit?.getAttribute("aria-label") ?? hit?.className ?? "nothing"}`);
+      }
+    }
+    expect(found).toEqual([]);
+  });
 });

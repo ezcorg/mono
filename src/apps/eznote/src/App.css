@@ -158,6 +158,17 @@ body {
   opacity: 0.72;
   transition: background-color 120ms ease, opacity 120ms ease, color 120ms ease;
 }
+/* Drawn 20px tall (the row's gap bounds the box), a press is taken over
+   24px: the button reaches 2px past its box above and below, invisibly
+   (m100 H5). */
+.window-control {
+  position: relative;
+}
+.window-control::after {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+}
 .window-control > svg {
   width: 14px;
   height: 14px;
@@ -213,10 +224,10 @@ body {
   justify-content: center;
   width: 24px;
   /* As tall as the toggle inside its padding, whatever the glyph's font
-     says: a taller face overflows its button, it does not grow the row. */
+     says: a taller face overflows its button (not clipped: the button's
+     press area reaches past its box, below), it does not grow the row. */
   height: auto;
   min-height: 0;
-  overflow: hidden;
   padding: 0;
   border: none;
   border-radius: 4px;
@@ -228,6 +239,18 @@ body {
   cursor: pointer;
   outline: none;
   transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+/* As the window controls: the buttons are drawn 16px tall inside the
+   toggle's 20px, and take a press over 24px (4px past the box above and
+   below, over the toggle's padding and the row's gap, invisibly). */
+.theme-toggle button {
+  position: relative;
+}
+.theme-toggle button::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
 }
 
 .theme-toggle button:hover {
