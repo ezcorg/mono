@@ -1,0 +1,14 @@
+{
+ "height": 28,
+ "padTop": "5px",
+ "padBottom": "5px",
+ "padStart": "24px",
+ "padEnd": "8px",
+ "radius": "4px",
+ "gap": "6px",
+ "lineHeight": "18px",
+ "fontSize": "13px",
+ "nameLeft": 64,
+ "iconLeft": 42,
+ "iconWidth": 16
+}

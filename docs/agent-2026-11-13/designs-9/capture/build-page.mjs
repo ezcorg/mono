@@ -216,7 +216,9 @@ function frames(files, captions) {
     return `<div class="grid g${Math.min(files.length, 4)} small">${files.map((f, i) => figure(f, captions[i])).join('')}</div>`
 }
 
-const helpers = { figure, fourShots, rowsTable, consistencyTable, keyboard, compare, tokenTable, sysCompare, sysTable, sysKeys, walkTable, frames, pw, pic, esc, contrast, parseColor, exists, m, ms }
+const anatomyFile = path.join(shots, 'state-anatomy.json')
+const anatomy = fs.existsSync(anatomyFile) ? JSON.parse(fs.readFileSync(anatomyFile, 'utf8')) : null
+const helpers = { anatomy, figure, fourShots, rowsTable, consistencyTable, keyboard, compare, tokenTable, sysCompare, sysTable, sysKeys, walkTable, frames, pw, pic, esc, contrast, parseColor, exists, m, ms }
 const sections = content.sections(helpers)
 const nav = sections.map((s) => `<li><a href="#${s.id}">${esc(s.title)}</a>${s.children ? `<ol>${s.children.map((c) => `<li><a href="#${c.id}">${esc(c.title)}</a></li>`).join('')}</ol>` : ''}</li>`).join('')
 const html = `<!doctype html>

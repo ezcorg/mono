@@ -599,6 +599,7 @@ export const intro = () => {
     return `
 <h1>eznote's panes: what is wrong, and what to do instead</h1>
 <p class="lede">Mission 9, item P: proposals only; nothing here changes shipped code. <b>One question for you first:</b> your list names “the overview”, and no pane in the editor or eznote has that name. I read it as <i>the vault seen whole</i> (what a new tab, browsing at <code>/</code> and an empty vault show) and proposed for that in 2.8; if you meant something else, say what, and that section is redone.</p>
+<p class="lede"><b>Second round</b> (<a href="#round2">section 0</a>): pick 1 written as one style sheet and shot <b>in the real app</b> beside today's, measured (every row 28px, every contrast AA, the ring on each key); the system as a spec a builder can build from, with real renders of each state; and pane bar A, the rail and history A as <b>working prototypes</b>, walked by the keys. The first round follows below it.</p>
 <div class="answer"><h2 style="margin-top:0;border:0;padding:0">What I would build first</h2>
 <ol>
 <li><b>The system's colours and rows</b> (section 1), <b>${first[0][2]} h</b>. White on the accent fails AA (3.36:1 light, 2.87:1 dark), so do the accent as text (3.36:1) and the muted grey (3.95:1). One row height, one current mark, one focus ring for every pane, and every later proposal is cheaper on top of it.</li>
@@ -653,6 +654,59 @@ export const round2 = (h) => ({
 ${h.sysTable([['Outline', 'outline'], ['File tree', 'files'], ['Links', 'links'], ['History (entry shown)', 'history-shown'], ['Selection menu', 'selection-menu'], ['Block menu', 'block-menu'], ['Palette', 'palette'], ['Tab strip (8 tabs)', 'tabs8']])}
 <h4>The keyboard walked with the override: does what has the focus draw a ring?</h4>
 ${h.sysKeys()}`,
+        },
+        {
+            id: 'r2-spec',
+            title: '0.4 The system as a spec',
+            html: `<p>What a builder builds pick 1 from. Every value is in <code>system/override.css</code>, which is this spec as CSS; every picture in this section is a render of the real demo with that sheet injected (<code>capture/states.mjs</code>), not a mock-up.</p>
+<h3>Tokens</h3>
+<p>New, and the existing ones whose values change. Ratios computed (WCAG 2; text 4.5, a ring or bar 3).</p>
+${h.tokenTable([
+    ['--ezco-mde-ink-muted (new)', '#6b6b70', '#a1a1aa', 'secondary text; also the new value of <code>--ezco-mde-context-menu-item-color-muted</code>, which was a 50% alpha (3.95:1)', [['on the note', '#6b6b70', '#ffffff', '#a1a1aa', '#1e1e1e', 4.5], ['on the rail', '#6b6b70', '#f4f4f6', '#a1a1aa', '#29292d', 4.5], ['on a current row', '#6b6b70', '#e3effc', '#a1a1aa', '#1f3347', 4.5]]],
+    ['--ezco-mde-accent-ink (new); --ezco-mde-link-color (changed in light)', '#1a6fbf', '#54a8f2', 'the accent as text', [['on the note', '#1a6fbf', '#ffffff', '#54a8f2', '#1e1e1e', 4.5]]],
+    ['--ezco-mde-accent-strong (new); menus\' and the palette\'s chosen row', '#1a6fbf', '#1d6fd0', 'a fill under white text', [['white on it', '#ffffff', '#1a6fbf', '#ffffff', '#1d6fd0', 4.5]]],
+    ['--ezco-mde-row-current-bg (new)', '#e3effc', '#1f3347', '“you are here”', [['ink on it', '#1d1d1f', '#e3effc', '#e4e4e7', '#1f3347', 4.5]]],
+    ['--ezco-mde-row-current-bar (new)', '#1a6fbf', '#3b9eef', 'the current mark\'s 3px bar', [['on the tint', '#1a6fbf', '#e3effc', '#3b9eef', '#1f3347', 3], ['on the rail', '#1a6fbf', '#f4f4f6', '#3b9eef', '#29292d', 3]]],
+    ['--ezco-mde-rail-bg (new)', '#f4f4f6', '#29292d', 'the start side\'s surface', [['ink on it', '#1d1d1f', '#f4f4f6', '#e4e4e7', '#29292d', 4.5]]],
+    ['--ezco-mde-focus-ring (new)', '0 0 0 2px accent', '0 0 0 2px accent', 'the one focus ring', [['on the note', '#2490e9', '#ffffff', '#3b9eef', '#1e1e1e', 3], ['on the rail', '#2490e9', '#f4f4f6', '#3b9eef', '#29292d', 3]]],
+    ['--ezco-mde-row-height, -row-line (new); -row-pad-y, -row-pad-x (changed)', '28, 18; 5, 8 px', 'same', 'one row: 5 + 18 + 5 (pad-y was 7, pad-x 10)', []],
+    ['--ezco-mde-motion (new)', '120ms ease-out', 'same', 'the one transition (hover and current fills)', []],
+])}
+<h3>The row's anatomy</h3>
+<div class="pair"><div>${h.figure('state-current-light.png', 'the open note in the tree, real, 1×')}${h.figure('state-focus-light.png', 'the next row with the keyboard on it')}</div>
+<table class="measure"><tbody>${(() => { const a = h.anatomy; return a ? [['height', `${a.height}px`], ['padding top / bottom', `${a.padTop} / ${a.padBottom}`], ['line height, type', `${a.lineHeight}, ${a.fontSize} the chrome's face`], ['padding end', a.padEnd], ['padding start', `${a.padStart} (8 + 16 a level)`], ['icon column', `${a.iconWidth}px wide, at ${Math.round(a.iconLeft)}px`], ['gap icon → name', a.gap + ' (the tree\'s own; menus 10px: one value, 8px, is the spec)'], ['name starts at', `${Math.round(a.nameLeft)}px`], ['corner', a.radius], ['current bar', '3px, inset, at the row\'s start'], ['focus ring', '2px, inset, the accent']].map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('') : '<tr><td>not measured</td></tr>' })()}</tbody></table></div>
+<h3>The states</h3>
+<table class="measure"><thead><tr><th>state</th><th>light</th><th>dark</th><th>the rule</th></tr></thead><tbody>
+${[['rest', 'ink (or the muted ink for secondary rows), no fill'], ['hover', 'the faint fill (<code>--ezco-mde-context-menu-item-bg-hover</code>), 120ms; never a bar'], ['current', 'the tint and the 3px bar; ink unchanged; outranks hover'], ['selected (a menu\'s or the palette\'s chosen row)', 'the strong accent under white'], ['focus (by a key)', 'the 2px ring alone, inside the row; with current, both'], ['disabled', 'the muted ink, not opacity (opacity took the text under 3:1)']].map(([st, rule]) => `<tr><th>${st}</th><td>${h.figure(`state-${st.split(' ')[0]}-light.png`, st)}</td><td>${h.figure(`state-${st.split(' ')[0]}-dark.png`, st)}</td><td>${rule}</td></tr>`).join('')}
+</tbody></table>
+<p class="status">Selected and disabled are rows of the real block menu; disabled was set on one by the script (no row is disabled in this note), and drawn by the sheet.</p>
+<h3>Empty and error states</h3>
+<p>One muted sentence where the first row would be: what would appear and how to make it. An error: one line in ink after a 2px danger rule, what failed in the reader's words, the one act that helps. The sentences are section 1's table; drawn in the prototypes:</p>
+<div class="grid g3">${h.pic('proto-rail-empty-light-wide.png', 'the rail: an empty vault, no headings')}${h.pic('proto-history-empty-light-wide.png', 'history: no saved versions')}${h.figure('mock-settings-error-a-light-wide.png', 'an error (settings A, a mock-up)')}</div>
+<h3>What a pane must not do</h3>
+<ul>
+<li>Draw a heading (C4); a control that chooses or filters may name its choices.</li>
+<li>Use the note's face for its own words, or mono for anything but code.</li>
+<li>Fill a row with the accent to say “here”; white on the accent (3.36:1) is for nothing.</li>
+<li>Show hover and focus the same way, or focus without a ring.</li>
+<li>Draw a row of another height than 28px (24px in a list that says it is dense).</li>
+<li>Colour a glyph by file type, or show a glyph on every row.</li>
+<li>Move the note's column when it opens, closes or fills.</li>
+<li>Show nothing when asked for and empty; show a “Created” or any made-up entry.</li>
+<li>Be more than one Tab stop (a list is one stop; the arrows move inside it).</li>
+</ul>
+<h3>How to tell it is done (each could be a test)</h3>
+<ol>
+<li>Every row in the outline, the tree, the links, history and every menu is 28px tall (bounding box, both themes).</li>
+<li>Every text colour in those panes is 4.5:1 or more on what it is drawn on (computed, alpha laid over), both themes; the palette's and menus' chosen rows included.</li>
+<li>The current row's bar is 3:1 or more on its tint, and the current row's background differs from the hover fill.</li>
+<li>Pressing Tab from the note reaches each pane in one stop; ↑/↓ then move inside it; the focused row's computed box-shadow holds the 2px ring.</li>
+<li>No pane contains a heading element or a role="heading".</li>
+<li>No row's font family is the note's or the mono face (code windows excepted).</li>
+<li>With each pane opened and closed, the note's first line keeps its left edge (±0.5px).</li>
+<li>Each pane, asked for on an empty note or vault, shows one line of text.</li>
+</ol>
+<p>The capture's <code>measure.mjs</code> (rows, computed style, <code>contrast()</code>) and its keyboard walk are the core of 1, 2, 3 and 4.</p>`,
         },
         {
             id: 'r2-protos',

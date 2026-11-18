@@ -125,6 +125,8 @@
 .ezco-mde-comment-card:focus-visible {
   outline: none;
   box-shadow: var(--ezco-mde-focus-ring) inset;
+  /* The ring alone says "the keyboard is here" (the app also filled it). */
+  background: transparent;
 }
 .ezco-mde-sidebar-link.is-active:focus-visible,
 .ezco-mde-files-item.is-current:focus-visible,
