@@ -328,10 +328,12 @@ tested and not reached `docs/agent-2026-11-13/designs-9/built.md` on
 that branch. Nothing in this document's tables depends on it, and the
 gates and the final pass here were run without it.
 
-As of 12:37Z it holds 43 commits (tip `0713cd7f`, the last code
-`bff8fc68`; the bundle verified), 218 shots and has been read once by
-a fresh Opus reader as a user of the app, with one fix round after. `built.md` on that branch opens with
-the same account, item by item.
+As of 13:00Z it holds 49 commits (tip `b0e188cd`, the last code
+`ebfedcc7`; the bundle verified), 234 shots and has been read once by
+a fresh Opus reader as a user of the app, with one fix round after;
+then, at the operator's word (m107), the leftovers of P's first three
+picks, each further pick read by a fresh reader from its shots.
+`built.md` on that branch opens with the same account, item by item.
 
 **Finished** (built, a test that failed first, shots before and after):
 
@@ -363,16 +365,20 @@ the same account, item by item.
   closes a tab by Delete and finds one by letters. **Opt-in**
   (`createWorkspace({ foldTabs: true })`, the demo's `?tabs&fold`), off
   by default, so mission 8's three stages (C6) remain what a user gets
-  until the maintainer picks the fold. [The floor is a token still at
-  four characters; at 480 in a split, beside the theme switch, the
-  shown tab is still its glyph alone.]
+  until the maintainer picks the fold. In a folded bar "+" gives its
+  room to the shown tab's name (the list has "New tab"). [The floor is
+  a token still at four characters; at 480 in a split the right pane's
+  shown tab, beside the theme switch, reads "N…".]
 - **The strip's keys** (2.3): one Tab stop, arrows from the field's
   ends, Home and End, Delete with the focus kept, Escape to the note;
   Tab out closes the field's list; the strip keeps still when the field
-  takes the focus and after a close by the pointer. [The focus order
-  from pane to pane is unchecked.]
-- **The rail's surface** (1.4): the controls are off the rows. [The
-  surface's colour is a token only.]
+  takes the focus and after a close by the pointer; the focus order
+  across two panes, by Tab and by the pointer, is held by a test (it
+  passed as written: nothing to fix). **Finished** since the leftovers.
+- **The rail's surface** (1.4): the controls are off the rows, and the
+  rail is drawn in its token's colour over the pane's height, every
+  row's text 4.5:1 or better on it in both themes. **Finished** since
+  the leftovers.
 
 **Not started**: shipping Inter (1.6, an open question on P's page), comments A,
 links B, the menus' redesign, history A.
@@ -392,23 +398,26 @@ confuse the focus."
 | 2 | Delete on a tab dropped the focus to the page | fixed, `e33e8298`: the tab in its place, else the field |
 | 3 | two menus open at once when Tab left the field | fixed, `debcc07e` |
 | 4 | the strip jumped when the field took the focus | fixed, `1b9571a2`: the field keeps its width until something is typed |
-| 5 | at 480 in a split the count took the shown tab's name | half-done, `c9182d3e`: the count shortens to "N ▾"; the left pane shows "S…", the right pane beside the theme switch is still its glyph alone |
+| 5 | at 480 in a split the count took the shown tab's name | fixed as far as the width allows, `c9182d3e` and `6b953207`: the count shortens to "N ▾" and "+" leaves a folded bar; the left pane's tab reads "Soil…", the right pane's beside the theme switch "N…" |
 | 6 | the fold's list cannot close a tab; no type-ahead | fixed, `bff8fc68`: Delete closes the row's tab and keeps the list open; letters find a row |
 | 7 | End lands on "+", not the last tab | fixed, `f4035b0d` |
 | 8 | a click on a shrunk tab's end hits its hidden × and closes it; the tabs then widen under the pointer | fixed, `66dc2fd4`: widths held until the pointer leaves the strip; a × takes no click on a tab the pointer was not over before the press |
-| 9 | minor: the rail's fold button's Tab order; "+" and the chevron of the tree not visible at 700; Escape in the tree hides the tree; Escape after "New folder" keeps the folder | the Tab order fixed (`81903cb6`); the rest not done |
+| 9 | minor: the rail's fold button's Tab order; "+" and the chevron of the tree not visible at 700; Escape in the tree hides the tree; Escape after "New folder" keeps the folder | the Tab order fixed (`81903cb6`); Escape in the tree returns to the note and leaves the tree shown, and an unnamed new folder goes (`4f132af9`; two older tests that expected Escape to hide the tree changed on purpose); at 700 "+" and the chevron still show only on hover or focus: not done |
 
-**Gates there, on the final code** (`bff8fc68`, after the fix round):
-the editor's whole Chromium suite, 1,428 passed, 3 failed, 7 expected
-fails. Two of the three are `codeblock-shadow` cases that fail on this
-branch too. The third, `live/components`' "a second fence as a tab",
-passed alone (62 of 62 in its file, on the tip and on the base's
-sources) but has failed in every whole run since the branch's second
-half and in none before: counted as load, not explained. eznote's
-`test:all`: 3 and 20 passed. Both typechecks clean. Each fix of the
-round has a test that failed first (some confirmed by reasoning, not by
-running the parent). Mission 8's `pane-bar.test.ts` cases run with the
-fold off, as a user gets it.
+**Gates there, on the last code** (`ebfedcc7`): the editor's whole
+Chromium suite, 1,430 passed, 5 failed. Two are `codeblock-shadow`
+cases that fail on this branch too; two (the emoji picker's grid, the
+history's key walk) timed out and passed alone right after (33 of 33 in
+their files). The fifth, `live/components`' "a second fence as a tab",
+passes alone (62 of 62 in its file, on the tip and on the base's
+sources) but **has failed in every whole run since the branch's second
+half and in none before, and is not explained**: Alice's press on a ×
+is not heard, with no timeout; raising the test's frame for the press
+did not cure it (tried, removed). Whoever takes the branch should start
+there. eznote's `test:all`: 3 and 20 passed. Both typechecks clean.
+Each fix has a test that failed first (some confirmed by reasoning, not
+by running the parent). Mission 8's `pane-bar.test.ts` cases run with
+the fold off, as a user gets it.
 
 **To try it**: `git fetch /work/handoff/panes.bundle
 agent/panes-2026-11-18` into a clone that has this branch; in
