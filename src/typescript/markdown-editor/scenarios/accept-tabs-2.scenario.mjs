@@ -772,10 +772,12 @@ export const scenarios = [
             t.log('in view at the end', JSON.stringify(first))
             t.expect(first.overflows && first.atLimit && first.names.length > 2, 'the strip overflows, scrolled to its very end, shrunk tabs in view')
             const moved = []
+            const clicked = []
             for (const name of first.names) {
                 await toEnd()
                 const before = await look(name)
                 if (!before.atLimit || before.left === null) continue
+                clicked.push(name)
                 await tabOf(page, 0, name).click()
                 await wsWhen(page, (ws) => ws.groups[0].file === name, `${name} shown`)
                 // After the strip's own second look (80 ms), where it keeps
@@ -788,6 +790,9 @@ export const scenarios = [
                 t.log(name, JSON.stringify({ before, after }))
                 if (Math.abs(after.left - before.left) > 3) moved.push(`${name}: ${Math.round(before.left)}px, now ${Math.round(after.left)}px (scroll ${before.scroll} then ${after.scroll})`)
             }
+            // m104 H8: the loop skips a tab not in view or a strip not at its
+            // limit; it must not pass on nothing.
+            t.expect(clicked.length >= first.names.length - 1, `tabs clicked at the very end: ${clicked.length} of ${first.names.length} (${clicked.join(', ')})`)
             t.eq(moved, [], 'each clicked tab stays where it was, the strip at its very end')
             await t.shots('strip-after-click')
         },
