@@ -115,6 +115,58 @@ const TAB_KEYS: KeyPath[] = ['keys.newTab', 'keys.closeTab', 'keys.nextTab', 'ke
 
 let workspaces = 0
 
+// ==============================================================================
+// The strip held under the pointer across a switch (m92 H9, m9 U1)
+// ==============================================================================
+
+/** Room added at a strip's inline end so its scroll can be held there, by
+ *  strip: the inline-end padding it had without it. */
+const heldStrips = new WeakMap<HTMLElement, number>()
+
+/**
+ * Scroll `strip` so `field` (the tab just shown, now the field) starts at
+ * `left`, where its tab stood when it was pressed. Each tab's toolbar has
+ * its own strip, so the scroll is carried over as the place, not as a
+ * number. At the strip's very end the place can lie past the strip's
+ * limit: the field is a different width from the field the other strip
+ * had (`strip-9.md` against `strip-10.md`), so this strip is shorter, the
+ * browser clamps its scroll, and the strip moved under the pointer by the
+ * difference (H9, in Chromium and Firefox alike). So the shortfall is
+ * given to the strip as room at its inline end (padding, which counts in
+ * a scroller's overflow), and the scroll set again. The room goes as the
+ * strip is scrolled back from its end, never more than keeps the scroll
+ * where it is, so nothing jumps when it goes.
+ */
+function holdStrip(strip: HTMLElement, field: Element, left: number) {
+    const base = heldStrips.get(strip) ?? (parseFloat(getComputedStyle(strip).paddingInlineEnd) || 0)
+    const room = (px: number) => {
+        heldStrips.set(strip, base)
+        strip.style.paddingInlineEnd = px > 0.5 ? `${base + px}px` : ''
+        if (px <= 0.5) heldStrips.delete(strip)
+    }
+    // The room another switch left, gone first: this place is measured
+    // from the strip as it is.
+    if (heldStrips.has(strip)) room(0)
+    const off = () => field.getBoundingClientRect().left - left
+    strip.scrollLeft += off()
+    const short = off()
+    if (Math.abs(short) <= 0.5) return
+    room(Math.abs(short))
+    strip.scrollLeft += off()
+    if (strip.dataset.held) return
+    strip.dataset.held = '1'
+    // Scrolled back from the end: the room no longer needed goes, as much
+    // as leaves the scroll where it is.
+    strip.addEventListener('scroll', () => {
+        const held = heldStrips.get(strip)
+        if (held === undefined) return
+        const extra = (parseFloat(strip.style.paddingInlineEnd) || held) - held
+        const fromStart = Math.abs(strip.scrollLeft)
+        const needed = fromStart + strip.clientWidth - (strip.scrollWidth - extra)
+        if (needed < extra - 0.5) room(Math.max(0, needed))
+    }, { passive: true })
+}
+
 export function createWorkspace(options: WorkspaceOptions): Workspace {
     const root = options.element
     const prefix = `ws${++workspaces}`
@@ -239,7 +291,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             // had none), so the place read next is the one it keeps.
             strip?.dispatchEvent(new Event(TAB_STRIP_MEASURE_EVENT))
             const field = next.bar.querySelector('.cm-toolbar-input-container')
-            if (stood && strip && field) strip.scrollLeft += field.getBoundingClientRect().left - stood.left
+            if (stood && strip && field) holdStrip(strip, field, stood.left)
             shownView = next
             say({ type: 'show', pane, editor: next.editor })
             if (hadFocus) focusInto(pane)

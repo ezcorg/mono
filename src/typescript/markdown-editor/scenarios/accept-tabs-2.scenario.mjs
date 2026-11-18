@@ -733,12 +733,13 @@ export const scenarios = [
             // Fourteen: the tabs shrink before the strip scrolls (m8 C6),
             // and nine now fit at their floors.
             for (let n = 1; n <= 14; n++) await newTabWith(t, page, 0, `strip-${n}.md`)
-            // Scrolled back a little from its end (as by the wheel): at the
-            // very end the strip cannot hold a tab in place whose field is
-            // wider than it was as a tab (the field's floor is fourteen
-            // characters, a tab's four), the scroll being at its limit.
-            // The strip settled first (it keeps its field in view a moment
-            // after each change, and would undo the scroll).
+            // At the strip's very end (its scroll at its limit, where the
+            // strip settles after the last tab opened): the tab clicked is
+            // the last shrunk one wholly in view, the one nearest the end
+            // (m92 H9: a tab there turns into the field, which is wider
+            // than the tab was, and the strip, at its limit, moved under
+            // the pointer). The strip settled first (it keeps its field in
+            // view a moment after each change).
             let last = null
             await waitFor(page, async () => {
                 const now = await page.evaluate((shown) => { const s = eval(shown)(0).querySelector('.cm-toolbar-strip'); return `${s.scrollLeft} ${s.scrollWidth}` }, SHOWN_PANEL)
@@ -748,28 +749,46 @@ export const scenarios = [
                 for (let i = 0; i < 6; i++) await frames(page)
                 return same
             }, 10000, 'the strip still')
-            await page.evaluate((shown) => { eval(shown)(0).querySelector('.cm-toolbar-strip').scrollLeft -= 120 }, SHOWN_PANEL)
             await page.mouse.move(5, 5)
             await frames(page)
-            const at = () => page.evaluate((shown) => {
+            // Every shrunk tab wholly in view, from the end, each clicked
+            // with the strip at its very end again.
+            const look = (name) => page.evaluate(([shown, name]) => {
                 const panel = eval(shown)(0)
                 const strip = panel.querySelector('.cm-toolbar-strip')
-                const tab = [...panel.querySelectorAll('.cm-toolbar-tab:not(.cm-toolbar-tab-add)')].find((b) => b.textContent.includes('strip-6.md'))
                 const s = strip.getBoundingClientRect()
-                return { overflows: strip.scrollWidth > strip.clientWidth, scroll: strip.scrollLeft, left: tab?.getBoundingClientRect().left ?? null, inView: !!tab && tab.getBoundingClientRect().left >= s.left && tab.getBoundingClientRect().right <= s.right }
-            }, SHOWN_PANEL)
-            const before = await at()
-            t.log('before', JSON.stringify(before))
-            t.expect(before.overflows && before.inView, 'the strip overflows, strip-6.md in view')
-            await tabOf(page, 0, 'strip-6.md').click()
-            await wsWhen(page, (ws) => ws.groups[0].file === 'strip-6.md', 'strip-6.md shown')
-            await frames(page)
-            const after = await page.evaluate((shown) => {
-                const panel = eval(shown)(0)
-                return { scroll: panel.querySelector('.cm-toolbar-strip').scrollLeft, left: panel.querySelector('.cm-toolbar-input-container').getBoundingClientRect().left }
-            }, SHOWN_PANEL)
-            t.log('after', JSON.stringify(after))
-            t.expect(Math.abs(after.left - before.left) <= 3, `the clicked tab stays where it was (${Math.round(before.left)}px, now ${Math.round(after.left)}px; the strip's scroll ${before.scroll} then ${after.scroll})`)
+                const tabs = [...panel.querySelectorAll('.cm-toolbar-tab:not(.cm-toolbar-tab-add)')]
+                const label = (b) => (b.querySelector('.cm-toolbar-tab-label')?.textContent ?? b.textContent).trim()
+                const whole = tabs.filter((b) => { const r = b.getBoundingClientRect(); return r.left >= s.left - 0.5 && r.right <= s.right + 0.5 })
+                const tab = name ? tabs.find((b) => label(b) === name) : null
+                const atLimit = Math.abs(strip.scrollLeft - (strip.scrollWidth - strip.clientWidth)) <= 1
+                return { overflows: strip.scrollWidth > strip.clientWidth, atLimit, scroll: strip.scrollLeft, names: whole.map(label).reverse(), left: tab?.getBoundingClientRect().left ?? null }
+            }, [SHOWN_PANEL, name])
+            const toEnd = async () => {
+                await page.evaluate((shown) => { const s = eval(shown)(0).querySelector('.cm-toolbar-strip'); s.scrollLeft = s.scrollWidth }, SHOWN_PANEL)
+                for (let i = 0; i < 12; i++) await frames(page)
+            }
+            const first = await look(null)
+            t.log('in view at the end', JSON.stringify(first))
+            t.expect(first.overflows && first.atLimit && first.names.length > 2, 'the strip overflows, scrolled to its very end, shrunk tabs in view')
+            const moved = []
+            for (const name of first.names) {
+                await toEnd()
+                const before = await look(name)
+                if (!before.atLimit || before.left === null) continue
+                await tabOf(page, 0, name).click()
+                await wsWhen(page, (ws) => ws.groups[0].file === name, `${name} shown`)
+                // After the strip's own second look (80 ms), where it keeps
+                // the field in view.
+                for (let i = 0; i < 12; i++) await frames(page)
+                const after = await page.evaluate((shown) => {
+                    const panel = eval(shown)(0)
+                    return { scroll: panel.querySelector('.cm-toolbar-strip').scrollLeft, left: panel.querySelector('.cm-toolbar-input-container').getBoundingClientRect().left }
+                }, SHOWN_PANEL)
+                t.log(name, JSON.stringify({ before, after }))
+                if (Math.abs(after.left - before.left) > 3) moved.push(`${name}: ${Math.round(before.left)}px, now ${Math.round(after.left)}px (scroll ${before.scroll} then ${after.scroll})`)
+            }
+            t.eq(moved, [], 'each clicked tab stays where it was, the strip at its very end')
             await t.shots('strip-after-click')
         },
     },
