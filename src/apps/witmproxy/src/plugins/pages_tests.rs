@@ -1413,14 +1413,14 @@ impl Admin {
 }
 
 /// `..`, `%2e%2e`, `%2f`, `//`, a trailing slash, `%00` and a 4 KiB path in
-/// a page path, sent raw. The rule, as built: the page path is the raw
-/// rest of the request target after `/api/plugins/<ns>/<name>/pages`,
-/// passed on as sent, percent-encoding and dot segments untouched (the
-/// server resolves nothing), so the plugin sees exactly the spelling the
-/// caller wrote and its scope judges that spelling; over 1024 bytes is the
-/// fixed 404 with no plugin asked. What none of them does: reach another
-/// route, another plugin or the admin API. Each answer carries the page
-/// route's CSP (it came from the page route), and plugin `b` is never run.
+/// a page path, sent raw (critique A 14 rewrote this table: the host used
+/// to pass them all through). The rule: the host refuses, with the fixed
+/// 404 and no plugin asked, a dot segment (`.` or `..`, raw or with `%2e`
+/// in any case), `%2f`, `%5c`, a backslash, `%00`, an empty segment
+/// (`//`) and a path over 1024 bytes. Anything else reaches the named
+/// plugin with exactly the spelling sent (a trailing slash included). None
+/// reaches another route, another plugin or the admin API: every answer
+/// carries the page route's CSP, and `b` never runs.
 #[tokio::test]
 async fn dot_segments_and_encoded_slashes_in_a_page_path() {
     let (registry, _dir) = registry().await;
@@ -1440,18 +1440,25 @@ async fn dot_segments_and_encoded_slashes_in_a_page_path() {
     // (the page path as sent, what plugin `a` sees as its path, or `None`
     // for the fixed 404 with no plugin asked)
     let rows: &[(&str, Option<&str>)] = &[
-        ("/a/../b", Some("/a/../b")),
-        ("/%2e%2e/x", Some("/%2e%2e/x")),
-        ("/%2E%2E/x", Some("/%2E%2E/x")),
-        ("/a%2fb", Some("/a%2fb")),
-        ("//a", Some("//a")),
+        ("/a/b", Some("/a/b")),
         ("/a/", Some("/a/")),
-        ("/a%00b", Some("/a%00b")),
+        ("/a%20b", Some("/a%20b")),
+        ("/a/../b", None),
+        ("/./a", None),
+        ("/%2e%2e/x", None),
+        ("/%2E%2E/x", None),
+        ("/.%2e/x", None),
+        ("/a%2fb", None),
+        ("/a%2Fb", None),
+        ("/a%5cb", None),
+        ("//a", None),
+        ("/a//b", None),
+        ("/a%00b", None),
         // Out of `a`'s pages towards `b`'s, and towards the admin API.
-        ("/../../b/pages/x", Some("/../../b/pages/x")),
-        ("/%2e%2e/%2e%2e/b/pages/x", Some("/%2e%2e/%2e%2e/b/pages/x")),
-        ("/../../../../api/tenants", Some("/../../../../api/tenants")),
-        ("/..%2f..%2f..%2ftenants", Some("/..%2f..%2f..%2ftenants")),
+        ("/../../b/pages/x", None),
+        ("/%2e%2e/%2e%2e/b/pages/x", None),
+        ("/../../../../api/tenants", None),
+        ("/..%2f..%2f..%2ftenants", None),
         (long.as_str(), None),
     ];
     let mut ran = 0;
@@ -1482,3 +1489,13 @@ async fn dot_segments_and_encoded_slashes_in_a_page_path() {
         assert_eq!(runs(&registry, "test/b"), 0, "{what}: never `b`");
     }
 }
+
+/// A raw backslash cannot be sent through hyper's request target; the rule
+/// that refuses it, directly (critique A 14).
+#[test]
+fn a_backslash_in_a_page_path_is_refused() {
+    assert!(crate::web::plugin_pages::page_request("/a\\b", None).is_none());
+    assert!(crate::web::plugin_pages::page_request("/a/b", None).is_some());
+    assert!(crate::web::plugin_pages::page_request("/", None).is_some());
+}
+

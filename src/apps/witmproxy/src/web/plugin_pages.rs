@@ -118,7 +118,7 @@ impl PageAnswer {
 /// https://pages.witm.invalid<path>[?query]`, the fixed headers, no body.
 /// `None` when either is over its bound or is not a valid URI part.
 pub fn page_request(path: &str, query: Option<&str>) -> Option<WasiRequest> {
-    if !path.starts_with('/') || path.len() > MAX_PAGE_PATH {
+    if !path.starts_with('/') || path.len() > MAX_PAGE_PATH || !plain_path(path) {
         return None;
     }
     if query.is_some_and(|q| q.len() > MAX_PAGE_QUERY) {
@@ -143,6 +143,31 @@ pub fn page_request(path: &str, query: Option<&str>) -> Option<WasiRequest> {
     let request = builder.body(Full::new(Bytes::new())).ok()?;
     let (request, _io) = WasiRequest::from_http(wasmtime_wasi_http::default_hooks(), request);
     Some(request)
+}
+
+/// Whether a page path (from its leading `/`, still percent-encoded) has
+/// only plain segments (critique A 14): none that is `.` or `..` (raw or
+/// with `%2e` in any case), none holding an encoded slash or backslash
+/// (`%2f`, `%5c`), a backslash, or an encoded NUL (`%00`), and no empty
+/// segment but a trailing one (`//`). The plugin would otherwise get to
+/// interpret dot segments and encoded separators itself; refused here,
+/// before it sees the request, with the fixed 404.
+fn plain_path(path: &str) -> bool {
+    let rest = path.strip_prefix('/').unwrap_or(path);
+    let segments: Vec<&str> = rest.split('/').collect();
+    let last = segments.len().saturating_sub(1);
+    segments.iter().enumerate().all(|(n, segment)| {
+        let lower = segment.to_ascii_lowercase();
+        let dots = lower.replace("%2e", ".");
+        let empty_inside = segment.is_empty() && n != last;
+        !(empty_inside
+            || dots == "."
+            || dots == ".."
+            || lower.contains("%2f")
+            || lower.contains("%5c")
+            || lower.contains("%00")
+            || segment.contains('\\'))
+    })
 }
 
 /// The page path of a request to this route: what follows

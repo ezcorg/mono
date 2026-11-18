@@ -992,13 +992,14 @@ on first run; no product code changed.
   scoped `true` for requests and responses runs once for each through
   the chain (the control) and not at all for another plugin's page.
 - `dot_segments_and_encoded_slashes_in_a_page_path`: sent raw (no
-  client-side URL parsing), `a/../b`, `%2e%2e`, `a%2fb`, `//a`, a
-  trailing slash, `%00`, and climbs towards another plugin's pages and
-  `/api/tenants` each reach the named plugin with exactly the spelling
-  sent: the server resolves no dot segment and decodes nothing in the
-  page path, so the plugin's scope judges what the caller wrote. A
-  4 KiB path is the fixed 404, no plugin asked. Every answer carries the
-  page route's CSP, and the other plugin never ran.
+  client-side URL parsing). Corrected in mission 8's fix round (critique
+  A 14): A4 had found the host passing `..`, `%2e%2e`, `%2f`, `//` and
+  `%00` through to the plugin and wrote that down instead of fixing it.
+  The host now refuses, with the fixed 404 and no plugin asked, a dot
+  segment (raw or `%2e` in any case), `%2f`, `%5c`, a backslash, `%00`
+  and an empty segment (`//`); a trailing slash and anything else reach
+  the plugin as sent. A 4 KiB path is the fixed 404. Every answer
+  carries the page route's CSP, and the other plugin never ran.
 
 ### The live run of the notice (2026-11-16, 23:20 to 23:30Z)
 
