@@ -21,7 +21,7 @@ provider's API unless its calls are already stored (they are: see
   field), without streaming.
 - **The items are what ytfilter sends.** `collect.js` loads real,
   logged-out YouTube pages in Chromium; `corpus.py` reads every response
-  with ytfilter's own `asks` example (`Feed::parse`, `distinct_items`,
+  with the YouTube plugin's own `asks` example (`Feed::parse`, `distinct_items`,
   `ask_for`) and keeps only the resulting `annotation-item`s.
 - **The reference** for a rubric is the strongest model the key lists
   (Claude Fable 5.2), judging each item **alone** with the shipped solo
@@ -44,18 +44,17 @@ provider's API unless its calls are already stored (they are: see
 | `lib.py` | the API client (retries with jittered backoff, the served model checked), the call store, the ledger, prices |
 | `run.py` | the experiments (below) |
 | `usage_proxy.py` | a recording relay, for checking the daemon's accounting against the API's own `usage` |
-| `results/calls/*.jsonl` | every call made: what was asked for (by digest and item ids), the reply, `usage`, dollars, latency, attempts |
-| `results/*.json`, `results/judge/`, `results/hostile/`, `results/caching/` | the summaries the note's tables are made from |
+| `results/calls/*.jsonl.gz` | every call made: what was asked for (by digest and item ids), the reply, `usage`, dollars, latency, attempts |
+| `results/*.json`, `results/hostile/`, `results/caching/` | the summaries the note's tables are made from (`results/judge/`, 25 MB of per-item answers, is rebuilt by `regen.sh` and not kept in git) |
+| `build-kit.sh`, `regen.sh` | build the two programs; rewrite every summary from the stored calls (the list of what was run) |
 
 ## Running it
 
-    # once: the two programs the harness calls (seconds to build)
-    CARGO_TARGET_DIR=tmp/eval-target cargo build --release \
-        --package annotate-core --example evalkit \
-        --package witmproxy-plugin-ytfilter --example asks
-
     cd src/apps/icanhaz/capabilities/annotate/eval
-    python3 -I run.py report          # the tables, from what is stored: free
+    ./build-kit.sh                    # once: the two programs the harness calls (seconds)
+    ./regen.sh 0                      # every summary from the stored calls: free, ten minutes
+                                      # (a cap of 0 dollars: nothing can be sent)
+    python3 -I run.py report          # the tables again, from the summaries: free
     python3 -I run.py ledger          # what every experiment cost
     python3 -I run.py q15             # why a batch and a solo call disagree
 

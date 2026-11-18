@@ -610,7 +610,10 @@ def score(ref, answers, ids, asked=None):
     return rates(counts(ref, answers, ids, asked))
 
 
-MAX_CONFIRMATIONS = 8  # `confirm.rs`: at most this many solo calls an `annotate` call
+# The component's cap on solo calls an `annotate` call as it was when the
+# corpus was measured (`confirm.rs`; twenty since). The "first-load" rows
+# are computed with it: they are what made the case for raising it.
+CAP_WHEN_MEASURED = 8
 
 
 def shipped(batch, solo, groups=None, cap=None):
@@ -978,7 +981,7 @@ def analyse(j):
         asked_b = set(rep.get("asked", {}).get("batch", b)) | set(b)
         asked_s = set(rep.get("asked", {}).get("solo", s_)) | set(s_)
         settled, confirmed, _ = shipped({"answers": b}, {"answers": s_})
-        first, first_confirmed, pending = shipped({"answers": b}, {"answers": s_}, groups=groups, cap=MAX_CONFIRMATIONS)
+        first, first_confirmed, pending = shipped({"answers": b}, {"answers": s_}, groups=groups, cap=CAP_WHEN_MEASURED)
         for mode, answers, asked in (("batch", b, asked_b), ("solo", s_, asked_s), ("shipped", settled, asked_b), ("first-load", first, asked_b)):
             m = modes.setdefault(mode, {"all": [], "clear": [], "near": [], "split": [], "per_group": [[0] * 6 for _ in groups], "extra": []})
             m["all"].append(counts(ref, answers, ids, asked))

@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import ssl
 import subprocess
 import threading
@@ -296,6 +297,13 @@ def served_as_asked(asked, served):
     return long.startswith(short) and len(tail) == 9 and tail[0] == "-" and tail[1:].isdigit()
 
 
+def scrub(text):
+    """An error's text without what names the account: the provider's
+    request ids. (The rows keep no response header either: the
+    rate-limit headers carry the organisation's limits.)"""
+    return re.sub(r"req_[A-Za-z0-9]+", "req_…", text)
+
+
 def text_of(message):
     return "".join(b.get("text", "") for b in message.get("content", []) if b.get("type") == "text")
 
@@ -331,7 +339,7 @@ def run_calls(exp, jobs, ledger, workers=16, extra=None):
         try:
             message, ms, attempts, limits = post_messages(body, ledger)
         except Exception as e:  # recorded, never scored
-            store.error({"key": job["key"], "meta": job.get("meta"), "model": job["model"], "error": str(e)[:800], "ts": time.time()})
+            store.error({"key": job["key"], "meta": job.get("meta"), "model": job["model"], "error": scrub(str(e)[:800]), "ts": time.time()})
             return
         usage = message.get("usage", {})
         # The model that answered must be the model asked (an alias may
@@ -357,7 +365,6 @@ def run_calls(exp, jobs, ledger, workers=16, extra=None):
                 "usd": round(usd, 6),
                 "ms": ms,
                 "attempts": attempts,
-                "limits": limits if attempts > 1 else None,
                 "ts": round(time.time(), 1),
             }
         )

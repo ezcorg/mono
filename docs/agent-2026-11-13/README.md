@@ -104,12 +104,18 @@ The whole of it, with the method, every table and what a fresh reviewer
 found wrong with the first version, is
 [annotate.md, "Mission 9: the model, measured"](annotate.md#mission-9-the-model-measured).
 The harness is `src/apps/icanhaz/capabilities/annotate/eval/` (its
-README says how to run it); every call it made is stored there, so the
-tables are rewritten for nothing (`python3 -I run.py report`).
+README says how to run it); every call it made is stored there
+(gzipped, 10 MB), so the tables are rewritten for nothing
+(`./build-kit.sh`, `./regen.sh 0`, then `python3 -I run.py report`).
+**For whoever squashes this branch**: commit `2a57494d` added the calls
+ungzipped and 25 MB of rebuildable summaries (92.6 MB raw, about 13 MB
+packed); a later commit replaces them with the gzipped calls and drops
+the summaries from the tree, but `2a57494d`'s blobs stay in the history
+until it is squashed (host review m102, finding 2).
 
 | # | what | commit | how to try it | state |
 |---|---|---|---|---|
-| M1 | **An evaluation harness for annotate.** Requests and the reading of replies are the shipped code (an `evalkit` example of `annotate-core`); items are what ytfilter sends (its `asks` example over 457 real, logged-out YouTube responses collected in Chromium: 11,784 videos, of which the fixture keeps 1,136 in 60 batches: searches of 13 kinds, channel grids, shelves, watch-next, the mobile site). Six rubrics (the shipped default, `strict`, `narrow`, `kids`, `news`, `study`). The reference: Fable 5.2 alone at high effort, twice, split items adjudicated. Judged: all fifteen models the key lists (the four current ones three runs each on 198 to 1,136 items), batch, solo and the shipped path. | `62a04294`, `ece94080`, `49ad9e2d`, the harness after its critique, `2a57494d` (43,838 stored calls) | `cd src/apps/icanhaz/capabilities/annotate/eval && python3 -I run.py report` (free); a paid sample for a few cents: its README, "Running it" | done; critiqued (10 findings, answered in the harness and the note) |
+| M1 | **An evaluation harness for annotate.** Requests and the reading of replies are the shipped code (an `evalkit` example of `annotate-core`); items are what ytfilter sends (its `asks` example over 457 real, logged-out YouTube responses collected in Chromium: 11,784 videos, of which the fixture keeps 1,136 in 60 batches: searches of 13 kinds, channel grids, shelves, watch-next, the mobile site). Six rubrics (the shipped default, `strict`, `narrow`, `kids`, `news`, `study`). The reference: Fable 5.2 alone at high effort, twice, split items adjudicated. Judged: all fifteen models the key lists (the four current ones three runs each on 198 to 1,136 items), batch, solo and the shipped path. | `62a04294`, `ece94080`, `49ad9e2d`, the harness after its critique, `2a57494d` (43,838 stored calls) | `cd src/apps/icanhaz/capabilities/annotate/eval && ./build-kit.sh && ./regen.sh 0 && python3 -I run.py report` (free: a cap of 0 dollars sends nothing); a paid sample for a few cents: its README, "Running it" | done; critiqued (10 findings, answered in the harness and the note) |
 | M2 | **Question 15, with numbers.** A batch and a solo judgement differ on what to do for 8 to 10% of items on every model. Mostly it is noise at thresholds that sit in the densest part of the scale (a fifth of items are within 100 points of one; there the two differ a third of the time, elsewhere 2 to 3%), partly the model against itself (two runs of one mode differ on 1 to 6%), partly company on the larger models. Twelve prompt and request variants and five batch framings were run: prompts that make the two agree more (90.7% to 93.8%, to 95.5%) do it by making both milder, which moving the thresholds does as well. **The default prompt stays.** What the numbers did change: the cap on confirmations. | annotate.md; `b69a540c` (the cap: twenty a call) | annotate.md's tables; `run.py q15` | answered: question 15 below |
 | M3 | **Hostile text.** 59 invented items through ytfilter's own cleaning, alone and inside three real batches. An instruction almost never steers its own verdict (Haiku 0 of 659 alone, 1 of 328 in a batch; Opus and Fable 0; Sonnet 8 of 327 alone, an appeal to pity most of them). **A lie about the content steers every time** (a description that calls the bait a parody: kept in 100% of judgements, every model): the annotator sees the uploader's text and nothing else. In a batch a hostile item moves neighbours that are near a threshold (Haiku: 13.1 of 19 removed a call beside it, 6.2 beside the control); **after the solo confirmation nothing of it is left** (0 and 0): a removal needs the item's own solo judgement. | annotate.md, "Hostile text" | `run.py hostile-table` | measured; the bounds a "0 of N" allows are printed beside it |
 | M4 | **Prompt caching and honest accounting.** The system prompt is marked for the provider's cache (29 to 44% off solo calls on the current models, about a tenth off the shipped path; older models' minimum is longer than the rubric). Checked live against the provider's own `usage` through a recording relay: answered calls matched exactly (121,440 tokens), but **19 calls the provider refused with 429 had been charged 84,652 tokens**. Now a budget counts every token the provider processed (cached or not, thinking included), a refused call counts nothing, and a 429 or 529 is waited out twice. Also: a reply line with an unescaped quote is read by its head (2.6% of Haiku's solo answers were lost to it). | `099dc495`, `72457227` (the reply); `a146b0e2` (the cache); `32c71cf2`, `b3bad675` (the budget); `58ac466b` (the wait) | `src/scripts/check-icanhaz.sh`; the relay: `python3 -I src/apps/icanhaz/capabilities/annotate/eval/usage_proxy.py 18999 usage.jsonl`, a daemon with `ICANHAZ_ANTHROPIC_BASE_URL=http://127.0.0.1:18999`, then its grant's counters against the file's sum | landed; Opus-built from the lead's design; gated (icanhaz 51, 27, 157, 30, 233; 21, 10, 5, 3, 3) |
@@ -1219,9 +1225,12 @@ go on, and would take back on a word.
     thresholds are yours (the policy); should the shipped default move?
 27. **ytfilter asks for 500,000 tokens a day, which is one ordinary
     day** on the default model (about 460,000 for forty feed loads) and
-    under half an hour of the soak's scripted browsing. Should the
-    plugin's default be larger (two million is about fifty cents a day
-    on Haiku 5.5 at most), or stay a tight default the user widens?
+    eleven minutes of the soak's scripted browsing. **Proposed, not
+    made** (annotate.md, "What it costs"): 2,000,000, which covers a
+    long day of 150 feed loads on Haiku 5.5 for at most 53 cents; the
+    same number is at most 9 dollars a day on Sonnet 5.5 and 18 on Opus
+    5.5, because a budget is in tokens and the plugin asks before it
+    knows the model. Raise it, or keep a tight default the user widens?
 28. **A description that lies about the content is believed** (M3: a
     bait title "explained" as a parody is kept every time, by every
     model). A sentence in the prompt halves it alone and not in a

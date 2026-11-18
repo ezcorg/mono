@@ -500,12 +500,17 @@ item is kept with the solo labels.
   calls of at most twenty, three runs): at eight the batch wanted more
   than eight confirmations in 6 of 180 calls on Haiku 5.5 and 19 of 180
   on Sonnet 5.5 (pages of bait, where the filter matters most), and the
-  first load missed 52% of what the reference removes on Haiku (60% on
-  Sonnet) against 43% (46%) once a later call had confirmed the pending
-  items. At twenty the first load is the settled result, for 12% more
-  solo calls on Haiku and 32% on Sonnet over the whole corpus. What a
-  hostile title can make a load spend is then twenty single-item calls
-  (each the cached system prompt and one line), and the lent grant's
+  first load missed 51.4% of what the reference removes on Haiku (59.9%
+  on Sonnet) against 42.4% (46.4%) once a later call had confirmed the
+  pending items. At twenty, **for a call of at most twenty items**, the
+  first load is the settled result, for 12% more solo calls on Haiku
+  and 32% on Sonnet over the whole corpus. A call can carry up to 64
+  items (the median feed load is 27 new ones): past twenty removals in
+  one call the rest are still pending. What a hostile title can make
+  **one call** spend is then twenty single-item calls (each the cached
+  system prompt and one line: about 21,000 tokens with their output),
+  an application may have four calls in flight for one caller, and the
+  lent grant's
   budget as before. They go through
   the same inference session as the batch (reserved at admission, settled
   on the usage frame, under the lent grant's clauses); no new way to spend.
@@ -1030,7 +1035,7 @@ the three narrow ones).
 
 | rubric | items | the two runs agree (remove or keep) | adjudicated | the reference removes |
 |---|---|---|---|---|
-| `default` | 1,136 | 97.0% | 34 | 133 (11.7%) |
+| `default` | 1,136 | 96.9% | 35 | 133 (11.7%) |
 | `strict` | 198 | 96.5% | 7 | 105 (53%) |
 | `study` | 198 | 97.0% | 6 | 157 (79%) |
 | `kids` | 335 | 97.9% | 7 | 91 (27%) |
@@ -1063,9 +1068,9 @@ the columns to read are the wrong removals and the misses.
 batch would remove asked again alone, and removed only if the solo
 answer removes it too (composed here from the batch and solo runs of the
 same number; once every confirmation has been asked). "First-load" is
-the same with the component's cap of eight confirmations a call, which
-is what a page shows the first time; the rest are confirmed by a later
-call. The interval is a bootstrap over the batches (items in a batch
+the same with the component's cap of eight confirmations a call as it
+was when the mission began, which is what a page showed the first time;
+the rest are confirmed by a later call. The interval is a bootstrap over the batches (items in a batch
 share a call, and every run asks the same batches, so the batch is what
 varies), over the three runs pooled. "Where the reference is clear" is
 the items its two runs agreed on with both further than 100 points from
@@ -1119,7 +1124,9 @@ What it says:
   46%; and of the 37 clear removals 12 to 13 are missed on the first
   load against 2 to 3 after. Pages of bait are where a batch wants more
   than eight confirmations (6 of 180 calls on Haiku, 19 on Sonnet).
-  **Changed**: the cap is twenty, a batch's worth (below).
+  **Changed**: the cap is twenty, a batch's worth, so for a call of at
+  most twenty items the first load is the settled row (a call may
+  carry up to 64: past twenty removals the rest still wait).
 - **Between models**: Sonnet 5.5 agrees 1.2 points more than Haiku 5.5
   (interval +0.1 to +2.4) at fifteen times the price, and its
   removals are far cleaner (6% wrong against 23%). Opus 5.5 is not
@@ -1506,6 +1513,25 @@ pays one write.
   spent" early in the afternoon. With Sonnet the same budget is 2.3
   dollars a day at most. (The soak shows how fast scripted browsing
   gets there.)
+- **A proposal for the plugin's default, not made**: the measured
+  shipped path is about 11,500 tokens a feed load on the default model
+  (with twenty confirmations a call instead of eight, about 12,000), so
+  a day's budget that covers a long day of 150 feed loads with a little
+  room is **2,000,000 tokens**. That is at most 0.53 dollars a day on
+  Haiku 5.5 (the tokens at the shipped path's mix of input and output;
+  less with the cache), and it is what the same number means on another
+  model that makes it hard to choose for the plugin: at most 9 dollars
+  a day on Sonnet 5.5 and 18 on Opus 5.5. A budget in tokens cannot be
+  "a day of ordinary use" on every model; the plugin asks before it
+  knows which model annotate is set to. So: 2,000,000 if the default is
+  to fit the default model (the soak's eleven minutes become about
+  forty-five of the same nonstop browsing, or a long day of a
+  person's), with the tray showing what it means in dollars for the
+  model configured; or leave 500,000 as a deliberately tight default
+  (one ordinary day, at most 13 cents on Haiku 5.5 and 2.25 dollars on
+  Sonnet 5.5) that the user widens. Not changed here: the number is
+  consent the plugin asks for at install, and whoever holds a grant
+  under the old number would be asked again (question 27).
 - Asking every item alone would cost twice the shipped path on Haiku
   (1.5 times with the cache) and answer in two seconds instead of
   thirteen, with the wrong removals of the solo row.
@@ -1598,7 +1624,7 @@ found, and what was done:
 | finding | what was done |
 |---|---|
 | Most reference removals sit inside the reference's own noise (86 of 133 within 100 points of a threshold); the miss column mostly measures calibration against Fable 5.2 | the tables now carry "where the reference is clear" beside every row, and the strata's sizes; the conclusion above is written from it |
-| The adjudication leans to keep (31 of 34 split items end kept; every adjudicated score lies between the two runs') | not rerun; split items are their own stratum and are 35 of 1,136; dropping them moves wrong removals from 23% to 17.5% of removals for Haiku and agreement by under a point |
+| The adjudication leans to keep (31 of the 34 split items the reviewer read end kept; there are 35 since the stored replies were re-read; every adjudicated score lies between the two runs') | not rerun; split items are their own stratum and are 35 of 1,136; dropping them moves wrong removals from 23% to 17.5% of removals for Haiku and agreement by under a point |
 | "± sd over three runs" was not the uncertainty: the runs share their batches | intervals are now a bootstrap over batches: about ±2.5 points of agreement and ±15 points of misses on the whole corpus |
 | The cap of eight confirmations was not modelled | "first-load" rows; and the cap changed in the product |
 | A harness failure (a call the API never answered) was scored as "kept" | such items are left out and counted apart; a reply that cannot be read is still "kept", as the product does |

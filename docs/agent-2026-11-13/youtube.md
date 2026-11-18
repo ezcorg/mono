@@ -156,8 +156,10 @@ above) and for `request` (its own review path only); `annotator`;
   title cannot steer its neighbours"): an answer from a batch that would
   remove an item is asked again for that item alone, and that answer
   stands. What remains: a title can still lower its neighbours' labels (so
-  one that deserved removal is kept), and can spend up to eight
-  single-item calls a load, leaving the rest of the page `pending`.
+  one that deserved removal is kept: not observed in mission 9's hostile
+  runs, and not excluded), and can spend up to twenty single-item calls
+  an `annotate` call (eight until mission 9; annotate.md, "Bounded"),
+  leaving the rest of that call's removals `pending`.
 - **Another web page** can make the user's browser request YouTube (a
   cross-site `fetch`, `<img>`, `<iframe>`): its responses are not asked
   about (host review m73, finding 1). Only a request the user's own
