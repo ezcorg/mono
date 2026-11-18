@@ -183,7 +183,12 @@ for type in "${asked[@]}"; do
   case $type in
     deb) path=$out/bundle/deb/${product}_0.1.0_amd64.deb; printf '!<arch>\ndebian-binary   %s' "$pad" > "$path" ;;
     rpm) path=$out/bundle/rpm/$product-0.1.0-1.x86_64.rpm; printf '\xed\xab\xee\xdb%s' "$pad" > "$path" ;;
-    appimage) path=$out/bundle/appimage/${product}_0.1.0_amd64.AppImage; printf '\x7fELF\x02\x01\x01\x00AI\x02%s' "$pad" > "$path" ;;
+    appimage)
+      # As tauri-bundler's AppImage step does (`linuxdeploy.rs`): the whole
+      # shared `bundle/appimage/` removed first, any other app's AppImage
+      # with it.
+      rm -rf "$out/bundle/appimage" && mkdir -p "$out/bundle/appimage"
+      path=$out/bundle/appimage/${product}_0.1.0_amd64.AppImage; printf '\x7fELF\x02\x01\x01\x00AI\x02%s' "$pad" > "$path" ;;
   esac
   paths+=("$path")
 done
@@ -197,6 +202,23 @@ printf '#!/bin/sh\necho 4242\n' > "$fake/xdotool"
 chmod +x "$fake/pnpm" "$fake/xdotool"
 fake_env=(env CARGO_TARGET_DIR="$dir/target" PATH="$fake:$PATH" DISPLAY=:fake CHECK_RELEASE_OS_RELEASE="$dir/nixos")
 out=$dir/out
+
+# U8's own regression (host review H8): the tray, then eznote, into one
+# list, as the gate builds them. eznote's AppImage step removes the tray's
+# AppImage from the shared bundle directory; the tray's copy survives, so
+# the list passes the end check. Listing the bundler's paths instead of the
+# copies (no copy-out) fails it.
+cases=$((cases + 1))
+: > "$dir/both.list"
+for app in tray eznote; do
+  "${fake_env[@]}" src/scripts/release-tauri.sh --out "$dir/both" --list "$dir/both.list" "$app" > "$dir/both-$app.out" 2>&1 ||
+    expect "release-tauri $app failed: $(tail -3 "$dir/both-$app.out")"
+done
+[ ! -e "$dir/target/release/bundle/appimage/icanhaz_0.1.0_amd64.AppImage" ] ||
+  expect "the fake bundler left the tray's AppImage in the shared directory"
+grep -q '/tray/icanhaz_0.1.0_amd64.AppImage$' "$dir/both.list" || expect "the tray's AppImage copy is not listed"
+src/scripts/check-release.sh --check-bundles "$dir/both.list" > "$dir/both.check" 2>&1 ||
+  expect "tray then eznote lost a bundle: $(cat "$dir/both.check")"
 
 # The copies are made, listed, and pass the end check; `BUILT` names them.
 cases=$((cases + 1))
