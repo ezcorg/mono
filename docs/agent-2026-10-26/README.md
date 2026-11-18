@@ -5,6 +5,21 @@ Claude (Fable 5.1) running unattended, with Opus subagents building the
 streams. Read this before the diff. Each stream has a note of its own in
 this directory; screenshots are under `shots/`.
 
+> **Since this document (2026-11-17, mission 8, on
+> `agent/icanhaz-2026-11-13`):** the maintainer used the release builds
+> and ten things changed in the editor and eznote: the first tab's
+> border, the title bar's centre line (35px heads), "Nested list to …"
+> in the selection menu, no panel headings, the Files panel redesigned,
+> the pane bar's three stages when there is no room (and
+> `createWorkspace({ chrome: 'window' })` with two inset properties);
+> in eznote every editor feature on (comments included), one title
+> row, the row as the title bar on Linux (`client`, `plain`, `system`),
+> and what was measured about wheel scrolling. What changed, the
+> commits, before-and-after shots and how to try each:
+> [`docs/agent-2026-11-13/README.md`, "Mission 8", C and D](../agent-2026-11-13/README.md#c-markdown-editor).
+> The packages' own READMEs and `src/typescript/markdown-editor/CLAUDE.md`
+> are current; the text below is as it was at the end of mission 5.
+
 ## What the branch contains
 
 | Commit | What | Why | How to try it | Status |

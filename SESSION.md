@@ -2715,3 +2715,18 @@ Store busy (`store-busy`), found while fixing:
   parked at the daemon: a human who approves it later issues a grant to
   a connection that is gone. It holds nothing, but it is listed until it
   lapses.
+
+## Mission 8, the lead (found on the way)
+
+- `AGENTS.md` at the repository root is untracked on this branch (it
+  shows in `git status` as `?? AGENTS.md`), so `check-release.sh`
+  refuses the main checkout as dirty; a clean clone has no such file.
+  Either it is meant to be committed or ignored.
+- The record's stream notes call the proxy's own application
+  `witmproxy` and the tests under `src/apps/icanhaz` now call theirs
+  `proxy`: a reader grepping for one finds half the story.
+- A landing by cherry-pick loses the builder's hashes: the record names
+  the branch's hashes, the builders' reports name their wip ones.
+- Three agents building Rust at once filled the disk twice (two debug
+  targets of 28 GB and a release one); test executables under
+  `target/debug/deps` are the bulk and can be deleted between gates.

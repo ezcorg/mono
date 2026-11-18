@@ -33,6 +33,16 @@ most from mission 6's text below: there is no `embedded` mode any more,
 the default mode is `auto`, and the plugin does not filter from its own
 store.
 
+**Mission 8 (2026-11-17 to 18): the maintainer used the release
+builds.** He built `witm`, icanhaz and eznote on a desktop, used them,
+and answered mission 7's questions; mission 8 builds what he found.
+Start at ["Mission 8"](#mission-8-2026-11-17-the-maintainer-used-the-release-builds):
+the release builds and their gate (A1), the tray (B), the editor (C),
+eznote (D), the carried-over items (A2 to A5), `icanhaz call`, the
+answers to his questions (B3, B5, D3), the reviews and where each
+finding went, then "Unfinished" and questions 16 to 22. Screenshots:
+`/work/handoff/shots-8/`.
+
 ## State
 
 | stream | state | note |
