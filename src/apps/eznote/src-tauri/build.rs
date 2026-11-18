@@ -1,5 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
+/// The version `Cargo.lock` locks `package` at, if it names it once.
+fn locked(lock: &str, package: &str) -> Option<String> {
+    let mut versions = lock.split("[[package]]").filter_map(|entry| {
+        let mut lines = entry.lines().map(str::trim);
+        let name = lines.find_map(|l| l.strip_prefix("name = "))?;
+        if name.trim_matches('"') != package {
+            return None;
+        }
+        let version = entry
+            .lines()
+            .map(str::trim)
+            .find_map(|l| l.strip_prefix("version = "))?;
+        Some(version.trim_matches('"').to_string())
+    });
+    let first = versions.next()?;
+    versions.next().is_none().then_some(first)
+}
+
 fn main() {
+    // The versions of the crates whose web-view handlers `bare` takes off
+    // (src/decorations.rs, `detach_edge_resizing`), as this build locks
+    // them: the shape it looks for was read from given versions, and a
+    // build of others leaves the handlers alone (m100 H6).
+    let lock = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../Cargo.lock");
+    println!("cargo:rerun-if-changed={}", lock.display());
+    let text = std::fs::read_to_string(&lock).unwrap_or_default();
+    for (package, variable) in [
+        ("tauri-runtime-wry", "EZNOTE_LOCKED_TAURI_RUNTIME_WRY"),
+        ("wry", "EZNOTE_LOCKED_WRY"),
+    ] {
+        let version = locked(&text, package).unwrap_or_else(|| "unknown".to_string());
+        println!("cargo:rustc-env={variable}={version}");
+    }
+
     // The terminal (src/terminal.rs) is an inlined plugin, so its commands
     // get permissions of their own (`terminal:allow-open`, …, and
     // `terminal:default` for all of them) that the capability file grants.

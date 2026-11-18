@@ -253,7 +253,7 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, launch: Launch) -> tauri::Result<()>
             }
             #[cfg(target_os = "linux")]
             if decorations.mode == crate::decorations::Mode::Bare {
-                leave_resizing_to_the_compositor(&window)?;
+                leave_resizing_to_the_compositor(&window, verbose)?;
             }
             Ok(window)
         });
@@ -298,10 +298,19 @@ fn page_decorations() -> crate::decorations::PageDecorations {
 /// (`decorations::detach_edge_resizing` says why and how). On the main
 /// thread, where the web view lives; a shape not found is said and left.
 #[cfg(target_os = "linux")]
-fn leave_resizing_to_the_compositor<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
-    window.with_webview(|webview| {
-        if let Err(why) = crate::decorations::detach_edge_resizing(&webview.inner()) {
-            eprintln!("eznote: the window keeps Tauri's edge resizing: {why}");
+fn leave_resizing_to_the_compositor<R: Runtime>(
+    window: &WebviewWindow<R>,
+    verbose: bool,
+) -> tauri::Result<()> {
+    window.with_webview(move |webview| {
+        match crate::decorations::detach_edge_resizing(&webview.inner()) {
+            Ok(detached) if verbose => {
+                for (signal, ids, taken) in detached {
+                    eprintln!("eznote: {signal}: handlers {ids:?}, Tauri's edge resizing ({taken}) taken off");
+                }
+            }
+            Ok(_) => {}
+            Err(why) => eprintln!("eznote: the window keeps Tauri's edge resizing: {why}"),
         }
     })
 }

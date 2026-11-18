@@ -482,7 +482,34 @@ mod gtk_side {
     /// nothing else connects either signal on it (WebKit's own handling is
     /// its class's, not a connected handler). Found in any other shape (a
     /// Tauri upgrade), nothing is taken off and the reason is returned.
-    pub fn detach_edge_resizing(webview: &webkit2gtk::WebView) -> Result<(), String> {
+    /// The versions the handlers' shape was read from, and the ones this
+    /// build locks (build.rs reads `Cargo.lock`). A build of others leaves
+    /// the handlers alone and says so: a release that reordered handlers
+    /// but kept their counts would otherwise lose the wrong one silently.
+    /// TODO: at each bump of tauri-runtime-wry or wry, read
+    /// `undecorated_resizing.rs` and `synthetic_mouse_events.rs` again and
+    /// move these.
+    pub const READ_FROM: [(&str, &str, &str); 2] = [
+        (
+            "tauri-runtime-wry",
+            "2.10.1",
+            env!("EZNOTE_LOCKED_TAURI_RUNTIME_WRY"),
+        ),
+        ("wry", "0.54.0", env!("EZNOTE_LOCKED_WRY")),
+    ];
+
+    /// What was taken off: each signal's handler ids in connection order,
+    /// and the one disconnected (for `--verbose`).
+    pub type Detached = Vec<(&'static str, Vec<std::ffi::c_ulong>, std::ffi::c_ulong)>;
+
+    pub fn detach_edge_resizing(webview: &webkit2gtk::WebView) -> Result<Detached, String> {
+        for (package, read, locked) in READ_FROM {
+            if read != locked {
+                return Err(format!(
+                    "its handlers were read from {package} {read}, and this build has {locked}"
+                ));
+            }
+        }
         use gtk::glib::{
             gobject_ffi, subclass::SignalId, translate::IntoGlib, ObjectType, StaticType,
         };
@@ -527,6 +554,7 @@ mod gtk_side {
         // Each signal, and how many handlers precede Tauri's on it: both
         // checked before either is touched.
         let mut tauris = Vec::new();
+        let mut detached: Detached = Vec::new();
         for (signal, before) in [("button-press-event", 1), ("touch-event", 0)] {
             let found = handlers(signal)?;
             if found.len() != before + 1 {
@@ -537,12 +565,13 @@ mod gtk_side {
                 ));
             }
             tauris.push(found[before]);
+            detached.push((signal, found.clone(), found[before]));
         }
         for handler in tauris {
             // SAFETY: a handler id found on `instance` just now.
             unsafe { gobject_ffi::g_signal_handler_disconnect(instance, handler) };
         }
-        Ok(())
+        Ok(detached)
     }
 
     /// The window decorated by GTK with an empty title bar: GTK then draws
@@ -794,6 +823,20 @@ mod tests {
             Mode::Client
         );
         assert_eq!(with(None, None, None).mode, Mode::Plain);
+    }
+
+    /// m100 H6: the handlers' shape is read from the versions this build
+    /// locks; a bump fails here first (and leaves the handlers alone at run
+    /// time) until the shape is read again.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_handlers_shape_was_read_from_the_locked_versions() {
+        for (package, read, locked) in gtk_side::READ_FROM {
+            assert_eq!(
+                read, locked,
+                "{package}: read the handlers again (decorations.rs, `detach_edge_resizing`)"
+            );
+        }
     }
 
     /// m100 H4: the first call decides for the app, whatever a later one
