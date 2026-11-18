@@ -2856,3 +2856,23 @@ Store busy (`store-busy`), found while fixing:
   budget spent, when nothing is asked: its default `deadline-ms` is
   1,500 and a first-load batch takes about twelve seconds, so the wait
   buys nothing on a first load.
+
+
+## Mission 9, M4 fixes (found on the way)
+
+- `Hold` has no `Drop`: a `complete()` future dropped while it awaits
+  `hold.persist(reservation.total())` (`host/src/inference.rs:304`,
+  after `admit_and_reserve` charged the reservation in memory at
+  `:302`) leaves that reservation charged to `state.tokens` and the
+  provider's day until a restart. Older than M4. Not fixed: a guard that
+  gives the reservation back must not run once `relay` owns the hold,
+  and `adjust` (which writes the store) is async, so `Drop` could only
+  undo the in-memory charge and leave the stored day's write to the
+  next settle.
+- U9 (not built): a refusal of the annotate grant's *own* clause (its
+  `state.calls`, say) reads on the page as "the model's replies could
+  not be used", not "refused" and not "budget": the component router
+  fails the invocation (`resolve_token`'s `?`), witmproxy sees a
+  transport error, asks `held`, finds the grant held and says
+  `failed`. The test that shows it is in
+  `/work/handoff/U9-whole-call-budget-test.patch`.

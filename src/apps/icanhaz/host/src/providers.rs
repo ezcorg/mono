@@ -414,7 +414,7 @@ pub fn refusal_is_free(status: u16) -> bool {
 /// the provider billed nothing for the call, and the hold charges nothing
 /// (M4 D). The one place each backend checks the status calls this; an
 /// error's words are not read for it.
-pub async fn refused(name: &str, response: reqwest::Response, progress: &Progress) -> String {
+pub async fn refused(name: &str, mut response: reqwest::Response, progress: &Progress) -> String {
     let status = response.status();
     progress
         .refused
@@ -422,9 +422,24 @@ pub async fn refused(name: &str, response: reqwest::Response, progress: &Progres
     if status.is_redirection() {
         return redirect_refused(name, &response);
     }
-    let text = response.text().await.unwrap_or_default();
-    format!("{name}: HTTP {status}: {text}")
+    // The body read to [`MAX_REFUSAL_BODY`] at most (critique 4): what
+    // stands at a `base_url` can answer an error with any size of body,
+    // and it goes into an error frame whole.
+    let mut body = Vec::new();
+    while body.len() < MAX_REFUSAL_BODY {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                let room = MAX_REFUSAL_BODY - body.len();
+                body.extend_from_slice(chunk.get(..room.min(chunk.len())).unwrap_or_default());
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+    format!("{name}: HTTP {status}: {}", String::from_utf8_lossy(&body))
 }
+
+/// The most of a refusal's body [`refused`] reads: 64 KiB.
+const MAX_REFUSAL_BODY: usize = 64 * 1024;
 
 /// The one line for a provider that answered a redirect (any 3xx, 307 and
 /// 308 included): the status and the host it pointed to (host B 1).

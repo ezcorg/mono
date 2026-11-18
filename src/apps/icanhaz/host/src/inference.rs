@@ -1565,6 +1565,8 @@ mod tests {
         /// Answer with this HTTP status and no stream, with a `retry-after`
         /// of so many seconds when given (M4 D, E).
         Refuse(u16, Option<u64>),
+        /// Answer 400 with this body.
+        RefuseWith(String),
     }
 
     /// An Anthropic Messages backend on loopback, for what `echo` never
@@ -1621,6 +1623,14 @@ mod tests {
                         serde_json::from_slice(&buf[head_end..head_end + length])
                             .unwrap_or_default();
                     let answer = script(&body);
+                    if let Script::RefuseWith(text) = &answer {
+                        let refusal = format!(
+                            "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                            text.len()
+                        );
+                        let _ = socket.write_all(refusal.as_bytes()).await;
+                        return;
+                    }
                     if let Script::Refuse(status, retry_after) = &answer {
                         let text = r#"{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}"#;
                         let retry =
@@ -1643,7 +1653,7 @@ mod tests {
                                 let _ = socket.write_all(event(&e).as_bytes()).await;
                             }
                         }
-                        Script::Refuse(..) => {}
+                        Script::Refuse(..) | Script::RefuseWith(_) => {}
                         Script::Keep(events) => {
                             for e in &events {
                                 let _ = socket.write_all(event(e).as_bytes()).await;
@@ -1942,6 +1952,31 @@ mod tests {
                 "HTTP {status}: counted as a call"
             );
         }
+    }
+
+    /// m9 M4 fix 4: a refusal's body is read to 64 KiB at most: a provider
+    /// (or what stands at a custom `base_url`) answering a 400 with a
+    /// megabyte gives an error frame of the cap and the status line.
+    #[tokio::test]
+    async fn a_refusals_body_is_read_to_64_kib_at_most() {
+        let backend = stand_in(|_| Script::RefuseWith("x".repeat(1 << 20))).await;
+        let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+        let grants = GrantStore::shared();
+        let token = inference_grant(&grants, "state.tokens < 100000000");
+        let (complete, _) = InferenceProvider::new(grants.clone(), providers).native_for_grants();
+        let frames: Vec<Bytes> = tokio::time::timeout(
+            Duration::from_secs(30),
+            complete(token, stand_in_request(10))
+                .await
+                .expect("admitted")
+                .collect::<Vec<_>>(),
+        )
+        .await
+        .expect("the completion ends");
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0][0], 2, "an error frame");
+        let len = frames[0].len() - 5;
+        assert!((64 * 1024..64 * 1024 + 200).contains(&len), "{len} bytes");
     }
 
     /// m102 H1, the host's test: a loop of 400s (a request the provider
