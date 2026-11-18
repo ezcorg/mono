@@ -596,7 +596,7 @@ and landed as its own commit, a test failing first where one could.
 | A5 5 = H4 | a plugin built for 0.0.9 got a linker error naming no plugin | `85796f55`, `05deafbe` | landed |
 | A5 6, 7 | restore did not check a stored declaration's digest against its bytes; routes recorded outside the declaration's lock | `46b272f8`; SESSION.md | landed; the race is older, availability only |
 | m95 H1 | a new witmproxy against a mission-7 daemon lost every plugin grant, silently | `a040d948` (host world first, plugin world last; an old daemon is told by one question it answers differently, and said once) | landed; tested at the broker's level and against a new daemon, not against a mission-7 binary |
-| m95 H2 | a world, once declared, never retires (eight in an application's lifetime; a renamed world's names stay grantable against old bytes, unserved) | `926c1cf0` (next.md, with the rule to build) | **open** (Unfinished): it changes which declaration is current inside the authorization core and wants its own tests and review |
+| m95 H2 | a world, once declared, never retires (eight in an application's lifetime; a renamed world's names stay grantable against old bytes, unserved) | `926c1cf0` (next.md, with the rule to build) | built in mission 9 (U3: `1b79b9c2`, `c187e399`, with its own tests and a critique before it landed) |
 
 ### Mission 8: the final pass and the last gates
 
