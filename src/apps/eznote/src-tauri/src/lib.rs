@@ -57,6 +57,14 @@ pub fn run() {
         std::process::exit(1);
     }
 
+    // The title bar's mode, chosen now from this launch's command line and
+    // environment (src/decorations.rs), before anything can ask for it: the
+    // single-instance plugin serves a second launch before `setup`, and its
+    // handler reads the mode, which, chosen there first, would ignore this
+    // launch's `--decorations` (m100 H4).
+    #[cfg(target_os = "linux")]
+    decorations::chosen(args.decorations);
+
     let mut builder = tauri::Builder::default();
 
     // One eznote at a time: a second launch hands its arguments to this one

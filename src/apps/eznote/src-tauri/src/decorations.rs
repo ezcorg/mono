@@ -796,6 +796,17 @@ mod tests {
         assert_eq!(with(None, None, None).mode, Mode::Plain);
     }
 
+    /// m100 H4: the first call decides for the app, whatever a later one
+    /// passes (`run` makes the first, with the launch's flag, before the
+    /// single-instance plugin can serve a second launch). The only test
+    /// that touches `CHOSEN`: it is the process's.
+    #[test]
+    fn the_first_choice_is_the_apps() {
+        assert_eq!(chosen(Some(Mode::Bare)).mode, Mode::Bare);
+        assert_eq!(chosen(None).mode, Mode::Bare);
+        assert_eq!(chosen(Some(Mode::Client)).mode, Mode::Bare);
+    }
+
     #[test]
     fn overrides_both_ways_the_command_line_first() {
         // The variable, either way: a tiling desktop given the controls
