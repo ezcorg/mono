@@ -371,8 +371,11 @@ if wants witm; then step "witm" cargo build --release --package witmproxy --bin 
 if wants icanhaz; then step "icanhazd, icanhaz" cargo build --release --package icanhaz-host --bin icanhazd --bin icanhaz; fi
 # Each app by the script a maintainer runs for it: the build, then its
 # bundles copied out of the shared bundle directory, the copies' paths
-# appended to the list the end checks (taken from what the build reported,
-# not looked for afterwards, which would miss one never made).
+# appended to the list the end checks. release-tauri.sh takes them from
+# what the build reported and fails when that is short of the bundler's own
+# count or of a type asked for (`--bundles`, else the app's configured
+# targets); a bundle the bundler neither made nor counted, of a type nobody
+# asked for, is not looked for.
 tauri_build() { src/scripts/release-tauri.sh --list "$bundle_list" "$1" "${bundle_args[@]}"; }
 if wants tray; then step "tray" tauri_build tray; fi
 if wants eznote; then step "eznote" tauri_build eznote; fi

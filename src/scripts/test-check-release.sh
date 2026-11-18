@@ -146,6 +146,100 @@ if command -v readelf > /dev/null; then
   ! grep -q "binaries link no" "$dir/w7.out" || expect "unreadable paths were counted as clean"
 fi
 
+# ------------------------------------------------------------------------------
+# release-tauri.sh and the gate's end check, with a fake `pnpm` (review of U8, 5)
+# ------------------------------------------------------------------------------
+
+# A `pnpm` whose `tauri build` makes the app's bundles (the magic bytes
+# only) under $CARGO_TARGET_DIR/release/bundle/ and reports them as the
+# bundler does, and an app binary there that removes $FAKE_DELETE when it
+# starts (what a later step losing a copy looks like to the end check), then
+# waits to be stopped. `pnpm install` does nothing. $FAKE_DROP prints one
+# path fewer than the count; $FAKE_SKIP leaves that type out (`appimage`).
+# An `xdotool` that finds a window for any process, so the smoke step needs
+# no display.
+fake=$dir/fake
+mkdir -p "$fake"
+cat > "$fake/pnpm" << 'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "${1:-} ${2:-}" = "tauri build" ] || exit 0
+shift 2
+case $PWD in */icanhaz/app) product=icanhaz exe=icanhaz-app ;; *) product=eznote exe=eznote ;; esac
+types=deb,rpm,appimage
+while [ $# -gt 0 ]; do
+  case $1 in --no-bundle) types='' ;; --bundles) types=$2; shift ;; esac
+  shift
+done
+out=$CARGO_TARGET_DIR/release
+mkdir -p "$out/bundle/deb" "$out/bundle/rpm" "$out/bundle/appimage"
+printf '#!/usr/bin/env bash\n[ -z "${FAKE_DELETE:-}" ] || rm -f "$FAKE_DELETE"\nexec sleep 60\n' > "$out/$exe"
+chmod +x "$out/$exe"
+pad=$(printf '%064d' 0)
+paths=()
+IFS=, read -ra asked <<< "$types"
+for type in "${asked[@]}"; do
+  [ "$type" != "${FAKE_SKIP:-}" ] || continue
+  case $type in
+    deb) path=$out/bundle/deb/${product}_0.1.0_amd64.deb; printf '!<arch>\ndebian-binary   %s' "$pad" > "$path" ;;
+    rpm) path=$out/bundle/rpm/$product-0.1.0-1.x86_64.rpm; printf '\xed\xab\xee\xdb%s' "$pad" > "$path" ;;
+    appimage) path=$out/bundle/appimage/${product}_0.1.0_amd64.AppImage; printf '\x7fELF\x02\x01\x01\x00AI\x02%s' "$pad" > "$path" ;;
+  esac
+  paths+=("$path")
+done
+[ "${#paths[@]}" -gt 0 ] || exit 0
+echo "    Finished ${#paths[@]} bundles at:"
+[ -z "${FAKE_DROP:-}" ] || paths=("${paths[@]:1}")
+for path in "${paths[@]}"; do echo "        $path"; done
+echo
+FAKE
+printf '#!/bin/sh\necho 4242\n' > "$fake/xdotool"
+chmod +x "$fake/pnpm" "$fake/xdotool"
+fake_env=(env CARGO_TARGET_DIR="$dir/target" PATH="$fake:$PATH" DISPLAY=:fake CHECK_RELEASE_OS_RELEASE="$dir/nixos")
+out=$dir/out
+
+# The copies are made, listed, and pass the end check; `BUILT` names them.
+cases=$((cases + 1))
+: > "$dir/release.list"
+"${fake_env[@]}" src/scripts/release-tauri.sh --out "$out" --list "$dir/release.list" eznote > "$dir/r1.out" 2>&1 ||
+  expect "release-tauri failed: $(cat "$dir/r1.out")"
+[ "$(wc -l < "$dir/release.list")" = 3 ] || expect "release-tauri listed $(wc -l < "$dir/release.list") copies, not 3"
+src/scripts/check-release.sh --check-bundles "$dir/release.list" > "$dir/r1.check" 2>&1 ||
+  expect "the copies failed the end check (not copied?): $(cat "$dir/r1.check")"
+(cd "$out/eznote" && sha256sum -c --quiet BUILT > /dev/null 2>&1) || expect "BUILT does not match the copies"
+
+# A line lost from the output, and a type asked for and not made, fail.
+cases=$((cases + 1))
+if FAKE_DROP=1 "${fake_env[@]}" src/scripts/release-tauri.sh --out "$out" eznote > "$dir/r2.out" 2>&1; then
+  expect "a path fewer than the count was collected"
+fi
+grep -q "said 3 bundles and 2 paths were read" "$dir/r2.out" || expect "the short count was not said: $(tail -3 "$dir/r2.out")"
+if FAKE_SKIP=appimage "${fake_env[@]}" src/scripts/release-tauri.sh --out "$out" eznote > "$dir/r3.out" 2>&1; then
+  expect "a configured type the build did not make passed"
+fi
+grep -q "appimage was asked for and the build reported none" "$dir/r3.out" || expect "the missing type was not said: $(tail -3 "$dir/r3.out")"
+if FAKE_SKIP=rpm "${fake_env[@]}" src/scripts/release-tauri.sh --out "$out" eznote --bundles deb,rpm > "$dir/r4.out" 2>&1; then
+  expect "a type given to --bundles and not made passed"
+fi
+
+# `--no-bundle` after a bundled run leaves no earlier bundle behind.
+cases=$((cases + 1))
+"${fake_env[@]}" src/scripts/release-tauri.sh --out "$out" eznote > /dev/null 2>&1 || expect "release-tauri failed"
+"${fake_env[@]}" src/scripts/release-tauri.sh --out "$out" eznote --no-bundle > "$dir/r5.out" 2>&1 ||
+  expect "--no-bundle failed: $(cat "$dir/r5.out")"
+[ -z "$(ls -A "$out/eznote")" ] || expect "an earlier run's bundles stayed: $(ls "$out/eznote")"
+
+# The whole gate (`--only eznote`): a copy removed after the build (by the
+# app at its smoke start) fails the end check, with the path named.
+cases=$((cases + 1))
+gone=$out/eznote/eznote-0.1.0-1.x86_64.rpm
+if FAKE_DELETE=$gone RELEASE_DIR=$out "${fake_env[@]}" src/scripts/check-release.sh --allow-dirty --only eznote > "$dir/g1.out" 2>&1; then
+  expect "the gate passed with a bundle gone: $(tail -5 "$dir/g1.out")"
+fi
+grep -q "is missing at the end: $gone" "$dir/g1.out" || expect "the gate did not name the lost bundle: $(tail -5 "$dir/g1.out")"
+RELEASE_DIR=$out "${fake_env[@]}" src/scripts/check-release.sh --allow-dirty --only eznote > "$dir/g2.out" 2>&1 ||
+  expect "the gate failed with every bundle there: $(tail -5 "$dir/g2.out")"
+
 if [ "$failures" = 0 ]; then
   echo "test-check-release: 2 lists, $((${#good[@]} + ${#bad[@]})) bundles; $cases places: ok"
   rm -rf "$dir"
