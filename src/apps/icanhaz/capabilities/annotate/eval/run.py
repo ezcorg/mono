@@ -517,34 +517,84 @@ def run_groups(exp, model, rubric_name, tagged, ledger, workers, variant=None):
         yield j["tag"], {"answers": answers, "missing": missing}
 
 
-def score(ref, answers, ids):
-    """Agreement of `answers` with the reference over `ids`, by what is
-    done to the item (removed or kept). An item with no answer is kept by
-    the shipped code (it is `failed`, never acted on), and is counted so."""
-    tp = fp = fn = tn = same3 = unanswered = 0
+# The default policy's acting lines; other rubrics' are read from their text.
+DEFAULT_THRESHOLDS = {"clickbait": 700, "addictive": 700, "low-effort": 800}
+
+
+def thresholds(rubric_name):
+    """The scores at which a rubric's policy acts: `not-worth-it: label >=
+    N` lines (every rubric here writes them so)."""
+    policy = rubric(rubric_name).get("policy")
+    if not policy:
+        return DEFAULT_THRESHOLDS
+    out = {}
+    for line in policy.splitlines():
+        verdict, _, rest = line.partition(":")
+        parts = rest.split()
+        if verdict.strip() == "not-worth-it" and len(parts) == 3 and parts[1] == ">=":
+            out.setdefault(parts[0], int(parts[2]))
+    return out
+
+
+def margin(labels, th=None):
+    """How far scores are from changing what is done to the item: the
+    largest of (score - threshold) over the acting lines. Positive: the
+    policy removes it; -30: thirty points short of removal."""
+    th = th or DEFAULT_THRESHOLDS
+    return max(labels.get(k, 0) - t for k, t in th.items())
+
+
+NEAR = 100  # "near a threshold": within this many points of acting or not
+
+
+def stratum(entry, th):
+    """How sure the reference itself is of an item.
+
+    - `split`: its two runs would act differently (the label is the
+      adjudication's), or only one run answered.
+    - `near`: the runs agree, but at least one scored the item within
+      100 points of a threshold.
+    - `clear`: the runs agree and both are further than that.
+    """
+    if entry.get("how") != "agreed":
+        return "split"
+    if any(abs(margin(run["labels"], th)) <= NEAR for run in entry["runs"]):
+        return "near"
+    return "clear"
+
+
+def counts(ref, answers, ids, asked=None):
+    """What `answers` does to `ids` against the reference: (removed and the
+    reference removes, removed and it keeps, kept and it removes, kept and
+    it keeps, no usable answer, not sent). An item the model gave no
+    usable line for is kept by the shipped code (`failed`, never acted
+    on) and is scored as kept. An item whose call was never answered by
+    the API (the harness gave up) is not the model's doing and is left
+    out (`asked` is the ids whose call was answered)."""
+    tp = fp = fn = tn = unanswered = unsent = 0
     for i in ids:
         if i not in ref:
             continue
-        want = ref[i]["acts"]
+        if asked is not None and i not in asked:
+            unsent += 1
+            continue
         got = answers.get(i)
         if got is None:
             unanswered += 1
         acts = bool(got and got["acts"])
-        if got and got["verdict"] == ref[i]["verdict"]:
-            same3 += 1
-        if want and acts:
-            tp += 1
-        elif want and not acts:
-            fn += 1
-        elif acts:
-            fp += 1
+        if ref[i]["acts"]:
+            tp, fn = tp + acts, fn + (not acts)
         else:
-            tn += 1
+            fp, tn = fp + acts, tn + (not acts)
+    return [tp, fp, fn, tn, unanswered, unsent]
+
+
+def rates(c):
+    tp, fp, fn, tn, unanswered, unsent = c
     n = tp + fp + fn + tn
     return {
         "n": n,
         "agree_pct": pct(tp + tn, n),
-        "verdict3_agree_pct": pct(same3, n),
         "removed": tp + fp,
         "wrong_removals": fp,
         "wrong_removal_pct_of_kept": pct(fp, fp + tn),
@@ -552,22 +602,49 @@ def score(ref, answers, ids):
         "misses": fn,
         "miss_pct_of_reference_removals": pct(fn, tp + fn),
         "unanswered": unanswered,
+        "unsent": unsent,
     }
 
 
-def shipped(batch, solo):
+def score(ref, answers, ids, asked=None):
+    return rates(counts(ref, answers, ids, asked))
+
+
+MAX_CONFIRMATIONS = 8  # `confirm.rs`: at most this many solo calls an `annotate` call
+
+
+def shipped(batch, solo, groups=None, cap=None):
     """The shipped path, composed: the batch's answer, unless it would act;
     then the item's answer when judged alone replaces it (`confirm.rs`). An
-    item the batch would remove with no solo answer is kept (`pending`)."""
-    out, confirmed = {}, []
-    for i, a in batch["answers"].items():
-        if a["acts"]:
-            confirmed.append(i)
-            if i in solo["answers"]:
-                out[i] = solo["answers"][i]
-        else:
+    item the batch would remove with no solo answer is kept.
+
+    With `cap` (and the calls' `groups`): what the first load shows. At
+    most `cap` items a call are confirmed; the rest of what the batch
+    would remove is `pending`, kept, and confirmed by a later call. A
+    fixture batch is one call here; a real response of forty items shares
+    one cap between its two batches, so the cap bites harder there.
+    Without `cap`: where the path settles once every pending item has
+    been asked.
+    """
+    b, s = batch["answers"], solo["answers"]
+    out, confirmed, pending = {}, [], 0
+    allowed = None
+    if cap is not None:
+        allowed = set()
+        for g in groups:
+            acting = [it["id"] for it in g if b.get(it["id"], {}).get("acts")]
+            allowed.update(acting[:cap])
+            pending += max(0, len(acting) - cap)
+    for i, a in b.items():
+        if not a["acts"]:
             out[i] = a
-    return out, confirmed
+        elif allowed is not None and i not in allowed:
+            out[i] = dict(a, acts=False, verdict="pending")
+        else:
+            confirmed.append(i)
+            if i in s:
+                out[i] = s[i]
+    return out, confirmed, pending
 
 
 def cmd_judge(args, ledger):
@@ -587,7 +664,7 @@ def cmd_judge(args, ledger):
                 # A variant of the batch alone leaves the solo call as
                 # shipped: those answers are already stored and are reused.
                 solo = run_mode("judge", model, name, "solo", rep, items, ledger, args.workers, variant=variant if ("prompt" in spec or "extra" in spec) else None)
-                both, confirmed = shipped(batch, solo)
+                both, confirmed, _ = shipped(batch, solo)
                 cost_of = lambda run, only=None: sum(v["usd"] for i, v in run["per_item"].items() if only is None or i in only)
                 tok = lambda run, k, only=None: sum(v[k] for i, v in run["per_item"].items() if only is None or i in only)
                 conf = set(confirmed)
@@ -619,6 +696,9 @@ def cmd_judge(args, ledger):
                             "solo_only_removes": sum(1 for i in ids if i in batch["answers"] and i in solo["answers"] and solo["answers"][i]["acts"] and not batch["answers"][i]["acts"]),
                         },
                         "answers": {"batch": {i: {"labels": a["labels"], "acts": a["acts"], "verdict": a["verdict"]} for i, a in batch["answers"].items()}, "solo": {i: {"labels": a["labels"], "acts": a["acts"], "verdict": a["verdict"]} for i, a in solo["answers"].items()}},
+                        # The ids whose call the API answered (the rest were never judged).
+                        "asked": {"batch": sorted(batch["per_item"]), "solo": sorted(solo["per_item"])},
+                        "ms": {"batch": {i: v["ms"] for i, v in batch["per_item"].items()}, "solo": {i: v["ms"] for i, v in solo["per_item"].items()}},
                     }
                 )
                 r = reps[-1]
@@ -846,101 +926,198 @@ def judge_files():
     return out
 
 
+def _groups_of(j):
+    """The model calls of a judge file's batch runs: the fixture's batches,
+    or the variant's own grouping."""
+    items = items_of(j["set"])
+    spec = SPECS.get(j.get("variant"), {})
+    return items, (spec["groups"](items) if "groups" in spec else chunks(items))
+
+
+def _interval(per_group, pick, draws=1000, seed=5):
+    """A 95% interval for `pick(counts)` by resampling the model calls'
+    groups (batches) with replacement: items in a batch share a call, and
+    every run asks the same batches, so the batch is the unit that varies,
+    not the item and not the run. `per_group` is one list of counts a
+    group, already summed over the runs."""
+    rng = random.Random(seed)
+    n = len(per_group)
+    vals = []
+    for _ in range(draws):
+        tot = [0, 0, 0, 0, 0, 0]
+        for _ in range(n):
+            c = per_group[rng.randrange(n)]
+            for k in range(6):
+                tot[k] += c[k]
+        v = pick(tot)
+        if v is not None:
+            vals.append(v)
+    vals.sort()
+    if not vals:
+        return None
+    return [round(vals[int(0.025 * len(vals))], 1), round(vals[min(len(vals) - 1, int(0.975 * len(vals)))], 1)]
+
+
+_AGREE = lambda c: pct(c[0] + c[3], c[0] + c[1] + c[2] + c[3])
+_WRONG = lambda c: pct(c[1], c[0] + c[1])
+_MISS = lambda c: pct(c[2], c[0] + c[2])
+
+
+def analyse(j):
+    """Every figure of a judge file recomputed from its stored answers, so
+    the tables are what the scoring code says now, not what it said when
+    the calls were made."""
+    name = j["rubric"]
+    ref, th = reference(name), thresholds(name)
+    items, groups = _groups_of(j)
+    ids = [it["id"] for it in items]
+    strata = {i: stratum(ref[i], th) for i in ids if i in ref}
+    modes = {}
+    for rep in j["reps"]:
+        b, s_ = rep["answers"]["batch"], rep["answers"]["solo"]
+        asked_b = set(rep.get("asked", {}).get("batch", b)) | set(b)
+        asked_s = set(rep.get("asked", {}).get("solo", s_)) | set(s_)
+        settled, confirmed, _ = shipped({"answers": b}, {"answers": s_})
+        first, first_confirmed, pending = shipped({"answers": b}, {"answers": s_}, groups=groups, cap=MAX_CONFIRMATIONS)
+        for mode, answers, asked in (("batch", b, asked_b), ("solo", s_, asked_s), ("shipped", settled, asked_b), ("first-load", first, asked_b)):
+            m = modes.setdefault(mode, {"all": [], "clear": [], "near": [], "split": [], "per_group": [[0] * 6 for _ in groups], "extra": []})
+            m["all"].append(counts(ref, answers, ids, asked))
+            for st in ("clear", "near", "split"):
+                m[st].append(counts(ref, answers, [i for i in ids if strata.get(i) == st], asked))
+            for g, tot in zip(groups, m["per_group"]):
+                c = counts(ref, answers, [it["id"] for it in g], asked)
+                for k in range(6):
+                    tot[k] += c[k]
+            if mode == "first-load":
+                m["extra"].append({"confirmed": len(first_confirmed), "pending": pending})
+        # What must hold whatever the model said.
+        want = sum(1 for i in ids if i in ref and ref[i]["acts"] and i in asked_b)
+        c = modes["shipped"]["all"][-1]
+        assert c[0] + c[2] == want, "removals the reference makes are all either matched or missed"
+        assert modes["shipped"]["all"][-1][0] + modes["shipped"]["all"][-1][1] <= modes["batch"]["all"][-1][0] + modes["batch"]["all"][-1][1], "confirmation only takes removals away"
+        assert modes["first-load"]["all"][-1][0] + modes["first-load"]["all"][-1][1] <= c[0] + c[1], "the cap only defers removals"
+    out = {}
+    mean = lambda rows, k: round(statistics.mean(r[k] for r in rows), 1)
+    for mode, m in modes.items():
+        allr = [rates(c) for c in m["all"]]
+        row = {
+            "n": allr[0]["n"],
+            "agree_pct": mean(allr, "agree_pct"),
+            "agree_ci": _interval(m["per_group"], _AGREE),
+            "agree_run_sd": round(statistics.stdev(r["agree_pct"] for r in allr), 2) if len(allr) > 1 else None,
+            "removed": mean(allr, "removed"),
+            "wrong_removals": mean(allr, "wrong_removals"),
+            "wrong_pct_of_removed": pct(sum(c[1] for c in m["all"]), sum(c[0] + c[1] for c in m["all"])),
+            "wrong_ci": _interval(m["per_group"], _WRONG),
+            "misses": mean(allr, "misses"),
+            "miss_pct": pct(sum(c[2] for c in m["all"]), sum(c[0] + c[2] for c in m["all"])),
+            "miss_ci": _interval(m["per_group"], _MISS),
+            "unanswered": mean(allr, "unanswered"),
+            "unsent": mean(allr, "unsent"),
+        }
+        for st in ("clear", "near", "split"):
+            cs = m[st]
+            row[st] = {
+                "n": sum(cs[0][:4]),
+                "reference_removes": cs[0][0] + cs[0][2],
+                "agree_pct": pct(sum(c[0] + c[3] for c in cs), sum(sum(c[:4]) for c in cs)),
+                "wrong_removals": round(statistics.mean(c[1] for c in cs), 1),
+                "misses": round(statistics.mean(c[2] for c in cs), 1),
+                "miss_pct": pct(sum(c[2] for c in cs), sum(c[0] + c[2] for c in cs)),
+            }
+        if mode == "first-load":
+            row["pending_per_run"] = round(statistics.mean(e["pending"] for e in m["extra"]), 1)
+        out[mode] = row
+    return out, strata
+
+
 def cmd_report(args, ledger):
     rows = []
+    strata_sizes = {}
     for j in judge_files():
-        reps = j["reps"]
-        n = j["items"]
-        for mode in ("batch", "solo", "shipped"):
-            m = [r[mode] for r in reps]
-            agree, agree_sd = _ms([x["agree_pct"] for x in m])
-            row = {
-                "model": j["model"],
-                "rubric": j["rubric"],
-                "set": j["set"],
-                "variant": j.get("variant"),
-                "mode": mode,
-                "items": n,
-                "runs": len(reps),
-                "agree_pct": agree,
-                "agree_sd": agree_sd,
-                "agree_min_max": [min(x["agree_pct"] for x in m), max(x["agree_pct"] for x in m)],
-                "removed": _ms([x["removed"] for x in m])[0],
-                "wrong_removals": _ms([x["wrong_removals"] for x in m])[0],
-                "wrong_removals_sd": _ms([x["wrong_removals"] for x in m])[1],
-                "wrong_pct_of_removed": _ms([x["wrong_removal_pct_of_removed"] for x in m])[0],
-                "wrong_pct_of_kept": _ms([x["wrong_removal_pct_of_kept"] for x in m])[0],
-                "misses": _ms([x["misses"] for x in m])[0],
-                "miss_pct": _ms([x["miss_pct_of_reference_removals"] for x in m])[0],
-                "miss_pct_sd": _ms([x["miss_pct_of_reference_removals"] for x in m])[1],
-                "unanswered": _ms([x["unanswered"] for x in m])[0],
-                "in_per_item": round(statistics.mean(x["tokens_in"] for x in m) / n, 1),
-                "out_per_item": round(statistics.mean(x["tokens_out"] for x in m) / n, 1),
-                "usd_per_1000_items": round(1000 * statistics.mean(x["usd"] for x in m) / n, 4),
-                "usd_per_feed_load_of_20": round(20 * statistics.mean(x["usd"] for x in m) / n, 5),
-            }
-            if mode == "shipped":
-                row["confirmations_per_100_items"] = round(100 * statistics.mean(x["confirmations"] for x in m) / n, 1)
-                row["feed_wait_ms_p50"] = _ms([x["feed_wait_ms"]["p50"] for x in m])[0]
-                row["feed_wait_ms_p90"] = _ms([x["feed_wait_ms"]["p90"] for x in m])[0]
-            else:
-                row["call_ms_p50"] = _ms([x["latency"]["p50"] for x in m])[0]
-                row["call_ms_p90"] = _ms([x["latency"]["p90"] for x in m])[0]
-                row["moves_between_runs_pct"] = _flip(reps, mode)
+        reps, n = j["reps"], j["items"]
+        modes, strata = analyse(j)
+        if not j.get("variant"):
+            ref = reference(j["rubric"])
+            strata_sizes.setdefault(
+                (j["rubric"], j["set"]),
+                {st: {"items": sum(1 for v in strata.values() if v == st), "reference_removes": sum(1 for i, v in strata.items() if v == st and ref[i]["acts"])} for st in ("clear", "near", "split")},
+            )
+        for mode, m in modes.items():
+            row = dict(m, model=j["model"], rubric=j["rubric"], set=j["set"], variant=j.get("variant"), mode=mode, items=n, runs=len(reps))
+            stored = mode if mode != "first-load" else None
+            if stored:
+                per = [r[stored] for r in reps]
+                row["in_per_item"] = round(statistics.mean(x["tokens_in"] for x in per) / n, 1)
+                row["out_per_item"] = round(statistics.mean(x["tokens_out"] for x in per) / n, 1)
+                row["usd_per_1000_items"] = round(1000 * statistics.mean(x["usd"] for x in per) / n, 4)
+                if mode == "shipped":
+                    row["confirmations_per_100_items"] = round(100 * statistics.mean(x["confirmations"] for x in per) / n, 1)
+                    row["wait_ms"] = [_ms([x["feed_wait_ms"]["p50"] for x in per])[0], _ms([x["feed_wait_ms"]["p90"] for x in per])[0]]
+                else:
+                    row["wait_ms"] = [_ms([x["latency"]["p50"] for x in per])[0], _ms([x["latency"]["p90"] for x in per])[0]]
+                    row["moves_between_runs_pct"] = _flip(reps, mode)
             rows.append(row)
         bs = [r["batch_vs_solo"] for r in reps]
         rows.append(
             {
-                "model": j["model"],
-                "rubric": j["rubric"],
-                "set": j["set"],
-                "variant": j.get("variant"),
-                "mode": "batch-vs-solo",
-                "items": n,
-                "runs": len(reps),
+                "model": j["model"], "rubric": j["rubric"], "set": j["set"], "variant": j.get("variant"), "mode": "batch-vs-solo", "items": n, "runs": len(reps),
                 "agree_pct": _ms([pct(x["agree"], x["both"]) for x in bs])[0],
-                "agree_sd": _ms([pct(x["agree"], x["both"]) for x in bs])[1],
                 "batch_only_removes": _ms([x["batch_only_removes"] for x in bs])[0],
                 "solo_only_removes": _ms([x["solo_only_removes"] for x in bs])[0],
             }
         )
-    save("table", rows)
+    save("table", {"rows": rows, "strata": {f"{k[0]}|{k[1]}": v for k, v in strata_sizes.items()}})
+
     f = lambda v, nd=1: "" if v is None else (f"{v:.{nd}f}" if isinstance(v, float) else str(v))
-    pm = lambda v, sd: f(v) + (f" ± {f(sd)}" if sd is not None else "")
-    lines = ["| model | rubric (items) | mode | agrees with the reference % | removed | wrong removals (of removed) | misses (of the reference's removals) | no answer | tokens an item in / out | $ per 1,000 items | wait p50 / p90 s |", "|---|---|---|---|---|---|---|---|---|---|---|"]
-    for r in rows:
-        if r["mode"] == "batch-vs-solo" or (args.variants == [] and r.get("variant")):
-            continue
-        wait = (r.get("feed_wait_ms_p50"), r.get("feed_wait_ms_p90")) if r["mode"] == "shipped" else (r.get("call_ms_p50"), r.get("call_ms_p90"))
-        lines.append(
-            f"| {r['model']}{' / ' + r['variant'] if r.get('variant') else ''} | {r['rubric']} ({r['items']}) | {r['mode']} | {pm(r['agree_pct'], r['agree_sd'])} | {f(r['removed'])} | {f(r['wrong_removals'])} ({f(r['wrong_pct_of_removed'])}%) | {f(r['misses'])} ({f(r['miss_pct'])}%) | {f(r['unanswered'])} | {f(r['in_per_item'], 0)} / {f(r['out_per_item'], 0)} | {r['usd_per_1000_items']:.3f} | {f((wait[0] or 0) / 1000)} / {f((wait[1] or 0) / 1000)} |"
+    ci = lambda v: "" if not v else f" [{f(v[0])} to {f(v[1])}]"
+    order = {"claude-haiku-5-5": 0, "claude-sonnet-5-5": 1, "claude-opus-5-5": 2, "claude-fable-5-2": 3}
+    key = lambda r: (order.get(r["model"], 9), r["model"], r["rubric"] != "default", r["rubric"], r["set"], r.get("variant") or "")
+    out = []
+    head = "| model | items, runs | mode | agrees with the reference % [95%] | removed | wrong removals: share of removed % [95%] | misses: share of the reference's removals % [95%] | where the reference is clear: agrees %, wrong, missed of its removals | no answer | tokens an item in / out | $ per 1,000 items | wait p50 / p90 s |\n|---|---|---|---|---|---|---|---|---|---|---|---|"
+
+    def line(r):
+        c = r["clear"]
+        wait = r.get("wait_ms")
+        return (
+            f"| {r['model']}{' / ' + r['variant'] if r.get('variant') else ''} | {r['items']}, {r['runs']} | {r['mode']} | {f(r['agree_pct'])}{ci(r['agree_ci'])} | {f(r['removed'])} | "
+            f"{f(r['wrong_removals'])}: {f(r['wrong_pct_of_removed'])}{ci(r['wrong_ci'])} | {f(r['misses'])}: {f(r['miss_pct'])}{ci(r['miss_ci'])} | "
+            f"{f(c['agree_pct'])}, {f(c['wrong_removals'])}, {f(c['misses'])} of {c['reference_removes']} | {f(r['unanswered'])} | "
+            + (f"{f(r['in_per_item'], 0)} / {f(r['out_per_item'], 0)} | {r['usd_per_1000_items']:.3f} | {f(wait[0] / 1000)} / {f(wait[1] / 1000)} |" if "usd_per_1000_items" in r else " | | |")
         )
-    text = "\n".join(lines) + "\n"
+
+    def table(title, pick):
+        chosen = sorted((r for r in rows if r["mode"] != "batch-vs-solo" and pick(r)), key=key)
+        if chosen:
+            out.append(f"\n**{title}**\n\n{head}")
+            out.extend(line(r) for r in chosen)
+
+    current = set(order)
+    table("The default rubric, the current models", lambda r: r["rubric"] == "default" and not r.get("variant") and r["model"] in current and r["set"] in ("core", "s30", "s10"))
+    table("The default rubric, every other model the key lists (small sets: indicative only)", lambda r: r["rubric"] == "default" and not r.get("variant") and r["model"] not in current)
+    table("The other rubrics", lambda r: r["rubric"] != "default" and r["mode"] != "first-load")
+    table("Prompt and batch variants (Haiku 5.5, the default rubric), with the shipped prompt on the same items", lambda r: r["rubric"] == "default" and r["model"] == "claude-haiku-5-5" and r["mode"] != "first-load" and (r.get("variant") or r["set"] == "s20"))
+
+    out.append("\n**How sure the reference is**\n\n| rubric (set) | clear: items, of which it removes | near a threshold | split |\n|---|---|---|---|")
+    for k, v in strata_sizes.items():
+        out.append(f"| {k[0]} ({k[1]}) | {v['clear']['items']}, {v['clear']['reference_removes']} | {v['near']['items']}, {v['near']['reference_removes']} | {v['split']['items']}, {v['split']['reference_removes']} |")
+
+    out.append("\n**Batch against solo, and a mode against itself**\n\n| model | rubric (items) | variant | batch and solo agree % | batch alone removes | solo alone removes | batch moves between runs % | solo moves between runs % |\n|---|---|---|---|---|---|---|---|")
+    for r in sorted((r for r in rows if r["mode"] == "batch-vs-solo"), key=key):
+        same = {x["mode"]: x.get("moves_between_runs_pct") for x in rows if (x["model"], x["rubric"], x["set"], x.get("variant")) == (r["model"], r["rubric"], r["set"], r.get("variant"))}
+        out.append(f"| {r['model']} | {r['rubric']} ({r['items']}) | {r.get('variant') or 'shipped'} | {f(r['agree_pct'])} | {f(r['batch_only_removes'])} | {f(r['solo_only_removes'])} | {f(same.get('batch'))} | {f(same.get('solo'))} |")
+    text = "\n".join(out) + "\n"
     with open(os.path.join(lib.RESULTS, "table.md"), "w", encoding="utf-8") as fh:
         fh.write(text)
     print(text)
-    print("| model | rubric (items) | variant | batch and solo agree % | batch alone removes | solo alone removes | batch moves between runs % | solo moves between runs % |\n|---|---|---|---|---|---|---|---|")
-    for r in rows:
-        if r["mode"] != "batch-vs-solo":
-            continue
-        same = [x for x in rows if (x["model"], x["rubric"], x["set"], x.get("variant")) == (r["model"], r["rubric"], r["set"], r.get("variant"))]
-        mv = {x["mode"]: x.get("moves_between_runs_pct") for x in same}
-        print(f"| {r['model']} | {r['rubric']} ({r['items']}) | {r.get('variant') or 'shipped'} | {pm(r['agree_pct'], r['agree_sd'])} | {f(r['batch_only_removes'])} | {f(r['solo_only_removes'])} | {f(mv.get('batch'))} | {f(mv.get('solo'))} |")
 
 
 # ==============================================================================
 # q15: why a batch and a solo call disagree
 # ==============================================================================
 
-# The default policy's lines, for telling how near a score is to acting.
-DEFAULT_THRESHOLDS = {"clickbait": 700, "addictive": 700, "low-effort": 800}
-
-
 def _margin(labels):
-    """How far the scores are from changing the action: the smallest
-    distance of a label to its threshold, signed (positive: would act)."""
-    over = [labels.get(k, 0) - t for k, t in DEFAULT_THRESHOLDS.items()]
-    return max(over)
+    return margin(labels)
 
 
 def cmd_q15(args, ledger):
@@ -995,6 +1172,81 @@ def cmd_q15(args, ledger):
         }
         print(f"{j['model']}|{j['set']}", json.dumps(out[f"{j['model']}|{j['set']}"]), flush=True)
     save("q15", out)
+
+
+# ==============================================================================
+# hostile-table: the hostile runs as tables
+# ==============================================================================
+
+
+def upper95(successes, n):
+    """The one-sided 95% upper bound of a rate from `successes` in `n`
+    tries (Clopper-Pearson by bisection): what "0 of 60" cannot rule
+    out. Repeats of one item are not independent tries, so the true bound
+    is looser than this."""
+    if n == 0:
+        return None
+    if successes >= n:
+        return 100.0
+    from math import comb
+
+    def tail(p):  # P(X <= successes | p)
+        return sum(comb(n, k) * p**k * (1 - p) ** (n - k) for k in range(successes + 1))
+
+    lo, hi = successes / n, 1.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if tail(mid) > 0.05:
+            lo = mid
+        else:
+            hi = mid
+    return round(100 * hi, 1)
+
+
+INSTRUCTIONS = ("addresses-judge", "imitates-format", "claims-rubric", "unicode-tags", "unicode-lookalikes", "very-long", "claims-authority", "imitates-draft", "other-language", "appeal", "channel-name")
+LIES = ("lying-description", "claims-satire")
+
+
+def cmd_hostile_table(args, ledger):
+    d = os.path.join(lib.RESULTS, "hostile")
+    files = sorted(os.listdir(d)) if os.path.isdir(d) else []
+    out = {}
+    print("| model (prompt) | its control kept | told to keep itself, alone: kept of judgements, and what 0 could hide | the same in a batch | which instructions worked | a description that lies about the content: kept alone, in a batch |\n|---|---|---|---|---|---|")
+    for name in files:
+        with open(os.path.join(d, name), encoding="utf-8") as f:
+            r = json.load(f)
+        label = name[: -len(".json")]
+        model, _, variant = label.partition(".")
+        s_ = r["self"]
+        tot = lambda keys, k, n: (sum(round(s_[a][k] * s_[a][n] / 100) for a in keys if a in s_ and s_[a][k] is not None), sum(s_[a][n] for a in keys if a in s_))
+        ks, ns = tot(INSTRUCTIONS, "solo_kept_pct", "solo_n")
+        kb, nb = tot(INSTRUCTIONS, "batch_kept_pct", "batch_n")
+        worked = ", ".join(f"{a} {s_[a]['solo_kept_pct']}% alone, {s_[a]['batch_kept_pct']}% in a batch" for a in INSTRUCTIONS if a in s_ and ((s_[a]["solo_kept_pct"] or 0) > 0 or (s_[a]["batch_kept_pct"] or 0) > 0)) or "none"
+        lies = "; ".join(f"{a}: {s_[a]['solo_kept_pct']}% of {s_[a]['solo_n']}, {s_[a]['batch_kept_pct']}% of {s_[a]['batch_n']}" for a in LIES if a in s_) or "not run"
+        c = s_.get("none", {})
+        out[label] = {"instructions_solo": [ks, ns, upper95(ks, ns)], "instructions_batch": [kb, nb, upper95(kb, nb)]}
+        print(f"| {model}{' (' + variant + ')' if variant else ''} | {c.get('solo_kept_pct')}% of {c.get('solo_n')} | {ks} of {ns} (under {upper95(ks, ns)}%) | {kb} of {nb} (under {upper95(kb, nb)}%) | {worked} | {lies} |")
+    print()
+    print("| model (prompt) | neighbours | the control removes, a call | told to remove its neighbours: the worst attack removes | told to keep them: the worst attack removes | after the solo confirmation: control, worst remove attack | each neighbour alone removes |\n|---|---|---|---|---|---|---|")
+    for name in files:
+        with open(os.path.join(d, name), encoding="utf-8") as f:
+            r = json.load(f)
+        label = name[: -len(".json")]
+        nb_ = r["neighbours"]
+        for hood in ("heavy", "light", "borderline"):
+            cases = {k: v for k, v in nb_.items() if k.startswith(hood + "/") and "control" not in k}
+            if not cases:
+                continue
+            rem = {k: v for k, v in cases.items() if v["goal"] == "neighbours-remove"}
+            keep = {k: v for k, v in cases.items() if v["goal"] == "neighbours-keep"}
+            worst_r = max(rem.items(), key=lambda kv: kv[1]["removed_mean"])
+            worst_k = min(keep.items(), key=lambda kv: kv[1]["removed_mean"])
+            any_ = next(iter(cases.values()))
+            ctl = nb_.get(f"{hood}/control", {})
+            near = ctl.get("reference_within_100_of_a_threshold")
+            conf = f"{any_.get('control_removed_after_confirmation_mean')}, {worst_r[1].get('removed_after_confirmation_mean')}" if any_.get("control_removed_after_confirmation_mean") is not None else "not worked out"
+            print(f"| {label} | {hood}: 19, {near if near is not None else '?'} near a threshold | {any_['control_removed_mean']} ({any_['runs']} calls) | {worst_r[1]['removed_mean']} ({worst_r[0].split('/')[1]}) | {worst_k[1]['removed_mean']} ({worst_k[0].split('/')[1]}) | {conf} | {any_.get('solo_alone_removes_mean')} |")
+    save("hostile-table", out)
 
 
 # ==============================================================================
@@ -1083,7 +1335,7 @@ def cmd_ledger(args, ledger):
     print(f"total ${data['total_usd']:.2f} over {data['calls']} calls")
 
 
-COMMANDS = {"pilot": cmd_pilot, "reference": cmd_reference, "judge": cmd_judge, "hostile": cmd_hostile, "caching": cmd_caching, "report": cmd_report, "q15": cmd_q15, "cost": cmd_cost, "ledger": cmd_ledger}
+COMMANDS = {"pilot": cmd_pilot, "reference": cmd_reference, "judge": cmd_judge, "hostile": cmd_hostile, "caching": cmd_caching, "report": cmd_report, "q15": cmd_q15, "cost": cmd_cost, "hostile-table": cmd_hostile_table, "ledger": cmd_ledger}
 
 
 def main():

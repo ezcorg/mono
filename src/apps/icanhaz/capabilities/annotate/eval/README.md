@@ -39,12 +39,12 @@ provider's API unless its calls are already stored (they are: see
 | `plan.json`, `collect.js` | the pages collected (53 searches of 13 kinds, 15 channels, 8 watch pages, shelves, the home page, the mobile site) and the collector |
 | `corpus.py` | raw responses to items; `select` makes the fixture |
 | `corpus/items.jsonl` | **the fixture**: 1,136 items in 60 batches of at most twenty (each the first batch of one response), numbered so that the first N batches are a stratified sample |
-| `hostile.py`, `corpus/hostile.jsonl` | the hostile set: 53 invented items, passed through the plugin's own cleaning |
+| `hostile.py`, `corpus/hostile.jsonl` | the hostile set: 59 invented items, passed through the plugin's own cleaning |
 | `rubrics/*.json` | six rubrics: `default` (shipped), `strict`, `narrow` (money schemes), `kids`, `news`, `study` |
 | `lib.py` | the API client (retries with jittered backoff, the served model checked), the call store, the ledger, prices |
 | `run.py` | the experiments (below) |
 | `usage_proxy.py` | a recording relay, for checking the daemon's accounting against the API's own `usage` |
-| `results/calls/*.jsonl.gz` | every call made: what was asked for (by digest and item ids), the reply, `usage`, dollars, latency, attempts |
+| `results/calls/*.jsonl` | every call made: what was asked for (by digest and item ids), the reply, `usage`, dollars, latency, attempts |
 | `results/*.json`, `results/judge/`, `results/hostile/`, `results/caching/` | the summaries the note's tables are made from |
 
 ## Running it

@@ -164,7 +164,11 @@ def scan_calls():
     calls = 0
     if os.path.isdir(CALLS):
         for name in sorted(os.listdir(CALLS)):
-            if not (name.endswith(".jsonl") or name.endswith(".jsonl.gz")) or ".errors." in name:
+            if not (name.endswith(".jsonl") or name.endswith(".jsonl.gz")):
+                continue
+            if ".errors." in name:
+                # A reply from the wrong model was paid for and thrown away.
+                total += sum(row.get("usd", 0.0) for row in load_jsonl(os.path.join(CALLS, name)))
                 continue
             exp = name.split(".")[0]
             for row in load_jsonl(os.path.join(CALLS, name)):
@@ -244,9 +248,6 @@ def post_messages(body, ledger, timeout=600):
         raise RuntimeError(f"{KEY_VAR} is not set")
     data = json.dumps(body).encode()
     headers = {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
-    for beta in body.pop("_betas", []):
-        headers["anthropic-beta"] = beta
-    data = json.dumps(body).encode()
     delay = 2.0
     for attempt in range(1, 9):
         req = urllib.request.Request(API + "/v1/messages", data=data, headers=headers, method="POST")
@@ -280,6 +281,21 @@ def post_messages(body, ledger, timeout=600):
     raise RuntimeError(f"gave up after 8 attempts: {last}")
 
 
+def served_as_asked(asked, served):
+    """Whether the model that answered is the model asked: the same id, or
+    an alias and its dated snapshot (`claude-opus-4-5` and
+    `claude-opus-4-5-20251101`), in either direction. Not a prefix: a
+    request for `claude-opus-5` answered by `claude-opus-5-5` is another
+    model."""
+    if not served:
+        return False
+    if served == asked:
+        return True
+    short, long = sorted((asked, served), key=len)
+    tail = long[len(short) :]
+    return long.startswith(short) and len(tail) == 9 and tail[0] == "-" and tail[1:].isdigit()
+
+
 def text_of(message):
     return "".join(b.get("text", "") for b in message.get("content", []) if b.get("type") == "text")
 
@@ -296,7 +312,9 @@ def run_calls(exp, jobs, ledger, workers=16, extra=None):
     # models never append to the same file.
     models = sorted({j["model"] for j in jobs})
     store = Store(f"{exp}.{models[0]}", also=(exp,)) if len(models) == 1 else Store(exp)
-    todo = [j for j in jobs if store.get(j["key"]) is None]
+    # Two jobs with one key are one request (two items with the same text,
+    # asked alone): sent once, read by both.
+    todo = list({j["key"]: j for j in jobs if store.get(j["key"]) is None}.values())
     done = [0]
 
     def one(job):
@@ -319,8 +337,10 @@ def run_calls(exp, jobs, ledger, workers=16, extra=None):
         # The model that answered must be the model asked (an alias may
         # resolve to its dated snapshot, nothing else).
         served = message.get("model", "")
-        if not (served == job["model"] or served.startswith(job["model"]) or job["model"].startswith(served)):
-            store.error({"key": job["key"], "model": job["model"], "error": f"served by {served}", "ts": time.time()})
+        if not served_as_asked(job["model"], served):
+            # Paid for, and of no use: kept beside the errors with its
+            # cost, so the ledger can count it (`scan_calls`).
+            store.error({"key": job["key"], "model": job["model"], "error": f"served by {served!r}", "usd": cost(job["model"], usage), "ts": time.time()})
             return
         usd = cost(job["model"], usage)
         ledger.add(exp, job["model"], usage, usd)

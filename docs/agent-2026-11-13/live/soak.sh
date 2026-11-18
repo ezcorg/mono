@@ -23,8 +23,10 @@
 #
 # The install is the shipped one (`witm plugin add`, then `witm run`, `auto`
 # resolving to a child daemon); the only settings touched are the model
-# annotate asks (when <model> is not the default) and, with SOAK_FRESH_CAP,
-# the plugin's fresh-asks-per-minute.
+# annotate asks (when <model> is not the default), with SOAK_FRESH_CAP the
+# plugin's fresh-asks-per-minute, and with SOAK_DAY_TOKENS the plugin's
+# inference grant narrowed to that many tokens a day (the operator's own
+# lever, `icanhaz grants narrow`: a hard bound on what an instance spends).
 set -euo pipefail
 
 NAME="${1:?name}"
@@ -44,6 +46,15 @@ export HOME="$SOAK/home"
 
 sock() { find "$HOME" -name icanhazd.sock -path '*witmproxy*' | head -n 1; }
 ican() { env -u ICANHAZ_ANTHROPIC_API_KEY "$BIN/icanhaz" "$@" --daemon "unix:$(sock)"; }
+# A grant's handle by its kind, from the operator's listing.
+handle() { ican grants list --json | python3 -c '
+import json, sys
+want = sys.argv[1]
+for line in sys.stdin:
+    line = line.strip()
+    if line and want in json.dumps(json.loads(line).get("kind", "")):
+        print(json.loads(line)["handle"]); sys.exit(0)
+sys.exit(1)' "$1"; }
 
 cleanup() {
   [ -f "$SOAK/witm.pid" ] && kill "$(cat "$SOAK/witm.pid")" 2>/dev/null || true
@@ -82,6 +93,9 @@ if [ "$MODEL" != "claude-haiku-5-5" ]; then
 fi
 if [ -n "${SOAK_FRESH_CAP:-}" ]; then
   "$BIN/witm" plugin configure --user ezco/ytfilter --set "fresh-asks-per-minute=$SOAK_FRESH_CAP" >>"$SOAK/add.log" 2>&1
+fi
+if [ -n "${SOAK_DAY_TOKENS:-}" ]; then
+  ican grants narrow "$(handle inference)" "state.day_tokens < $SOAK_DAY_TOKENS" >>"$SOAK/add.log" 2>&1
 fi
 ican grants list --json >"$SOAK/grants-before.json" 2>/dev/null || true
 echo "$(date -u +%FT%TZ) up: $NAME on 127.0.0.1:$PORT, annotate asks $MODEL, $MINUTES minutes" | tee "$SOAK/soak.log"
