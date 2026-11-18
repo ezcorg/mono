@@ -330,12 +330,12 @@ out of the container and the CA a build secret.
 | H10 | icanhaz's files named the other application in two places | `83f85ab0` (the eval README), `5f46f02a` (the comment) | landed |
 | the soak's budget | "propose a default that lasts a day of ordinary use, with the dollars it means per model, or say why not" | annotate.md, "What it costs"; question 27 | proposed (2,000,000 tokens: at most 0.53 dollars a day on Haiku 5.5, 9 on Sonnet 5.5, 18 on Opus 5.5), **not changed** |
 | host m104 H1 | the container's `chown -R` of `--out`: under a rootless engine the bundles end up owned by an id the user cannot delete, and an existing directory is re-owned and partly emptied | fix round U | **in the fix round** (only what the run made; not when rootless; a non-empty `--out` refused) |
-| H2 | ytfilter: the age-or-views test overrode a row that links a channel (a channel named "3M" or "1975" lost its name and the real stats) | fix round U | in the fix round |
-| H3 | ytfilter's `clean` strips too much: emoji sequences, Persian and Indic joiners, Mongolian; the cleaned text is shown on the review page | fix round U | in the fix round (a single joiner or selector between two visible characters stays; runs and edges go) |
+| H2 | ytfilter: the age-or-views test overrode a row that links a channel (a channel named "3M" or "1975" lost its name and the real stats) | `0bb15864` (a row that links a channel is the byline, whatever it reads like) | landed |
+| H3 | ytfilter's `clean` strips too much: emoji sequences, Persian and Indic joiners, Mongolian; the cleaned text is shown on the review page | `66f8c021` (a single joiner or selector between two visible characters stays; runs and edges go) | landed |
 | H4 | the refused rubric's redaction of the private policy split on backticks, so a backtick in the text escaped it | fix round U | in the fix round (a structured parser error, rendered with no quoted private text) |
 | H5, H6 | bind mounts without an SELinux label; on NixOS the gate ends "every bundle there" for bundles whose interpreter is in the store | fix round U | in the fix round |
-| H7, H9 | U6's margin stays when the window is maximized; the strip's end room is added for a clamp at its start too | fix round U | in the fix round |
-| H8 | the release test's stand-in build never clears `bundle/appimage` as the real bundler does; the tab scenario can pass having clicked nothing | fix round U | in the fix round |
+| H7, H9 | U6's margin stays when the window is maximized; the strip's end room is added for a clamp at its start too | `b18a8918`, `c78b1f4a` | landed |
+| H8 | the release test's stand-in build never clears `bundle/appimage` as the real bundler does; the tab scenario can pass having clicked nothing | the scenario: `aec07f97`; the release test: fix round U | the scenario landed; the release test in the fix round |
 | H10 | a `?` without `.context()`; a leftover binding | fix round U | in the fix round |
 
 ## Mission 8 (2026-11-17): the maintainer used the release builds
