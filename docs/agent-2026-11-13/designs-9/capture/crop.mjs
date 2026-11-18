@@ -43,6 +43,9 @@ export const REGIONS = {
 }
 
 const regionOf = (file) => {
+    // The second round's shots of the real app with the override (`sys-…`)
+    // take their pane's region.
+    file = file.replace(/^sys-/, '')
     const keys = Object.keys(REGIONS).filter((k) => file.startsWith(k)).sort((a, b) => b.length - a.length)
     return keys.length ? REGIONS[keys[0]] : null
 }

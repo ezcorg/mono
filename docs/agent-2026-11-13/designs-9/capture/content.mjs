@@ -609,6 +609,59 @@ export const intro = () => {
 `
 }
 
+
+// ------------------------------------------------------------------------------
+// The second round (the operator's word): the system in the real app, the
+// spec, three panes as prototypes
+// ------------------------------------------------------------------------------
+
+export const NEEDS_CODE = [
+    ['A note\'s name without “.md” in the tree', '<code>extensions/file-tree.ts</code>: the row\'s name from the base name less the extension for notes (the path stays in <code>data-path</code> and the title)'],
+    ['Comment documents out of the links panel and the palette', '<code>extensions/links-panel.ts</code> (skip backlinks whose source is under the vault\'s comments folder) and the palette\'s search source (<code>commands/palette.ts</code> or the vault\'s search): the same filter'],
+    ['The outline\'s current section from the pane\'s scroll', '<code>extensions/sidebar.ts</code>: observe the nearest scrolling ancestor (the workspace\'s <code>.ezco-mde-pane-body</code>), not the window; mark the last heading above a reading line'],
+    ['Tabs named by the note, not the path', '<code>workspace/tabs.ts</code> (the label) and codeblock\'s <code>panels/tab-strip.ts</code> (the pane head opts in to the chrome\'s face; code fences keep paths and mono)'],
+    ['History\'s words without Markdown\'s syntax; rows grouped by day', '<code>extensions/history-panel.ts</code> (the passage from the rendered text; the day on a day\'s first row)'],
+    ['Hover and the keyboard\'s place told apart in menus', '<code>ui/context-menu.ts</code> moves the focus to the hovered row, so a pointer and a key look the same; a hover class instead of the focus would let the ring mean the keyboard'],
+    ['The rail\'s surface over the pane\'s whole height', 'approximated here with <code>min-height: var(--ezco-mde-rail-height)</code> and a clipped shadow to the window\'s edge; exactly: a pane-level background in <code>styles.ts</code> behind the rail\'s column'],
+    ['The palette\'s and settings\' rows (mono, 22px)', 'codeblock\'s <code>ToolbarCore</code> styles (<code>--cm-font-family</code> on result rows): the editor\'s palette opts in to the chrome\'s face and the row height'],
+    ['The tree\'s vault folders hidden', 'hidden here by CSS (<code>[data-path="comments"]</code>), but the tree\'s keys still count the hidden rows (Home landed on the row after it): the filter belongs in <code>file-tree.ts</code>, before the rows are made'],
+    ['The comment card\'s byline, fold and reactions', '<code>extensions/comment-margin.ts</code> markup (comments A); the override leaves the cards as they are'],
+]
+
+export const round2 = (h) => ({
+    id: 'round2',
+    title: '0. Second round: the system in the real app, and three panes as prototypes',
+    html: `<p>The operator asked for the strongest proposals at higher fidelity. First, pick 1 (the system's colours, one row, the current mark, the focus ring) written as <b>one style sheet</b>, <code>system/override.css</code>, injected into the <b>real demo</b> by the capture script (<code>page.addStyleTag</code>; no product file touched) and shot beside today's same panes, with what it changes measured in the DOM. Then the spec a builder can build from, and three panes as working prototypes.</p>`,
+    children: [
+        {
+            id: 'r2-real',
+            title: '0.1 The override in the real app',
+            html: `<p>The same vault, the same scenes and the same scripts as section 2's shots; the only difference is the injected sheet. Today's on the left. Run: <code>DESIGNS_OVERRIDE=../system/override.css DESIGNS_PREFIX=sys- node capture.mjs &lt;scenes&gt;</code>.</p>
+<h4>The outline</h4>${h.sysCompare('outline')}
+<h4>The file tree</h4>${h.sysCompare('files')}
+<h4>Links and backlinks</h4>${h.sysCompare('links')}
+<h4>Comments</h4>${h.sysCompare('comments')}
+<h4>History, an entry shown</h4>${h.sysCompare('history-shown')}
+<h4>The selection menu</h4>${h.sysCompare('selection-menu')}
+<h4>The block menu</h4>${h.sysCompare('block-menu')}
+<h4>The palette</h4>${h.sysCompare('palette')}`,
+        },
+        {
+            id: 'r2-measured',
+            title: '0.2 Measured: what the override claims, read from the DOM',
+            html: `<p>Each pane's rows (their label's box and computed style), light and dark at 1440, today against the override. Contrast is the worst row's text against what it is drawn on (its own fill if it has one), WCAG 2; 4.5 is AA for this size. The focus ring is checked by the keyboard walk below (a script's <code>focus()</code> does not set <code>:focus-visible</code>, keys do).</p>
+${h.sysTable([['Outline', 'outline'], ['File tree', 'files'], ['Links', 'links'], ['History (entry shown)', 'history-shown'], ['Selection menu', 'selection-menu'], ['Block menu', 'block-menu'], ['Palette', 'palette'], ['Tab strip (8 tabs)', 'tabs8']])}
+<h4>The keyboard walked with the override: does what has the focus draw a ring?</h4>
+${h.sysKeys()}`,
+        },
+        {
+            id: 'r2-code',
+            title: '0.3 What the override cannot do: the code it needs',
+            html: `<table class="measure"><thead><tr><th>what</th><th>the code (file, what changes)</th></tr></thead><tbody>${NEEDS_CODE.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('')}</tbody></table>`,
+        },
+    ],
+})
+
 export const sections = (h) => {
     const [crit, across, system, props, later] = parts(h)
     const strip = (t) => t.replace(/^\d+\.\d+ /, '')
@@ -620,6 +673,7 @@ export const sections = (h) => {
     const costRows = COSTS.map(([b, item, hours, risk]) => `<tr${b === 'first' ? ' class="first"' : ''}><td>${b === 'first' ? 'first three' : b === 'then' ? 'then' : 'alternative'}</td><td>${item}</td><td>${hours}</td><td>${risk}</td></tr>`).join('')
     const total = (k) => sum(COSTS.filter((r) => (k === 'all' ? true : k === 'mine' ? r[0] !== 'other' : r[0] === k)))
     return [
+        round2(h),
         { ...system, title: '1. One system for every pane' },
         {
             id: 'panes',

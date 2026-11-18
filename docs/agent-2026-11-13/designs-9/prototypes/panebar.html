@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Prototype: pane bar A</title>
+<link rel="stylesheet" href="../mockups/tokens.css"><link rel="stylesheet" href="../mockups/frame.css"><link rel="stylesheet" href="../mockups/system.css">
+<style>
+body { overflow: hidden; }
+:focus { outline: none; }
+.row:hover { background: var(--ezco-mde-context-menu-item-bg-hover); }
+.row.is-current:hover { background: var(--ezco-mde-row-current-bg); }
+.row:focus-visible { box-shadow: var(--ezco-mde-focus-ring) inset; }
+.row.is-current:focus-visible { box-shadow: inset 3px 0 0 var(--ezco-mde-row-current-bar), var(--ezco-mde-focus-ring) inset; }
+.notebody { outline: none; }
+.notebody:focus-visible { box-shadow: none; }
+
+.tabs { display: flex; align-items: flex-end; min-width: 0; height: 100%; }
+.strip { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; overflow: hidden; }
+.tab { flex: 0 1 auto; min-width: 62px; max-width: 200px; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; border: 1px solid transparent; border-bottom: 0; position: relative; cursor: default; }
+.tab .name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tab .dir { color: var(--ezco-mde-ink-muted); flex: none; }
+.tab .x { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; font: 400 12px/1 var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); visibility: hidden; }
+.tab:hover { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
+.tab:hover .x, .tab.is-shown .x, .tab:focus-visible .x { visibility: visible; }
+.tab .x:hover { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
+.tab.is-shown { flex: 0 0.2 auto; min-width: 104px; color: var(--ezco-mde-fg); background: var(--ezco-mde-bg); border-color: var(--ezco-mde-divider); margin-bottom: -1px; height: 29px; }
+.tab:focus-visible { box-shadow: var(--ezco-mde-focus-ring) inset; }
+.pane-head.is-focused .tab.is-shown::before { content: ''; position: absolute; left: -1px; right: -1px; top: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--ezco-mde-accent); }
+.more { display: none; flex: none; height: 24px; margin: 0 0 3px 4px; padding: 0 8px; align-items: center; border-radius: 5px; border: 0; background: transparent; font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; box-shadow: 0 0 0 1px var(--ezco-mde-divider); }
+.more:hover { color: var(--ezco-mde-fg); background: var(--ezco-mde-context-menu-item-bg-hover); }
+.more:focus-visible { box-shadow: var(--ezco-mde-focus-ring); }
+.pane-head.folded .strip > .tab:not(.is-shown) { display: none; }
+.pane-head.folded .more { display: inline-flex; }
+.add { flex: none; height: 28px; width: 28px; border: 0; background: transparent; color: var(--ezco-mde-ink-muted); font: 400 16px/1 var(--ezco-mde-chrome-font); border-radius: 5px; }
+.add:hover { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
+.add:focus-visible { box-shadow: var(--ezco-mde-focus-ring) inset; }
+.list { position: absolute; z-index: 9; width: 260px; padding: 4px; background: var(--ezco-mde-context-menu-bg); border: 1px solid var(--ezco-mde-context-menu-border); border-radius: 8px; box-shadow: var(--ezco-mde-chrome-shadow); }
+.list .row { cursor: default; }
+.pane .note { left: 48px; right: 24px; width: auto; max-width: 760px; }
+.pane .note h1 { font-size: 44px; }
+.say { position: absolute; left: 12px; bottom: 10px; font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); }
+
+</style>
+<script>
+  // The theme before the first paint, from the URL (no flash).
+  if (new URLSearchParams(location.search).has('dark')) document.documentElement.dataset.theme = 'dark'
+</script></head>
+<body><div class="win"><div class="head"><div class="panes-head" id="heads"></div><div class="toggle" aria-label="Color theme"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="body" id="bodies"></div></div>
+<script>
+const PANES = [
+  { tabs: [['Pruning plan', 'garden'], ['Inbox', ''], ['Soil tests', 'garden'], ['Apples', 'garden/varieties'], ['Reading list', ''], ['A very long note about grafting heritage apples onto dwarfing rootstock', 'writing/research']], shown: 2 },
+  { tabs: [['Orchard map', 'garden'], ['Notes from Ruth', 'writing'], ['2026-11-17', 'journal/2026'], ['2026-11-17', 'meetings']], shown: 1 },
+]
+let focused = 0
+const empty = new URLSearchParams(location.search).has('empty')
+if (empty) { PANES.length = 1; PANES[0].tabs = []; PANES[0].shown = -1 }
+// A name twice in a pane's tabs shows the shortest folder that tells them apart.
+const label = (pane, i) => {
+  const [name, dir] = pane.tabs[i]
+  const twin = pane.tabs.some(([n], j) => j !== i && n === name)
+  return twin && dir ? dir.split('/').pop() : null
+}
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+const heads = document.getElementById('heads'), bodies = document.getElementById('bodies')
+let list = null
+
+function render(keep) {
+  heads.innerHTML = ''; bodies.innerHTML = ''
+  PANES.forEach((pane, p) => {
+    const h = document.createElement('div')
+    h.className = 'pane-head' + (p === focused ? ' is-focused' : '')
+    const tabs = pane.tabs.map(([name], i) => {
+      const dir = label(pane, i)
+      return '<div class="tab' + (i === pane.shown ? ' is-shown' : '') + '" role="tab" aria-selected="' + (i === pane.shown) + '" tabindex="' + (i === pane.shown ? 0 : -1) + '" data-i="' + i + '" title="' + esc((pane.tabs[i][1] ? pane.tabs[i][1] + '/' : '') + name) + '.md">' + (dir ? '<span class="dir">' + esc(dir) + ' /</span>' : '') + '<span class="name">' + esc(name) + '</span><span class="x" role="button" aria-label="Close ' + esc(name) + '">×</span></div>'
+    }).join('')
+    const others = pane.tabs.length - 1
+    h.innerHTML = '<div class="tabs"><div class="strip" role="tablist" aria-label="Tabs">' + tabs + '</div><button class="more" aria-haspopup="menu">' + others + ' more ▾</button><button class="add" aria-label="New tab">+</button></div>'
+    h.dataset.p = p
+    heads.appendChild(h)
+    const b = document.createElement('div')
+    b.className = 'pane split'
+    const t = pane.tabs[pane.shown]
+    b.innerHTML = '<div class="gutter"></div><div class="note"><div class="notebody" tabindex="0" data-p="' + p + '">' + (t ? '<h1 data-g="H1">' + esc(t[0]) + '</h1><p data-g="¶">' + (t[1] ? 'In ' + esc(t[1]) + '. ' : '') + 'The note shown in this pane.</p>' : '<p style="color:var(--ezco-mde-ink-muted);font-family:var(--ezco-mde-chrome-font);font-size:13px">No note open. Ctrl P finds one; Ctrl N makes one.</p>') + '</div></div>'
+    bodies.appendChild(b)
+  })
+  fold()
+  if (keep) keep()
+}
+// The narrow fallback: when the tabs at their floors do not fit, the other
+// tabs fold into the count (pane bar B's list), the shown one keeps its name.
+function fold() {
+  for (const h of heads.children) {
+    h.classList.remove('folded')
+    const strip = h.querySelector('.strip')
+    if (strip.scrollWidth > strip.clientWidth + 1) h.classList.add('folded')
+  }
+}
+addEventListener('resize', () => { closeList(); fold() })
+
+function show(p, i, focusTab) {
+  PANES[p].shown = i; focused = p
+  render(() => { if (focusTab) heads.children[p].querySelector('.tab.is-shown')?.focus() })
+}
+function closeTab(p, i) {
+  const pane = PANES[p]
+  pane.tabs.splice(i, 1)
+  if (pane.shown >= pane.tabs.length) pane.shown = pane.tabs.length - 1
+  else if (i < pane.shown) pane.shown--
+  render(() => heads.children[p].querySelector('.tab.is-shown')?.focus())
+}
+function openList(p) {
+  closeList()
+  const h = heads.children[p], btn = h.querySelector('.more'), r = btn.getBoundingClientRect()
+  list = document.createElement('div')
+  list.className = 'list'; list.setAttribute('role', 'menu')
+  list.style.left = Math.min(r.left, innerWidth - 270) + 'px'; list.style.top = r.bottom + 4 + 'px'
+  list.innerHTML = PANES[p].tabs.map(([n, d], i) => '<div class="row' + (i === PANES[p].shown ? ' is-current' : '') + '" role="menuitem" tabindex="-1" data-i="' + i + '"><span class="name">' + esc(n) + '</span><span class="spacer"></span><span class="meta">' + esc(d) + '</span></div>').join('') + '<div class="row muted" role="menuitem" tabindex="-1" data-new="1">+ New tab<span class="spacer"></span><span class="kbd">Ctrl T</span></div>'
+  list.dataset.p = p
+  document.body.appendChild(list)
+  list.querySelector('.row')?.focus()
+}
+function closeList(back) {
+  if (!list) return
+  const p = +list.dataset.p
+  list.remove(); list = null
+  if (back) heads.children[p]?.querySelector('.more')?.focus()
+}
+
+heads.addEventListener('click', (e) => {
+  const h = e.target.closest('.pane-head'); if (!h) return
+  const p = +h.dataset.p
+  if (e.target.closest('.x')) return closeTab(p, +e.target.closest('.tab').dataset.i)
+  const tab = e.target.closest('.tab'); if (tab) return show(p, +tab.dataset.i)
+  if (e.target.closest('.more')) return openList(p)
+})
+bodies.addEventListener('mousedown', (e) => { const n = e.target.closest('.notebody'); if (n && +n.dataset.p !== focused) { focused = +n.dataset.p; for (const h of heads.children) h.classList.toggle('is-focused', +h.dataset.p === focused) } })
+bodies.addEventListener('focusin', (e) => { const n = e.target.closest('.notebody'); if (n) { focused = +n.dataset.p; for (const h of heads.children) h.classList.toggle('is-focused', +h.dataset.p === focused) } })
+
+// The keys: the strip is one Tab stop; ←/→ move between visible tabs,
+// Home/End, Enter or Space shows, Delete closes, Escape goes to the note.
+heads.addEventListener('keydown', (e) => {
+  const h = e.target.closest('.pane-head'); if (!h) return
+  const p = +h.dataset.p
+  if (e.target.classList.contains('more') && (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown')) { e.preventDefault(); return openList(p) }
+  const tab = e.target.closest('.tab'); if (!tab) return
+  const visible = [...h.querySelectorAll('.tab')].filter((t) => t.offsetWidth > 0)
+  const at = visible.indexOf(tab)
+  const go = (t) => { if (!t) return; visible.forEach((v) => (v.tabIndex = -1)); t.tabIndex = 0; t.focus() }
+  if (e.key === 'ArrowRight') { e.preventDefault(); go(visible[at + 1]) }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); go(visible[at - 1]) }
+  else if (e.key === 'Home') { e.preventDefault(); go(visible[0]) }
+  else if (e.key === 'End') { e.preventDefault(); go(visible[visible.length - 1]) }
+  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); show(p, +tab.dataset.i, true) }
+  else if (e.key === 'Delete') { e.preventDefault(); closeTab(p, +tab.dataset.i) }
+  else if (e.key === 'Escape') { e.preventDefault(); bodies.children[p].querySelector('.notebody').focus() }
+})
+document.addEventListener('keydown', (e) => {
+  if (!list || !list.contains(e.target)) return
+  const rows = [...list.querySelectorAll('.row')], at = rows.indexOf(e.target)
+  if (e.key === 'ArrowDown') { e.preventDefault(); rows[Math.min(at + 1, rows.length - 1)].focus() }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); rows[Math.max(at - 1, 0)].focus() }
+  else if (e.key === 'Escape') { e.preventDefault(); closeList(true) }
+  else if (e.key === 'Enter') { e.preventDefault(); const p = +list.dataset.p, i = e.target.dataset.i; closeList(); if (i !== undefined) show(p, +i, true) }
+})
+document.addEventListener('mousedown', (e) => { if (list && !list.contains(e.target) && !e.target.closest('.more')) closeList() })
+render()
+</script></body></html>

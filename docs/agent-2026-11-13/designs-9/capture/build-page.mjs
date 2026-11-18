@@ -148,7 +148,53 @@ function tokenTable(rows) {
     return `<div class="scroll"><table class="measure"><thead><tr><th>new token</th><th>light</th><th>dark</th><th>why it is needed</th><th>contrast light / dark</th></tr></thead><tbody>${body}</tbody></table></div>`
 }
 
-const helpers = { figure, fourShots, rowsTable, consistencyTable, keyboard, compare, tokenTable, esc, contrast, parseColor, exists, m }
+// ------------------------------------------------------------------------------
+// The second round: the system in the real app (sys-… shots, sys-measurements)
+// ------------------------------------------------------------------------------
+
+const sysFile = path.join(shots, 'sys-measurements.json')
+const ms = fs.existsSync(sysFile) ? JSON.parse(fs.readFileSync(sysFile, 'utf8')) : {}
+
+/** Today's real pane beside the same pane with the override. */
+function sysCompare(scene) {
+    const row = (cond, label) => `<div class="grid g2">${pic(`${scene}-${cond}.png`, `<b>today</b> · ${label}`)}${pic(`sys-${scene}-${cond}.png`, `<b>with the override</b> · ${label}`)}</div>`
+    const narrow = ['light-narrow', 'dark-narrow'].flatMap((c) => [figure(`${scene}-${c}.png`, `today · ${c.replace('-narrow', '')}, 700`), figure(`sys-${scene}-${c}.png`, `override · ${c.replace('-narrow', '')}, 700`)])
+    return row('light-wide', 'light, 1440') + row('dark-wide', 'dark, 1440') + (exists(`sys-${scene}-light-narrow.png`) ? `<details><summary>At 700</summary><div class="grid g4 small">${narrow.join('')}</div></details>` : '')
+}
+
+/** Row heights, contrast and focus, today against the override, from the DOM. */
+function sysTable(scenes) {
+    const worst = (c) => {
+        if (!c?.pane?.rows.length) return null
+        return Math.min(...c.pane.rows.map((x) => contrast(x.color, (parseColor(x.background)?.a ?? 0) > 0 ? x.background : c.pane.background, c.pane.background)))
+    }
+    const cell = (v) => (v == null ? '–' : `<span class="${v < 4.5 ? 'bad' : 'ok'}">${v.toFixed(2)}</span>`)
+    const heights = (c) => (c?.pane?.rows.length ? uniq(c.pane.rows.map((r) => Math.round(r.height * 10) / 10)).sort((a, b) => a - b).join(', ') : '–')
+    const type = (c) => (c?.pane?.rows.length ? uniq(c.pane.rows.map((r) => `${r.fontSize} ${r.fontFamily}`)).join('; ') : '–')
+    const ring = (c) => {
+        const f = c?.focus
+        if (!f) return '–'
+        if (!f.focusable) return 'not focusable'
+        return /0px 0px 0px 2px/.test(f.boxShadow) || /0px 0px 0px 1\.5px/.test(f.boxShadow) ? 'ring' : !/^none/.test(f.outline) ? 'outline' : 'none drawn'
+    }
+    const body = scenes
+        .map(([name, scene]) => {
+            const a = m[scene] ?? {}
+            const b = ms[scene] ?? {}
+            return `<tr><th>${name}</th><td>${heights(a['light-wide'])}</td><td><b>${heights(b['light-wide'])}</b></td><td>${type(a['light-wide'])}</td><td><b>${type(b['light-wide'])}</b></td><td>${cell(worst(a['light-wide']))} / ${cell(worst(a['dark-wide']))}</td><td>${cell(worst(b['light-wide']))} / ${cell(worst(b['dark-wide']))}</td></tr>`
+        })
+        .join('')
+    return `<div class="scroll"><table class="measure"><thead><tr><th>pane</th><th>row heights today</th><th>with the override</th><th>type today</th><th>with the override</th><th>worst row contrast today (light / dark)</th><th>with the override</th></tr></thead><tbody>${body}</tbody></table></div>`
+}
+
+function sysKeys() {
+    const k = ms.keyboard
+    if (!k) return '<p>Not run.</p>'
+    const list = (xs) => `<ol class="keys">${xs.map((x) => `<li class="${/\[no ring\]/.test(x) ? 'bad' : ''}">${esc(x)}</li>`).join('')}</ol>`
+    return `<div class="cols"><div><h4>Tab ×20 from the note</h4>${list(k.tab)}</div><div><h4>The tree, then the arrows</h4>${list(k.tree)}</div><div><h4>The outline, then the arrows and Tab</h4>${list(k.outline)}</div></div>`
+}
+
+const helpers = { figure, fourShots, rowsTable, consistencyTable, keyboard, compare, tokenTable, sysCompare, sysTable, sysKeys, pic, esc, contrast, parseColor, exists, m, ms }
 const sections = content.sections(helpers)
 const nav = sections.map((s) => `<li><a href="#${s.id}">${esc(s.title)}</a>${s.children ? `<ol>${s.children.map((c) => `<li><a href="#${c.id}">${esc(c.title)}</a></li>`).join('')}</ol>` : ''}</li>`).join('')
 const html = `<!doctype html>

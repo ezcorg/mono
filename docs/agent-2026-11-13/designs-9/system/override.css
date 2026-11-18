@@ -1,0 +1,155 @@
+/* ==========================================================================
+   Pick 1, the system, as one override of the real app's styles
+   ==========================================================================
+   Injected into the running demo by capture/system.mjs (page.addStyleTag,
+   after the editor's own sheet is mounted, so equal specificity wins by
+   order). Nothing shipped is touched. What CSS cannot do is listed on the
+   page with the code it needs (section 0.3).
+
+   1. The new tokens, both themes (the values the first round's table
+      computed), and the old tokens they correct.
+   2. One row: 28px (5px + 18px line + 5px) in every list beside the note
+      and every menu.
+   3. One current mark (a tint and a 3px bar), one focus ring, one active
+      (chosen) fill that passes AA under white.
+   ========================================================================== */
+
+/* ---- 1. Tokens ---------------------------------------------------------- */
+/* On the root and on the editor's own element: the app's light block also
+   sets its tokens on `.ezco-mde` (so a row's padding set on the root alone
+   lost there in light, not in dark: measured 32px against 28). */
+:root, :root[data-theme="light"], [data-theme="light"] .ezco-mde, .ezco-mde[data-theme="light"] {
+  --ezco-mde-ink-muted: #6b6b70;          /* 5.30:1 on bg */
+  --ezco-mde-accent-ink: #1a6fbf;         /* the accent as text: 5.16:1 */
+  --ezco-mde-accent-strong: #1a6fbf;      /* a fill under white: 5.16:1 */
+  --ezco-mde-row-current-bg: #e3effc;     /* fg on it 14.4:1 */
+  --ezco-mde-row-current-bar: #1a6fbf;    /* 4.43:1 on the tint */
+  --ezco-mde-rail-bg: #f4f4f6;
+  --ezco-mde-focus-ring: 0 0 0 2px var(--ezco-mde-accent);
+  --ezco-mde-row-height: 28px;
+  --ezco-mde-row-line: 18px;
+  --ezco-mde-row-pad-y: 5px;               /* was 7px: 28 = 5 + 18 + 5 */
+  --ezco-mde-row-pad-x: 8px;               /* was 10px */
+  --ezco-mde-motion: 120ms ease-out;
+  /* Corrected: the muted grey (rgba(0,0,0,.5), 3.95:1) and the link (3.36:1). */
+  --ezco-mde-context-menu-item-color-muted: var(--ezco-mde-ink-muted);
+  --ezco-mde-link-color: #1a6fbf;
+  --ezco-mde-link-color-hover: #12548f;
+  /* codeblock's palette: its chosen row under white. */
+  --cm-search-result-select-bg: var(--ezco-mde-accent-strong);
+}
+:root[data-theme="dark"], [data-theme="dark"] .ezco-mde, .ezco-mde[data-theme="dark"] {
+  --ezco-mde-ink-muted: #a1a1aa;          /* 6.50:1 on bg */
+  --ezco-mde-accent-ink: #54a8f2;
+  --ezco-mde-accent-strong: #1d6fd0;      /* white on it 4.96:1 */
+  --ezco-mde-row-current-bg: #1f3347;
+  --ezco-mde-row-current-bar: #3b9eef;    /* 4.51:1 on the tint */
+  --ezco-mde-rail-bg: #29292d;
+  --ezco-mde-context-menu-item-color-muted: var(--ezco-mde-ink-muted);
+  --cm-search-result-select-bg: var(--ezco-mde-accent-strong);
+}
+
+/* ---- The rail: a surface of its own, the chrome's face ----------------- */
+.ezco-mde-rail {
+  background: var(--ezco-mde-rail-bg);
+  /* To the window's start edge, without moving anything (the rail keeps
+     its box): a shadow the width of the viewport, clipped to the left. */
+  box-shadow: -100vw 0 0 100vw var(--ezco-mde-rail-bg);
+  clip-path: inset(0 0 0 -100vw);
+  min-height: var(--ezco-mde-rail-height, 100vh);
+  padding: 4px;
+}
+
+/* ---- 2. One row ---------------------------------------------------------- */
+.ezco-mde-sidebar { font-family: var(--ezco-mde-chrome-font); font-size: 13px; padding: 0; }
+.ezco-mde-sidebar-list, .ezco-mde-files-list, .ezco-mde-links-list { gap: 0; }
+.ezco-mde-sidebar-link,
+.ezco-mde-files-item,
+.ezco-mde-links-link,
+.ezco-mde-context-menu-item {
+  box-sizing: border-box;
+  min-height: var(--ezco-mde-row-height);
+  padding-top: var(--ezco-mde-row-pad-y);
+  padding-bottom: var(--ezco-mde-row-pad-y);
+  font-size: 13px;
+  line-height: var(--ezco-mde-row-line);
+  transition: background-color var(--ezco-mde-motion);
+}
+.ezco-mde-sidebar-link { padding-left: 8px; padding-right: 8px; border-radius: var(--ezco-mde-row-radius); }
+/* The outline: the note's title (the tab names it) left out; three steps
+   of 12px at most; second level in ink, deeper in the muted ink. */
+.ezco-mde-sidebar-item:has(> .ezco-mde-sidebar-link[data-level="1"]) { display: none; }
+.ezco-mde-sidebar-item { padding-left: calc(max(0, min(var(--depth, 0), 3) - 1) * 12px); }
+.ezco-mde-sidebar-link { color: var(--ezco-mde-ink-muted); }
+.ezco-mde-sidebar-link[data-level="2"] { color: var(--ezco-mde-fg); font-weight: 400; }
+/* The tree: names in ink; a note's glyph hidden (its column kept, so names
+   align); the vault's own folder not listed. */
+.ezco-mde-files-item { color: var(--ezco-mde-fg); }
+.ezco-mde-files-item[data-path$=".md"] > .ezco-mde-files-icon { visibility: hidden; }
+.ezco-mde-files-item[data-path="comments"], .ezco-mde-files-item[data-path^="comments/"] { display: none; }
+.ezco-mde-files-icon { color: var(--ezco-mde-ink-muted); }
+/* Links: names in ink (the list is not prose); its meta muted. */
+.ezco-mde-links-name { color: var(--ezco-mde-fg); }
+.ezco-mde-links-link:hover .ezco-mde-links-name { color: var(--ezco-mde-fg); }
+.ezco-mde-links-dangling .ezco-mde-links-name { opacity: 1; color: var(--ezco-mde-ink-muted); }
+.ezco-mde-links-folder, .ezco-mde-links-meta { font-size: 12px; }
+/* History: entries as rows, not cards. */
+.ezco-mde-history-entry { margin-bottom: 2px; }
+.ezco-mde-history-bubble { border: 0; background: transparent; box-shadow: none; border-radius: var(--ezco-mde-row-radius); padding: 5px 8px; }
+
+/* ---- 3. States ----------------------------------------------------------- */
+/* Hover: the faint fill everywhere (the cards and history included). */
+.ezco-mde-sidebar-link:hover,
+.ezco-mde-files-item:hover,
+.ezco-mde-links-link:hover,
+.ezco-mde-history-entry:hover > .ezco-mde-history-bubble { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
+
+/* Current ("you are here"): a tint and a 3px bar; the ink unchanged. */
+.ezco-mde-sidebar-link.is-active,
+.ezco-mde-files-item.is-current,
+.ezco-mde-history-entry.is-selected > .ezco-mde-history-bubble,
+.ezco-mde-history-entry.is-shown > .ezco-mde-history-bubble {
+  background: var(--ezco-mde-row-current-bg);
+  color: var(--ezco-mde-fg);
+  box-shadow: inset 3px 0 0 var(--ezco-mde-row-current-bar);
+  border-color: transparent;
+}
+.ezco-mde-files-item.is-current > .ezco-mde-files-icon,
+.ezco-mde-files-item.is-current > .ezco-mde-files-disclosure { color: var(--ezco-mde-ink-muted); }
+
+/* Focus (the keyboard's place): one 2px accent ring inside the row. */
+.ezco-mde-sidebar-link:focus-visible,
+.ezco-mde-files-item:focus-visible,
+.ezco-mde-links-link:focus-visible,
+.ezco-mde-history-entry:focus-visible > .ezco-mde-history-bubble,
+.ezco-mde-comment-card:focus-visible {
+  outline: none;
+  box-shadow: var(--ezco-mde-focus-ring) inset;
+}
+.ezco-mde-sidebar-link.is-active:focus-visible,
+.ezco-mde-files-item.is-current:focus-visible,
+.ezco-mde-history-entry.is-selected:focus-visible > .ezco-mde-history-bubble {
+  box-shadow: inset 3px 0 0 var(--ezco-mde-row-current-bar), var(--ezco-mde-focus-ring) inset;
+}
+
+/* Active (a menu's chosen row): the strong accent under white. */
+.ezco-mde-context-menu-item:focus, .ezco-mde-context-menu-item:focus-visible { background: var(--ezco-mde-accent-strong); color: #fff; }
+/* Disabled: the muted ink, not opacity (which took text under 3:1). */
+.ezco-mde-context-menu-item[aria-disabled="true"] { opacity: 1; color: var(--ezco-mde-ink-muted); }
+
+/* The palette's chosen row: codeblock sets its own select colour on the
+   toolbar's panel, so the token is set there too, and the row's fill named. */
+.cm-toolbar-panel { --cm-search-result-select-bg: var(--ezco-mde-accent-strong); }
+.cm-search-results .cm-search-result.selected { background: var(--ezco-mde-accent-strong); color: #fff; }
+
+/* Buttons the keyboard reaches beside the lists (a card's fold, menu, react
+   and reply; the tabs' close and "+"; a block's handle): the same ring,
+   outside the button. */
+.ezco-mde-comment-card button:focus-visible,
+.cm-toolbar-tab:focus-visible,
+.cm-toolbar-tab-close:focus-visible,
+.ezco-mde-block-icon:focus-visible,
+.ezco-mde-block-action-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ezco-mde-focus-ring);
+}

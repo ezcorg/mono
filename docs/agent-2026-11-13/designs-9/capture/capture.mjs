@@ -61,6 +61,20 @@ const openComments = async (page) => {
     await settle(page, 800)
 }
 
+/** Whether the focused element draws a visible ring (an outline, or an
+ *  inset box-shadow of 1.5px or more), said after its description. */
+const ringOf = (page) =>
+    page.evaluate(() => {
+        const el = document.activeElement
+        if (!el || el === document.body) return ''
+        const s = getComputedStyle(el)
+        const outline = s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0
+        const shadow = /inset/.test(s.boxShadow) && /\b(1\.5|2|3)px\b/.test(s.boxShadow) && s.boxShadow.includes('0px 0px 0px')
+        const ownBubble = el.querySelector(':scope > .ezco-mde-history-bubble')
+        const bubble = ownBubble && getComputedStyle(ownBubble).boxShadow.includes('0px 0px 0px')
+        return outline || shadow || bubble ? ' [ring]' : ' [no ring]'
+    })
+
 const SCENES = {
     // The pane bar with one tab: the title row eznote shows most.
     'panebar': { measure: HEAD, setup: async () => {} },
@@ -304,7 +318,17 @@ const SCENES = {
 // ------------------------------------------------------------------------------
 
 ensureDir(OUT)
-const resultsFile = path.join(OUT, 'measurements.json')
+// The second round: `DESIGNS_OVERRIDE=<css>` injects a style sheet (the
+// system as CSS) into the real demo after it opens, and `DESIGNS_PREFIX`
+// names its shots and measurements apart (`sys-…`, `sys-measurements.json`).
+const OVERRIDE = process.env.DESIGNS_OVERRIDE ? fs.readFileSync(process.env.DESIGNS_OVERRIDE, 'utf8') : null
+const PREFIX = process.env.DESIGNS_PREFIX ?? ''
+const inject = async (page) => {
+    if (!OVERRIDE) return
+    await page.addStyleTag({ content: OVERRIDE })
+    await settle(page, 200)
+}
+const resultsFile = path.join(OUT, `${PREFIX}measurements.json`)
 const results = fs.existsSync(resultsFile) ? JSON.parse(fs.readFileSync(resultsFile, 'utf8')) : {}
 const wanted = process.argv.slice(2)
 const names = wanted.length ? wanted.filter((n) => SCENES[n]) : Object.keys(SCENES)
@@ -320,10 +344,11 @@ try {
             const page = context.pages()[0] ?? (await context.newPage())
             await page.setViewportSize(condition.size)
             const opened = await openWorkspace(context, { dark: condition.theme === 'dark', path: scene.note ?? MAIN, query: scene.query })
+            await inject(opened)
             await scene.setup(opened)
             await settle(opened, 300)
             if (!scene.keepPointer) await opened.mouse.move(condition.size.width - 2, condition.size.height - 2)
-            const file = `${name}-${key}.png`
+            const file = `${PREFIX}${name}-${key}.png`
             await opened.screenshot({ path: path.join(OUT, file) })
             const m = scene.measure ? await readPane(opened, scene.measure) : null
             const hover = m && scene.measure ? await readHover(opened, scene.measure).catch(() => null) : null
@@ -393,13 +418,14 @@ try {
         const page = context.pages()[0]
         await page.setViewportSize(WIDE)
         const opened = await openWorkspace(context, { path: MAIN })
+        await inject(opened)
         await opened.evaluate(() => { window.editor.commands.toggleFileTree(); window.editor.commands.toggleLinksPanel() })
         await settle(opened, 800)
         await focusNote(opened)
         const tab = []
         for (let i = 0; i < 20; i++) {
             await opened.keyboard.press('Tab')
-            tab.push(await describeFocus(opened))
+            tab.push(`${await describeFocus(opened)}${await ringOf(opened)}`)
         }
         console.log('tab', JSON.stringify(tab, null, 1))
         const back = []
@@ -417,14 +443,14 @@ try {
         const tree = [await describeFocus(opened)]
         for (const key of ['ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End', 'ArrowRight']) {
             await opened.keyboard.press(key)
-            tree.push(`${key} → ${await describeFocus(opened)}`)
+            tree.push(`${key} → ${await describeFocus(opened)}${await ringOf(opened)}`)
         }
         // The outline: its first link focused, then the arrows.
-        await opened.locator('.ezco-mde-sidebar-link').first().focus()
+        await opened.locator('.ezco-mde-sidebar-link:visible').first().focus()
         const outline = [await describeFocus(opened)]
         for (const key of ['ArrowDown', 'ArrowDown', 'Tab', 'Tab', 'Enter']) {
             await opened.keyboard.press(key)
-            outline.push(`${key} → ${await describeFocus(opened)}`)
+            outline.push(`${key} → ${await describeFocus(opened)}${await ringOf(opened)}`)
         }
         results.keyboard = { tab, back, tree, outline }
         fs.writeFileSync(resultsFile, JSON.stringify(results, null, 1))
