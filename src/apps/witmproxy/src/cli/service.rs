@@ -1655,7 +1655,9 @@ mod tests {
 /// in: `file` unless `--db-key-source` was given (critique A 1). Whether it
 /// set `file`, to say so.
 pub(crate) fn for_a_service(config: &mut AppConfig) -> bool {
-    if config.db.db_key_source.is_some() {
+    // An existing database follows its record: no choice to make, and none
+    // to warn about (critique A 12).
+    if config.db.db_key_source.is_some() || config.db.db_path.exists() {
         return false;
     }
     config.db.db_key_source = Some("file".to_string());

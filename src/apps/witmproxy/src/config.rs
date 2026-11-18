@@ -754,6 +754,24 @@ pub(crate) fn key_sources(dir: &std::path::Path, app: &str) -> Vec<ezdb::KeySour
     ]
 }
 
+/// The warning for a `--db-key-source` given on a database whose marker
+/// records another source (critique A 12): the record decides; moving the
+/// key is `witm db key move`.
+pub(crate) fn choice_ignored(choice: KeySourceChoice, recorded: &str) -> Option<String> {
+    let asked = match choice {
+        KeySourceChoice::Auto => return None,
+        KeySourceChoice::Keychain => "keychain",
+        KeySourceChoice::File => "file",
+    };
+    (asked != recorded).then(|| {
+        format!(
+            "--db-key-source {asked} is ignored: this database's key is recorded as held by the \
+             {recorded}, and an existing database follows its record. To move the key: \
+             `witm db key move --to {asked}`"
+        )
+    })
+}
+
 /// The marker beside the database that records its key's source.
 pub(crate) fn key_marker(dir: &std::path::Path, app: &str) -> std::path::PathBuf {
     dir.join(format!("{app}.key-source"))
@@ -863,6 +881,11 @@ pub(crate) fn resolve_key(
     match &resolved.created {
         Some(why) => tracing::info!("the database's key: {why}"),
         None => tracing::debug!(source = resolved.label, "the database's key"),
+    }
+    if resolved.created.is_none()
+        && let Some(warning) = choice_ignored(choice, resolved.label)
+    {
+        tracing::warn!("{warning}");
     }
     Ok(resolved.key)
 }

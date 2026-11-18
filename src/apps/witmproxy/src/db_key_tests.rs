@@ -11,7 +11,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::{DbConfig, Instance, KeySourceChoice, key_marker, resolve_key};
+use super::{DbConfig, Instance, KeySourceChoice, choice_ignored, key_marker, resolve_key};
 
 /// The process's fake keychain, installed once.
 pub(crate) fn fake() -> Arc<ezdb::MemoryKeychain> {
@@ -270,5 +270,15 @@ fn an_empty_or_unknown_marker_says_what_it_may_hold() {
         assert!(!err.contains("DB_PASSWORD"), "{content:?}: no password advice: {err}");
         assert!(!dir.path().join(format!("{app}.key")).exists(), "no key made");
     }
+}
+
+/// Critique A 12: `--db-key-source` naming another source than the record
+/// is said (naming `witm db key move`); the same source, or `auto`, is not.
+#[test]
+fn an_explicit_choice_against_the_record_is_said() {
+    let said = choice_ignored(KeySourceChoice::Keychain, "file").expect("said");
+    assert!(said.contains("witm db key move --to keychain"), "{said}");
+    assert!(choice_ignored(KeySourceChoice::File, "file").is_none());
+    assert!(choice_ignored(KeySourceChoice::Auto, "keychain").is_none());
 }
 
