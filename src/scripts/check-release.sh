@@ -276,9 +276,21 @@ else
     where_ok=0
   fi
 fi
+# On NixOS a store-linked binary is no failure (the store is the system),
+# but its bundles work only where those store paths exist: said, so a
+# deb or rpm from here is not shipped by mistake (host review H6). The
+# message, for each place that says it.
+nixos_note() {
+  local bin linked=0
+  for bin in "$@"; do [ -z "$(nix_linkage "$bin")" ] || linked=$((linked + 1)); done
+  [ "$linked" = 0 ] ||
+    echo "check-release: on NixOS, $linked of these binaries link the Nix store: their bundles are for this machine only; the ones to ship come from the container route (src/scripts/release-in-container.sh)" >&2
+}
 if [ "$where_only" = 1 ]; then
   if [ "$linkage_matters" = 1 ] && [ "${#where_bins[@]}" -gt 0 ]; then
     check_linkage "${where_bins[@]}" || where_ok=0
+  elif [ "$os_id" = nixos ] && [ "${#where_bins[@]}" -gt 0 ] && command -v readelf > /dev/null; then
+    nixos_note "${where_bins[@]}"
   fi
   [ "$where_ok" = 1 ]
   exit
@@ -323,6 +335,7 @@ finish() {
     code=1
   elif [ "$code" = 0 ]; then
     echo "check-release: all built, every bundle there; the tree is clean"
+    [ -z "${nixos_linked:-}" ] || echo "$nixos_linked" >&2
   fi
   exit "$code"
 }
@@ -389,6 +402,12 @@ if wants icanhaz; then built+=("$bin/icanhazd" "$bin/icanhaz"); fi
 if wants tray; then built+=("$bin/icanhaz-app"); fi
 if wants eznote; then built+=("$bin/eznote"); fi
 if [ "$linkage_matters" = 1 ]; then step "linkage" check_linkage "${built[@]}"; fi
+# Said again at the very end (see `finish`), where a reader of the log
+# looks for the verdict.
+nixos_linked=''
+if [ "$os_id" = nixos ] && command -v readelf > /dev/null && [ "${#built[@]}" -gt 0 ]; then
+  nixos_linked=$(nixos_note "${built[@]}" 2>&1)
+fi
 
 # ------------------------------------------------------------------------------
 # The smoke step

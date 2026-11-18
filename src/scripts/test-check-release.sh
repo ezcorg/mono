@@ -126,6 +126,11 @@ if [ -n "$store_bin" ] && command -v readelf > /dev/null; then
     expect "NixOS in the shell was refused: $(cat "$dir/w6.out")"
   grep -q "on NixOS: the Nix store's libraries are the system's" "$dir/w6.out" || expect "NixOS was not said"
   ! grep -q "links the Nix store" "$dir/w6.out" || expect "a binary was checked on NixOS"
+  # Host review H6: not a failure on NixOS, but said: such a binary's
+  # bundles are for this machine; the container route makes the ones to
+  # ship.
+  grep -q "for this machine only.*release-in-container.sh" "$dir/w6.out" ||
+    expect "NixOS did not say its store-linked bundles are for this machine only: $(cat "$dir/w6.out")"
 else
   echo "test-check-release: no store-linked binary or no readelf here; the linkage cases are not run"
 fi
