@@ -1245,17 +1245,21 @@ mod anthropic {
                 .saturating_add(self.cache_read)
         }
 
-        /// The input figures of a `usage` object, those it has.
+        /// The input figures of a `usage` object, those it has, each kept
+        /// at the most seen (m102 H3): the API's figures are cumulative,
+        /// and a compatible backend at a custom `base_url` that repeats
+        /// them as zeros in `message_delta` must not take the prompt off
+        /// what is charged.
         fn read_input(&mut self, usage: Option<&serde_json::Value>) {
             let figure = |key: &str| usage.and_then(|u| u.get(key)).and_then(|n| n.as_u64());
             if let Some(n) = figure("input_tokens") {
-                self.input = n;
+                self.input = self.input.max(n);
             }
             if let Some(n) = figure("cache_creation_input_tokens") {
-                self.cache_write = n;
+                self.cache_write = self.cache_write.max(n);
             }
             if let Some(n) = figure("cache_read_input_tokens") {
-                self.cache_read = n;
+                self.cache_read = self.cache_read.max(n);
             }
         }
     }
@@ -1579,7 +1583,11 @@ mod tests {
         assert_eq!(usage(&[start, delta, stop]), (12 + 300 + 700, 30));
         // `message_delta` repeating the cumulative input figures.
         let repeated = r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":12,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":30}}"#;
-        assert_eq!(usage(&[start, repeated, stop]), (12 + 1000, 30));
+        assert_eq!(usage(&[start, repeated, stop]), (12 + 300 + 1000, 30));
+        // m102 H3: a `message_delta` with zeros (a compatible backend at a
+        // custom `base_url`) takes nothing away: the most seen of each.
+        let zeros = r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":30}}"#;
+        assert_eq!(usage(&[start, zeros, stop]), (12 + 300 + 700, 30));
         // No cache figures: as before.
         let plain =
             r#"{"type":"message_start","message":{"usage":{"input_tokens":12,"output_tokens":1}}}"#;
