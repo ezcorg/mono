@@ -1179,6 +1179,12 @@ The budget's sentence names no day (critique A5 4): the daemon's tag
 does not say whether a `state.day_tokens` or a lifetime `state.tokens`
 clause refused, so "its budget at icanhaz is spent" fits both, and promises no tomorrow (host A5 3: a lifetime cap, or a budget smaller than one request, has none).
 
+A ytfilter built for `witmproxy:plugin@0.0.9` is not loaded by a 0.0.10
+proxy (host A5 4): YouTube is then unfiltered and the page says nothing,
+since the plugin that would say it is not running. The proxy says so at
+start, at warn, naming the plugin and the WIT it was built for, and
+`witm plugin list` shows `not loaded: built for witmproxy:plugin@0.0.9`.
+
 The order keeps the table's rule: every whole reason before every
 partial one, and within each, a refusal, then the budget, then the
 model, then its replies. A whole call refused for its budget (not per

@@ -107,29 +107,69 @@ impl ForeignPluginWit {
     /// The component's first `witmproxy:plugin/*` import of another
     /// version, if any.
     pub fn of(engine: &Engine, component: &Component) -> Option<Self> {
-        let ours = PLUGIN_WIT
-            .rsplit_once('@')
-            .map(|(_, version)| version)
-            .expect("PLUGIN_WIT is versioned");
-        component
-            .component_type()
-            .imports(engine)
-            .map(|(name, _)| name)
+        Self::among(
+            component
+                .component_type()
+                .imports(engine)
+                .map(|(name, _)| name),
+        )
+    }
+
+    /// [`ForeignPluginWit::of`] from a component's bytes, without compiling
+    /// them (`witm plugin list` reads each installed row): its top-level
+    /// imports as the binary names them. Bytes that do not parse are not
+    /// this case.
+    pub fn in_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut names = Vec::new();
+        for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+            match payload {
+                Ok(wasmparser::Payload::ComponentImportSection(imports)) => {
+                    for import in imports.into_iter().flatten() {
+                        names.push(import.name.name.to_string());
+                    }
+                }
+                // Only the outer component's: a nested one's imports are
+                // satisfied inside it.
+                Ok(
+                    wasmparser::Payload::ComponentSection { .. }
+                    | wasmparser::Payload::ModuleSection { .. },
+                ) => break,
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+        Self::among(names.iter().map(String::as_str))
+    }
+
+    fn among<'a>(mut imports: impl Iterator<Item = &'a str>) -> Option<Self> {
+        // `PLUGIN_WIT` is versioned (a test reads it off the WIT).
+        let ours = PLUGIN_WIT.rsplit_once('@').map(|(_, version)| version);
+        imports
             .find(|name| {
                 name.strip_prefix("witmproxy:plugin/")
-                    .is_some_and(|rest| rest.rsplit_once('@').map(|(_, v)| v) != Some(ours))
+                    .is_some_and(|rest| rest.rsplit_once('@').map(|(_, v)| v) != ours)
             })
             .map(|name| ForeignPluginWit {
                 import: name.to_string(),
             })
     }
 
+    /// The plugin WIT it was built for (`witmproxy:plugin@0.0.9`), read
+    /// off its import.
+    pub fn built_for(&self) -> String {
+        match self.import.rsplit_once('@') {
+            Some((_, version)) => format!("witmproxy:plugin@{version}"),
+            None => "an unversioned witmproxy:plugin".to_string(),
+        }
+    }
+
     /// What the operator is told, `who` being the plugin
     /// (`` `ezco/noop` ``, or "this plugin" before its manifest is read).
     pub fn sentence(&self, who: &str) -> String {
         format!(
-            "{who} was built for another plugin WIT (it imports `{}`); rebuild it against \
-             `{PLUGIN_WIT}` and add it again. It is not loaded.",
+            "{who} was built for `{}` (it imports `{}`); rebuild it against `{PLUGIN_WIT}` \
+             and add it again. It is not loaded.",
+            self.built_for(),
             self.import
         )
     }
@@ -407,18 +447,23 @@ mod foreign_plugin_wit_tests {
         assert_eq!(err.downcast_ref::<ForeignPluginWit>(), Some(&foreign));
         assert_eq!(
             foreign.sentence("`ezco/noop`"),
-            "`ezco/noop` was built for another plugin WIT (it imports \
+            "`ezco/noop` was built for `witmproxy:plugin@0.0.9` (it imports \
              `witmproxy:plugin/capabilities@0.0.9`); rebuild it against \
              `witmproxy:plugin@0.0.10` and add it again. It is not loaded."
         );
         // What `witm plugin add` prints, before any manifest names it.
         assert!(
             err.to_string()
-                .starts_with("This plugin was built for another plugin WIT")
+                .starts_with("This plugin was built for `witmproxy:plugin@0.0.9`")
         );
+        // `witm plugin list` reads the same off the bytes, uncompiled.
+        let bytes = include_bytes!("../../tests/fixtures/plugins/noop-built-for-0.0.9.wasm");
+        assert_eq!(ForeignPluginWit::in_bytes(bytes), Some(foreign.clone()));
+        assert_eq!(foreign.built_for(), "witmproxy:plugin@0.0.9");
 
         let now = std::fs::read(crate::test_utils::noop_plugin_path().expect("built"))
             .expect("the noop plugin");
+        assert_eq!(ForeignPluginWit::in_bytes(&now), None);
         let now = Component::from_binary(&runtime.engine, &now).expect("it compiles");
         assert_eq!(ForeignPluginWit::of(&runtime.engine, &now), None);
     }

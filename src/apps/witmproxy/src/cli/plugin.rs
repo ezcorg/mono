@@ -523,7 +523,7 @@ impl PluginHandler {
         db.migrate().await.context("migrate the database")?;
 
         let rows = sqlx::query(
-            "SELECT namespace, name, version, author, description, license, url, enabled, limits FROM plugins ORDER BY namespace, name",
+            "SELECT namespace, name, version, author, description, license, url, enabled, limits, component FROM plugins ORDER BY namespace, name",
         )
         .fetch_all(&db.pool)
         .await
@@ -565,6 +565,13 @@ impl PluginHandler {
                 println!("    URL:     {}", url);
             }
             println!("    Enabled: {}", if enabled { "yes" } else { "no" });
+            // Built for another plugin WIT: the proxy does not load it, and
+            // says so at start; the list reads the same off the stored
+            // component's imports, running proxy or none (host A5 4).
+            let component: Vec<u8> = sqlx::Row::try_get(row, "component").unwrap_or_default();
+            if let Some(foreign) = crate::wasm::ForeignPluginWit::in_bytes(&component) {
+                println!("    not loaded: built for {}", foreign.built_for());
+            }
 
             // Show capabilities
             let cap_rows = sqlx::query(

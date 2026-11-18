@@ -394,18 +394,13 @@ impl WitmPlugin {
                 // Built for another plugin WIT: named, and what to do said
                 // (critique A5 5). Its row stays, and what the daemon holds
                 // for it is not withdrawn (SESSION.md).
-                Err(e) if e.downcast_ref::<crate::wasm::ForeignPluginWit>().is_some() => {
-                    let foreign = e
-                        .downcast_ref::<crate::wasm::ForeignPluginWit>()
-                        .expect("matched just above");
-                    warn!("{}", foreign.sentence(&who));
-                }
-                Err(e) => {
-                    error!(
-                        "Failed to load plugin {who} from database row, dropping and continuing: {}",
+                Err(e) => match e.downcast_ref::<crate::wasm::ForeignPluginWit>() {
+                    Some(foreign) => warn!("{}", foreign.sentence(&who)),
+                    None => error!(
+                        "Failed to load plugin {who} from database row, dropping and continuing: {:#}",
                         e
-                    );
-                }
+                    ),
+                },
             }
         }
         Ok(plugins)
