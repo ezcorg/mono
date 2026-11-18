@@ -227,6 +227,21 @@ which today's CSS cannot do. Counted the second reader's way: comments
 (`designs-9/build-brief.md`): the picks as items a builder could take,
 with files, rules a test can measure and what must not regress.
 
+### An offer beside the branch: `agent/panes-2026-11-18` (not part of it)
+
+At the operator's word (m103), with the window's remaining budget: P's
+"what I would build first" (the system's colours and rows, then pane
+bar A, then the rail) is being **built on a separate branch,
+`agent/panes-2026-11-18`**, cut from this branch's tip and **never
+merged into it**: the maintainer asked for proposals only, so this is
+an offer he can take or leave. Its bundle is
+`/work/handoff/panes.bundle` (`agent/icanhaz-2026-11-13..agent/panes-2026-11-18`,
+refreshed and verified at every commit there), its before and after
+shots `/work/handoff/shots-9/panes/`, its own account of what is built,
+tested and not reached `docs/agent-2026-11-13/designs-9/built.md` on
+that branch. Nothing in this document's tables depends on it, and the
+gates and the final pass here were run without it.
+
 ### Mission 9's reviews, and where each finding went
 
 Four kinds of reader, each fresh: the host's reviewer on E (m100, in
@@ -1107,9 +1122,10 @@ From mission 9:
   failing test). A refusal at the *inference* grant's budget, the
   plugin's default clause, does say the budget's sentence (seen in the
   soak).
-- **A world, once declared, never retires** (U3, m95 H2): designed
-  this mission (provided.md), not built: the authorization core gets
-  no unreviewed change in a mission's last hour.
+- **A world, once declared, never retires** (U3, m95 H2): being built
+  as this is written, on its builder's wip branch (`wip/m9-e`); it
+  lands only after a fresh critique has been answered, and if that is
+  not done in time it stays on that branch and this line stays.
 - **`Hold` has no `Drop`** (older than this mission): a completion's
   future dropped while its reservation is being persisted leaks the
   reservation from the grant and the provider's day until restart
