@@ -73,6 +73,7 @@ before and after, are in `/work/handoff/shots-8/`, named by item.
 | A2 | **The database key (question 10).** A new database's key goes to the native keychain when one is reachable, else a `0600` key file: `--db-key-source auto|keychain|file`, `auto` the default. "Reachable" is a probe of at most 2 s (a write read back and removed; on Linux no session bus, no Secret Service or a locked collection count as not reachable; it never waits on a prompt). One function decides, under the marker's `flock`, and writes the marker before the database is first opened, so `witm run` and `witm plugin add` cannot disagree. Said once at info by whichever process creates the database ("the database's key: a key file at …: no session bus"). A service at boot gets the file for a new database, and so does one installed from a desktop: `witm service install` creates the key in the file unless `--db-key-source` is given (the critique: it had recorded `keychain` in the installing session, which the service could not read at boot). Every keychain read gives up after 2 s. An existing database follows its marker; one recorded as `keychain` that finds none fails with one error naming the fix, and never makes a second key. `witm db key show` (where, never the key) and `witm db key move --to file|keychain` (verified by opening the database with the key read back; the old copy removed last). ([install.md](install.md)) | `7da0b152`, `8168053c`; after the critique `764914cb`, `90d63702`, `4565d82e`, `7cf095cf`, `f886c74a`, `d14b444e` | `src/scripts/check-witmproxy.sh` (`tests/fresh_install.rs`: both orders under `file`, a fake keychain and `auto` with none; the one error; the move both ways and with a failure between its steps). By hand, with `HOME` naming an empty directory: `witm plugin list --user` (the info line), `witm db key show --user`. On a desktop: install.md's three commands | landed; Opus-built; gated (witmproxy 556, 563 with `remote`, 11, packaged; `ezdb` 11); **the real Secret Service and the macOS Keychain were not exercised here** (this VM has neither): the keychain is behind a trait with an in-process fake; critiqued (15 findings, below) and fixed |
 | A3 | **`auto` steps down from a daemon that is gone (question 12).** Design: [modes.md, "Mission 8: a daemon that is gone"](modes.md#mission-8-a-daemon-that-is-gone-auto-steps-down). The daemon that serves the well-known socket writes an install record beside it (`daemon.json`, `0600`: the programs that start it); at a proxy's start, with a recorded binding and no answer on the socket, the daemon is **gone** only if its identity file or every program the record names is definitely absent. Every doubt (no record, a malformed one, a home others can write, any error that is not "no such file") is an outage, as before. Gone: one warning, the pin and the saved copy of that daemon's grants removed, and `auto` resolves as a fresh directory does (a child, or none). **Grants are asked again**: a start whose binding changed (stepped down, stepped up, or bound for the first time with plugins installed) asks the new daemon, in the background, for each installed plugin it holds nothing for, as `plugin add` does: a child answers by the install, the user's daemon asks its human. What a daemon already holds stands as it holds it (a daemon that comes back serves what its own store has). After the critique: a missing home counts only under a parent that passes the same checks, a dangling symlink in the home's path is a doubt, and the record lists every path that starts a daemon there (the executable, `PATH` spellings that resolve to it, `$APPIMAGE`, `ICANHAZ_INSTALLED_AT`, the surviving programs of the record it replaces), so an upgrade does not read as an uninstall. A closed tray leaves its program on disk, so the revocation hole mission 7 closed stays closed. | design `e1474474`; `bfce43b0`; after the critique `af4f3466`, `f44467ce`, `7e093f7f`, `fabaf878`, `60b86302`, `de29d7df` | `cargo test -p witmproxy --lib -- modes_tests::auto::`; by hand (modes.md, "As built"): start a copy of `icanhazd` in a temporary `ICANHAZ_DATA_DIR`, `witm run --user` ("auto resolved to the user's daemon"), stop the daemon and restart witm (an outage), remove the copied program and restart witm (the warning, a child) | landed; Opus-built from the design; the step-down test failing first; gated (icanhaz 426 lib, 40 integration). The builder found that no start asked any daemon again for an installed plugin's grants (true of stepping up since mission 7): built in the fix round. Limits, said: the daemon keeps no record of a revocation, so a plugin *all* of whose grants were revoked there is asked for again at a changed binding; a daemon started only by a path an upgrade removes, on no `PATH`, reads as gone unless its unit sets `ICANHAZ_INSTALLED_AT` |
 | A4 | The four plugin-pages tests: an ordinary SNI beside the reserved one in the transparent test; a table of the content-type rule (exactly one header, the media type without regard to case, every parameter `charset=utf-8`); a `true`-scoped plugin is not run for another plugin's page, in either direction; a page path with a dot segment (raw or `%2e`), `%2f`, `%5c`, a backslash, `%00` or an empty segment is the fixed 404 before the plugin sees it (after the critique: the first version passed them through with the spelling sent), a trailing slash passes, a 4 KiB path is the 404, and none reaches another plugin or route. | `31bb3255`, `25ffce4c` | `cargo test -p witmproxy --lib -- pages_tests` | landed; all four passed at once; the critique's mutations fail each; the host now refuses the odd paths |
+| A5 | **A spent budget says so, and a provider's error says the model cannot be reached.** First W2, which made the plugin WIT bump cheap: the daemon keeps **one current declaration per world** of an application ([provided.md, "Mission 8"](provided.md#mission-8-several-current-declarations-per-application-w2)); witmproxy declares its plugin world and `witmproxy:host` apart, so the host world's digest moves only with `host.wit`; the gate's equality check is untouched. Then the plugin WIT `0.0.10` with `budget` and `unreachable` in `annotation-status` ([annotate.md, "Mission 8"](annotate.md#mission-8-budget-and-unreachable)): the gate evaluates a refused scope once more with the grant's counters at zero, and if that admits the refusal is the spend's; a provider's error frame is told from a reply that could not be used; a background task that lost icanhaz ends `unreachable` instead of staying `pending`. ytfilter says "today's budget is spent" and "the model cannot be reached", with their partial forms. Browsing is unaffected. | designs `24b1ae81`; `512173b9`, `029e910b`, `b6b78968`, `7eb10743`, `fe4a32c9`, `2107299a`, `b4618708`, `d42353d7`, `5ed1b8fd` | `cargo test -p witmproxy --lib -- a_host_grant_made_under_plugin_0_0_9 --nocapture` (prints the plugin world's two digests and the host world's one; the grant made under 0.0.9 still reads after 0.0.10); `cargo test -p witmproxy --lib -- a_spent_budget a_provider_answering_500 a_storage_grant_stops_once`; `src/scripts/check-icanhaz.sh` (`applications_worlds_tests.rs`: the property over 200 random declare orders). Live: `docs/agent-2026-11-13/live/notice.sh up`, `look "<query>" <name>`, `budget`, `look` again (needs the provider key and the network) | landed; Opus-built from the designs; the W2 tests failing first; all four gates on the final commit (icanhaz 520, witmproxy 1162, ytfilter 78, noshorts 45); **verified live** (below); critique running. A plugin compiled for 0.0.9 is refused at load and must be rebuilt, as at the last bump. The daemon's own annotate interface keeps its four statuses: the two reasons travel as fixed prefixes of `detail` (question 16). A budget smaller than one request reads as spent. One stop, once: a grant another program held on `witmproxy:host` under the combined declaration stops at its first call after the upgrade and is asked again |
 
 ### B. icanhaz, the tray app
 
@@ -130,6 +131,21 @@ real `GET /v1/models` cannot authenticate from here. One thing to check
 with a real key: Anthropic's page now shows `Authorization: Bearer` and
 a newer API version; discovery sends what the messages call sends
 (`x-api-key`, `2023-06-01`).
+
+**A5, the live check** (2026-11-18 02:05 to 02:12Z; the final code's
+binaries, an empty data directory, `plugin add` then `run`, `auto`
+resolving to a child; Chromium on the real site, the real model).
+The fresh database logged "the database's key: a key file at …: no
+session bus" (A2). A search with the filter on: no notice, ten model
+calls, nothing removed by the solo confirmations. Then annotate's model pointed at a backend whose provider
+(a local fake) answers 500: after the background task ended the page
+said **"ytfilter is off: the model cannot be reached."**
+([shot](shots/m8-notice-unreachable.jpg)). Then the model set back and
+the inference grant narrowed to `state.day_tokens < 1`: **"ytfilter is
+off: today's budget is spent."** ([shot](shots/m8-notice-budget.jpg)),
+twenty results listed as YouTube sent them. The real provider's own
+error was not provoked (it would have cost a failed real call each
+time); the 500 came from the fake, through the same client.
 
 ### `icanhaz call` (the maintainer's decision, m94)
 
@@ -526,11 +542,12 @@ its output count includes thinking tokens.
 | 11-14 20:39 | the last live run on the final tree, default mode, five calls | 21,638 in and out together | | at most 0.011 | 0.14 |
 | 11-16 23:20 to 23:27 | mission 7: the notice's live run (three batch calls and their solo confirmations on two searches, then the off states, most of which call no model), 36 calls | 66,551 in and out together | | at most 0.034 | 0.17 |
 | 11-17 04:27 | mission 7: the last live run on the merged tree (one search and its reload, eight removals confirmed alone), 13 calls | 19,556 in and out together | | at most 0.010 | 0.18 |
+| 11-18 02:05 | mission 8: the live check of A5 (one search judged by the real model, ten calls; the unreachable and budget states call no real model) | 16,463 in and out together | | at most 0.009 | 0.19 |
 
 The live runs' figures are the daemon's settled totals (input and output
 together, `RUST_LOG=icanhaz_host::inference=debug`), priced as if every
-token were output: an upper bound. **Total for missions 6 and 7 together: at most
-0.18 USD of the 30** (mission 6: 0.14; mission 7: 0.04). Every real-model grant carried a `state.day_tokens`
+token were output: an upper bound. **Total for missions 6 to 8 together: at most
+0.19 USD of the 30** (mission 6: 0.14; mission 7: 0.04; mission 8: 0.01). Every real-model grant carried a `state.day_tokens`
 clause (the plugin's annotator: `state.day_tokens < 500000`).
 
 One caveat the final pass found. On this VM the key's variable
@@ -724,7 +741,8 @@ daemon should is not something this branch changed or examined.
 Known, and not fixed on this branch, as of the end of mission 8. Each is
 in the stream's note or SESSION.md with more detail. What a mission
 closed is struck from this list, not kept (mission 8: the tray compiled
-and gated, the four plugin-pages tests, the release builds).
+and gated, the four plugin-pages tests, the release builds, W2, the two
+statuses).
 
 From mission 8:
 
@@ -770,6 +788,14 @@ From mission 8:
   never waits on Linux, so the "timeout means absent" branch cannot be
   produced); the tray's DOM test was not seen to fail on the old markup;
   two `codeblock-shadow` stand-in tests fail on mission 7's tip too.
+- **A whole annotate call refused for its budget** (rather than item by
+  item) still reads "refused" in ytfilter; `budget` and `unreachable`
+  are prefixes of `detail` at the daemon, not cases of its own
+  interface (question 16); the encoding of a declaration is
+  `wit-component`'s, so a toolchain bump that changes it moves both of
+  witmproxy's digests (next.md); a local program's own `broker.request`
+  grant is not restored after a daemon restart, and restore does not
+  check a stored declaration's digest against its bytes (SESSION.md).
 - **Not moved**: both Tauri apps stay on 2.10 (2.12 resolves now, and
   would rewrite the lockfile they share); ezfilter has the version
   mismatch the tray had; `check-icanhaz.sh` does not run `build-wasm.sh
@@ -782,11 +808,6 @@ From mission 8:
 
 From mission 7:
 
-- **A spent budget reads as "refused or revoked" on the page**, and a
-  provider's HTTP error as "the model's replies could not be used": the
-  plugin WIT's `annotation-status` has no `budget` or `unreachable` case.
-  Adding them is a plugin WIT bump, which stops every held
-  `witmproxy:host` grant (W2 below); written into next.md.
 - **What fail-closed does not cover** (recovery.md, "Hostile parties"):
   the policy governs a plugin that was run and failed. A response with no
   `Content-Type`, an error status or a `Content-Encoding` the host does
@@ -829,12 +850,6 @@ From mission 7:
 
 Still open from mission 6:
 
-- **One declaration for two interfaces (W2).** witmproxy declares its
-  plugin world and `witmproxy:host` together, under one digest. A change
-  to the plugin WIT stops every held `plugin-storage` and `plugins` grant
-  of other programs until they ask again. The fix is several current
-  declarations per application at the daemon. It now also blocks the
-  two statuses above.
 - **The plugin's "seen" marks are never pruned** (plugin storage has no
   listing); past witmproxy's 4,096 keys every video counts as new and
   the fresh-asks cap comes early, with its notice.
@@ -860,13 +875,14 @@ Still open from mission 6:
 
 ## What I would do next
 
-After mission 7 (its items 1 to 3 and 7 were this list's 1, 2, 3 and 7).
+After mission 8 (mission 7's items 1 to 3 and 7 were this list's 1, 2, 3 and 7; mission 8 built its first).
 
-1. Several current declarations per application (W2), so
-   `witmproxy:host` stops moving with the plugin WIT; then the plugin WIT
-   bump that waits behind it: `budget` and `unreachable` as
-   `annotation-status` cases, an upstream failure a content plugin can
-   read, a `rubric()` call.
+1. (W2 and the two statuses are built: mission 8.) What still waits on
+   a plugin WIT bump: an upstream failure a content plugin can read, a
+   `rubric()` call; and `budget` and `unreachable` as real cases of the
+   daemon's own annotate interface, if the maintainer wants the consent
+   round (question 16). On the desktop: everything under "Not seen on a
+   real desktop" in "Unfinished".
 2. Stream a rewritten body: the host hands the store on before the
    plugin's relay ends. The recovery design already says what happens to
    the recording at the first byte sent downstream.
