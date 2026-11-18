@@ -2739,4 +2739,18 @@ Store busy (`store-busy`), found while fixing:
   `request-for` is. Not documented either way.
 - The broker's `restore` keeps a declaration row whose key's digest
   matches its `digest` field, but never checks that digest against its
-  own `wit` bytes.
+  own `wit` bytes. (Fixed in the A5 fix round.)
+- A plugin built for another plugin WIT is not loaded and is now named
+  at start (A5 fix round), but its row stays in the database and what
+  the daemon holds for it is not withdrawn; only `witm plugin remove`
+  (or a reinstall) does that.
+- `declare` records the routes outside the lock that recorded the
+  declaration (`applications.rs`, the `routed` block after `prune`): two
+  sessions racing to declare one world with different bytes can leave an
+  interface with no provider until the next declare. Older than mission
+  8; availability only (the gate refuses, nothing is wrongly forwarded).
+- witmproxy's tests start the `icanhazd` binary, which `cargo test -p
+  witmproxy` does not rebuild: a change in the daemon is not tested
+  there until `cargo build -p icanhaz-host --bin icanhazd` (the gates do
+  it). The A5 critique's mutation of the gate looked untested there for
+  this reason.
