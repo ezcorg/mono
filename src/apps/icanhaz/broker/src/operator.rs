@@ -41,7 +41,7 @@ pub use bindings::icanhaz::nocap::operator as client;
 
 use crate::broker::bindings::ezco::ezcap::types::Scope as ScopeWire;
 use bindings::exports::icanhaz::nocap::operator::{
-    ApplicationEntry, Counter, GrantEntry, ScopeView,
+    ApplicationEntry, Counter, GrantEntry, ScopeView, ServingDeclaration,
 };
 
 /// The shortest handle prefix a function accepts: shorter ones would match
@@ -330,6 +330,27 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::ope
             Some(discover) => discover(backend).await,
             None => Err("this daemon has no inference backends to ask".to_string()),
         })
+    }
+
+    async fn declared_wit(
+        &self,
+        cx: C,
+        application: String,
+        interface: String,
+    ) -> anyhow::Result<Result<ServingDeclaration, String>> {
+        // What an application serves is the operator's to see (the window
+        // lists it); a page, a peer or an application learns none of it.
+        if let Err(e) = operator_only(&cx, "reading what an application serves") {
+            return Ok(Err(e));
+        }
+        Ok(self
+            .apps
+            .declared_wit(&application, &interface)
+            .map(|(interface, digest, wit)| ServingDeclaration {
+                interface,
+                digest,
+                wit: wit.into(),
+            }))
     }
 
     async fn set_application_remote(

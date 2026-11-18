@@ -38,10 +38,13 @@ pub mod provided_serve;
 pub mod providers;
 pub mod serve;
 
-/// The tray's Capabilities tab, as data: providers, grants, dependencies.
-pub mod capability_view;
 /// One-call daemon bring-up (seed jail + build providers + serve), shared by the
 /// headless `icanhazd` binary and the native app.
+/// `icanhaz call`: what an application serves, called with WAVE values and
+/// no compiled stubs (`docs/call.md`).
+pub mod call;
+/// The tray's Capabilities tab, as data: providers, grants, dependencies.
+pub mod capability_view;
 pub mod daemon;
 /// Model discovery: which models a configured inference backend lists (B5).
 pub mod discover;

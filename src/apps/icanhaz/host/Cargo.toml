@@ -79,6 +79,7 @@ hyper = { version = "1", features = ["server", "http1"] }
 docker_credential = "1"
 icanhaz-client = { version = "0.0.0", path = "../client", features = ["iroh"] }
 annotate-core = { version = "0.1.0", path = "../capabilities/annotate/core" }
+wasm-wave = { version = "0.254.0", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 http = "1"

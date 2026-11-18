@@ -120,6 +120,22 @@ interface operator {
   /// OpenAI-compatible ones). Stores nothing, sets nothing. One line on
   /// failure.
   discover-models: func(backend: string) -> result<list<string>, string>;
+
+  /// The declaration an application serves an interface by, now: what
+  /// `icanhaz call` types its arguments and results with, so the command
+  /// and the daemon's gate read one WIT. A read of types only: it issues
+  /// no grant and skips no consent.
+  record serving-declaration {
+    /// The interface's full name, its version included.
+    %interface: string,
+    /// The declaration's digest (what a grant of it is checked against).
+    digest: string,
+    /// The WIT package as the application declared it (binary).
+    wit: list<u8>,
+  }
+
+  /// `interface` may leave out the version when `application` serves one.
+  declared-wit: func(application: string, %interface: string) -> result<serving-declaration, string>;
 }
 
 /// Loopback world for the native wRPC bridge (client stub + server Handler).

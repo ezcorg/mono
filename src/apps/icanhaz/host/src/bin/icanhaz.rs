@@ -53,6 +53,13 @@ enum Cmd {
     /// asks the daemon for an inference grant and an annotate grant lent
     /// it, annotates, prints one JSON line per outcome, revokes both.
     Annotate(AnnotateArgs),
+    /// Call a function an application serves through the daemon, with its
+    /// arguments and result in WAVE: `icanhaz call notes
+    /// example:notes/store@0.1.0 get '"shopping"'`. The types are the
+    /// application's own declaration, read from the daemon as the operator;
+    /// the call asks for a grant like any caller (consent decides) and gives
+    /// it back. Exits 2 on a refusal, 3 on a deadline.
+    Call(CallArgs),
     /// The daemon's live grants, as the tray's Grants tab shows them: list
     /// them with what they have spent, narrow one, revoke one. The
     /// operator's only: over the daemon's Unix socket, as this user.
@@ -141,6 +148,35 @@ enum ApplicationsCmd {
         #[arg(value_parser = ["on", "off"])]
         setting: String,
     },
+}
+
+#[derive(clap::Args)]
+struct CallArgs {
+    /// The application, by its registered name.
+    application: String,
+    /// The interface (`ns:pkg/iface@x.y.z`; the version may be left out
+    /// when the application serves one).
+    interface: String,
+    /// The function.
+    function: String,
+    /// The arguments after the grant, one WAVE value each, in order:
+    /// `'"text"'`, `42`, `'{title: "a", tags: ["b"]}'`, `'some(none)'`.
+    #[arg(allow_hyphen_values = true)]
+    args: Vec<String>,
+    /// What the grant is pinned to, for an interface that requires it.
+    #[arg(long)]
+    pin: Option<String>,
+    /// Seconds the call may take, once granted.
+    #[arg(long, default_value_t = 30)]
+    timeout: u64,
+    /// Seconds consent may take.
+    #[arg(long, default_value_t = 120)]
+    consent_timeout: u64,
+    /// The daemon's address; by default its Unix socket in the data
+    /// directory (the types are read as the operator, which only that
+    /// socket is).
+    #[arg(long, env = "ICANHAZ_WS")]
+    daemon: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -675,6 +711,9 @@ async fn set_visibility_always(
 /// command killed before it gets here leaves it too: the request path
 /// takes no lifetime, so it lives for the broker's default (ten minutes)
 /// or what the human chose at consent, and the tray can revoke it.
+/// How long reaching the daemon may take (`icanhaz call`).
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// How long giving a grant back may take.
 const RELEASE_CALL: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -1113,6 +1152,33 @@ async fn main() -> anyhow::Result<()> {
     let cmd = match cli.cmd {
         Cmd::Capability { cmd } => cmd,
         Cmd::Annotate(args) => return annotate(args).await,
+        Cmd::Call(args) => {
+            let client = tokio::time::timeout(CONNECT_TIMEOUT, ws(args.daemon.as_deref()))
+                .await
+                .map_err(|_elapsed| anyhow::anyhow!("no connection within {CONNECT_TIMEOUT:?}"))?
+                .context("reach the daemon")?;
+            let request = icanhaz_host::call::Request {
+                application: args.application,
+                interface: args.interface,
+                function: args.function,
+                args: args.args,
+                pin: args.pin,
+                timeout: std::time::Duration::from_secs(args.timeout),
+                consent_timeout: std::time::Duration::from_secs(args.consent_timeout),
+            };
+            match icanhaz_host::call::call(&client, &request).await {
+                Ok(lines) => {
+                    for line in lines {
+                        println!("{line}");
+                    }
+                    return Ok(());
+                }
+                Err(failure) => {
+                    eprintln!("icanhaz call: {failure}");
+                    std::process::exit(failure.code);
+                }
+            }
+        }
         Cmd::Grants { cmd, daemon } => return grants(cmd, daemon.as_deref()).await,
         Cmd::Applications { cmd, daemon } => return applications(cmd, daemon.as_deref()).await,
         Cmd::Identity { dir } => {

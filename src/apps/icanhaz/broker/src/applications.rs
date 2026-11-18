@@ -1078,6 +1078,57 @@ impl Applications {
         (current.digest == route.digest).then(|| route.served())
     }
 
+    /// The declaration that serves `interface` for `app` now, for the
+    /// operator's `declared-wit` (`icanhaz call`): the interface's full
+    /// name, the declaration's digest and its WIT package, as declared.
+    /// `interface` may leave the version out when `app` serves exactly one
+    /// version of it. Through [`Applications::provider`], so a route of a
+    /// gone registration or a superseded declaration is not served.
+    pub fn declared_wit(
+        &self,
+        app: &str,
+        interface: &str,
+    ) -> Result<(String, String, Vec<u8>), String> {
+        let not_served = || format!("`{app}` does not serve `{interface}` now");
+        let names: Vec<String> = {
+            let state = self.state();
+            state
+                .routes
+                .iter()
+                .filter(|(name, route)| {
+                    route.app == app
+                        && (name.as_str() == interface
+                            || (!interface.contains('@')
+                                && name
+                                    .strip_prefix(interface)
+                                    .is_some_and(|v| v.starts_with('@'))))
+                })
+                .map(|(name, _)| name.clone())
+                .collect()
+        };
+        let name = match names.as_slice() {
+            [one] => one.clone(),
+            [] => return Err(not_served()),
+            several => {
+                return Err(format!(
+                    "`{app}` serves several versions of `{interface}`: name one ({})",
+                    several.join(", ")
+                ))
+            }
+        };
+        let served = self.provider(&name).ok_or_else(not_served)?;
+        let state = self.state();
+        let declared = state
+            .declarations
+            .get(&served.app)
+            .and_then(|by_digest| by_digest.get(&served.digest))
+            .ok_or_else(not_served)?;
+        let wit = base64::engine::general_purpose::STANDARD
+            .decode(&declared.wit)
+            .map_err(|e| format!("the stored declaration does not decode: {e}"))?;
+        Ok((served.interface, served.digest, wit))
+    }
+
     /// Whether `p.app` serves `p.kind` (the interface or one of its
     /// functions) in its current declaration, for `broker.request`: the
     /// digest the grant is then checked against, or the refusal. An
