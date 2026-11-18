@@ -2819,3 +2819,26 @@ Store busy (`store-busy`), found while fixing:
 - The demo's dev server logs "Failed to run dependency scan" when
   `@joinezco/iroh-web` has no `dist/` (a worktree that skipped the Rust
   wasm build); the demo still runs, without pre-bundling.
+
+## Mission 9, U8 (found on the way)
+
+- Tauri 2.12 does not fit (tried 06:44Z): `cargo update -p tauri
+  --precise 2.12.6` (with the `tauri-runtime`/`wry` pins removed) moves
+  tao 0.34.5 -> 0.37.2, wry 0.54.0 -> 0.57.2, muda 0.17 -> 0.20,
+  tray-icon 0.21 -> 0.25, and, outside Tauri's crates, memchr 2.7.6 ->
+  2.8.3 (wry 0.57's dom_query 0.29 -> html5ever 0.40.1 needs `^2.8`) and
+  serde_spanned 1.0.3 -> 1.1.3 (toml 1.1); neither can be held back
+  (`--precise` refuses). About 110 lock lines. Not built. The npm side
+  (`@tauri-apps/api ~2.10.1`) would move with it.
+- The AppImage clearing is upstream behaviour in tauri-bundler 2.9.4 and
+  2.10.5 (`bundle/linux/appimage/linuxdeploy.rs`): worth an issue there
+  (clear only `<product>.AppDir` and its own AppImage).
+- cel-build-utils 0.2.4 downloads Bazel through reqwest's `rustls-tls`
+  (webpki roots only): behind a TLS-re-signing proxy it fails ("error
+  sending request for url .../bazel-8.3.1-linux-x86_64.sha256") unless a
+  Bazel 8.x is on PATH. The dev shell has no Bazel; how this VM's own
+  cold builds got theirs was not looked into.
+- `src/scripts/publish-wit.sh` fails shellcheck (SC2035 line 96, SC2034
+  line 114): `shellcheck src/scripts/*.sh` is not clean.
+- `dev` prints "warning: Git tree '/work/mono' is dirty" from any
+  worktree: it evaluates `/work/mono`'s flake, not the worktree's.

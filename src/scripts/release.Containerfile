@@ -108,4 +108,16 @@ RUN mkdir -p /opt/node \
 RUN git config --system safe.directory '*' \
  && git config --system protocol.file.allow always
 
+# Bazel, on PATH at the version cel-build-utils downloads for itself
+# (8.3.1; it takes any 8.x on PATH). Its own download goes through
+# reqwest with webpki's roots only, which a re-signing network's CA is not
+# among; curl trusts the system's store.
+ARG BAZEL_VERSION=8.3.1
+RUN cd /tmp \
+ && curl -sSfLO "https://github.com/bazelbuild/bazel/releases/download/${BAZEL_VERSION}/bazel-${BAZEL_VERSION}-linux-x86_64" \
+ && curl -sSfLO "https://github.com/bazelbuild/bazel/releases/download/${BAZEL_VERSION}/bazel-${BAZEL_VERSION}-linux-x86_64.sha256" \
+ && sha256sum -c "bazel-${BAZEL_VERSION}-linux-x86_64.sha256" \
+ && install -m 755 "bazel-${BAZEL_VERSION}-linux-x86_64" /usr/local/bin/bazel \
+ && rm "bazel-${BAZEL_VERSION}-linux-x86_64"*
+
 WORKDIR /build
