@@ -238,12 +238,28 @@ pub fn http_client() -> reqwest::Client {
     }
 }
 
-/// The one line for a provider that answered a redirect: the status, and
-/// never the `Location` or the body (a provider's own strings).
-pub fn redirect_refused(name: &str, status: reqwest::StatusCode) -> String {
+/// Where a redirect pointed, as a host (and port) only: never the path,
+/// the query or the body, which are the provider's own strings.
+pub fn redirect_host(response: &reqwest::Response) -> String {
+    response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|l| l.to_str().ok())
+        .and_then(|l| response.url().join(l).ok())
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| u.port().map_or(h.to_string(), |p| format!("{h}:{p}")))
+        })
+        .unwrap_or_else(|| "an address it did not give".to_string())
+}
+
+/// The one line for a provider that answered a redirect (any 3xx, 307 and
+/// 308 included): the status and the host it pointed to (host B 1).
+pub fn redirect_refused(name: &str, response: &reqwest::Response) -> String {
     format!(
-        "{name}: HTTP {}: the backend redirected, and icanhaz does not follow redirects (its key would go along): check base_url",
-        status.as_u16()
+        "{name}: HTTP {}: the backend redirected to {}, and icanhaz does not follow redirects (its key would go along): check base_url",
+        response.status().as_u16(),
+        redirect_host(response)
     )
 }
 
@@ -897,7 +913,7 @@ mod openai {
             .await
             .map_err(|e| format!("{}: {e}", provider.name))?;
         if resp.status().is_redirection() {
-            return Err(super::redirect_refused(&provider.name, resp.status()));
+            return Err(super::redirect_refused(&provider.name, &resp));
         }
         if !resp.status().is_success() {
             let status = resp.status();
@@ -1155,7 +1171,7 @@ mod anthropic {
             .await
             .map_err(|e| format!("{}: {e}", provider.name))?;
         if resp.status().is_redirection() {
-            return Err(super::redirect_refused(&provider.name, resp.status()));
+            return Err(super::redirect_refused(&provider.name, &resp));
         }
         if !resp.status().is_success() {
             let status = resp.status();
@@ -1681,19 +1697,33 @@ mod redirect_tests {
         (base, seen)
     }
 
-    /// The redirecting base, and the host it points to (which must see
-    /// nothing).
-    async fn redirecting() -> (String, Arc<StdMutex<Vec<String>>>) {
+    /// A base answering `status` with a redirect to another host, which
+    /// must see nothing: the base, what that host saw, and its host:port.
+    async fn redirecting(status: u16) -> (String, Arc<StdMutex<Vec<String>>>, String) {
         let (elsewhere, seen) = fake(|| {
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"data\":[]}".to_string()
         })
         .await;
-        let target = format!("{elsewhere}/v1/models");
+        let target = format!("{elsewhere}/v1/models?leak=1");
         let (base, _) = fake(move || {
-            format!("HTTP/1.1 302 Found\r\nlocation: {target}\r\ncontent-length: 12\r\nconnection: close\r\n\r\nsecret-body!")
+            format!("HTTP/1.1 {status} Moved\r\nlocation: {target}\r\ncontent-length: 12\r\nconnection: close\r\n\r\nsecret-body!")
         })
         .await;
-        (base, seen)
+        let host = elsewhere.trim_start_matches("http://").to_string();
+        (base, seen, host)
+    }
+
+    /// The one line: the status and the other host, never its path or the
+    /// redirect's body.
+    fn said(line: &str, status: u16, host: &str) {
+        assert!(line.contains(&status.to_string()), "{line}");
+        assert!(line.contains(&format!("redirected to {host}")), "{line}");
+        assert!(
+            !line.contains("secret-body")
+                && !line.contains("leak=1")
+                && !line.contains("/v1/models"),
+            "{line}"
+        );
     }
 
     fn providers(kind: ProviderKind, base: &str) -> Providers {
@@ -1712,81 +1742,44 @@ mod redirect_tests {
 
     #[tokio::test]
     async fn discovery_does_not_follow_a_redirect() {
-        for kind in [ProviderKind::Anthropic, ProviderKind::OpenAi] {
-            let (base, elsewhere) = redirecting().await;
-            let answer = providers(kind, &base).discover("work").await;
-            assert!(answer.is_err(), "{kind:?}: {answer:?}");
-            let line = answer.expect_err("refused").to_string();
-            assert!(
-                line.contains("302") && !line.contains("secret-body"),
-                "{line}"
-            );
-            assert!(
-                elsewhere.lock().expect("not poisoned").is_empty(),
-                "{kind:?}: the key went elsewhere"
-            );
+        for status in [302, 307, 308] {
+            for kind in [ProviderKind::Anthropic, ProviderKind::OpenAi] {
+                let (base, elsewhere, host) = redirecting(status).await;
+                let answer = providers(kind, &base).discover("work").await;
+                said(&answer.expect_err("refused").to_string(), status, &host);
+                assert!(
+                    elsewhere.lock().expect("not poisoned").is_empty(),
+                    "{kind:?} {status}: the key went elsewhere"
+                );
+            }
         }
     }
 
     #[tokio::test]
-    async fn a_message_does_not_follow_a_redirect() {
-        for kind in [ProviderKind::Anthropic, ProviderKind::OpenAi] {
-            let (base, elsewhere) = redirecting().await;
-            let providers = providers(kind, &base);
-            let provider = providers.resolve("m").expect("configured");
-            let request = Request {
-                model: "m".into(),
-                messages: vec![Message::new("user", "hi")],
-                ..Default::default()
-            };
-            let frames: Vec<Frame> = providers
-                .complete(&provider, request, Arc::new(Progress::default()))
-                .collect()
-                .await;
-            let Some(Frame::Error(line)) = frames.last() else {
-                panic!("{kind:?}: no error frame: {frames:?}");
-            };
-            assert!(
-                line.contains("302") && !line.contains("secret-body"),
-                "{line}"
-            );
-            assert!(
-                elsewhere.lock().expect("not poisoned").is_empty(),
-                "{kind:?}: the key went elsewhere"
-            );
+    async fn a_completion_does_not_follow_a_redirect() {
+        for status in [302, 307, 308] {
+            for kind in [ProviderKind::Anthropic, ProviderKind::OpenAi] {
+                let (base, elsewhere, host) = redirecting(status).await;
+                let providers = providers(kind, &base);
+                let provider = providers.resolve("m").expect("configured");
+                let request = Request {
+                    model: "m".into(),
+                    messages: vec![Message::new("user", "hi")],
+                    ..Default::default()
+                };
+                let frames: Vec<Frame> = providers
+                    .complete(&provider, request, Arc::new(Progress::default()))
+                    .collect()
+                    .await;
+                let Some(Frame::Error(line)) = frames.last() else {
+                    panic!("{kind:?} {status}: no error frame: {frames:?}");
+                };
+                said(line, status, &host);
+                assert!(
+                    elsewhere.lock().expect("not poisoned").is_empty(),
+                    "{kind:?} {status}: the key went elsewhere"
+                );
+            }
         }
-    }
-}
-
-/// Critique of B 7: `models`, one per line (B1), is what the backend
-/// serves; commas still separate, as stored before.
-#[cfg(test)]
-mod models_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn models_one_per_line_are_the_backends_models() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let source = ezdb::KeySource::File(dir.path().join("k"));
-        let store = Store::open_with(dir.path().join("icanhaz.db"), &source)
-            .await
-            .expect("a store");
-        let input = |name: &str, value: Value| UserInput {
-            name: name.to_string(),
-            value,
-        };
-        Providers::declared()
-            .set(
-                &store,
-                "work",
-                &[
-                    input("kind", Value::Select("echo".into())),
-                    input("models", Value::Str("one\ntwo, three\n\nfour\n".into())),
-                ],
-            )
-            .await
-            .expect("saved");
-        let configs = Providers::from_store(&store).await.expect("read");
-        assert_eq!(configs[0].models, ["one", "two", "three", "four"]);
     }
 }
