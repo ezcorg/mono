@@ -766,6 +766,17 @@ pub fn caller_of(cx: &impl AsOrigin) -> ezcap::Caller {
     }
 }
 
+/// What an out-of-scope denial's sentences begin with when the call would
+/// have been admitted had nothing been spent (`state.*` at zero: a budget
+/// clause refused it, not the request): [`GrantStore::admit`]. So
+/// its text is `out of scope: budget spent: <the scope's sentences>`, which
+/// every reader of `out of scope: ` still reads as a refusal. Part of the
+/// `icanhaz:nocap@0.1` contract: `annotate_core::refusal::SPENT` is the
+/// same words, and the annotator's readers rely on them. A tag, not a
+/// field: `denied` is `icanhaz:nocap`'s variant, and a field would be a new
+/// version of it for every application.
+pub const SPENT: &str = "budget spent: ";
+
 /// A denial as the string the capability interfaces return. An out-of-scope
 /// denial carries the scope as sentences, which is what the guest should show.
 pub fn denied_text(denied: &Denied) -> String {
@@ -2701,7 +2712,9 @@ impl<K: GrantKind> GrantStore<K> {
     /// Admit one call on a grant: the grant must be live, and its `allow`
     /// clause must hold for `call` (with `call.method`, `call.args.*`,
     /// `caller.*` and `state.*` bound). On admission the instance's counters
-    /// advance. A denial carries the scope rendered as sentences.
+    /// advance. A denial carries the scope rendered as sentences, after
+    /// [`SPENT`] when the call would have been admitted had nothing been
+    /// spent.
     pub fn admit(&mut self, token: &str, call: AdmitCall) -> Result<(), Denied> {
         let (tag, instance) = {
             let grant = self.grants.get(token).ok_or(Denied::NotAuthorized)?;
@@ -2720,7 +2733,15 @@ impl<K: GrantKind> GrantStore<K> {
         let Some(id) = instance else { return Ok(()) };
         match self.membranes.admit(&tag, &id, &call) {
             Ok(()) => Ok(()),
-            Err(ezcap::CapabilityError::Denied(sentences)) => Err(Denied::OutOfScope(sentences)),
+            Err(ezcap::CapabilityError::Denied(sentences)) => {
+                // The refusal path only: one more evaluation, to tell a
+                // spent budget from any other clause.
+                if self.membranes.admits_unspent(&tag, &id, &call) {
+                    Err(Denied::OutOfScope(format!("{SPENT}{sentences}")))
+                } else {
+                    Err(Denied::OutOfScope(sentences))
+                }
+            }
             Err(ezcap::CapabilityError::Unavailable) => Err(Denied::Revoked),
         }
     }
@@ -6608,5 +6629,101 @@ mod tests {
             matches!(refused, Err(Denied::Unsupported(_))),
             "{refused:?}"
         );
+    }
+
+    // --------------------------------------------------------------------------
+    // Mission 8 (annotate.md, "`budget` and `unreachable`"): a spent budget
+    // is told from any other refusal by a second evaluation with nothing
+    // spent, never by the scope's text.
+    // --------------------------------------------------------------------------
+
+    /// An inference grant under `allow` for a local program, and its store.
+    async fn inference_grant(allow: &str) -> (Arc<Mutex<GrantStore>>, String) {
+        use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
+        let store = GrantStore::shared();
+        let broker = BrokerProvider::new(store.clone(), Consent::AutoApprove, Pairings::shared());
+        let granted = broker
+            .request_scoped(
+                crate::ReqCtx::default(),
+                CapabilityKind::Inference(InferenceRequest { models: vec![] }),
+                wire_scope(allow),
+                "budget".to_string(),
+                None,
+            )
+            .await
+            .unwrap()
+            .expect("granted");
+        (store, granted.token)
+    }
+
+    fn completion(max_tokens: i64) -> AdmitCall {
+        AdmitCall::new("complete")
+            .arg("request.model", "echo".to_string())
+            .arg("request.max_tokens", max_tokens)
+    }
+
+    /// Whether a refusal says the budget is spent.
+    fn spent(refusal: Result<(), Denied>) -> Option<bool> {
+        match refusal {
+            Err(Denied::OutOfScope(sentences)) => Some(sentences.starts_with(SPENT)),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_spent_day_tokens_clause_is_spent() {
+        let (store, token) = inference_grant("state.day_tokens < 100").await;
+        let mut g = store.lock().unwrap();
+        assert!(g.admit(&token, completion(10)).is_ok());
+        g.set_counter(&token, "day_tokens", 150);
+        let refused = g.admit(&token, completion(10));
+        assert_eq!(spent(refused.clone()), Some(true), "{refused:?}");
+        // Every reader of the gate's text still reads a refusal.
+        let text = denied_text(&refused.unwrap_err());
+        assert!(text.starts_with("out of scope: budget spent: "), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_clause_over_the_request_alone_is_not_spent() {
+        let (store, token) = inference_grant("call.args.request.max_tokens < 50").await;
+        let mut g = store.lock().unwrap();
+        g.set_counter(&token, "day_tokens", 1_000_000);
+        g.charge(&token, "tokens", 1_000_000);
+        assert_eq!(spent(g.admit(&token, completion(500))), Some(false));
+    }
+
+    #[tokio::test]
+    async fn a_revoked_or_absent_grant_is_not_spent() {
+        let (store, token) = inference_grant("state.day_tokens < 100").await;
+        let mut g = store.lock().unwrap();
+        g.set_counter(&token, "day_tokens", 150);
+        assert!(g.revoke(&token));
+        let revoked = g.admit(&token, completion(10));
+        assert_eq!(spent(revoked.clone()), None, "{revoked:?}");
+        let absent = g.admit("no-such-token", completion(10));
+        assert!(matches!(absent, Err(Denied::NotAuthorized)), "{absent:?}");
+    }
+
+    /// Both clauses: when the request's fails, the budget being spent too
+    /// does not make it a budget; when only the budget's fails, it is.
+    #[tokio::test]
+    async fn a_scope_with_both_is_spent_only_when_the_request_clause_holds() {
+        let (store, token) =
+            inference_grant("state.day_tokens < 100 && call.args.request.max_tokens < 50").await;
+        let mut g = store.lock().unwrap();
+        g.set_counter(&token, "day_tokens", 150);
+        assert_eq!(spent(g.admit(&token, completion(500))), Some(false));
+        assert_eq!(spent(g.admit(&token, completion(10))), Some(true));
+    }
+
+    /// Every counter is zeroed, the inference gate's reservation for this
+    /// very call included: a budget smaller than one request reads as
+    /// spent (it is the budget refusing, not the request's shape).
+    #[tokio::test]
+    async fn a_budget_smaller_than_the_request_reads_as_spent() {
+        let (store, token) = inference_grant("state.tokens < 100").await;
+        let mut g = store.lock().unwrap();
+        g.charge(&token, "tokens", 500);
+        assert_eq!(spent(g.admit(&token, completion(10))), Some(true));
     }
 }

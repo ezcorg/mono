@@ -469,7 +469,7 @@ impl Membrane {
             return Err(CapabilityError::Unavailable);
         };
         for inst in &chain {
-            let admitted = match self.activation(inst, call) {
+            let admitted = match self.activation(inst, call, Counters::Spent) {
                 Ok(act) => matches!(inst.allow.evaluate(&act), Ok(Value::Bool(true))),
                 Err(_) => false,
             };
@@ -484,6 +484,32 @@ impl Membrane {
             }
         }
         Ok(())
+    }
+
+    /// Whether `call`, refused by [`Membrane::admit`], would have been
+    /// admitted had nothing been spent: every `allow` of the lineage
+    /// evaluated again with the instances' own counters (`state.*`) at
+    /// zero, the call itself (`call.*`, `caller.*`) exactly as it is. So a
+    /// refusal for what the grant has used (`state.day_tokens < 50000`) is
+    /// told from one for the request alone (too large by itself, a method
+    /// the scope does not allow), structurally, without reading the
+    /// scope's text. On the refusal path only: one more evaluation. An
+    /// unknown or revoked instance is not "spent": `false`.
+    ///
+    /// Every counter is zeroed, a host's charge for this very call before
+    /// it asked included (inference reserves a request's tokens first): so
+    /// a budget smaller than one request reads as spent too. That is the
+    /// budget refusing, not the request's shape.
+    pub fn admits_unspent(&self, id: &InstanceId, call: &Call) -> bool {
+        let Some(chain) = self.lineage(id) else {
+            return false;
+        };
+        chain
+            .iter()
+            .all(|inst| match self.activation(inst, call, Counters::Zero) {
+                Ok(act) => matches!(inst.allow.evaluate(&act), Ok(Value::Bool(true))),
+                Err(_) => false,
+            })
     }
 
     /// Advance a host-defined counter after a call (e.g. tokens actually
@@ -527,7 +553,12 @@ impl Membrane {
         &self,
         inst: &Instance,
         call: &Call,
+        counters: Counters,
     ) -> Result<Activation<'static>, MembraneError> {
+        let counter = |name: &str| match counters {
+            Counters::Spent => inst.counter(name),
+            Counters::Zero => 0,
+        };
         let mut act = Activation::new();
         let s = |v: &str| Val::Str(v.to_string());
         act = bind(act, CALL_METHOD, &Shape::String, &s(&call.method))?;
@@ -542,24 +573,14 @@ impl Membrane {
                 act = bind(act, name, &Shape::String, &s(v))?;
             }
         }
-        act = bind(
-            act,
-            STATE_CALLS,
-            &Shape::Int,
-            &Val::Int(inst.counter("calls")),
-        )?;
-        act = bind(
-            act,
-            STATE_BYTES,
-            &Shape::Int,
-            &Val::Int(inst.counter("bytes")),
-        )?;
+        act = bind(act, STATE_CALLS, &Shape::Int, &Val::Int(counter("calls")))?;
+        act = bind(act, STATE_BYTES, &Shape::Int, &Val::Int(counter("bytes")))?;
         for c in &self.extra_counters {
             act = bind(
                 act,
                 &format!("state.{c}"),
                 &Shape::Int,
-                &Val::Int(inst.counter(c)),
+                &Val::Int(counter(c)),
             )?;
         }
         for (name, val) in &call.args {
@@ -575,6 +596,14 @@ impl Membrane {
     fn decl(&self, name: &str) -> Option<&Decl> {
         self.env_model.decls.iter().find(|d| d.name == name)
     }
+}
+
+/// What `state.*` is bound to in an activation: the instance's counters as
+/// spent, or every one at zero ([`Membrane::admits_unspent`]).
+#[derive(Clone, Copy)]
+enum Counters {
+    Spent,
+    Zero,
 }
 
 #[cfg(test)]

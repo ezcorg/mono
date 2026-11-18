@@ -182,6 +182,14 @@ impl Membranes {
             .unwrap_or(Err(CapabilityError::Unavailable))
     }
 
+    /// Whether a refused `call` would have been admitted with the
+    /// instance's counters at zero ([`Membrane::admits_unspent`]); `false`
+    /// for an unknown tag or instance.
+    pub fn admits_unspent(&self, tag: &str, id: &InstanceId, call: &Call) -> bool {
+        self.with(tag, |m| m.admits_unspent(id, call))
+            .unwrap_or(false)
+    }
+
     /// The grant-level check: `when` with nothing bound.
     pub fn admit_event(&self, tag: &str, id: &InstanceId) -> bool {
         self.with(tag, |m| m.admit_event(id, Ok)).unwrap_or(false)
