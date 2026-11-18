@@ -203,4 +203,13 @@ describe("an inference backend's form", () => {
     await settle();
     expect(root.querySelector(".discover .form-err")!.textContent).toBe("this backend has no API key");
   });
+  it("U2: another backend's form, or a new one, does not show the last list", async () => {
+    await openWork();
+    discoverButton().click();
+    await settle();
+    expect(root.querySelectorAll(".found-item").length).toBe(LISTED.length);
+    button("add backend").click();
+    await settle();
+    expect(root.querySelector(".found")).toBeNull();
+  });
 });

@@ -66,11 +66,17 @@ messages call already sends (`x-api-key`, `2023-06-01`), which the key
 works with. `discover::discover_models` is bounded (10 s, 5 pages, 500
 ids, 1 MiB a page, ids validated), stores nothing, and is the operator's
 only: the tray in process, `icanhaz capability models <backend>` over
-`icanhaz:nocap/operator`. **Not tested here: the real endpoints.** This
-VM's egress proxy puts the real key on `POST
-api.anthropic.com/v1/messages` only, so a real `GET /v1/models` cannot
-authenticate; the tests and the shots use local fakes. To try it: the
-README's two commands.
+`icanhaz:nocap/operator`. When B was built, this VM's egress proxy put
+the real key on `POST api.anthropic.com/v1/messages` only, so the tests
+and the shots used local fakes. **Mission 9 (U2) called the real
+Anthropic endpoint** (2026-11-18, the key now reaching `GET /v1/models`):
+15 models in one page, each with `display_name` and a `lifecycle`
+(`claude-sonnet-4-5-20250929` deprecated). Discovery keeps the
+lifecycle; the tray says `deprecated` after the id and `--long` prints
+it after a tab (`/work/handoff/shots-9/U2-discover-real.png`). The
+button now waits for a save while the form changes the kind, the base
+URL or the key, and a refusal says whether a key was stored. To try it:
+the README's two commands.
 
 ## B3: what is true
 

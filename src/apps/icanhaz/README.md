@@ -523,15 +523,21 @@ tray's "discover" beside a backend's `models`, ask the backend which
 models its account lists, with its stored key and base URL: Anthropic's
 `GET /v1/models` (paginated) and an OpenAI-compatible backend's
 `GET <base>/models`; `echo` has none. Bounded (10 s, 5 pages, 500 ids,
-1 MiB a page, ids of plain characters only); it stores nothing. **The
-real endpoints were not called from the machine this was built on**:
-its egress proxy puts the real key on `POST
-api.anthropic.com/v1/messages` only, so the tests use a local fake of
-both shapes. To try it with your key, configure a backend and ask:
+1 MiB a page, ids of plain characters only); it stores nothing. A model
+keeps the lifecycle its provider gives (Anthropic's `active`,
+`deprecated`): `--long` (`-l`) prints a tab and the lifecycle after an
+id when it is not `active`, and the tray shows the word after the id;
+plain output is ids alone. Asked against the real endpoint on
+2026-11-18: 15 models, `claude-sonnet-4-5-20250929` deprecated. The
+tray asks the *saved* backend, so its button waits for a save while the
+form changes the kind, the base URL or the key. Refusals read as the
+daemon says them, in the tray and on the command line alike: "this
+backend has no API key", "the provider refused the key", "there is no
+inference backend `x`: save the backend first".
 
 ```sh
 icanhaz capability configure inference work kind=anthropic base_url=https://api.anthropic.com api_key=@env:ANTHROPIC_API_KEY models=claude-haiku-5-5
-icanhaz capability models work
+icanhaz capability models --long work
 ```
 
 The `icanhaz` command talks to a daemon over its multiplexed WebSocket, the

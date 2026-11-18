@@ -826,6 +826,12 @@ export function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: (
     }
     setDraft(d);
     setEditing(inst?.name ?? "");
+    // A list (or its error, or a question in flight) belongs to the backend
+    // it was asked for: another backend's form, or a new one, starts clean.
+    setAsking(null);
+    setFound(null);
+    setFindErr(null);
+    setPicked(new Set<string>());
   };
   // ---- B5: model discovery, beside an inference backend's `models` ----------
   // Asks the saved backend (its stored key and URL) which models its account
