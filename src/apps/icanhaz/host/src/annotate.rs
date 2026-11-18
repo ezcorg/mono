@@ -772,4 +772,50 @@ mod model_tests {
         assert!(!got.configured);
         assert!(got.unparsed);
     }
+
+    /// Host B 7: three labels typed one per line reach the annotator
+    /// through annotate's own declaration. Without B1's multi-line field
+    /// the daemon refuses the value (a line break in a single-line field).
+    #[tokio::test]
+    async fn three_lines_stored_are_three_labels_to_the_annotator() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let store = crate::store::Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .expect("a store");
+        let three = "clickbait: promises more\nnourishing: worth it\nrage: angers on purpose\n";
+        declared()
+            .set(
+                &store,
+                crate::configuration::SINGLE,
+                &[
+                    crate::configuration::UserInput {
+                        name: "labels".into(),
+                        value: Value::Str(three.into()),
+                    },
+                    // The default policy names labels these three are not.
+                    crate::configuration::UserInput {
+                        name: "policy".into(),
+                        value: Value::Str(
+                            "not-worth-it: clickbait >= 700\nworth-it: nourishing >= 800\n".into(),
+                        ),
+                    },
+                ],
+            )
+            .await
+            .expect("labels and policy are multi-line");
+        let rows = store
+            .configuration(&format!("{NAME}/{}", crate::configuration::SINGLE))
+            .await
+            .expect("stored");
+        let settings: Vec<(String, rubric::Setting)> = rows
+            .into_iter()
+            .filter_map(|(n, v)| match serde_json::from_value::<Value>(v) {
+                Ok(Value::Str(t)) => Some((n, rubric::Setting::Text(t))),
+                _ => None,
+            })
+            .collect();
+        let rubric = rubric::Rubric::from_settings(&settings).expect("a rubric");
+        assert_eq!(rubric.label_names(), ["clickbait", "nourishing", "rage"]);
+    }
 }
