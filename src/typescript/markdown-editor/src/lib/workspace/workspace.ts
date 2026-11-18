@@ -151,6 +151,12 @@ function holdStrip(strip: HTMLElement, field: Element, left: number) {
     strip.scrollLeft += off()
     const short = off()
     if (Math.abs(short) <= 0.5) return
+    // Room only where the scroll ran out at the strip's end (m104 H9): in a
+    // left-to-right strip a field still right of its place needs more
+    // scroll toward the end; in a right-to-left one, a field still left of
+    // it. Clamped at the start, room at the end would move nothing.
+    const rtl = getComputedStyle(strip).direction === 'rtl'
+    if ((short > 0) === rtl) return
     room(Math.abs(short))
     strip.scrollLeft += off()
     if (strip.dataset.held) return
