@@ -120,11 +120,11 @@
   "judge|claude-haiku-5-5": {
    "cache_read": 0,
    "cache_write": 0,
-   "calls": 24442,
-   "in": 25594018,
-   "out": 11627854,
+   "calls": 24484,
+   "in": 25630862,
+   "out": 11644001,
    "retried": 4346,
-   "usd": 8.3732
+   "usd": 8.385
   },
   "judge|claude-opus-4-5-20251101": {
    "cache_read": 0,
@@ -262,6 +262,6 @@
    "usd": 47.9302
   }
  },
- "calls": 43838,
- "total_usd": 157.8936
+ "calls": 43880,
+ "total_usd": 157.9053
 }
