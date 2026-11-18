@@ -627,7 +627,7 @@ impl Off {
         match self {
             Off::Unreachable => "ytfilter is off: icanhaz is not reachable.",
             Off::Refused => "ytfilter is off: its grant at icanhaz was refused or revoked.",
-            Off::Budget => "ytfilter is off: the budget is spent.",
+            Off::Budget => "ytfilter is off: its budget at icanhaz is spent.",
             Off::ModelUnreachable => "ytfilter is off: the model cannot be reached.",
             Off::Unusable => "ytfilter is off: the model's replies could not be used.",
             Off::Slow => "ytfilter: videos here have not been checked yet (answers are slow).",
@@ -635,7 +635,7 @@ impl Off {
                 "ytfilter: some videos here were not checked (its grant at icanhaz was refused or revoked)."
             }
             Off::PartlyBudget => {
-                "ytfilter: some videos here were not checked (the budget is spent)."
+                "ytfilter: some videos here were not checked (its budget at icanhaz is spent)."
             }
             Off::PartlyModelUnreachable => {
                 "ytfilter: some videos here were not checked (the model cannot be reached)."
@@ -1396,7 +1396,10 @@ mod tests {
                 Off::Refused,
                 "ytfilter is off: its grant at icanhaz was refused or revoked.",
             ),
-            (Off::Budget, "ytfilter is off: the budget is spent."),
+            (
+                Off::Budget,
+                "ytfilter is off: its budget at icanhaz is spent.",
+            ),
             (
                 Off::ModelUnreachable,
                 "ytfilter is off: the model cannot be reached.",
@@ -1415,7 +1418,7 @@ mod tests {
             ),
             (
                 Off::PartlyBudget,
-                "ytfilter: some videos here were not checked (the budget is spent).",
+                "ytfilter: some videos here were not checked (its budget at icanhaz is spent).",
             ),
             (
                 Off::PartlyModelUnreachable,

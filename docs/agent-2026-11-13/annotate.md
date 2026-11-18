@@ -932,7 +932,7 @@ digest alone.
   what was spent, or what this call would spend, is what refused it, so
   a budget smaller than one request reads as spent from the first call;
   a clause over the request itself (`call.args`, a model) never does.
-  The plugin's sentence names no counter ("the budget is spent"): the tag
+  The plugin's sentence names no counter ("its budget at icanhaz is spent"): the tag
   does not say whether a day's or a lifetime's clause refused.
 - **The tags** (`annotate_core::refusal`): `SPENT` beside `OUT_OF_SCOPE`,
   `PROVIDER` (`provider: `), `is_spent`, `is_provider_error`. The
