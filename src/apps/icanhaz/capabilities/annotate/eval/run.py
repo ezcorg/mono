@@ -997,14 +997,17 @@ def analyse(j):
         assert modes["shipped"]["all"][-1][0] + modes["shipped"]["all"][-1][1] <= modes["batch"]["all"][-1][0] + modes["batch"]["all"][-1][1], "confirmation only takes removals away"
         assert modes["first-load"]["all"][-1][0] + modes["first-load"]["all"][-1][1] <= c[0] + c[1], "the cap only defers removals"
     out = {}
-    mean = lambda rows, k: round(statistics.mean(r[k] for r in rows), 1)
+    def mean(rows, k):
+        vals = [r[k] for r in rows if r[k] is not None]
+        return round(statistics.mean(vals), 1) if vals else None
+
     for mode, m in modes.items():
         allr = [rates(c) for c in m["all"]]
         row = {
             "n": allr[0]["n"],
             "agree_pct": mean(allr, "agree_pct"),
             "agree_ci": _interval(m["per_group"], _AGREE),
-            "agree_run_sd": round(statistics.stdev(r["agree_pct"] for r in allr), 2) if len(allr) > 1 else None,
+            "agree_run_sd": round(statistics.stdev(r["agree_pct"] for r in allr), 2) if len(allr) > 1 and all(r["agree_pct"] is not None for r in allr) else None,
             "removed": mean(allr, "removed"),
             "wrong_removals": mean(allr, "wrong_removals"),
             "wrong_pct_of_removed": pct(sum(c[1] for c in m["all"]), sum(c[0] + c[1] for c in m["all"])),
@@ -1080,7 +1083,7 @@ def cmd_report(args, ledger):
         c = r["clear"]
         wait = r.get("wait_ms")
         return (
-            f"| {r['model']}{' / ' + r['variant'] if r.get('variant') else ''} | {r['items']}, {r['runs']} | {r['mode']} | {f(r['agree_pct'])}{ci(r['agree_ci'])} | {f(r['removed'])} | "
+            f"| {r['model']}{', `' + r['rubric'] + '`' if r['rubric'] != 'default' else ''}{' / ' + r['variant'] if r.get('variant') else ''} | {r['items']}, {r['runs']} | {r['mode']} | {f(r['agree_pct'])}{ci(r['agree_ci'])} | {f(r['removed'])} | "
             f"{f(r['wrong_removals'])}: {f(r['wrong_pct_of_removed'])}{ci(r['wrong_ci'])} | {f(r['misses'])}: {f(r['miss_pct'])}{ci(r['miss_ci'])} | "
             f"{f(c['agree_pct'])}, {f(c['wrong_removals'])}, {f(c['misses'])} of {c['reference_removes']} | {f(r['unanswered'])} | "
             + (f"{f(r['in_per_item'], 0)} / {f(r['out_per_item'], 0)} | {r['usd_per_1000_items']:.3f} | {f(wait[0] / 1000)} / {f(wait[1] / 1000)} |" if "usd_per_1000_items" in r else " | | |")
@@ -1303,7 +1306,7 @@ def cmd_cost(args, ledger):
             per_item[mode] = {"tokens": round(t_in + t_out, 1), "usd": plain, "usd_warm": warm, "calls": calls_per_item}
         # Cold: one write per feed load on top of the warm price.
         cold_extra = sys_tokens * (inp * 1.25 - read) / 1e6 if engaged else 0.0
-        row = {"model": model, "set": j["set"], "items": n, "system_tokens": sys_tokens, "cache_engaged": engaged, "confirmations_per_item": round(conf, 3)}
+        row = {"model": model, "set": j["set"], "items": n, "system_tokens": sys_tokens, "cache_engaged": engaged, "cache_measured": model in cached, "confirmations_per_item": round(conf, 3)}
         for mode, v in per_item.items():
             row[mode] = {
                 "tokens_per_feed_load": round(FEED_ITEMS * v["tokens"]),
@@ -1321,7 +1324,7 @@ def cmd_cost(args, ledger):
         for mode in ("batch", "solo", "shipped"):
             v = r[mode]
             day = " / ".join(f"{x:.3f}" for x in v["usd_per_day"].values())
-            dayc = " / ".join(f"{x:.3f}" for x in v["usd_per_day_cached_warm"].values()) if r["cache_engaged"] else "no entry is written"
+            dayc = " / ".join(f"{x:.3f}" for x in v["usd_per_day_cached_warm"].values()) if r["cache_engaged"] else ("no entry is written" if r["cache_measured"] else "not measured")
             print(f"| {r['model']} | {mode} | {v['tokens_per_feed_load']:,} | {v['usd_per_feed_load']:.4f} | {v['usd_per_feed_load_cached_warm']:.4f} / {v['usd_per_feed_load_cached_cold']:.4f} | {day} | {dayc} | {v['tokens_per_day']['ordinary (40)']:,} |")
 
 

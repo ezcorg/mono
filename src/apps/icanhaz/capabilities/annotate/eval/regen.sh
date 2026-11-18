@@ -37,7 +37,10 @@ run judge --models claude-haiku-5-5 --rubrics default --set core --reps 3 \
 
 # Hostile text.
 run hostile --models claude-haiku-5-5 --reps 20 --hoods heavy light borderline --confirm
-run hostile --models claude-sonnet-5-5 --reps 4 --hoods heavy light borderline --confirm
+# Sonnet: ten runs alone and five in a batch for the first 53 cases; the six
+# added later and the borderline batch have four and two (the money ran
+# out): the summary counts what is stored, and a higher cap sends the rest.
+run hostile --models claude-sonnet-5-5 --reps 10 --hoods heavy light borderline --confirm
 run hostile --models claude-opus-5-5 --reps 4 --hoods heavy light borderline
 run hostile --models claude-fable-5-2 --reps 2 --hoods heavy light borderline
 
