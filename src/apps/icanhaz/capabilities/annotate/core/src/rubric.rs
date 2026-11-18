@@ -212,22 +212,63 @@ pub fn parse_rules(text: &str, labels: &[LabelDef]) -> Result<Vec<Rule>, String>
     Ok(out)
 }
 
+/// Why `policy` does not parse: the line and what is wrong there, never
+/// the text. `policy` is the user's own (private: no error, log line or
+/// wire reply may carry it), and the label a line names may be the user's
+/// even when only the public labels changed, so nothing of a line is
+/// quoted, whatever it holds (host review H4: redacting a quoted part
+/// after the fact was undone by a backtick in the user's own text).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PolicyError {
+    /// The line, counted from 1 as an editor does.
+    pub line: usize,
+    pub problem: PolicyProblem,
+}
+
+/// What is wrong with a policy line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyProblem {
+    /// No `:` between the verdict and the condition.
+    NoColon,
+    /// The verdict is neither `worth-it` nor `not-worth-it`.
+    Verdict,
+    /// No `>=`, `>`, `<=` or `<`.
+    NoComparison,
+    /// The label is not among the rubric's declared labels.
+    UndeclaredLabel,
+    /// The score is not a whole number 0 to 1000.
+    Score,
+}
+
+impl std::fmt::Display for PolicyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let what = match self.problem {
+            PolicyProblem::NoColon => "a line reads `not-worth-it: clickbait >= 700`",
+            PolicyProblem::Verdict => "the verdict is not `worth-it` or `not-worth-it`",
+            PolicyProblem::NoComparison => "no comparison (`>=`, `>`, `<=`, `<`)",
+            PolicyProblem::UndeclaredLabel => "the label is not one of the declared labels",
+            PolicyProblem::Score => "the score is not a whole number 0 to 1000",
+        };
+        write!(f, "policy, line {}: {what}", self.line)
+    }
+}
+
+impl std::error::Error for PolicyError {}
+
 /// Parse `policy`: one per line, `worth-it|not-worth-it: label op number`
-/// with `op` one of `>=`, `>`, `<=`, `<` and the number 0..=1000.
-pub fn parse_policy(text: &str, labels: &[LabelDef]) -> Result<Vec<PolicyLine>, String> {
+/// with `op` one of `>=`, `>`, `<=`, `<` and the number 0..=1000. Its
+/// errors quote nothing ([`PolicyError`]).
+pub fn parse_policy(text: &str, labels: &[LabelDef]) -> Result<Vec<PolicyLine>, PolicyError> {
     let mut out = Vec::new();
     for (n, line) in lines(text) {
+        let fail = |problem| PolicyError { line: n, problem };
         let (verdict, condition) = line
             .split_once(':')
-            .ok_or_else(|| format!("policy, line {n}: `not-worth-it: clickbait >= 700`"))?;
+            .ok_or_else(|| fail(PolicyProblem::NoColon))?;
         let verdict = match verdict.trim() {
             "worth-it" => Verdict::WorthIt,
             "not-worth-it" => Verdict::NotWorthIt,
-            other => {
-                return Err(format!(
-                    "policy, line {n}: `{other}` is not `worth-it` or `not-worth-it`"
-                ));
-            }
+            _ => return Err(fail(PolicyProblem::Verdict)),
         };
         // Two-character operators first, so `>=` is not read as `>`.
         let (at, cmp, width) = [
@@ -238,20 +279,19 @@ pub fn parse_policy(text: &str, labels: &[LabelDef]) -> Result<Vec<PolicyLine>, 
         ]
         .iter()
         .find_map(|(op, cmp)| condition.find(op).map(|at| (at, *cmp, op.len())))
-        .ok_or_else(|| format!("policy, line {n}: no comparison (`>=`, `>`, `<=`, `<`)"))?;
+        .ok_or_else(|| fail(PolicyProblem::NoComparison))?;
         let label = condition
             .get(..at)
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
         let number = condition.get(at + width..).unwrap_or_default().trim();
-        let label = known(labels, &label)
-            .ok_or_else(|| format!("policy, line {n}: `{label}` is not a declared label"))?;
+        let label = known(labels, &label).ok_or_else(|| fail(PolicyProblem::UndeclaredLabel))?;
         let threshold: u16 = number
             .parse()
             .ok()
             .filter(|t| *t <= 1000)
-            .ok_or_else(|| format!("policy, line {n}: `{number}` is not a score 0..=1000"))?;
+            .ok_or_else(|| fail(PolicyProblem::Score))?;
         out.push(PolicyLine {
             verdict,
             label: label.to_string(),
@@ -280,7 +320,8 @@ impl Rubric {
         };
         let labels = parse_labels(text("labels").unwrap_or(DEFAULT_LABELS))?;
         let rules = parse_rules(text("rules").unwrap_or(""), &labels)?;
-        let policy = parse_policy(text("policy").unwrap_or(DEFAULT_POLICY), &labels)?;
+        let policy = parse_policy(text("policy").unwrap_or(DEFAULT_POLICY), &labels)
+            .map_err(|e| e.to_string())?;
         let batch = settings
             .iter()
             .find_map(|(n, v)| match v {

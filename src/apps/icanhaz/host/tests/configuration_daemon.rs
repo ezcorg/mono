@@ -1286,7 +1286,7 @@ async fn the_command_line_shows_why_a_rubric_is_refused() {
     assert!(!out.status.success(), "a rubric that does not parse saved");
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(
-        said.contains("policy, line 2: `[private]` is not a declared label"),
+        said.contains("policy, line 2: the label is not one of the declared labels"),
         "{said}"
     );
     let out = cli(
