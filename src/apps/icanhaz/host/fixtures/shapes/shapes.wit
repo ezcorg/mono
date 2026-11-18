@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/// A test application's interface for `icanhaz call` (`src/call_tests.rs`):
+/// one function per value shape, each echoing its argument, and three that
+/// misbehave (an error, a stall, a reply past the cap). Each parameter has
+/// its own name: a served interface's arguments of one name must have one
+/// shape across its functions (the scope's environment).
+package shapes:echo@0.1.0;
+
+interface echo {
+  record memo {
+    title: string,
+    tags: list<string>,
+    body: option<string>,
+  }
+
+  variant figure {
+    circle(f64),
+    square(u32),
+    nothing,
+  }
+
+  flags access {
+    read,
+    write,
+    exec,
+  }
+
+  text: func(grant: string, words: string) -> result<string, string>;
+  ints: func(grant: string, a: u64, b: s8) -> result<tuple<u64, s8>, string>;
+  bytes: func(grant: string, raw: list<u8>) -> result<list<u8>, string>;
+  note: func(grant: string, memo: memo) -> result<memo, string>;
+  shape: func(grant: string, figure: figure) -> result<figure, string>;
+  maybe: func(grant: string, depth: option<option<u32>>) -> result<option<option<u32>>, string>;
+  perms: func(grant: string, access: access) -> result<access, string>;
+  fail: func(grant: string, why: string) -> result<string, string>;
+  stall: func(grant: string) -> result<string, string>;
+  huge: func(grant: string) -> result<list<u8>, string>;
+}
+
+world provider {
+  export echo;
+}

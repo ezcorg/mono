@@ -43,6 +43,8 @@ pub mod serve;
 /// `icanhaz call`: what an application serves, called with WAVE values and
 /// no compiled stubs (`docs/call.md`).
 pub mod call;
+#[cfg(test)]
+mod call_tests;
 /// The tray's Capabilities tab, as data: providers, grants, dependencies.
 pub mod capability_view;
 pub mod daemon;
