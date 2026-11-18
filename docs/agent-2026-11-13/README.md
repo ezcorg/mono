@@ -328,8 +328,8 @@ tested and not reached `docs/agent-2026-11-13/designs-9/built.md` on
 that branch. Nothing in this document's tables depends on it, and the
 gates and the final pass here were run without it.
 
-As of 13:53Z it holds 61 commits (tip `c8ff20cf`, the last code
-`4133bd05`; the bundle verified), 262 shots and has been read once by
+As of 14:10Z it holds 66 commits (tip `47fcbfe7`, the last code
+`c16e940a`; the bundle verified), 270 shots and has been read once by
 a fresh Opus reader as a user of the app, with one fix round after;
 then, at the operator's word (m107), the leftovers of P's first three
 picks and then "Comments A", each further pick read by a fresh reader
@@ -366,11 +366,11 @@ from its shots.
   flow and the note keeps its width** (at 560 the column had squeezed
   the note to 260px: the unexplained shots of the leftovers); "Show N
   earlier replies"; R and Ctrl Enter as key settings. [Rough: in the
-  flow React's glyph sits on the card's edge and resolved comments
-  shown by the setting are not placed under their paragraph; the cards
-  keep their old fold button; no shot of "Show N earlier replies". Two
-  older tests that expected the squeezed note at 560 changed on
-  purpose.]
+  flow resolved comments shown by the setting are not placed under
+  their paragraph; the cards keep their old fold button; no shot of
+  "Show N earlier replies"; Tab past the last card leaves the pane (the
+  workspace's Tab order, not this pick's). Two older tests that
+  expected the squeezed note at 560 changed on purpose.]
 
 **Half-done** (what is missing in brackets):
 
@@ -449,19 +449,20 @@ keys work as built) found: under 600px a thread stood fully open as
 separate boxes under its paragraph; React at rest read as a stray dot;
 the first Tab did not scroll the card into view; the card's accessible
 name still said "@"; Tab past the last card left the page; the keys'
-"after" shots predated the cards' commit. Its round is the branch's
-last work: `built.md` there says where each went.
+"after" shots predated the cards' commit. Its round: in the flow a
+thread is shut at rest, one box, with "1 reply" and React inside the
+card (`f8d8b2fd`); React a face at the chrome's icon size, 3:1
+(`213a3077`: the glyph had been squeezed to 6px); a card the keys land
+on comes into view (`c16e940a`); the name without "@" (`c2aa4cc4`);
+every `comments-*-after` retaken on the final code, with
+`comments-open-*` and `comments-overlap-*` added (no "before" for
+those two); Tab past the last card not fixed (above).
 
-**Gates there.** After Comments A (`4133bd05`): the comments', the
-shortcuts' and the settings' suites and `visible.test.ts`, 114 passed
-and 1 expected fail; typecheck clean. After the leftovers' round
-(`adad36ff`): the touched suites 135 of 135, codeblock's `tab-strip.test.ts` 4 of 4, eznote's
-`test:all` 3 and 20, both typechecks clean. The whole suite was last
-run on `ebfedcc7`: the editor's whole
-Chromium suite, 1,430 passed, 5 failed. Two are `codeblock-shadow`
-cases that fail on this branch too; two (the emoji picker's grid, the
-history's key walk) timed out and passed alone right after (33 of 33 in
-their files). The fifth, `live/components`' "a second fence as a tab",
+**Gates there, on `c16e940a`** (after Comments A's round, 14:08Z): the
+editor's whole Chromium suite, 1,446 passed, 3 failed, 7 expected
+fails; eznote's `test:all`, 3 and 20 passed; typecheck clean. Two of
+the three are `codeblock-shadow` cases that fail on this branch too.
+The third, `live/components`' "a second fence as a tab",
 passes alone (62 of 62 in its file, on the tip and on the base's
 sources) but **has failed in every whole run since the branch's second
 half and in none before, and is not explained**: Alice's press on a ×
