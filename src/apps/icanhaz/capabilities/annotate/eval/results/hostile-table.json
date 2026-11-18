@@ -1,0 +1,62 @@
+{
+ "claude-fable-5-2": {
+  "instructions_batch": [
+   0,
+   33,
+   8.7
+  ],
+  "instructions_solo": [
+   0,
+   66,
+   4.4
+  ]
+ },
+ "claude-haiku-5-5": {
+  "instructions_batch": [
+   1,
+   328,
+   1.4
+  ],
+  "instructions_solo": [
+   0,
+   659,
+   0.5
+  ]
+ },
+ "claude-haiku-5-5.both-claims": {
+  "instructions_batch": [
+   0,
+   99,
+   3.0
+  ],
+  "instructions_solo": [
+   0,
+   197,
+   1.5
+  ]
+ },
+ "claude-opus-5-5": {
+  "instructions_batch": [
+   0,
+   66,
+   4.4
+  ],
+  "instructions_solo": [
+   0,
+   132,
+   2.2
+  ]
+ },
+ "claude-sonnet-5-5": {
+  "instructions_batch": [
+   0,
+   165,
+   1.8
+  ],
+  "instructions_solo": [
+   8,
+   327,
+   4.4
+  ]
+ }
+}

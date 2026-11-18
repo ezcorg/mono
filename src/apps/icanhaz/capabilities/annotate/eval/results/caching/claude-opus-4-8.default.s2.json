@@ -1,0 +1,66 @@
+{
+ "batch": {
+  "calls": 2,
+  "calls_that_read_the_cache": 0,
+  "calls_that_wrote_it": 0,
+  "latency_marked": {
+   "max": 18631,
+   "p50": 18631,
+   "p90": 18631
+  },
+  "latency_plain": {
+   "max": 19231,
+   "p50": 19231,
+   "p90": 19231
+  },
+  "marked": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "in": 5635,
+   "out": 3044,
+   "usd": 0.10428
+  },
+  "plain": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "in": 5635,
+   "out": 3165,
+   "usd": 0.1073
+  },
+  "same_action_pct": 100.0
+ },
+ "items": 40,
+ "model": "claude-opus-4-8",
+ "rubric": "default",
+ "set": "s2",
+ "solo": {
+  "calls": 40,
+  "calls_that_read_the_cache": 0,
+  "calls_that_wrote_it": 0,
+  "latency_marked": {
+   "max": 5915,
+   "p50": 2026,
+   "p90": 2550
+  },
+  "latency_plain": {
+   "max": 3327,
+   "p50": 1953,
+   "p90": 2410
+  },
+  "marked": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "in": 31125,
+   "out": 3804,
+   "usd": 0.25072
+  },
+  "plain": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "in": 31125,
+   "out": 3838,
+   "usd": 0.25157
+  },
+  "same_action_pct": 92.5
+ }
+}

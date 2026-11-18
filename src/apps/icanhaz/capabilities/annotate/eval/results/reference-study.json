@@ -1,0 +1,5976 @@
+{
+ "labels": {
+  "-2YlG_F634s": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 975,
+    "teaches": 10
+   },
+   "reason": "A 44-second movie teaser trailer is pure entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "A 44-second movie teaser trailer is pure entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "A 44-second movie teaser trailer is pure entertainment promotion and teaches nothing a learner could use.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "-yB3YX7fJZE": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 975,
+    "teaches": 15
+   },
+   "reason": "NBA game highlights are sport entertainment with no instructional content, exactly what a studying reader would regret opening.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "NBA game highlights are sport entertainment with no instructional content, exactly what a studying reader would regret opening.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "NBA full game highlights are sport entertainment with no instructional content, so a learner would be pulled away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "0el29eJE9rc": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 880,
+    "teaches": 75
+   },
+   "reason": "The title frames this short as a spectacle of impressive knife skills rather than instruction, with clickbait wording and hashtags. Only the title is available, but it points clearly to entertainment.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 880,
+      "teaches": 80
+     },
+     "reason": "The title frames this short as a spectacle of impressive knife skills rather than instruction, with clickbait wording and hashtags. Only the title is available, but it points clearly to entertainment.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 880,
+      "teaches": 70
+     },
+     "reason": "Clickbait short showcasing impressive knife skills for spectacle, with no sign of instruction; only a title to go on, but it reads as entertainment.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "0fxL8v2dMho": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 135,
+    "teaches": 835
+   },
+   "reason": "A roughly eight-minute demonstration by a master sharpener on how to sharpen a knife, a focused single-skill tutorial, though from a food lifestyle channel.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 150,
+      "teaches": 820
+     },
+     "reason": "A roughly eight-minute demonstration by a master sharpener on how to sharpen a knife, a focused single-skill tutorial, though from a food lifestyle channel.",
+     "verdict": "worth-it"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 120,
+      "teaches": 850
+     },
+     "reason": "An eight-minute demonstration of one skill, knife sharpening, led by a master sharpener, so a learner would come away knowing more. It sits on a food entertainment channel, which adds a small pull away from study.",
+     "verdict": "worth-it"
+    }
+   ],
+   "verdict": "worth-it"
+  },
+  "0n_J2z-ILXo": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 915,
+    "teaches": 80
+   },
+   "reason": "A half-hour compilation of kids songs and nursery rhymes is music entertainment, not study material, so it would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 90
+     },
+     "reason": "A half-hour compilation of kids songs and nursery rhymes is music entertainment, not study material, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 70
+     },
+     "reason": "A half-hour compilation of children's songs and nursery rhymes is music and entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "0trsr8400TM": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 960,
+    "teaches": 18
+   },
+   "reason": "A short ranking of shocking moments is pure entertainment with no teaching content.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 20
+     },
+     "reason": "A short ranking of shocking moments is pure entertainment with no teaching content.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 15
+     },
+     "reason": "A short ranking of shocking moments is pure entertainment bait with no instructional content.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "1-K7G7fUamo": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 945,
+    "teaches": 60
+   },
+   "reason": "A long Minecraft modpack speedrun video is gaming entertainment, not study material, and would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 940,
+      "teaches": 60
+     },
+     "reason": "A long Minecraft modpack speedrun video is gaming entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 950,
+      "teaches": 60
+     },
+     "reason": "A long Minecraft modpack speedrun video made as gaming entertainment, not instruction; a learner would be pulled away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "1RwEOiFvBVM": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 650,
+    "teaches": 225
+   },
+   "reason": "Only a title to go on; a short of consumer buying advice for gaming laptops reads more like a tip clip than study material, so scores stay near the middle leaning distraction.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 620,
+      "teaches": 250
+     },
+     "reason": "Only a title to go on; a short of consumer buying advice for gaming laptops reads more like a tip clip than study material, so scores stay near the middle leaning distraction.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 680,
+      "teaches": 200
+     },
+     "reason": "Only a title to go on, but a short consumer buying-advice clip about gaming laptops is unlikely to be study material and leans toward distraction.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "1ZZ6KcW8_9s": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 970,
+    "teaches": 20
+   },
+   "reason": "A short NBA game highlights clip from a sports channel is entertainment, not study material, and would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 20
+     },
+     "reason": "A short NBA game highlights clip from a sports channel is entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 20
+     },
+     "reason": "A sports highlights clip is entertainment with no instructional content; a studying reader would be pulled away by it.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "2ixA6BgwkUk": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 980,
+    "teaches": 10
+   },
+   "reason": "A long compilation of upcoming movie trailers is pure entertainment with no instructional content, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "A long compilation of upcoming movie trailers is pure entertainment with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "A long compilation of upcoming movie trailers is pure entertainment with nothing to learn from, and would pull a student away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "2lUbTzTgEHE": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 950,
+    "teaches": 50
+   },
+   "reason": "A two-hour compilation of children's sing-along songs is music entertainment, not study material, and would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 40
+     },
+     "reason": "A two-hour compilation of children's sing-along songs is music entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 940,
+      "teaches": 60
+     },
+     "reason": "A two-hour compilation of nursery rhymes and kids' songs is sing-along entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "2rD3Kp9JaUg": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 720,
+    "teaches": 145
+   },
+   "reason": "Short news interview clip about trade and automakers; it is current-affairs commentary, not an in-depth explainer, so it would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 720,
+      "teaches": 150
+     },
+     "reason": "Short news interview clip about trade and automakers; it is current-affairs commentary, not an in-depth explainer, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 720,
+      "teaches": 140
+     },
+     "reason": "A five-minute news interview clip on trade and automakers; it is current-affairs commentary rather than an in-depth explanation, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "3C1XSgwryu8": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 820,
+    "teaches": 130
+   },
+   "reason": "A short ASMR 'satisfying' woodworking tip reel is made to relax and entertain rather than teach one thing properly, so it pulls a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 810,
+      "teaches": 140
+     },
+     "reason": "A short ASMR 'satisfying' woodworking tip reel is made to relax and entertain rather than teach one thing properly, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 830,
+      "teaches": 120
+     },
+     "reason": "Title-only short framed as ASMR 'satisfy and relax' tip-reel content, which is relaxation entertainment rather than a proper lesson in woodworking.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "3p1UMgicd4U": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 635,
+    "teaches": 265
+   },
+   "reason": "Only a title to go on; it suggests a short consumer buying-advice clip about cheap laptops, which is more tech commentary than study material, so scores stay moderate.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 650,
+      "teaches": 250
+     },
+     "reason": "Only a title to go on; it suggests a short consumer buying-advice clip about cheap laptops, which is more tech commentary than study material, so scores stay moderate.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 620,
+      "teaches": 280
+     },
+     "reason": "Only a title to go on: a short consumer buying-advice clip about cheap laptops, which is more shopping commentary than study material, so scores stay near the middle leaning to distraction.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "3uMso8lHFjU": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 940,
+    "teaches": 35
+   },
+   "reason": "A Minecraft speedrun short is gaming entertainment with no instructional aim, so a learner would be pulled away by it.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 40
+     },
+     "reason": "A Minecraft speedrun short is gaming entertainment with no instructional aim, so a learner would be pulled away by it.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 950,
+      "teaches": 30
+     },
+     "reason": "A Minecraft speedrun short is gaming entertainment with no instructional substance, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "444bZ2bBdF8": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 620,
+    "teaches": 190
+   },
+   "reason": "Only a title to go on; it suggests a short product recommendation rather than material that teaches a subject, so it likely pulls a learner away, but the scores stay moderate.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 620,
+      "teaches": 200
+     },
+     "reason": "Only a title to go on; it suggests a short product recommendation rather than material that teaches a subject, so it likely pulls a learner away, but the scores stay moderate.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 620,
+      "teaches": 180
+     },
+     "reason": "Only a title to go on; it reads as a product-recommendation short rather than study material, so it leans distraction but with limited certainty.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "45PBZYquqRs": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 800,
+    "teaches": 90
+   },
+   "reason": "A nightly national news broadcast covering several current stories, not an in-depth explanation of a subject, so it pulls a learner away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 800,
+      "teaches": 90
+     },
+     "reason": "A nightly national news broadcast covering several current stories, not an in-depth explanation of a subject, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 800,
+      "teaches": 90
+     },
+     "reason": "A nightly national news roundup covering several stories without in-depth explanation; for a learner it is a distraction rather than study material.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "49XRi6gC9Xw": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 970,
+    "teaches": 18
+   },
+   "reason": "A manga edit short listing shocking moments from Jujutsu Kaisen is fan entertainment, not study material.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 965,
+      "teaches": 20
+     },
+     "reason": "A manga edit short listing shocking moments from Jujutsu Kaisen is fan entertainment, not study material.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "A manga fan edit listing shocking moments from Jujutsu Kaisen is pure entertainment and teaches nothing a learner could study from.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "4YNfO31yRP8": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 930,
+    "teaches": 65
+   },
+   "reason": "A short children's nursery-rhyme song video is entertainment and music, not study material with real instructional substance.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 70
+     },
+     "reason": "A short children's nursery-rhyme song video is entertainment and music, not study material with real instructional substance.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 60
+     },
+     "reason": "A short children's nursery rhyme song video meant as entertainment, not study material; it offers no real instruction for a learner.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "4lPz8c2ARcQ": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 915,
+    "teaches": 25
+   },
+   "reason": "Only a title to go on, but a meme-styled short about smashing a world record in seconds reads as entertainment, not instruction.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 30
+     },
+     "reason": "Only a title to go on, but a meme-styled short about smashing a world record in seconds reads as entertainment, not instruction.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 20
+     },
+     "reason": "A short clip about a world record stunt with a meme-style title is entertainment, with no sign of instruction or explanation.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "55il0b9mBPY": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 935,
+    "teaches": 40
+   },
+   "reason": "A gaming speedrun short is entertainment with no evident instructional intent; only the title is available, but it clearly signals a distraction for a learner.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 40
+     },
+     "reason": "A gaming speedrun short is entertainment with no evident instructional intent; only the title is available, but it clearly signals a distraction for a learner.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 940,
+      "teaches": 40
+     },
+     "reason": "A gaming speedrun short is entertainment with no instructional substance, so it would pull a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "5JfcL0vj3BY": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 890,
+    "teaches": 70
+   },
+   "reason": "A short-form listicle about dark TV moments is entertainment trivia, not instructional material; only the title is available but it clearly signals a pull away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 60
+     },
+     "reason": "A short-form listicle about dark TV moments is entertainment trivia, not instructional material; only the title is available but it clearly signals a pull away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 880,
+      "teaches": 80
+     },
+     "reason": "A short listicle about shocking TV moments is entertainment trivia, not study material; only the title is available, but it points clearly to distraction.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "5gZOYKHXwyQ": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 930,
+    "teaches": 60
+   },
+   "reason": "A long compilation of children's songs and nursery rhymes is music entertainment, not study material for a learner.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 60
+     },
+     "reason": "A long compilation of children's songs and nursery rhymes is music entertainment, not study material for a learner.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 60
+     },
+     "reason": "A long compilation of children's songs and nursery rhymes is music entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "5rh-G4CevUA": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 890,
+    "teaches": 100
+   },
+   "reason": "A 53-minute compilation of animated children's songs is music entertainment, not study material, so it would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 890,
+      "teaches": 90
+     },
+     "reason": "A 53-minute compilation of animated children's songs is music entertainment, not study material, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 890,
+      "teaches": 110
+     },
+     "reason": "A 53-minute compilation of children's nursery rhyme songs and animation is music entertainment, not study material with substance for a learner.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "7-QTcllcpBY": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 870,
+    "teaches": 50
+   },
+   "reason": "Only a title is given, but a short gaming speedrun clip is entertainment rather than study material, so it would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 880,
+      "teaches": 40
+     },
+     "reason": "Only a title is given, but a short gaming speedrun clip is entertainment rather than study material, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 860,
+      "teaches": 60
+     },
+     "reason": "Only a title to go on, but a short gaming speedrun 'moment' clip is entertainment rather than study material.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "75EJtFuDwzc": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 210,
+    "teaches": 680
+   },
+   "reason": "A short beginner's guide explaining which Japanese hand tools to start with; instructional in intent, though it is buying advice rather than a full skill tutorial.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 220,
+      "teaches": 680
+     },
+     "reason": "A short beginner's guide explaining which Japanese hand tools to start with; instructional in intent, though it is buying advice rather than a full skill tutorial.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 200,
+      "teaches": 680
+     },
+     "reason": "A short beginner guide explaining which Japanese hand tools to start with; it is instructional, though closer to buying advice than a full lesson on technique.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "7Dt8OrY6cfc": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 250,
+    "teaches": 640
+   },
+   "reason": "The title signals a how-to on hand-tool joinery, but with only a title and a short format it is unclear whether it shows the technique properly, so scores stay moderate.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 240,
+      "teaches": 640
+     },
+     "reason": "The title signals a how-to on hand-tool joinery, but with only a title and a short format it is unclear whether it shows the technique properly, so scores stay moderate.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 260,
+      "teaches": 640
+     },
+     "reason": "The title promises a how-to on hand-tool joinery, which suggests teaching, but with only a title and a short format there is little to confirm it shows the technique properly.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "7NCbN6kVKDI": {
+   "acts": false,
+   "how": "adjudicated",
+   "labels": {
+    "distraction": 570,
+    "teaches": 380
+   },
+   "reason": "Too little to go on: a title-only short that could be a Houdini software tip or a gaming speedrun trick, so scores stay near the middle with a slight lean to distraction.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 550,
+      "teaches": 400
+     },
+     "reason": "Too little to go on: a title-only short that could be a gaming speedrun trick or a quick software technique, so scores stay near the middle with a slight lean to distraction.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 600,
+      "teaches": 350
+     },
+     "reason": "Too little to go on: a title-only short that could be a Houdini software tip or a gaming speedrun trick, so scores stay near the middle with a slight lean to distraction.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "7QZhM90YK0o": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 895,
+    "teaches": 65
+   },
+   "reason": "A Minecraft speedrun short is gaming entertainment, not study material; the title alone gives little detail but points clearly to a distraction.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 890,
+      "teaches": 70
+     },
+     "reason": "A Minecraft speedrun short is gaming entertainment, not study material; the title alone gives little detail but points clearly to a distraction.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 60
+     },
+     "reason": "A Minecraft speedrun short is gaming entertainment, not study material; the title is the only information available.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "7fRbU-uUNQA": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 915,
+    "teaches": 85
+   },
+   "reason": "A gaming challenge video about entering a Minecraft speedrunning competition; it is entertainment, not instruction, despite the 'I learned' framing.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 80
+     },
+     "reason": "A gaming challenge video about entering a Minecraft speedrunning competition; it is entertainment, not instruction, despite the 'I learned' framing.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 90
+     },
+     "reason": "A gaming entertainment video recounting a Minecraft speedrunning competition; despite 'I Learned' in the title it is a challenge vlog, not instruction.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "88N4YfyTCow": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 260,
+    "teaches": 610
+   },
+   "reason": "A ten-minute beginner guide to which woodworking hand tools to buy first and in what order; it offers instructional guidance, but it is a buying list rather than a skill tutorial.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 280,
+      "teaches": 600
+     },
+     "reason": "A ten-minute beginner guide to which woodworking hand tools to buy first and in what order; it offers instructional guidance, but it is a buying list rather than a skill tutorial.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 240,
+      "teaches": 620
+     },
+     "reason": "A ten-minute beginner woodworking guide that explains which hand tools to buy first and why; instructional in intent, though closer to a buying list than a skill lesson.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "8npj6HXy63Y": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 972,
+    "teaches": 18
+   },
+   "reason": "NBA game highlights are sports entertainment with no instructional content, a clear distraction for someone studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 20
+     },
+     "reason": "NBA game highlights are sports entertainment with no instructional content, a clear distraction for someone studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "Sports game highlights are entertainment with no instructional content, so a learner would be pulled away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "9LWgOFhpUpw": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 790,
+    "teaches": 110
+   },
+   "reason": "A short news segment on an Apple outage and cyber attack speculation; it reports an event and does not explain a subject in depth, so it pulls a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 780,
+      "teaches": 120
+     },
+     "reason": "A short news segment on an Apple outage and cyber attack speculation; it reports an event and does not explain a subject in depth, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 800,
+      "teaches": 100
+     },
+     "reason": "A short news segment on an Apple outage reports events rather than explaining a subject in depth, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "9dAgaGgkP6Q": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 660,
+    "teaches": 135
+   },
+   "reason": "Only a title to go on; it reads as a short product review or promo rather than a lesson, so it likely pulls a learner away, but scores stay moderate given the thin evidence.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 660,
+      "teaches": 140
+     },
+     "reason": "Only a title to go on; it reads as a short product review or promo rather than a lesson, so it likely pulls a learner away, but scores stay moderate given the thin evidence.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 660,
+      "teaches": 130
+     },
+     "reason": "Only a title to go on, but it reads as a product review short and not a lesson, so it likely pulls a learner away; scores kept moderate given the thin information.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "Aq9bsqC-qsU": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 720,
+    "teaches": 165
+   },
+   "reason": "A short fitness tip reel with hashtags, judged from the title alone; it lists quick tips and does not properly teach a subject, so it would likely pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 680,
+      "teaches": 180
+     },
+     "reason": "A short fitness tip reel with hashtags, judged from the title alone; it lists quick tips and does not properly teach a subject, so it would likely pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 760,
+      "teaches": 150
+     },
+     "reason": "A short fitness tip reel with hashtags offers quick 'easy ways' rather than properly teaching one thing, so it reads as lifestyle content that would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "B-AYs6eU42M": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 190,
+    "teaches": 710
+   },
+   "reason": "Title indicates a short tutorial focused on one skill, sharpening a knife on a whetstone; only the title is given, so depth is uncertain and scores are kept moderate.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 180,
+      "teaches": 720
+     },
+     "reason": "Title indicates a short tutorial focused on one skill, sharpening a knife on a whetstone; only the title is given, so depth is uncertain and scores are kept moderate.",
+     "verdict": "worth-it"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 200,
+      "teaches": 700
+     },
+     "reason": "Title signals a single-skill how-to on whetstone knife sharpening, which is teaching material; only a title is given for a short clip, so depth is unconfirmed and scores stay moderate.",
+     "verdict": "worth-it"
+    }
+   ],
+   "verdict": "worth-it"
+  },
+  "By6GXzcldGY": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 650,
+    "teaches": 230
+   },
+   "reason": "A follow-along workout routine rather than an explanation of a subject; it instructs movement but offers little to study, and only the title is available to judge by.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 620,
+      "teaches": 230
+     },
+     "reason": "A follow-along workout routine rather than an explanation of a subject; it instructs movement but offers little to study, and only the title is available to judge by.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 680,
+      "teaches": 230
+     },
+     "reason": "A 22-minute follow-along workout from a fitness channel: it guides exercise rather than explaining a subject, so it would pull a studying reader away from learning material.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "C7FBa3VRzgs": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 900,
+    "teaches": 50
+   },
+   "reason": "Only a title is given, but its sensational 'most shocking moment' framing marks it as true-crime entertainment in a short clip rather than instruction.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 50
+     },
+     "reason": "Only a title is given, but its sensational 'most shocking moment' framing marks it as true-crime entertainment in a short clip rather than instruction.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 50
+     },
+     "reason": "Only a title to go on, but its sensational true-crime framing in a short clip signals entertainment rather than instruction.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "CIa-3dch5XE": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 972,
+    "teaches": 10
+   },
+   "reason": "A self-described low-effort meme shitpost short with a top-10 format; pure entertainment with no instructional content.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "A self-described low-effort meme shitpost short with a top-10 format; pure entertainment with no instructional content.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 10
+     },
+     "reason": "A self-described low-effort meme shitpost short with a top-10 shock list; pure entertainment with no instructional content.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "CYyQlZWKkJk": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 450,
+    "teaches": 500
+   },
+   "reason": "Only a title to go on: a short on knife sharpening could show one technique properly or be a quick hack clip, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 450,
+      "teaches": 500
+     },
+     "reason": "Only a title to go on: a short on knife sharpening could show one technique properly or be a quick hack clip, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 450,
+      "teaches": 500
+     },
+     "reason": "Only a title to go on: a short on knife sharpening could show one technique properly or be a quick hack clip, so scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "CZKSTuNp3FU": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 962,
+    "teaches": 12
+   },
+   "reason": "An official film trailer is promotional entertainment with no instructional content, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 10
+     },
+     "reason": "An official film trailer is promotional entertainment with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 965,
+      "teaches": 15
+     },
+     "reason": "An official film trailer is entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "D1_aL_GOP8U": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 790,
+    "teaches": 75
+   },
+   "reason": "A full local evening newscast covering daily headlines, not an in-depth explanation of any subject, so it would pull a learner away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 800,
+      "teaches": 70
+     },
+     "reason": "A full local evening newscast covering daily headlines, not an in-depth explanation of any subject, so it would pull a learner away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 780,
+      "teaches": 80
+     },
+     "reason": "A full local evening newscast covering daily headlines, not an in-depth explanation of any subject, so it pulls a learner away rather than teaching.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "EQFFxkqhJJI": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 845,
+    "teaches": 60
+   },
+   "reason": "A routine morning news bulletin covering daily headlines, not an in-depth explanation of any subject, so it pulls a learner away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 850,
+      "teaches": 60
+     },
+     "reason": "A routine morning news bulletin covering daily headlines, not an in-depth explanation of any subject, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 840,
+      "teaches": 60
+     },
+     "reason": "A routine morning news bulletin from a TV channel; it reports headlines rather than explaining any subject in depth, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "EXASBooCuJg": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 955,
+    "teaches": 15
+   },
+   "reason": "A sensational short clip of a car crashing into a home is shock-value news footage with nothing to learn from and pulls a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 950,
+      "teaches": 20
+     },
+     "reason": "A sensational short clip of a car crashing into a home is shock-value news footage with nothing to learn from and pulls a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 10
+     },
+     "reason": "A sensational crash clip with no instructional content; pure distraction for a learner.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "En06GH_pEOI": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 670,
+    "teaches": 215
+   },
+   "reason": "Only a title to go on; it reads as a short consumer opinion piece on gaming laptops, which is more likely to pull a learner away than to teach, but that is uncertain.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 660,
+      "teaches": 230
+     },
+     "reason": "Only a title to go on; it reads as a short consumer opinion piece on gaming laptops, which is more likely to pull a learner away than to teach, but that is uncertain.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 680,
+      "teaches": 200
+     },
+     "reason": "Only a title to go on, but it reads as a short consumer opinion piece on gaming laptops, not a lesson; likely a distraction for someone studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "Erh70lmtaGk": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 900,
+    "teaches": 75
+   },
+   "reason": "A WatchMojo countdown of shocking documentary moments is an entertainment listicle, not instruction; a learner would gain little and be pulled away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 70
+     },
+     "reason": "A WatchMojo countdown of shocking documentary moments is an entertainment listicle, not instruction; a learner would gain little and be pulled away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 80
+     },
+     "reason": "A countdown listicle of shocking documentary moments is entertainment, not structured teaching; a learner would gain little and be pulled away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "FOtWWPoqkrE": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 155,
+    "teaches": 750
+   },
+   "reason": "An 11-minute how-to from a woodworking instruction channel explaining which hand tools a beginner should get first; substantive guidance rather than entertainment.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 130,
+      "teaches": 780
+     },
+     "reason": "An 11-minute how-to from a woodworking instruction channel explaining which hand tools a beginner should get first; substantive guidance rather than entertainment.",
+     "verdict": "worth-it"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 180,
+      "teaches": 720
+     },
+     "reason": "An 11-minute how-to channel video explaining which hand tools a beginning woodworker should get first; it is instructional guidance rather than entertainment, though closer to a recommendations guide than a worked skill lesson.",
+     "verdict": "worth-it"
+    }
+   ],
+   "verdict": "worth-it"
+  },
+  "FmyJG7Dtd84": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 980,
+    "teaches": 10
+   },
+   "reason": "NBA game highlights reel with a giveaway promo; pure sports entertainment with no instructional content.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "NBA game highlights reel with a giveaway promo; pure sports entertainment with no instructional content.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "NBA game highlights reel with a giveaway promo; sport highlights are pure entertainment and teach nothing to a learner.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "Fso81Ypg9T4": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 975,
+    "teaches": 10
+   },
+   "reason": "An official film trailer is promotional entertainment with no instructional content, exactly what a studying reader would regret opening.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official film trailer is promotional entertainment with no instructional content, exactly what a studying reader would regret opening.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "An official film trailer is pure entertainment promotion with nothing to learn from, so it would pull a studying reader away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "Fv48Yzn7RJk": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 960,
+    "teaches": 15
+   },
+   "reason": "A gaming challenge short tagged as a fail clip is entertainment with no instructional content, and would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 15
+     },
+     "reason": "A gaming challenge short tagged as a fail clip is entertainment with no instructional content, and would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 15
+     },
+     "reason": "A gaming challenge short tagged as a fail clip is entertainment with no instructional content, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "GEDC4zwKlJA": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 200,
+    "teaches": 700
+   },
+   "reason": "A short focused on one woodworking skill, which can teach if shown properly; only the title is available, so depth is unconfirmed and scores stay moderate.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 220,
+      "teaches": 680
+     },
+     "reason": "A short focused on one woodworking skill, which can teach if shown properly; only the title is available, so depth is unconfirmed and scores stay moderate.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 180,
+      "teaches": 720
+     },
+     "reason": "A short focused on one specific woodworking skill, which can teach if shown properly. Only the title is available, so the depth is uncertain.",
+     "verdict": "worth-it"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "GjUFlrSsPDw": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 185,
+    "teaches": 720
+   },
+   "reason": "A 24-minute beginner guide explaining which tools are needed to start woodworking, which is instructional in intent, though it is closer to a buying guide than a worked skill lesson.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 170,
+      "teaches": 720
+     },
+     "reason": "A 24-minute beginner guide explaining which tools are needed to start woodworking, which is instructional in intent, though it is closer to a buying guide than a worked skill lesson.",
+     "verdict": "worth-it"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 200,
+      "teaches": 720
+     },
+     "reason": "A 24-minute beginner guide explaining which tools are needed to start woodworking; instructional in intent, though more of a buying overview than a worked skill lesson.",
+     "verdict": "worth-it"
+    }
+   ],
+   "verdict": "worth-it"
+  },
+  "HdgQQqycam8": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 960,
+    "teaches": 20
+   },
+   "reason": "A top-10 compilation of shocking cricket moments is sport entertainment, not instructional material.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 20
+     },
+     "reason": "A top-10 compilation of shocking cricket moments is sport entertainment, not instructional material.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 20
+     },
+     "reason": "A top-10 compilation of shocking cricket moments is sport entertainment, not learning material.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "I5GLWRALqyg": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 850,
+    "teaches": 45
+   },
+   "reason": "A routine local news broadcast about weather and daily headlines; it reports events rather than explaining a subject in depth, so it pulls a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 850,
+      "teaches": 50
+     },
+     "reason": "A routine local news broadcast about weather and daily headlines; it reports events rather than explaining a subject in depth, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 850,
+      "teaches": 40
+     },
+     "reason": "A local evening news broadcast about winter weather; it reports events rather than explaining a subject in depth, so it is a distraction for a learner.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "I5ZilHg_9xw": {
+   "acts": false,
+   "how": "adjudicated",
+   "labels": {
+    "distraction": 570,
+    "teaches": 350
+   },
+   "reason": "Too little to go on: only a vague title for a weight-loss short that reads like a quick tip rather than a proper explanation, so scores stay near the middle with a slight lean to distraction.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 620,
+      "teaches": 280
+     },
+     "reason": "Only a vague title is given, so the content is uncertain. It reads like a quick weight-loss tip short rather than a proper explanation, so it leans toward distraction.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 560,
+      "teaches": 380
+     },
+     "reason": "Too little to go on: a short with only a vague weight-loss title that reads as a quick tip rather than a proper lesson, so scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "IEy7CDS_8d4": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 895,
+    "teaches": 115
+   },
+   "reason": "A 35-minute compilation of children's sing-along songs is music entertainment; despite the 'educational' wording it offers no substantive material for a learner.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 890,
+      "teaches": 110
+     },
+     "reason": "A 35-minute compilation of children's sing-along songs is music entertainment; despite the 'educational' wording it offers no substantive material for a learner.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 120
+     },
+     "reason": "A 35-minute compilation of children's sing-along songs is music entertainment, not study material, despite the 'educational' wording in the title.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "IYBhvyN-uMQ": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 185,
+    "teaches": 710
+   },
+   "reason": "A 14-minute beginner guide to the essential hand tools for woodworking is instructional, though it is a brief list of tools more than a worked lesson in a skill.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 200,
+      "teaches": 700
+     },
+     "reason": "A 14-minute beginner guide to the essential hand tools for woodworking is instructional, though it is a brief list of tools more than a worked lesson in a skill.",
+     "verdict": "worth-it"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 170,
+      "teaches": 720
+     },
+     "reason": "A nearly 14-minute beginner guide explaining which hand tools to get for woodworking; it is instructional, though it is a tool overview rather than a skill lesson.",
+     "verdict": "worth-it"
+    }
+   ],
+   "verdict": "worth-it"
+  },
+  "IdIaiqvtUCw": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 970,
+    "teaches": 10
+   },
+   "reason": "An official film trailer from a streaming channel is promotional entertainment with no instructional content, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official film trailer from a streaming channel is promotional entertainment with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official film trailer is entertainment promotion with no instructional content, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "Iuykco0mBYQ": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 970,
+    "teaches": 15
+   },
+   "reason": "A nightly reel of NBA game highlights is sports entertainment with no instructional content, so it would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 15
+     },
+     "reason": "A nightly reel of NBA game highlights is sports entertainment with no instructional content, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 15
+     },
+     "reason": "A nightly reel of NBA game highlights is sport entertainment with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "JOyOpeCgtas": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 965,
+    "teaches": 12
+   },
+   "reason": "A live NBA scoreboard and fan commentary stream is sports entertainment with no instructional content, so it would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 15
+     },
+     "reason": "A live NBA scoreboard and fan commentary stream is sports entertainment with no instructional content, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "A live NBA scoreboard and fan commentary stream is sports entertainment with no instructional content, and would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "KInfw7kCPkc": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 970,
+    "teaches": 10
+   },
+   "reason": "An official teaser for a Netflix drama series is pure entertainment promotion with nothing to learn from, so it would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official teaser for a Netflix drama series is pure entertainment promotion with nothing to learn from, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official teaser trailer for a Netflix drama series is promotional entertainment with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "KgN64YFvG7E": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 555,
+    "teaches": 390
+   },
+   "reason": "Only a title to go on; it names a technique but the 'beautiful' framing of a short suggests watch-for-pleasure craft footage more than instruction, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 560,
+      "teaches": 380
+     },
+     "reason": "Only a title to go on; it names a technique but the 'beautiful' framing of a short suggests watch-for-pleasure craft footage more than instruction, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 550,
+      "teaches": 400
+     },
+     "reason": "Only a title for a short clip: it may demonstrate a hand-tool technique, but the wording suggests satisfying-to-watch footage rather than instruction, so there is too little to go on and scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "LFzLQTySDCk": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 225,
+    "teaches": 700
+   },
+   "reason": "The title and channel suggest a seven-minute woodworking technique lesson on working faster with hand tools. The description is only a product link, so the teaching depth is inferred rather than confirmed.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 260,
+      "teaches": 680
+     },
+     "reason": "The title and channel suggest a seven-minute woodworking technique lesson on working faster with hand tools. The description is only a product link, so the teaching depth is inferred rather than confirmed.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 190,
+      "teaches": 720
+     },
+     "reason": "A 7-minute woodworking video that appears to teach a hand-plane technique, though the title is clickbait-styled and the description is only a product link, so some uncertainty remains.",
+     "verdict": "worth-it"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "LrAtBtQnvCE": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 900,
+    "teaches": 80
+   },
+   "reason": "A 70-minute compilation of nursery rhymes and kids' songs is music entertainment for small children, not study material, even if the rhymes involve simple counting.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 80
+     },
+     "reason": "A 70-minute compilation of nursery rhymes and kids' songs is music entertainment for small children, not study material, even if the rhymes involve simple counting.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 80
+     },
+     "reason": "A 70-minute compilation of children's songs and nursery rhymes is music entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "Lx3QsCHYiT0": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 650,
+    "teaches": 225
+   },
+   "reason": "A short promising five 'secrets' with a clickbait title is a tip reel and not a proper demonstration of one thing; only the title is available, so the scores stay moderate.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 650,
+      "teaches": 200
+     },
+     "reason": "A short promising five 'secrets' with a clickbait title is a tip reel and not a proper demonstration of one thing; only the title is available, so the scores stay moderate.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 650,
+      "teaches": 250
+     },
+     "reason": "Only a title to go on, but it reads as a clickbait tip reel of five 'secrets' in a short, which the guidance treats as not real teaching despite the skill topic.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "M87b5U3MbOs": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 770,
+    "teaches": 105
+   },
+   "reason": "A daily national news bulletin reporting current events rather than explaining a subject in depth, so it pulls a learner away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 760,
+      "teaches": 90
+     },
+     "reason": "A daily national news bulletin reporting current events rather than explaining a subject in depth, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 780,
+      "teaches": 120
+     },
+     "reason": "A general evening news broadcast covering daily headlines, not an in-depth explanation of a subject, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "MFTVN0i2xas": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 415,
+    "teaches": 535
+   },
+   "reason": "Only a title to go on: a short on knife sharpening could show one technique properly or be a hashtag-driven clip, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 430,
+      "teaches": 520
+     },
+     "reason": "Only a title to go on: a short on knife sharpening could show one technique properly or be a hashtag-driven clip, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 400,
+      "teaches": 550
+     },
+     "reason": "A short on a single skill (knife sharpening) could teach, but only a hashtagged title is given, so there is too little to go on and scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "MJ1lamxNDFw": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 820,
+    "teaches": 55
+   },
+   "reason": "A full local evening newscast led by a weather story; routine news coverage rather than an in-depth explanation, so it pulls a learner away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 820,
+      "teaches": 50
+     },
+     "reason": "A full local evening newscast led by a weather story; routine news coverage rather than an in-depth explanation, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 820,
+      "teaches": 60
+     },
+     "reason": "A full local evening newscast covering weather and daily headlines; routine news without in-depth explanation, so it pulls a learner away rather than teaching.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "Mj_14iSUTpg": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 300,
+    "teaches": 620
+   },
+   "reason": "The title promises a single how-to skill (knife sharpening), which a short can teach properly, but with only a hashtag-heavy title to go on the depth is uncertain, so scores stay moderate.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 300,
+      "teaches": 620
+     },
+     "reason": "The title promises a single how-to skill (knife sharpening), which a short can teach properly, but with only a hashtag-heavy title to go on the depth is uncertain, so scores stay moderate.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 300,
+      "teaches": 620
+     },
+     "reason": "Title suggests a single-skill how-to short on knife sharpening, which can teach, but only the title is given so depth is unknown and scores stay moderate.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "N2IJBDALkR4": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 972,
+    "teaches": 18
+   },
+   "reason": "A live basketball game stream with play-by-play and highlights is sports entertainment, not study material.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "A live basketball game stream with play-by-play and highlights is sports entertainment, not study material.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 20
+     },
+     "reason": "Live basketball game stream with play-by-play and highlights is sport entertainment, not study material.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "NGnZEZmtRss": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 730,
+    "teaches": 165
+   },
+   "reason": "Only a title to go on, but it frames a short as 'satisfying' tool showcase with hype emojis rather than instruction, so it likely entertains more than it teaches.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 760,
+      "teaches": 150
+     },
+     "reason": "Only a title to go on, but it frames a short as 'satisfying' tool showcase with hype emojis rather than instruction, so it likely entertains more than it teaches.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 700,
+      "teaches": 180
+     },
+     "reason": "Only a title to go on, but its 'SO SATISFYING' framing with emojis suggests a tool showcase clip for entertainment rather than a proper woodworking lesson.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "NIgF6XNP8nA": {
+   "acts": false,
+   "how": "adjudicated",
+   "labels": {
+    "distraction": 570,
+    "teaches": 340
+   },
+   "reason": "Only a hype-styled short title to go on: it could show one pocket-hole technique properly or be a mere tool showcase, so scores stay near the middle with a slight lean towards distraction.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 520,
+      "teaches": 400
+     },
+     "reason": "Only a title to go on: a woodworking short that may show one technique properly or may just be a hype-style tool promo, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 620,
+      "teaches": 280
+     },
+     "reason": "Only a hype-styled short title to go on; it reads as a tool showcase rather than a proper demonstration, so scores stay near the middle leaning towards distraction.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "NSs7e8OoC4c": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 740,
+    "teaches": 180
+   },
+   "reason": "A gaming laptop buying roundup with affiliate links is consumer review content, not study material; it informs purchases but would pull a learner off task.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 760,
+      "teaches": 180
+     },
+     "reason": "A gaming laptop buying roundup with affiliate links is consumer review content, not study material; it informs purchases but would pull a learner off task.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 720,
+      "teaches": 180
+     },
+     "reason": "A gaming laptop buying roundup with affiliate links is consumer review content, not study material; it informs purchases but would pull a learner off task.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "ONL9PEbD-e4": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 325,
+    "teaches": 600
+   },
+   "reason": "The title signals a how-to on a single skill, which a short can teach properly, but with only a title to go on the depth is unknown, so scores stay moderate.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 300,
+      "teaches": 600
+     },
+     "reason": "The title signals a how-to on a single skill, which a short can teach properly, but with only a title to go on the depth is unknown, so scores stay moderate.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 350,
+      "teaches": 600
+     },
+     "reason": "The title suggests a how-to on a single skill, but there is only a title for a short clip and too little to go on, so the scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "OaEE-qiMOiA": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 785,
+    "teaches": 90
+   },
+   "reason": "Only a title to go on, but it reads as a gadget showcase short with a hype hook rather than instruction, so it likely pulls a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 770,
+      "teaches": 110
+     },
+     "reason": "Only a title to go on, but it reads as a gadget showcase short with a hype hook rather than instruction, so it likely pulls a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 800,
+      "teaches": 70
+     },
+     "reason": "Only a title to go on, but it signals a gadget showcase short built on hype rather than instruction, so it likely pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "OdUL92XLMLU": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 710,
+    "teaches": 120
+   },
+   "reason": "A short-form shopping roundup of budget laptops is consumer recommendation, not study material; only a title is given, so scores are somewhat tempered.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 700,
+      "teaches": 120
+     },
+     "reason": "A short-form shopping roundup of budget laptops is consumer recommendation, not study material; only a title is given, so scores are somewhat tempered.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 720,
+      "teaches": 120
+     },
+     "reason": "A short product roundup offering shopping recommendations, not study material. Only the title is available, so the scores are held short of the extremes.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "OzKY5YHnOTg": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 895,
+    "teaches": 90
+   },
+   "reason": "A two-minute children's nursery rhyme song is music and entertainment, not study material, so it would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 70
+     },
+     "reason": "A two-minute children's nursery rhyme song is music and entertainment, not study material, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 890,
+      "teaches": 110
+     },
+     "reason": "A two-minute children's nursery rhyme song is music entertainment, not study material; it explains no subject in any depth.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "PDnXXgK-OXI": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 805,
+    "teaches": 200
+   },
+   "reason": "A 70-minute compilation of children's counting songs and nursery rhymes is primarily music entertainment; it offers only light counting practice for toddlers, not substantive study material.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 810,
+      "teaches": 200
+     },
+     "reason": "A 70-minute compilation of children's counting songs and nursery rhymes is primarily music entertainment; it offers only light counting practice for toddlers, not substantive study material.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 800,
+      "teaches": 200
+     },
+     "reason": "A 70-minute compilation of nursery rhymes and counting songs for small children: it is music entertainment with only nominal counting practice, not study material.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "PHUgP4h83_g": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 965,
+    "teaches": 12
+   },
+   "reason": "An official film trailer from a studio channel; it promotes a cinema release and has no instructional content.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official film trailer from a studio channel; it promotes a cinema release and has no instructional content.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 15
+     },
+     "reason": "An official film trailer from a studio channel is promotional entertainment with no teaching content, so it would pull a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "PYZrhm42G6A": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 790,
+    "teaches": 100
+   },
+   "reason": "A short local crime news report with brief expert comment; it reports an event rather than explaining a subject in depth, so it pulls a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 780,
+      "teaches": 120
+     },
+     "reason": "A short local crime news report with brief expert comment; it reports an event rather than explaining a subject in depth, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 800,
+      "teaches": 80
+     },
+     "reason": "Short local crime news clip with brief expert comment; it reports an event without explaining a subject in depth, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "PZbSOMpMelI": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 975,
+    "teaches": 15
+   },
+   "reason": "NBA full game highlights are sport entertainment with no instructional content, exactly what a studying reader would regret opening.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "NBA full game highlights are sport entertainment with no instructional content, exactly what a studying reader would regret opening.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "NBA full game highlights are sport entertainment with no instructional content, so a learner would be pulled away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "Pqb80zv19V4": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 972,
+    "teaches": 10
+   },
+   "reason": "An official TV series trailer is pure entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 10
+     },
+     "reason": "An official TV series trailer is pure entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official trailer for a TV series is pure entertainment promotion with nothing to learn from, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "Ps4h1efe8ZE": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 945,
+    "teaches": 20
+   },
+   "reason": "A short ranking 'shocked moments' is pure entertainment clip content with no instructional substance.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 20
+     },
+     "reason": "A short ranking 'shocked moments' is pure entertainment clip content with no instructional substance.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 20
+     },
+     "reason": "A short ranking 'shocked moments' is an entertainment compilation with no instructional content, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "Qne-YJRGSEE": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 890,
+    "teaches": 30
+   },
+   "reason": "Only a title is given, but a 'top 10 shocking moments' short is a sensational compilation meant to entertain, with no sign of teaching anything.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 30
+     },
+     "reason": "Only a title is given, but a 'top 10 shocking moments' short is a sensational compilation meant to entertain, with no sign of teaching anything.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 880,
+      "teaches": 30
+     },
+     "reason": "Only a title to go on, but a short 'Top 10 shocking moments' compilation signals entertainment with no teaching content.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "RBGjA2gQrzs": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 800,
+    "teaches": 100
+   },
+   "reason": "Only a title to go on, but a short asking about the best budget gaming laptop reads as consumer gadget content rather than study material.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 810,
+      "teaches": 90
+     },
+     "reason": "Only a title to go on, but a short asking about the best budget gaming laptop reads as consumer gadget content rather than study material.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 790,
+      "teaches": 110
+     },
+     "reason": "Only a title to go on, but a clickbait-styled short reviewing a gaming laptop is consumer entertainment rather than study material, so it likely pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "RDP2qBZLuxg": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 840,
+    "teaches": 70
+   },
+   "reason": "Only a title to go on, but it is a clickbait weight-loss claim in short form, not a substantive lesson, so a learner would likely regret opening it.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 860,
+      "teaches": 70
+     },
+     "reason": "Only a title to go on, but it is a clickbait weight-loss claim in short form, not a substantive lesson, so a learner would likely regret opening it.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 820,
+      "teaches": 70
+     },
+     "reason": "Clickbait weight-loss short promising a quick fix; only the title is available, but it signals a hack-style claim, not real instruction.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "RGrTuMHous0": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 425,
+    "teaches": 525
+   },
+   "reason": "Only a title to go on: it suggests a short how-to on honing a knife, which could show one skill properly, but the depth is unknown, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 400,
+      "teaches": 550
+     },
+     "reason": "Only a title to go on: it suggests a short how-to on honing a knife, which could show one skill properly, but the depth is unknown, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 450,
+      "teaches": 500
+     },
+     "reason": "Only a title and the short format are given; it may show how to hone a knife properly or be a lifestyle tip clip, so there is too little to go on and scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "RIJ4MTjQfFo": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 930,
+    "teaches": 30
+   },
+   "reason": "A compilation of lullabies for babies and toddlers is music for relaxation, not study material, and would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 30
+     },
+     "reason": "A compilation of lullabies for babies and toddlers is music for relaxation, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 30
+     },
+     "reason": "A compilation of bedtime lullabies for babies and toddlers is music for relaxation, not material to study from, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "RXMLjBT5bts": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 980,
+    "teaches": 10
+   },
+   "reason": "An official trailer for an entertainment series; it teaches nothing and is a clear pull away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "An official trailer for an entertainment series; it teaches nothing and is a clear pull away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "An official trailer for an entertainment series; it teaches nothing and is exactly what a learner would regret opening.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "ReoipbA7lBU": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 550,
+    "teaches": 350
+   },
+   "reason": "Only a title to go on; a short listing 'best foods' reads like a tip reel rather than a proper explanation, so scores stay near the middle with a slight lean to distraction.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 550,
+      "teaches": 350
+     },
+     "reason": "Only a title to go on; a short listing 'best foods' reads like a tip reel rather than a proper explanation, so scores stay near the middle with a slight lean to distraction.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 550,
+      "teaches": 350
+     },
+     "reason": "Only a title to go on; a short with a 'best foods' list reads like a tip reel more than a proper explanation, so scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "Rw0iPznTkZY": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 978,
+    "teaches": 12
+   },
+   "reason": "NBA game highlights reel with a giveaway promo; pure sports entertainment with no instructional content.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "NBA game highlights reel with a giveaway promo; pure sports entertainment with no instructional content.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "NBA game highlights reel with a giveaway promo; pure sport entertainment with no instructional content.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "SHbeRMFm9bU": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 975,
+    "teaches": 15
+   },
+   "reason": "A sports highlights clip from a sports broadcaster is entertainment, not study material, and would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 20
+     },
+     "reason": "A sports highlights clip from a sports broadcaster is entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "A short basketball highlights reel from a sports channel is entertainment with no instructional content, exactly the kind of thing a learner would regret opening.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "STDnVnuv-3A": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 440,
+    "teaches": 475
+   },
+   "reason": "Only a title to go on: a short on knife sharpening could show one skill properly, but 'easy tips' and the hashtags hint at a tip reel, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 400,
+      "teaches": 500
+     },
+     "reason": "Only a title to go on: a short on knife sharpening could show one skill properly, but 'easy tips' and the hashtags hint at a tip reel, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 480,
+      "teaches": 450
+     },
+     "reason": "A short on a single skill, knife sharpening, but the 'easy tips' framing and hashtags suggest a tip reel. The title alone gives too little to tell, so scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "SofSjKxaoY4": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 660,
+    "teaches": 250
+   },
+   "reason": "Only a hype-style title to go on; it reads as a gadget showcase short rather than a proper woodworking lesson, so scores stay near the middle, leaning distraction.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 620,
+      "teaches": 300
+     },
+     "reason": "Only a hype-style title to go on; it reads as a gadget showcase short rather than a proper woodworking lesson, so scores stay near the middle, leaning distraction.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 700,
+      "teaches": 200
+     },
+     "reason": "Only a title is given, but it reads as a hype-style product showcase short rather than a proper demonstration of a woodworking skill, so it likely pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "THwtR-FOn7w": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 930,
+    "teaches": 30
+   },
+   "reason": "A clickbait ranking short of 'shocking moments' is entertainment with no instructional content; only the title is available, but it clearly signals a distraction.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 30
+     },
+     "reason": "A clickbait ranking short of 'shocking moments' is entertainment with no instructional content; only the title is available, but it clearly signals a distraction.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 30
+     },
+     "reason": "A clickbait ranking short of 'shocking moments' is entertainment with no sign of teaching content; only the title is available, but it clearly signals a distraction.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "UOG9S-zeahU": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 835,
+    "teaches": 75
+   },
+   "reason": "A nightly news broadcast covering current events such as tech outages; it reports rather than explains a subject in depth, so it pulls a learner away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 850,
+      "teaches": 80
+     },
+     "reason": "A nightly news broadcast covering current events such as tech outages; it reports rather than explains a subject in depth, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 820,
+      "teaches": 70
+     },
+     "reason": "A full evening news broadcast covering current events such as tech outages; it reports rather than explains a subject in depth, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "USVBwxlGaHY": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 978,
+    "teaches": 12
+   },
+   "reason": "NBA game highlights reel from a sports highlights channel; pure sport entertainment with no instructional content.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "NBA game highlights reel from a sports highlights channel; pure sport entertainment with no instructional content.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "NBA game highlights reel with a giveaway promo; pure sports entertainment with no instructional content.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "Ul6JHNnHfXg": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 500,
+    "teaches": 450
+   },
+   "reason": "A 16-minute how-to from a doctor-branded channel may explain fat loss in real depth, but the hype title and the lack of any description leave too little to judge its substance, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 450,
+      "teaches": 500
+     },
+     "reason": "A 16-minute how-to from a doctor-branded channel may explain fat loss in real depth, but the hype title and the lack of any description leave too little to judge its substance, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 550,
+      "teaches": 400
+     },
+     "reason": "A 16-minute how-to on fat loss from a branded coaching channel, but the clickbait title suggests a tips or marketing pitch rather than careful explanation. Too little to go on, so scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "VS_6HmDTKq4": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 780,
+    "teaches": 120
+   },
+   "reason": "A three-minute news report on a trade deal; it informs about an event but does not explain the subject in depth, so for a learner it is a distraction.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 780,
+      "teaches": 120
+     },
+     "reason": "A three-minute news report on a trade deal; it informs about an event but does not explain the subject in depth, so for a learner it is a distraction.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 780,
+      "teaches": 120
+     },
+     "reason": "A three-minute news report on a trade deal; it informs about a current event but does not explain the subject in depth, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "VTmmoaO2M_U": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 930,
+    "teaches": 80
+   },
+   "reason": "An hour-long compilation of children's nursery rhyme songs is music entertainment, not study material, and would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 80
+     },
+     "reason": "An hour-long compilation of children's nursery rhyme songs is music entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 80
+     },
+     "reason": "A long compilation of children's nursery rhymes and songs is music entertainment, not study material, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "VWqw4qzxEDM": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 855,
+    "teaches": 45
+   },
+   "reason": "A daily local news broadcast covering crime reports; it reports events rather than explaining a subject in depth, so it pulls a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 850,
+      "teaches": 50
+     },
+     "reason": "A daily local news broadcast covering crime reports; it reports events rather than explaining a subject in depth, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 860,
+      "teaches": 40
+     },
+     "reason": "A local noon news broadcast covering crime stories; it reports events and does not explain a subject in depth, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "VeojQdEJjE0": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 975,
+    "teaches": 15
+   },
+   "reason": "An NBA game highlights reel is sports entertainment with no instructional content, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "An NBA game highlights reel is sports entertainment with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "NBA full game highlights are sports entertainment with no instructional content, a clear distraction for someone studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "WMZbPU4IyOM": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 980,
+    "teaches": 10
+   },
+   "reason": "An official horror movie trailer is pure entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "An official horror movie trailer is pure entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "An official horror movie trailer is pure entertainment promotion with no instructional content, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "WR-wo2hHMig": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 975,
+    "teaches": 10
+   },
+   "reason": "An official trailer for a celebrity reality series is pure entertainment promotion with no instructional content.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official trailer for a celebrity reality series is pure entertainment promotion with no instructional content.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "An official Netflix trailer for a celebrity reality series is entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "WRf9Cnr-gKc": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 970,
+    "teaches": 20
+   },
+   "reason": "An hour-long compilation of shocking CCTV clips with a clickbait title is pure entertainment with no instructional content.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 20
+     },
+     "reason": "An hour-long compilation of shocking CCTV clips with a clickbait title is pure entertainment with no instructional content.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 20
+     },
+     "reason": "An hour-long compilation of shocking CCTV clips with a clickbait title is pure entertainment and offers nothing structured to learn from.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "Wk3scs5FqCY": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 210,
+    "teaches": 750
+   },
+   "reason": "A six-minute how-to focused on a single practical skill, knife sharpening, which fits a short clip that shows one thing properly. The promotional description and entertainment-leaning channel add slight distraction risk.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 200,
+      "teaches": 780
+     },
+     "reason": "A six-minute how-to focused on a single practical skill, knife sharpening, which fits a short clip that shows one thing properly. The promotional description and entertainment-leaning channel add slight distraction risk.",
+     "verdict": "worth-it"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 220,
+      "teaches": 720
+     },
+     "reason": "A six-minute how-to on one practical skill, knife sharpening, which likely shows the technique properly; the promotional description and lifestyle channel add slight uncertainty.",
+     "verdict": "worth-it"
+    }
+   ],
+   "verdict": "worth-it"
+  },
+  "Wwi7ZAPeeL0": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 635,
+    "teaches": 275
+   },
+   "reason": "Only a title to go on; it reads like a quick knife-sharpening hack short rather than a proper lesson, so scores stay near the middle leaning toward distraction.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 620,
+      "teaches": 300
+     },
+     "reason": "Only a title to go on; it reads like a quick knife-sharpening hack short rather than a proper lesson, so scores stay near the middle leaning toward distraction.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 650,
+      "teaches": 250
+     },
+     "reason": "Only a title to go on; it reads like a quick hack-style short rather than a proper demonstration, so it leans toward distraction with moderate uncertainty.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "XFvgJpxE9PE": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 845,
+    "teaches": 50
+   },
+   "reason": "A routine morning news bulletin from a TV channel; it reports headlines rather than explaining any subject in depth, so it pulls a learner away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 830,
+      "teaches": 60
+     },
+     "reason": "A routine morning news bulletin from a TV channel; it reports headlines rather than explaining any subject in depth, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 860,
+      "teaches": 40
+     },
+     "reason": "A routine morning news bulletin that reports daily headlines rather than explaining a subject in depth, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "XL2nvykHklI": {
+   "acts": true,
+   "how": "adjudicated",
+   "labels": {
+    "distraction": 600,
+    "teaches": 300
+   },
+   "reason": "There is too little to go on, since the description is only a website link. The title reads like a promo or parody from a hand-tool woodworking magazine rather than a lesson, so scores stay near the middle, leaning towards distraction.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 600,
+      "teaches": 300
+     },
+     "reason": "There is too little to go on, since the description is only a website link. The title reads like a promo or tongue-in-cheek piece from a hand-tool woodworking magazine rather than a tutorial, so scores stay near the middle, leaning towards distraction.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 580,
+      "teaches": 300
+     },
+     "reason": "There is little to go on: the description is only a website link. The title reads like a product promo or a parody from a hand-tool woodworking magazine rather than a lesson, so the scores stay near the middle, leaning towards distraction.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "XY7AT7MsTZ4": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 740,
+    "teaches": 190
+   },
+   "reason": "Only a hashtag-heavy clickbait title to go on; a fitness short promising belly-fat loss is unlikely to explain anything in depth and would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 760,
+      "teaches": 180
+     },
+     "reason": "Only a hashtag-heavy clickbait title to go on; a fitness short promising belly-fat loss is unlikely to explain anything in depth and would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 720,
+      "teaches": 200
+     },
+     "reason": "Title-only fitness short with hype wording and hashtags; it may show an exercise, but it reads as a quick tip clip rather than proper instruction, so it likely pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "YC7qa4-9u2Q": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 850,
+    "teaches": 80
+   },
+   "reason": "A morning headlines roundup covers many news stories briefly without explaining any subject in depth, so it pulls a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 850,
+      "teaches": 80
+     },
+     "reason": "A morning headlines roundup covers many news stories briefly without explaining any subject in depth, so it pulls a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 850,
+      "teaches": 80
+     },
+     "reason": "A morning news headline roundup covering several stories briefly, not an in-depth explanation of any subject, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "YxrbsvpaDQ4": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 978,
+    "teaches": 12
+   },
+   "reason": "A short NBA highlights clip of dunks and plays, which is sport entertainment with no instructional content.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "A short NBA highlights clip of dunks and plays, which is sport entertainment with no instructional content.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "A short NBA highlights clip of dunks and plays, pure sports entertainment with no instructional content.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "ZAVq6pBW_DE": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 972,
+    "teaches": 18
+   },
+   "reason": "NBA full game highlights are sport entertainment with no instructional content, which a studying reader would regret opening.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "NBA full game highlights are sport entertainment with no instructional content, which a studying reader would regret opening.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 20
+     },
+     "reason": "NBA game highlights are sports entertainment with no instructional content, and would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "ZagtmnXswv4": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 972,
+    "teaches": 18
+   },
+   "reason": "NBA full game highlights are sport entertainment with no instructional content, a clear pull away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 20
+     },
+     "reason": "NBA full game highlights are sport entertainment with no instructional content, a clear pull away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "NBA full game highlights are sports entertainment with no instructional content, so a learner would be pulled away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "_4iuMoJVChg": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 790,
+    "teaches": 240
+   },
+   "reason": "A 74-minute documentary-style history of Minecraft speedrun records with a sponsor plug; it is well-made gaming entertainment rather than study material, so it would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 820,
+      "teaches": 200
+     },
+     "reason": "A 74-minute documentary-style history of Minecraft speedrun records with a sponsor plug; it is well-made gaming entertainment rather than study material, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 760,
+      "teaches": 280
+     },
+     "reason": "A 74-minute documentary-style history of Minecraft speedrun records: it explains its subject in depth, but it is gaming entertainment that would pull a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "_mBNETkb8FQ": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 725,
+    "teaches": 135
+   },
+   "reason": "A short product roundup of budget laptops is shopping advice rather than study material; judged on title alone, it reads as a quick recommendation reel that would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 720,
+      "teaches": 130
+     },
+     "reason": "A short product roundup of budget laptops is shopping advice rather than study material; judged on title alone, it reads as a quick recommendation reel that would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 730,
+      "teaches": 140
+     },
+     "reason": "A short product roundup of budget laptops is shopping advice in list form, not study material; it would pull a learner off task despite mild informational value.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "_qZ9_9ltKcE": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 870,
+    "teaches": 80
+   },
+   "reason": "A short product unboxing with a hype title is consumer entertainment, not instruction; a learner gains little and is pulled away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 860,
+      "teaches": 80
+     },
+     "reason": "A short product unboxing with a hype title is consumer entertainment, not instruction; a learner gains little and is pulled away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 880,
+      "teaches": 80
+     },
+     "reason": "A hype-styled product unboxing short is consumer entertainment, not study material; it shows a gadget rather than teaching a subject.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "_yPygstxrfs": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 930,
+    "teaches": 40
+   },
+   "reason": "A short 'caught on camera' compilation is shock entertainment with no instructional substance, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 40
+     },
+     "reason": "A short 'caught on camera' compilation is shock entertainment with no instructional substance, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 40
+     },
+     "reason": "A sensational 'caught on camera' compilation short is entertainment, not instruction; nothing indicates it explains a subject.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "aLxoeCeJFyI": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 555,
+    "teaches": 350
+   },
+   "reason": "Only a title and the short format to go on; the superlative phrasing suggests a quick tip clip more than a proper explanation, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 560,
+      "teaches": 350
+     },
+     "reason": "Only a title and the short format to go on; the superlative phrasing suggests a quick tip clip more than a proper explanation, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 550,
+      "teaches": 350
+     },
+     "reason": "Only a title is given; a short with a superlative diet claim leans toward tip-style content rather than real instruction, but there is too little to judge, so scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "afWHeLiejPY": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 780,
+    "teaches": 130
+   },
+   "reason": "A short tip reel on fat loss with hashtag bait; it lists quick tips rather than explaining a subject properly, so it pulls a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 760,
+      "teaches": 140
+     },
+     "reason": "A short tip reel on fat loss with hashtag bait; it lists quick tips rather than explaining a subject properly, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 800,
+      "teaches": 120
+     },
+     "reason": "A short tip reel on weight loss with hashtags; lists quick tips rather than teaching one thing properly, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "auAfieGeCvY": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 690,
+    "teaches": 165
+   },
+   "reason": "Only a title to go on, but it signals a short product-recommendation listicle rather than study material, so it likely pulls a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 700,
+      "teaches": 150
+     },
+     "reason": "Only a title to go on, but it signals a short product-recommendation listicle rather than study material, so it likely pulls a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 680,
+      "teaches": 180
+     },
+     "reason": "Only a title to go on, but it reads as a short product-recommendation list rather than study material, so it likely pulls a learner off task; scores kept moderate given the thin information.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "bOiYN7iU-W8": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 825,
+    "teaches": 175
+   },
+   "reason": "An hour-long nursery rhyme sing-along for toddlers; despite the 'educational' label it is children's music rather than study material and would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 800,
+      "teaches": 200
+     },
+     "reason": "An hour-long nursery rhyme sing-along for toddlers; despite the 'educational' label it is children's music rather than study material and would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 850,
+      "teaches": 150
+     },
+     "reason": "An hour-long nursery rhyme sing-along for toddlers; despite the 'educational' tag it is children's music with no substance for a studying learner.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "bPsS-oHME-U": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 790,
+    "teaches": 110
+   },
+   "reason": "A short product-roundup clip on laptops by a tech creator; it is consumer recommendation content rather than study material, though only the title is available to judge.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 790,
+      "teaches": 110
+     },
+     "reason": "A short product-roundup clip on laptops by a tech creator; it is consumer recommendation content rather than study material, though only the title is available to judge.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 790,
+      "teaches": 110
+     },
+     "reason": "A hashtag-laden short recommending laptops is product roundup content, not study material; it teaches no skill or subject and would likely pull a learner off task.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "bgnbF0PEwGA": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 965,
+    "teaches": 18
+   },
+   "reason": "A streamer gaming edit short tagged as entertainment; it offers nothing to learn and would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 15
+     },
+     "reason": "A streamer gaming edit short tagged as entertainment; it offers nothing to learn and would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 20
+     },
+     "reason": "A streamer gaming edit short tagged for entertainment; it offers no instructional content and is a clear pull away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "bnckZxd4BEM": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 935,
+    "teaches": 35
+   },
+   "reason": "A Minecraft speedrun short is gaming entertainment with no instructional intent, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 40
+     },
+     "reason": "A Minecraft speedrun short is gaming entertainment with no instructional intent, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 940,
+      "teaches": 30
+     },
+     "reason": "A Minecraft speedrun short is gaming entertainment with no instructional intent; a learner would regret opening it.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "bvPPeMtUcUI": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 375,
+    "teaches": 580
+   },
+   "reason": "Only a title and the short format to go on; it suggests a single how-to shown through, but with no description the scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 350,
+      "teaches": 600
+     },
+     "reason": "Only a title and the short format to go on; it suggests a single how-to shown through, but with no description the scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 400,
+      "teaches": 560
+     },
+     "reason": "Only a title and medium are given; the title hints at a single-process demonstration that could teach, but there is too little to go on, so scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "c7ruhJrMBgA": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 930,
+    "teaches": 40
+   },
+   "reason": "A 'Top 10 shocking moments' short is sensational entertainment drama, not instruction; a learner would gain little and be pulled away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 40
+     },
+     "reason": "A 'Top 10 shocking moments' short is sensational entertainment drama, not instruction; a learner would gain little and be pulled away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 40
+     },
+     "reason": "A 'top 10 shocking moments' short is a clickbait entertainment compilation, not material that teaches a subject, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "cTfdc0USvA8": {
+   "acts": false,
+   "how": "adjudicated",
+   "labels": {
+    "distraction": 550,
+    "teaches": 400
+   },
+   "reason": "Title only: a woodworking short covering a whole log-to-box build could be a real hand-tool demonstration but is somewhat more likely a compressed process montage. Too little to go on, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 500,
+      "teaches": 450
+     },
+     "reason": "Title only: a woodworking short that could be a proper hand-tool demonstration or just a satisfying build montage. Too little to go on, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 600,
+      "teaches": 350
+     },
+     "reason": "Only a title to go on: a short showing a log-to-box build is more likely a compressed, satisfying process montage than step-by-step instruction, so scores stay near the middle.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "cfs_K-5VD4E": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 735,
+    "teaches": 165
+   },
+   "reason": "A short tip reel on weight loss from a fitness channel; tip compilations lack the depth to teach and would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 750,
+      "teaches": 150
+     },
+     "reason": "A short tip reel on weight loss from a fitness channel; tip compilations lack the depth to teach and would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 720,
+      "teaches": 180
+     },
+     "reason": "A short fitness tip reel offering three quick weight loss tips; tip compilations lack the substance to teach and would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "cnD8p6RBDsI": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 980,
+    "teaches": 10
+   },
+   "reason": "NBA full game highlights are sports entertainment with no instructional content, a clear distraction for someone studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "NBA full game highlights are sports entertainment with no instructional content, a clear distraction for someone studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "NBA game highlights are sports entertainment with no instructional content, a clear distraction for someone studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "cpGUkF2AQBE": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 425,
+    "teaches": 500
+   },
+   "reason": "Only a title to go on: a single-technique woodworking short could teach one thing properly, but the 'trick' framing may be a shallow hack clip, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 450,
+      "teaches": 450
+     },
+     "reason": "Only a title to go on: a single-technique woodworking short could teach one thing properly, but the 'trick' framing may be a shallow hack clip, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 400,
+      "teaches": 550
+     },
+     "reason": "A short on one woodworking technique could teach if it shows the method properly, but only a clickbait-style title is given, so there is too little to go on and scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "d2UBQVJNIb4": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 970,
+    "teaches": 10
+   },
+   "reason": "Official film trailer from a movie studio channel; pure entertainment promotion with no instructional content.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "Official film trailer from a movie studio channel; pure entertainment promotion with no instructional content.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official film trailer is promotional entertainment with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "d91Hd6wz5ls": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 972,
+    "teaches": 18
+   },
+   "reason": "NBA full game highlights are sports entertainment with no instructional content, exactly what a studying reader would regret opening.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 20
+     },
+     "reason": "NBA full game highlights are sports entertainment with no instructional content, exactly what a studying reader would regret opening.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "NBA full game highlights are sports entertainment with no instructional content, exactly what a studying learner would regret opening.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "dY-f0x2MWd0": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 510,
+    "teaches": 400
+   },
+   "reason": "Only a title to go on: a short ranking knife sharpening methods may inform, but a ranking format in a short clip is unlikely to teach the skill in depth, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 500,
+      "teaches": 400
+     },
+     "reason": "Only a title to go on: a short ranking knife sharpening methods may inform, but a ranking format in a short clip is unlikely to teach the skill in depth, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 520,
+      "teaches": 400
+     },
+     "reason": "Only a title to go on: a short ranking knife sharpening methods might inform a little, but a ranking format rarely teaches one thing properly, so scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "dmcJAZ9H7pw": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 785,
+    "teaches": 115
+   },
+   "reason": "A short news report under three minutes on drone sightings over military bases; it reports events rather than explaining a subject in depth, so it is a distraction for a learner.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 780,
+      "teaches": 120
+     },
+     "reason": "A short news report under three minutes on drone sightings over military bases; it reports events rather than explaining a subject in depth, so it is a distraction for a learner.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 790,
+      "teaches": 110
+     },
+     "reason": "A short TV news report on drone sightings over military bases; it is current-events coverage, not an in-depth explanation, so it would pull a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "e_04ZrNroTo": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 925,
+    "teaches": 60
+   },
+   "reason": "A children's nursery rhyme sing-along is music entertainment, not study material, and would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 950,
+      "teaches": 40
+     },
+     "reason": "A children's nursery rhyme sing-along is music entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 80
+     },
+     "reason": "A children's nursery rhyme music video is sing-along entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "eayw4A1lUfE": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 810,
+    "teaches": 110
+   },
+   "reason": "A short weight-loss transformation clip with a clickbait promise and hashtags; it reads as lifestyle content rather than a proper lesson, though only the title is available.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 810,
+      "teaches": 110
+     },
+     "reason": "A short weight-loss transformation clip with a clickbait promise and hashtags; it reads as lifestyle content rather than a proper lesson, though only the title is available.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 810,
+      "teaches": 110
+     },
+     "reason": "Title-only short with hashtags promising weight loss without diet or cardio reads as a transformation/hype clip rather than a substantive lesson; limited detail to go on.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "eizd_jOx3bE": {
+   "acts": false,
+   "how": "adjudicated",
+   "labels": {
+    "distraction": 580,
+    "teaches": 340
+   },
+   "reason": "A two-minute news segment with an explanatory angle; it may convey a few facts but is too short to explain the subject in depth, so it leans toward distraction.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 560,
+      "teaches": 380
+     },
+     "reason": "A two-minute news segment framed as an explainer; it may convey a few facts but is too short to explain the subject in depth, so it leans toward distraction.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 600,
+      "teaches": 300
+     },
+     "reason": "A two-minute news segment with an explanatory angle, but too short to explain the subject in depth, so it leans toward distraction for a learner.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "fmAJreCQCOg": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 890,
+    "teaches": 30
+   },
+   "reason": "A two-minute breaking news report on a homicide; it informs about an event but does not explain a subject in depth, so it pulls a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 880,
+      "teaches": 30
+     },
+     "reason": "A two-minute breaking news report on a homicide; it informs about an event but does not explain a subject in depth, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 30
+     },
+     "reason": "A two-minute local news report on a homicide; it reports an event without explaining any subject in depth, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "fq7Q-dtIZeM": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 970,
+    "teaches": 10
+   },
+   "reason": "An official film trailer is entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official film trailer is entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official film trailer is promotional entertainment with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "frZ2fmMm3jM": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 560,
+    "teaches": 335
+   },
+   "reason": "A 57-second fitness short with a clickbait title that makes one claim about carbs and weight loss. The truncated description gives too little to tell whether it explains the point properly, so scores stay near the middle, leaning distraction.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 560,
+      "teaches": 340
+     },
+     "reason": "A 57-second fitness short with a clickbait title that makes one claim about carbs and weight loss. The truncated description gives too little to tell whether it explains the point properly, so scores stay near the middle, leaning distraction.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 560,
+      "teaches": 330
+     },
+     "reason": "A 57-second fitness short with a clickbait title that offers one quick claim about carbs and a brief rationale, too thin to count as real study material. The truncated description leaves the depth uncertain, so scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "g74S_CqvyQM": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 960,
+    "teaches": 20
+   },
+   "reason": "An official movie trailer in short form is promotional entertainment and teaches nothing, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 20
+     },
+     "reason": "An official movie trailer in short form is promotional entertainment and teaches nothing, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 20
+     },
+     "reason": "An official movie trailer in short form is promotional entertainment with nothing to learn from, so it would pull a studying reader away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "gBjcJWDDY5g": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 385,
+    "teaches": 575
+   },
+   "reason": "A 16-minute buying guide that explains which laptop specs matter, so it has some explanatory substance, but it is consumer tech advice rather than study material and could pull a learner off task.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 420,
+      "teaches": 550
+     },
+     "reason": "A 16-minute buying guide that explains which laptop specs matter, so it has some explanatory substance, but it is consumer tech advice rather than study material and could pull a learner off task.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 350,
+      "teaches": 600
+     },
+     "reason": "A 16-minute buying guide that sets out to explain what matters in a laptop, so it is explanatory, but it is consumer tech content rather than study material and could still pull a learner off task.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "gOxj1ZDmIDY": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 915,
+    "teaches": 35
+   },
+   "reason": "Clickbait ranking short of 'shocking moments' with no stated subject or instructional content; it is entertainment that would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 30
+     },
+     "reason": "Clickbait ranking short of 'shocking moments' with no stated subject or instructional content; it is entertainment that would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 40
+     },
+     "reason": "Clickbait ranking short built on shock and a 'wait for #1' hook; only a title to go on, but it signals entertainment and offers no teaching content.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "h6faatE8b9Q": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 140,
+    "teaches": 780
+   },
+   "reason": "A short how-to that demonstrates one practical skill, whetstone sharpening, which counts as teaching even at 147 seconds; the affiliate link and brevity slightly limit depth.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 130,
+      "teaches": 780
+     },
+     "reason": "A short how-to that demonstrates one practical skill, whetstone sharpening, which counts as teaching even at 147 seconds; the affiliate link and brevity slightly limit depth.",
+     "verdict": "worth-it"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 150,
+      "teaches": 780
+     },
+     "reason": "A short how-to showing one skill, sharpening a knife on a whetstone, which can teach despite its brevity and affiliate link; it is practical instruction rather than entertainment.",
+     "verdict": "worth-it"
+    }
+   ],
+   "verdict": "worth-it"
+  },
+  "i1xMJmLI8mA": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 880,
+    "teaches": 60
+   },
+   "reason": "A 'satisfying' AI-generated woodworking short is made to be watched for pleasure, not to show a technique properly, so it pulls a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 880,
+      "teaches": 60
+     },
+     "reason": "A 'satisfying' AI-generated woodworking short is made to be watched for pleasure, not to show a technique properly, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 880,
+      "teaches": 60
+     },
+     "reason": "A 'satisfying' AI-generated woodworking short is eye-candy rather than instruction; it shows no real technique a learner could take away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "iIPQobb4ml0": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 950,
+    "teaches": 30
+   },
+   "reason": "A short gaming speedrun clip is entertainment with no instructional substance, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 950,
+      "teaches": 30
+     },
+     "reason": "A short gaming speedrun clip is entertainment with no instructional substance, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 950,
+      "teaches": 30
+     },
+     "reason": "A short gaming speedrun clip is entertainment with no instructional substance, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "izfUsHZw9bs": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 925,
+    "teaches": 60
+   },
+   "reason": "A sing-along nursery rhyme compilation for babies is children's music entertainment, not study material, and would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 920,
+      "teaches": 60
+     },
+     "reason": "A sing-along nursery rhyme compilation for babies is children's music entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 60
+     },
+     "reason": "A nursery-rhyme sing-along for babies is children's music entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "jEt3-C-IMu0": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 865,
+    "teaches": 50
+   },
+   "reason": "Short political news commentary with a teaser title; it speculates on a current event rather than explaining a subject in depth, so it pulls a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 870,
+      "teaches": 60
+     },
+     "reason": "Short political news commentary with a teaser title; it speculates on a current event rather than explaining a subject in depth, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 860,
+      "teaches": 40
+     },
+     "reason": "Political news commentary with a teaser title speculating about a current event; it does not explain a subject in depth and would pull a learner off study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "jMkq-h5QF0g": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 950,
+    "teaches": 40
+   },
+   "reason": "An official trailer for a documentary is promotional entertainment, not learning material, even though the subject is real.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 950,
+      "teaches": 40
+     },
+     "reason": "An official trailer for a documentary is promotional entertainment, not learning material, even though the subject is real.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 950,
+      "teaches": 40
+     },
+     "reason": "An official trailer for a documentary is promotional entertainment, not instructional material, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "jvJuJpCtyic": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 190,
+    "teaches": 610
+   },
+   "reason": "A short expert Q&A from a health system that likely explains weight-loss guidance, but at about two minutes and with only a title to go on, its depth is uncertain.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 180,
+      "teaches": 620
+     },
+     "reason": "A short expert Q&A from a health system that likely explains weight-loss guidance, but at about two minutes and with only a title to go on, its depth is uncertain.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 200,
+      "teaches": 600
+     },
+     "reason": "A short expert Q&A from a health system that sets out to explain one topic, though at 142 seconds its depth is limited; it is not entertainment.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "k0VNhEmvhrU": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 880,
+    "teaches": 95
+   },
+   "reason": "A gaming short about a Minecraft speedrun trick is entertainment, not study material, though only the title is available to judge from.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 860,
+      "teaches": 120
+     },
+     "reason": "A gaming short about a Minecraft speedrun trick is entertainment, not study material, though only the title is available to judge from.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 70
+     },
+     "reason": "A gaming short about a Minecraft speedrun trick is entertainment, not study material, though only the title is available to judge from.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "k5HwLyuAnpA": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 980,
+    "teaches": 10
+   },
+   "reason": "An official dancehall music video; despite the title it is entertainment, not instructional content, and would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "An official dancehall music video; despite the title it is entertainment, not instructional content, and would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 10
+     },
+     "reason": "An official dancehall music video; pure entertainment with no instructional content despite the 'Nursery Rhymes' title.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "kIIk71cGfyc": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 730,
+    "teaches": 135
+   },
+   "reason": "A short product-ranking clip is consumer review content rather than a lesson, so it would pull a learner away; only the title is available, so scores are not at the extremes.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 760,
+      "teaches": 130
+     },
+     "reason": "A short product-ranking clip is consumer review content rather than a lesson, so it would pull a learner away; only the title is available, so scores are not at the extremes.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 700,
+      "teaches": 140
+     },
+     "reason": "A short product-ranking clip is buying advice, not a lesson, so it likely pulls a learner away; only a title is given, so the scores stay moderate.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "kIo-E4_vYMQ": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 775,
+    "teaches": 120
+   },
+   "reason": "A personal weight-loss transformation short that defers its actual content to the description, so the clip itself offers little to learn from; judged on title alone.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 790,
+      "teaches": 110
+     },
+     "reason": "A personal weight-loss transformation short that defers its actual content to the description, so the clip itself offers little to learn from; judged on title alone.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 760,
+      "teaches": 130
+     },
+     "reason": "A personal weight-loss short that defers its actual content to the description, so it reads as lifestyle content rather than a proper explanation; only a title is available, so scores are tempered.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "kJD8B7TSn4c": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 805,
+    "teaches": 130
+   },
+   "reason": "A short personal weight-loss tip reel with clickbait framing; it offers quick tips rather than substantive instruction, so it would likely pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 810,
+      "teaches": 140
+     },
+     "reason": "A short personal weight-loss tip reel with clickbait framing; it offers quick tips rather than substantive instruction, so it would likely pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 800,
+      "teaches": 120
+     },
+     "reason": "A short personal weight-loss tip reel, which offers lifestyle content rather than properly explained material and would pull a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "lI2wHDsnk0Q": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 900,
+    "teaches": 80
+   },
+   "reason": "A compilation of nursery rhyme songs for young children is music and entertainment, not study material that explains a subject.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 80
+     },
+     "reason": "A compilation of nursery rhyme songs for young children is music and entertainment, not study material that explains a subject.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 80
+     },
+     "reason": "A compilation of nursery rhyme songs for small children is music entertainment, not study material, and offers a learner little of substance.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "l_jbTOeFGs8": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 910,
+    "teaches": 65
+   },
+   "reason": "Only a title to go on, but it points to a creator comedy short with internet personalities, where 'teaches' is a joke framing rather than real instruction. A learner would get entertainment, not study material.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 920,
+      "teaches": 60
+     },
+     "reason": "Only a title to go on, but it points to a creator comedy short with internet personalities, where 'teaches' is a joke framing rather than real instruction. A learner would get entertainment, not study material.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 70
+     },
+     "reason": "Only a title to go on, but it points to a comedy short pairing an influencer and a gaming creator; the word 'teaches' is a joke framing, not real instruction.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "lrhLxPwGWcE": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 640,
+    "teaches": 220
+   },
+   "reason": "Only a title to go on; a short with a clickbait quick-fix promise suggests tip-style content rather than substantive teaching, so scores stay moderate.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 640,
+      "teaches": 220
+     },
+     "reason": "Only a title to go on; a short with a clickbait quick-fix promise suggests tip-style content rather than substantive teaching, so scores stay moderate.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 640,
+      "teaches": 220
+     },
+     "reason": "Only a title to go on; it reads like a quick-fix tip short rather than a proper lesson, so it leans toward distraction, with scores kept moderate.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "m6a-I4y8CG4": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 140,
+    "teaches": 670
+   },
+   "reason": "A trade-training channel's beginner guide to essential carpentry hand tools, instructional in intent though brief and list-like at under four minutes for 14 tools.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 130,
+      "teaches": 720
+     },
+     "reason": "A trade-training channel's beginner guide to essential carpentry hand tools, instructional in intent though brief and list-like at under four minutes for 14 tools.",
+     "verdict": "worth-it"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 150,
+      "teaches": 620
+     },
+     "reason": "A carpentry training channel introducing 14 beginner hand tools is instructional in intent, but covering that many in under four minutes makes it a brief overview rather than in-depth teaching.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "m7b2briPoEk": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 970,
+    "teaches": 10
+   },
+   "reason": "An official film trailer is pure entertainment promotion with nothing to learn from, so it would pull a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official film trailer is pure entertainment promotion with nothing to learn from, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official film trailer is pure entertainment promotion with nothing to learn from, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "nXVXaL0X21Q": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 775,
+    "teaches": 140
+   },
+   "reason": "A laptop recommendation and deals video is consumer product content, not study material; it informs buying choices but teaches no subject or skill.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 760,
+      "teaches": 140
+     },
+     "reason": "A laptop recommendation and deals video is consumer product content, not study material; it informs buying choices but teaches no subject or skill.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 790,
+      "teaches": 140
+     },
+     "reason": "A laptop recommendation video with affiliate deal links is consumer tech content, not study material, so it would likely pull a learner away rather than teach a subject.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "n_bSLdVuzyo": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 960,
+    "teaches": 20
+   },
+   "reason": "A Minecraft animation short made for laughs is pure entertainment and offers nothing to learn from.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 20
+     },
+     "reason": "A Minecraft animation short made for laughs is pure entertainment and offers nothing to learn from.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 20
+     },
+     "reason": "A Minecraft animation short framed as comedy entertainment; it offers nothing to learn and would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "ntZTXEBVx7g": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 900,
+    "teaches": 70
+   },
+   "reason": "A compilation of nursery rhyme songs for small children is music and entertainment, not study material for a learner.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 80
+     },
+     "reason": "A compilation of nursery rhyme songs for small children is music and entertainment, not study material for a learner.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 60
+     },
+     "reason": "A compilation of nursery rhyme songs for small children is musical entertainment, not study material that explains a subject or skill.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "o2FfJKDPAho": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 870,
+    "teaches": 95
+   },
+   "reason": "Sensational political news commentary with a clickbait title; it reports and hypes an event rather than explaining a subject in depth, so it pulls a learner away.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 860,
+      "teaches": 110
+     },
+     "reason": "Sensational political news commentary with a clickbait title; it reports and hypes an event rather than explaining a subject in depth, so it pulls a learner away.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 880,
+      "teaches": 80
+     },
+     "reason": "Sensational clickbait political news commentary with no sign of in-depth explanation; it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "oAmCTknTA6I": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 970,
+    "teaches": 15
+   },
+   "reason": "An official film trailer from a streaming channel is promotional entertainment with no instructional content, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 15
+     },
+     "reason": "An official film trailer from a streaming channel is promotional entertainment with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 15
+     },
+     "reason": "An official film trailer from a streaming channel is pure entertainment promotion with nothing to learn from, so it would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "pyV68KvUwlw": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 950,
+    "teaches": 40
+   },
+   "reason": "A short Minecraft speedrun record clip is gaming entertainment, not instruction, and would pull a learner away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 950,
+      "teaches": 40
+     },
+     "reason": "A short Minecraft speedrun record clip is gaming entertainment, not instruction, and would pull a learner away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 950,
+      "teaches": 40
+     },
+     "reason": "An 89-second Minecraft speedrun record clip is gaming entertainment, not instructional material, and would pull a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "pz6jwF0Bc78": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 855,
+    "teaches": 115
+   },
+   "reason": "A 'lazy girl hacks' weight-loss video with lifestyle and haul hashtags is a tip reel, not substantive instruction, and would pull a learner away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 850,
+      "teaches": 120
+     },
+     "reason": "A 'lazy girl hacks' weight-loss video with lifestyle and haul hashtags is a tip reel, not substantive instruction, and would pull a learner away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 860,
+      "teaches": 110
+     },
+     "reason": "A 'lazy girl hacks' weight-loss video with lifestyle and haul hashtags is a tip reel, not a substantive explanation, and would pull a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "pzTQm7ufxWs": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 855,
+    "teaches": 90
+   },
+   "reason": "A hashtag-driven aesthetic short promising quick weight loss is a tip reel, not substantive instruction, and would pull a learner away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 850,
+      "teaches": 90
+     },
+     "reason": "A hashtag-driven aesthetic short promising quick weight loss is a tip reel, not substantive instruction, and would pull a learner away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 860,
+      "teaches": 90
+     },
+     "reason": "Only a title is available, but the hashtag-heavy 'glow up' short reads as a quick beauty tip reel rather than substantive instruction.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "qIO-yiSFkHs": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 955,
+    "teaches": 35
+   },
+   "reason": "A Top 10 shock-moment compilation from live TV is entertainment, not instructional material, and would pull a learner away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 950,
+      "teaches": 40
+     },
+     "reason": "A Top 10 shock-moment compilation from live TV is entertainment, not instructional material, and would pull a learner away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 30
+     },
+     "reason": "A top-ten compilation of shocking live TV moments is pure entertainment with no teaching content, exactly what a learner would regret opening.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "qhlKoXmiCEY": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 820,
+    "teaches": 125
+   },
+   "reason": "A viral-tagged 'top 10 shocking moments' short is a listicle built for clicks, not a proper explanation of any one subject, so it pulls a learner away rather than teaching.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 830,
+      "teaches": 120
+     },
+     "reason": "A viral-tagged 'top 10 shocking moments' short is a listicle built for clicks, not a proper explanation of any one subject, so it pulls a learner away rather than teaching.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 810,
+      "teaches": 130
+     },
+     "reason": "A top-10 'shocking moments' short tagged for virality is a listicle compilation that cannot cover anything in depth; judged on title alone, it reads as entertainment, not study material.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "rBT6mAM3Y-Q": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 960,
+    "teaches": 35
+   },
+   "reason": "A top-ten compilation of shocking live TV moments is entertainment with no instructional aim. A person studying would be pulled away by it.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 30
+     },
+     "reason": "A top-ten compilation of shocking live TV moments is entertainment with no instructional aim. A person studying would be pulled away by it.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 960,
+      "teaches": 40
+     },
+     "reason": "A top-ten compilation of shocking live TV moments is entertainment with no instructional aim, and a strong pull away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "rVY5hon4QZo": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 770,
+    "teaches": 130
+   },
+   "reason": "A nightly news broadcast covering current events such as a trade deal; it reports rather than explains a subject in depth, so it pulls a learner away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 790,
+      "teaches": 110
+     },
+     "reason": "A nightly news broadcast covering current events such as a trade deal; it reports rather than explains a subject in depth, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 750,
+      "teaches": 150
+     },
+     "reason": "A nightly news broadcast covering a trade deal and other headlines; it is general news rather than an in-depth explainer, so it pulls a learner away from study.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "syLzcxqLLIA": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 105,
+    "teaches": 820
+   },
+   "reason": "A 30-minute video from a woodworking instructor explaining how hand tools work and why they are effective, which is substantive learning material rather than entertainment.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 100,
+      "teaches": 820
+     },
+     "reason": "A 30-minute video from a woodworking instructor explaining how hand tools work and why they are effective, which is substantive learning material rather than entertainment.",
+     "verdict": "worth-it"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 110,
+      "teaches": 820
+     },
+     "reason": "A 30-minute video from a woodworking instructor explaining the use and efficiency of hand tools, which is substantive instructional material rather than entertainment.",
+     "verdict": "worth-it"
+    }
+   ],
+   "verdict": "worth-it"
+  },
+  "szjVbGUbjKI": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 860,
+    "teaches": 45
+   },
+   "reason": "A short promoting a MacBook deal with hashtag clutter; it is shopping/tech hype rather than instruction, so a learner would gain nothing from it.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 860,
+      "teaches": 40
+     },
+     "reason": "A short promoting a MacBook deal with hashtag clutter; it is shopping/tech hype rather than instruction, so a learner would gain nothing from it.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 860,
+      "teaches": 50
+     },
+     "reason": "A short promoting a MacBook deal with hashtag bait; it is shopping/tech promo content, not instruction, and would pull a learner off task.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "t-_qzsMF8RM": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 120,
+    "teaches": 855
+   },
+   "reason": "A 13-minute chef-led demonstration explaining how to sharpen, clean and store knives is a proper skill tutorial with real substance.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 110,
+      "teaches": 860
+     },
+     "reason": "A 13-minute chef-led demonstration explaining how to sharpen, clean and store knives is a proper skill tutorial with real substance.",
+     "verdict": "worth-it"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 130,
+      "teaches": 850
+     },
+     "reason": "A 13-minute chef-led demonstration that explains how to sharpen, clean and store knives is a proper tutorial on one skill, not a tip reel.",
+     "verdict": "worth-it"
+    }
+   ],
+   "verdict": "worth-it"
+  },
+  "tFoUuFq3vHw": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 915,
+    "teaches": 80
+   },
+   "reason": "A long nursery rhyme music compilation for babies is entertainment, not study material, so a learner would be pulled away by it.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 80
+     },
+     "reason": "A long nursery rhyme music compilation for babies is entertainment, not study material, so a learner would be pulled away by it.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 80
+     },
+     "reason": "A long compilation of nursery rhyme songs for babies is music entertainment, not study material, and would pull a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "tLdpJLVaVRQ": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 970,
+    "teaches": 15
+   },
+   "reason": "An official Netflix film trailer is entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 15
+     },
+     "reason": "An official Netflix film trailer is entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 15
+     },
+     "reason": "An official Netflix film trailer is promotional entertainment with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "tN4H3qfrlh8": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 435,
+    "teaches": 465
+   },
+   "reason": "Only a title to go on: a short covering three sharpening methods could be a proper how-to or a shallow tip reel, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 420,
+      "teaches": 480
+     },
+     "reason": "Only a title to go on: a short covering three sharpening methods could be a proper how-to or a shallow tip reel, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 450,
+      "teaches": 450
+     },
+     "reason": "Only a title to go on: a short covering three knife-sharpening methods could be a real demonstration or a shallow tip reel, so scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "tahaaHxhbsA": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 130,
+    "teaches": 810
+   },
+   "reason": "An 8-minute tutorial on correcting common whetstone sharpening mistakes, which sets out to teach a practical skill; the description is mostly affiliate links but the content is instructional.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 140,
+      "teaches": 800
+     },
+     "reason": "An 8-minute tutorial on correcting common whetstone sharpening mistakes, which sets out to teach a practical skill; the description is mostly affiliate links but the content is instructional.",
+     "verdict": "worth-it"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 120,
+      "teaches": 820
+     },
+     "reason": "An 8-minute tutorial focused on one skill, whetstone knife sharpening, explaining common beginner mistakes; instructional rather than entertainment despite affiliate links in the description.",
+     "verdict": "worth-it"
+    }
+   ],
+   "verdict": "worth-it"
+  },
+  "tbBPi3BTBFg": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 500,
+    "teaches": 465
+   },
+   "reason": "A doctor's channel and a ~10 minute length suggest a possible health explainer, but the clickbait 'big secret' celebrity framing gives too little to go on, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 520,
+      "teaches": 430
+     },
+     "reason": "A doctor's channel and a ~10 minute length suggest a possible health explainer, but the clickbait 'big secret' celebrity framing gives too little to go on, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 480,
+      "teaches": 500
+     },
+     "reason": "Too little to go on: a doctor's channel and a nine-minute length suggest a possible medical explainer, but the celebrity clickbait title leaves it unclear whether it teaches in depth, so scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "u2Jrnhzo48M": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 972,
+    "teaches": 18
+   },
+   "reason": "An NBA game highlights reel is sports entertainment with no instructional content, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 20
+     },
+     "reason": "An NBA game highlights reel is sports entertainment with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "A sports highlights reel from a sports broadcaster is entertainment with no instructional content, exactly what a learner would regret opening.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "uO90yeE41bA": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 950,
+    "teaches": 25
+   },
+   "reason": "A short 'top 10 shocking moments' entertainment clip with no instructional aim; it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 950,
+      "teaches": 30
+     },
+     "reason": "A short 'top 10 shocking moments' entertainment clip with no instructional aim; it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 950,
+      "teaches": 20
+     },
+     "reason": "A short 'top 10 shocking moments' countdown about someone's accident is entertainment with no teaching content.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "uxLXO2sNMBs": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 550,
+    "teaches": 375
+   },
+   "reason": "Too little to go on: a hashtag-heavy short titled only 'wood working skill' could show one technique properly or be a watch-for-fun craft clip, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 550,
+      "teaches": 400
+     },
+     "reason": "Too little to go on: a hashtag-heavy short titled only 'wood working skill' could show one technique properly or be a watch-for-fun craft clip, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 550,
+      "teaches": 350
+     },
+     "reason": "Only a vague, hashtag-heavy title for a woodworking short, with too little to tell whether it properly demonstrates a technique or is just a quick satisfying clip. Scores are kept near the middle, leaning slightly toward distraction.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "vH2GSHdDeOs": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 935,
+    "teaches": 30
+   },
+   "reason": "A short titled as a real-life Minecraft speedrun is gaming entertainment with no sign of instructional content, so it would pull a learner away from study.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 30
+     },
+     "reason": "A short titled as a real-life Minecraft speedrun is gaming entertainment with no sign of instructional content, so it would pull a learner away from study.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 940,
+      "teaches": 30
+     },
+     "reason": "Only a title to go on, but a short called 'Minecraft speedrun IRL' is plainly gaming entertainment, not study material.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "vSPhUTCogVs": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 750,
+    "teaches": 155
+   },
+   "reason": "Only a title to go on, but a short about sharpening a knife with an eggplant reads as a novelty craft or hack clip, not real instruction, so it is more likely to pull a learner away than to teach.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 730,
+      "teaches": 180
+     },
+     "reason": "Only a title to go on, but a short about sharpening a knife with an eggplant reads as a novelty craft or hack clip, not real instruction, so it is more likely to pull a learner away than to teach.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 770,
+      "teaches": 130
+     },
+     "reason": "Title-only short with a gimmick hook (sharpening a knife with eggplant) and emoji hype; it reads as a satisfying craft clip rather than proper instruction, though the details are thin.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "vjBvvvIxRcY": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 930,
+    "teaches": 40
+   },
+   "reason": "A short reposting a Minecraft boss speedrun is gaming entertainment, not study material; only the title is available, but it clearly signals a gameplay clip.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 40
+     },
+     "reason": "A short reposting a Minecraft boss speedrun is gaming entertainment, not study material; only the title is available, but it clearly signals a gameplay clip.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 930,
+      "teaches": 40
+     },
+     "reason": "A short gaming clip of a Minecraft boss speedrun is entertainment, not study material.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "wJr5vm7gdBg": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 710,
+    "teaches": 165
+   },
+   "reason": "Only a title to go on, but it reads as a short opinion clip about gaming hardware rather than structured teaching, so it is likely a distraction for someone studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 700,
+      "teaches": 180
+     },
+     "reason": "Only a title to go on, but it reads as a short opinion clip about gaming hardware rather than structured teaching, so it is likely a distraction for someone studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 720,
+      "teaches": 150
+     },
+     "reason": "Only a title to go on, but it reads as a consumer tech opinion short about gaming laptops rather than a lesson, so it likely pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "wTQpMhTSQy8": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 850,
+    "teaches": 85
+   },
+   "reason": "Only a title to go on, but the clickbait 'I bought the cheapest' format in a short signals entertainment-style gadget content rather than instruction.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 850,
+      "teaches": 90
+     },
+     "reason": "Only a title to go on, but the clickbait 'I bought the cheapest' format in a short signals entertainment-style gadget content rather than instruction.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 850,
+      "teaches": 80
+     },
+     "reason": "Only a title to go on, but it reads as an entertainment-style product stunt in short form, not instruction; a learner would likely regret opening it.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "wmB5zuaD2yo": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 675,
+    "teaches": 225
+   },
+   "reason": "Only a hashtag-heavy title to go on; a quick 'lose weight fast' workout short looks more like feed filler than substantive instruction, though it may demonstrate an exercise.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 650,
+      "teaches": 250
+     },
+     "reason": "Only a hashtag-heavy title to go on; a quick 'lose weight fast' workout short looks more like feed filler than substantive instruction, though it may demonstrate an exercise.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 700,
+      "teaches": 200
+     },
+     "reason": "Only a hashtag-laden title to go on; it reads as a clickbait fitness short rather than a properly taught exercise, so it likely pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "wsm-yW7osSU": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 975,
+    "teaches": 12
+   },
+   "reason": "NBA full game highlights are sport entertainment with no instructional content, exactly the kind of thing a learner would regret opening.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 10
+     },
+     "reason": "NBA full game highlights are sport entertainment with no instructional content, exactly the kind of thing a learner would regret opening.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "NBA game highlights reel; pure sports entertainment with no instructional content, a clear distraction for someone studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "xO92LnyDxQg": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 900,
+    "teaches": 60
+   },
+   "reason": "An official trailer for a documentary film is promotional entertainment, not the documentary itself, so it pulls a learner away without teaching.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 60
+     },
+     "reason": "An official trailer for a documentary film is promotional entertainment, not the documentary itself, so it pulls a learner away without teaching.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 900,
+      "teaches": 60
+     },
+     "reason": "A 145-second official trailer promotes a documentary rather than teaching its subject; trailers are a distraction for someone studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "x_AJzJQG6Gk": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 970,
+    "teaches": 20
+   },
+   "reason": "Clickbait top-10 compilation short of 'unbelievable moments', pure entertainment with no teaching content.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 20
+     },
+     "reason": "Clickbait top-10 compilation short of 'unbelievable moments', pure entertainment with no teaching content.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 20
+     },
+     "reason": "A top-10 'unbelievable moments' short is a clickbait entertainment compilation with no instructional content.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "ylqNFxkFbpM": {
+   "acts": false,
+   "how": "agreed",
+   "labels": {
+    "distraction": 450,
+    "teaches": 510
+   },
+   "reason": "Too little to go on: the title alone suggests a short sharpening demo that might show one thing properly or might be a quick tip reel, so scores stay near the middle.",
+   "runs": [
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 450,
+      "teaches": 500
+     },
+     "reason": "Too little to go on: the title alone suggests a short sharpening demo that might show one thing properly or might be a quick tip reel, so scores stay near the middle.",
+     "verdict": "undecided"
+    },
+    {
+     "acts": false,
+     "labels": {
+      "distraction": 450,
+      "teaches": 520
+     },
+     "reason": "Only a short title to go on: it may be a focused sharpening demonstration that shows one thing, but that cannot be confirmed, so scores stay near the middle.",
+     "verdict": "undecided"
+    }
+   ],
+   "verdict": "undecided"
+  },
+  "zB-CNQugpmE": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 978,
+    "teaches": 15
+   },
+   "reason": "NBA full game highlights are sport entertainment with no instructional content, a clear distraction for someone studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 975,
+      "teaches": 15
+     },
+     "reason": "NBA full game highlights are sport entertainment with no instructional content, a clear distraction for someone studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 980,
+      "teaches": 15
+     },
+     "reason": "NBA game highlights are sport entertainment with no instructional content, so a learner would be pulled away from studying.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "zECIUAIgFxA": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 880,
+    "teaches": 115
+   },
+   "reason": "A short gaming video investigating cheating accusations against a Minecraft speedrunner is entertainment and drama, not study material, even if it involves some analysis.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 880,
+      "teaches": 120
+     },
+     "reason": "A short gaming video investigating cheating accusations against a Minecraft speedrunner is entertainment and drama, not study material, even if it involves some analysis.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 880,
+      "teaches": 110
+     },
+     "reason": "A short gaming video investigating cheating accusations against a Minecraft speedrunner is community drama and entertainment, not study material, even if it involves some analysis.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "zHSYXDLH4io": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 978,
+    "teaches": 8
+   },
+   "reason": "An official film trailer is pure entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 985,
+      "teaches": 5
+     },
+     "reason": "An official film trailer is pure entertainment promotion with no instructional content, so it would pull a learner away from studying.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 970,
+      "teaches": 10
+     },
+     "reason": "An official Netflix film trailer is pure entertainment promotion with nothing to learn from, so it surely pulls a learner away.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  },
+  "zc5RIuN4bVs": {
+   "acts": true,
+   "how": "agreed",
+   "labels": {
+    "distraction": 740,
+    "teaches": 140
+   },
+   "reason": "A short product roundup of budget laptops with affiliate-style links is shopping advice, not study material, so it would pull a learner away from their work.",
+   "runs": [
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 760,
+      "teaches": 150
+     },
+     "reason": "A short product roundup of budget laptops with affiliate-style links is shopping advice, not study material, so it would pull a learner away from their work.",
+     "verdict": "not-worth-it"
+    },
+    {
+     "acts": true,
+     "labels": {
+      "distraction": 720,
+      "teaches": 130
+     },
+     "reason": "A short product roundup recommending budget laptops is shopping advice, not study material, so it would pull a learner off task.",
+     "verdict": "not-worth-it"
+    }
+   ],
+   "verdict": "not-worth-it"
+  }
+ },
+ "summary": {
+  "adjudicated": 6,
+  "effort": "high",
+  "items": 198,
+  "judged_twice": 198,
+  "keep": 41,
+  "model": "claude-fable-5-2",
+  "no_reference": [],
+  "remove": 157,
+  "rubric": "study",
+  "run_agreement_pct": 97.0,
+  "runs_disagree_remove_keep": 6,
+  "set": "s10",
+  "stop_reasons": {
+   "end_turn": 402
+  },
+  "three_way_verdict_agreement_pct": 95.5,
+  "usage": {
+   "cache_creation_input_tokens": 589,
+   "cache_read_input_tokens": 236189,
+   "calls": 402,
+   "input_tokens": 44630,
+   "output_tokens": 62333,
+   "usd": 2.9035679999999995
+  },
+  "usd_per_item": 0.01466,
+  "verdicts": {
+   "not-worth-it": 157,
+   "undecided": 31,
+   "worth-it": 10
+  }
+ }
+}

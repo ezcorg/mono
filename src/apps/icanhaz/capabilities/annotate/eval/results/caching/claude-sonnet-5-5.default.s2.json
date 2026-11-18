@@ -1,0 +1,66 @@
+{
+ "batch": {
+  "calls": 2,
+  "calls_that_read_the_cache": 1,
+  "calls_that_wrote_it": 1,
+  "latency_marked": {
+   "max": 13327,
+   "p50": 13327,
+   "p90": 13327
+  },
+  "latency_plain": {
+   "max": 13177,
+   "p50": 13177,
+   "p90": 13177
+  },
+  "marked": {
+   "cache_read": 694,
+   "cache_write": 694,
+   "in": 4251,
+   "out": 3808,
+   "usd": 0.04839
+  },
+  "plain": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "in": 5639,
+   "out": 3848,
+   "usd": 0.04976
+  },
+  "same_action_pct": 100.0
+ },
+ "items": 40,
+ "model": "claude-sonnet-5-5",
+ "rubric": "default",
+ "set": "s2",
+ "solo": {
+  "calls": 40,
+  "calls_that_read_the_cache": 40,
+  "calls_that_wrote_it": 0,
+  "latency_marked": {
+   "max": 5973,
+   "p50": 2351,
+   "p90": 5335
+  },
+  "latency_plain": {
+   "max": 5044,
+   "p50": 2609,
+   "p90": 4348
+  },
+  "marked": {
+   "cache_read": 27760,
+   "cache_write": 0,
+   "in": 3445,
+   "out": 5657,
+   "usd": 0.06622
+  },
+  "plain": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "in": 31205,
+   "out": 5485,
+   "usd": 0.11726
+  },
+  "same_action_pct": 100.0
+ }
+}

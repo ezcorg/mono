@@ -1,0 +1,1090 @@
+{
+ "days": {
+  "heavy (150)": 150,
+  "light (10 feed loads)": 10,
+  "ordinary (40)": 40
+ },
+ "feed_items": 27,
+ "models": [
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 957015,
+     "light (10 feed loads)": 63801,
+     "ordinary (40)": 255204
+    },
+    "tokens_per_feed_load": 6380,
+    "usd_per_day": {
+     "heavy (150)": 25.0128,
+     "light (10 feed loads)": 1.6675,
+     "ordinary (40)": 6.6701
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 25.0128,
+     "light (10 feed loads)": 1.6675,
+     "ordinary (40)": 6.6701
+    },
+    "usd_per_feed_load": 0.16675,
+    "usd_per_feed_load_cached_cold": 0.16675,
+    "usd_per_feed_load_cached_warm": 0.16675
+   },
+   "cache_engaged": false,
+   "cache_measured": false,
+   "confirmations_per_item": 0.45,
+   "items": 40,
+   "model": "claude-fable-5-1",
+   "set": "s2",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 2589975,
+     "light (10 feed loads)": 172665,
+     "ordinary (40)": 690660
+    },
+    "tokens_per_feed_load": 17266,
+    "usd_per_day": {
+     "heavy (150)": 50.0843,
+     "light (10 feed loads)": 3.339,
+     "ordinary (40)": 13.3558
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 50.0843,
+     "light (10 feed loads)": 3.339,
+     "ordinary (40)": 13.3558
+    },
+    "usd_per_feed_load": 0.3339,
+    "usd_per_feed_load_cached_cold": 0.3339,
+    "usd_per_feed_load_cached_warm": 0.3339
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 3663225,
+     "light (10 feed loads)": 244215,
+     "ordinary (40)": 976860
+    },
+    "tokens_per_feed_load": 24422,
+    "usd_per_day": {
+     "heavy (150)": 56.7911,
+     "light (10 feed loads)": 3.7861,
+     "ordinary (40)": 15.1443
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 56.7911,
+     "light (10 feed loads)": 3.7861,
+     "ordinary (40)": 15.1443
+    },
+    "usd_per_feed_load": 0.37861,
+    "usd_per_feed_load_cached_cold": 0.37861,
+    "usd_per_feed_load_cached_warm": 0.37861
+   },
+   "system_tokens": 0
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 1244970,
+     "light (10 feed loads)": 82998,
+     "ordinary (40)": 331992
+    },
+    "tokens_per_feed_load": 8300,
+    "usd_per_day": {
+     "heavy (150)": 27.9668,
+     "light (10 feed loads)": 1.8645,
+     "ordinary (40)": 7.4578
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 27.9668,
+     "light (10 feed loads)": 1.8645,
+     "ordinary (40)": 7.4578
+    },
+    "usd_per_feed_load": 0.18645,
+    "usd_per_feed_load_cached_cold": 0.18645,
+    "usd_per_feed_load_cached_warm": 0.18645
+   },
+   "cache_engaged": false,
+   "cache_measured": false,
+   "confirmations_per_item": 0.135,
+   "items": 198,
+   "model": "claude-fable-5-2",
+   "set": "s10",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 1807110,
+     "light (10 feed loads)": 120474,
+     "ordinary (40)": 481896
+    },
+    "tokens_per_feed_load": 12047,
+    "usd_per_day": {
+     "heavy (150)": 36.9142,
+     "light (10 feed loads)": 2.4609,
+     "ordinary (40)": 9.8438
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 36.9142,
+     "light (10 feed loads)": 2.4609,
+     "ordinary (40)": 9.8438
+    },
+    "usd_per_feed_load": 0.24609,
+    "usd_per_feed_load_cached_cold": 0.24609,
+    "usd_per_feed_load_cached_warm": 0.24609
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 4204305,
+     "light (10 feed loads)": 280287,
+     "ordinary (40)": 1121148
+    },
+    "tokens_per_feed_load": 28029,
+    "usd_per_day": {
+     "heavy (150)": 64.2224,
+     "light (10 feed loads)": 4.2815,
+     "ordinary (40)": 17.126
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 64.2224,
+     "light (10 feed loads)": 4.2815,
+     "ordinary (40)": 17.126
+    },
+    "usd_per_feed_load": 0.42815,
+    "usd_per_feed_load_cached_cold": 0.42815,
+    "usd_per_feed_load_cached_warm": 0.42815
+   },
+   "system_tokens": 0
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 930285,
+     "light (10 feed loads)": 62019,
+     "ordinary (40)": 248076
+    },
+    "tokens_per_feed_load": 6202,
+    "usd_per_day": {
+     "heavy (150)": 23.6925,
+     "light (10 feed loads)": 1.5795,
+     "ordinary (40)": 6.318
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 23.6925,
+     "light (10 feed loads)": 1.5795,
+     "ordinary (40)": 6.318
+    },
+    "usd_per_feed_load": 0.15795,
+    "usd_per_feed_load_cached_cold": 0.15795,
+    "usd_per_feed_load_cached_warm": 0.15795
+   },
+   "cache_engaged": false,
+   "cache_measured": false,
+   "confirmations_per_item": 0.45,
+   "items": 40,
+   "model": "claude-fable-5",
+   "set": "s2",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 2692845,
+     "light (10 feed loads)": 179523,
+     "ordinary (40)": 718092
+    },
+    "tokens_per_feed_load": 17952,
+    "usd_per_day": {
+     "heavy (150)": 55.3726,
+     "light (10 feed loads)": 3.6915,
+     "ordinary (40)": 14.766
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 55.3726,
+     "light (10 feed loads)": 3.6915,
+     "ordinary (40)": 14.766
+    },
+    "usd_per_feed_load": 0.36915,
+    "usd_per_feed_load_cached_cold": 0.36915,
+    "usd_per_feed_load_cached_warm": 0.36915
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 3955635,
+     "light (10 feed loads)": 263709,
+     "ordinary (40)": 1054836
+    },
+    "tokens_per_feed_load": 26371,
+    "usd_per_day": {
+     "heavy (150)": 71.7255,
+     "light (10 feed loads)": 4.7817,
+     "ordinary (40)": 19.1268
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 71.7255,
+     "light (10 feed loads)": 4.7817,
+     "ordinary (40)": 19.1268
+    },
+    "usd_per_feed_load": 0.47817,
+    "usd_per_feed_load_cached_cold": 0.47817,
+    "usd_per_feed_load_cached_warm": 0.47817
+   },
+   "system_tokens": 0
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 741960,
+     "light (10 feed loads)": 49464,
+     "ordinary (40)": 197856
+    },
+    "tokens_per_feed_load": 4946,
+    "usd_per_day": {
+     "heavy (150)": 1.8746,
+     "light (10 feed loads)": 0.125,
+     "ordinary (40)": 0.4999
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 1.8746,
+     "light (10 feed loads)": 0.125,
+     "ordinary (40)": 0.4999
+    },
+    "usd_per_feed_load": 0.0125,
+    "usd_per_feed_load_cached_cold": 0.0125,
+    "usd_per_feed_load_cached_warm": 0.0125
+   },
+   "cache_engaged": false,
+   "cache_measured": true,
+   "confirmations_per_item": 0.223,
+   "items": 100,
+   "model": "claude-haiku-4-5-20251001",
+   "set": "s5",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 1336905,
+     "light (10 feed loads)": 89127,
+     "ordinary (40)": 356508
+    },
+    "tokens_per_feed_load": 8913,
+    "usd_per_day": {
+     "heavy (150)": 2.837,
+     "light (10 feed loads)": 0.1891,
+     "ordinary (40)": 0.7565
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 2.837,
+     "light (10 feed loads)": 0.1891,
+     "ordinary (40)": 0.7565
+    },
+    "usd_per_feed_load": 0.01891,
+    "usd_per_feed_load_cached_cold": 0.01891,
+    "usd_per_feed_load_cached_warm": 0.01891
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 2749140,
+     "light (10 feed loads)": 183276,
+     "ordinary (40)": 733104
+    },
+    "tokens_per_feed_load": 18328,
+    "usd_per_day": {
+     "heavy (150)": 4.5081,
+     "light (10 feed loads)": 0.3005,
+     "ordinary (40)": 1.2022
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 4.5081,
+     "light (10 feed loads)": 0.3005,
+     "ordinary (40)": 1.2022
+    },
+    "usd_per_feed_load": 0.03005,
+    "usd_per_feed_load_cached_cold": 0.03005,
+    "usd_per_feed_load_cached_warm": 0.03005
+   },
+   "system_tokens": 0
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 1204470,
+     "light (10 feed loads)": 80298,
+     "ordinary (40)": 321192
+    },
+    "tokens_per_feed_load": 8030,
+    "usd_per_day": {
+     "heavy (150)": 0.3538,
+     "light (10 feed loads)": 0.0236,
+     "ordinary (40)": 0.0943
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 0.3412,
+     "light (10 feed loads)": 0.0227,
+     "ordinary (40)": 0.091
+    },
+    "usd_per_feed_load": 0.00236,
+    "usd_per_feed_load_cached_cold": 0.00235,
+    "usd_per_feed_load_cached_warm": 0.00227
+   },
+   "cache_engaged": true,
+   "cache_measured": true,
+   "confirmations_per_item": 0.125,
+   "items": 1136,
+   "model": "claude-haiku-5-5",
+   "set": "core",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 1722060,
+     "light (10 feed loads)": 114804,
+     "ordinary (40)": 459216
+    },
+    "tokens_per_feed_load": 11480,
+    "usd_per_day": {
+     "heavy (150)": 0.4527,
+     "light (10 feed loads)": 0.0302,
+     "ordinary (40)": 0.1207
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 0.4085,
+     "light (10 feed loads)": 0.0272,
+     "ordinary (40)": 0.1089
+    },
+    "usd_per_feed_load": 0.00302,
+    "usd_per_feed_load_cached_cold": 0.0028,
+    "usd_per_feed_load_cached_warm": 0.00272
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 4280040,
+     "light (10 feed loads)": 285336,
+     "ordinary (40)": 1141344
+    },
+    "tokens_per_feed_load": 28534,
+    "usd_per_day": {
+     "heavy (150)": 0.8635,
+     "light (10 feed loads)": 0.0576,
+     "ordinary (40)": 0.2303
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 0.6106,
+     "light (10 feed loads)": 0.0407,
+     "ordinary (40)": 0.1628
+    },
+    "usd_per_feed_load": 0.00576,
+    "usd_per_feed_load_cached_cold": 0.00415,
+    "usd_per_feed_load_cached_warm": 0.00407
+   },
+   "system_tokens": 694
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 682830,
+     "light (10 feed loads)": 45522,
+     "ordinary (40)": 182088
+    },
+    "tokens_per_feed_load": 4552,
+    "usd_per_day": {
+     "heavy (150)": 8.9819,
+     "light (10 feed loads)": 0.5988,
+     "ordinary (40)": 2.3952
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 8.9819,
+     "light (10 feed loads)": 0.5988,
+     "ordinary (40)": 2.3952
+    },
+    "usd_per_feed_load": 0.05988,
+    "usd_per_feed_load_cached_cold": 0.05988,
+    "usd_per_feed_load_cached_warm": 0.05988
+   },
+   "cache_engaged": false,
+   "cache_measured": false,
+   "confirmations_per_item": 0.4,
+   "items": 40,
+   "model": "claude-opus-4-5-20251101",
+   "set": "s2",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 1746360,
+     "light (10 feed loads)": 116424,
+     "ordinary (40)": 465696
+    },
+    "tokens_per_feed_load": 11642,
+    "usd_per_day": {
+     "heavy (150)": 17.5076,
+     "light (10 feed loads)": 1.1672,
+     "ordinary (40)": 4.6687
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 17.5076,
+     "light (10 feed loads)": 1.1672,
+     "ordinary (40)": 4.6687
+    },
+    "usd_per_feed_load": 0.11672,
+    "usd_per_feed_load_cached_cold": 0.11672,
+    "usd_per_feed_load_cached_warm": 0.11672
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 2661255,
+     "light (10 feed loads)": 177417,
+     "ordinary (40)": 709668
+    },
+    "tokens_per_feed_load": 17742,
+    "usd_per_day": {
+     "heavy (150)": 21.0797,
+     "light (10 feed loads)": 1.4053,
+     "ordinary (40)": 5.6213
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 21.0797,
+     "light (10 feed loads)": 1.4053,
+     "ordinary (40)": 5.6213
+    },
+    "usd_per_feed_load": 0.14053,
+    "usd_per_feed_load_cached_cold": 0.14053,
+    "usd_per_feed_load_cached_warm": 0.14053
+   },
+   "system_tokens": 0
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 701055,
+     "light (10 feed loads)": 46737,
+     "ordinary (40)": 186948
+    },
+    "tokens_per_feed_load": 4674,
+    "usd_per_day": {
+     "heavy (150)": 9.4259,
+     "light (10 feed loads)": 0.6284,
+     "ordinary (40)": 2.5136
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 9.4259,
+     "light (10 feed loads)": 0.6284,
+     "ordinary (40)": 2.5136
+    },
+    "usd_per_feed_load": 0.06284,
+    "usd_per_feed_load_cached_cold": 0.06284,
+    "usd_per_feed_load_cached_warm": 0.06284
+   },
+   "cache_engaged": false,
+   "cache_measured": false,
+   "confirmations_per_item": 0.425,
+   "items": 40,
+   "model": "claude-opus-4-6",
+   "set": "s2",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 1826145,
+     "light (10 feed loads)": 121743,
+     "ordinary (40)": 486972
+    },
+    "tokens_per_feed_load": 12174,
+    "usd_per_day": {
+     "heavy (150)": 18.3455,
+     "light (10 feed loads)": 1.223,
+     "ordinary (40)": 4.8921
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 18.3455,
+     "light (10 feed loads)": 1.223,
+     "ordinary (40)": 4.8921
+    },
+    "usd_per_feed_load": 0.1223,
+    "usd_per_feed_load_cached_cold": 0.1223,
+    "usd_per_feed_load_cached_warm": 0.1223
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 2688390,
+     "light (10 feed loads)": 179226,
+     "ordinary (40)": 716904
+    },
+    "tokens_per_feed_load": 17923,
+    "usd_per_day": {
+     "heavy (150)": 21.6822,
+     "light (10 feed loads)": 1.4455,
+     "ordinary (40)": 5.7819
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 21.6822,
+     "light (10 feed loads)": 1.4455,
+     "ordinary (40)": 5.7819
+    },
+    "usd_per_feed_load": 0.14455,
+    "usd_per_feed_load_cached_cold": 0.14455,
+    "usd_per_feed_load_cached_warm": 0.14455
+   },
+   "system_tokens": 0
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 883305,
+     "light (10 feed loads)": 58887,
+     "ordinary (40)": 235548
+    },
+    "tokens_per_feed_load": 5889,
+    "usd_per_day": {
+     "heavy (150)": 10.6498,
+     "light (10 feed loads)": 0.71,
+     "ordinary (40)": 2.84
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 10.6498,
+     "light (10 feed loads)": 0.71,
+     "ordinary (40)": 2.84
+    },
+    "usd_per_feed_load": 0.071,
+    "usd_per_feed_load_cached_cold": 0.071,
+    "usd_per_feed_load_cached_warm": 0.071
+   },
+   "cache_engaged": false,
+   "cache_measured": false,
+   "confirmations_per_item": 0.5,
+   "items": 40,
+   "model": "claude-opus-4-7",
+   "set": "s2",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 2661255,
+     "light (10 feed loads)": 177417,
+     "ordinary (40)": 709668
+    },
+    "tokens_per_feed_load": 17742,
+    "usd_per_day": {
+     "heavy (150)": 23.4984,
+     "light (10 feed loads)": 1.5666,
+     "ordinary (40)": 6.2662
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 23.4984,
+     "light (10 feed loads)": 1.5666,
+     "ordinary (40)": 6.2662
+    },
+    "usd_per_feed_load": 0.15666,
+    "usd_per_feed_load_cached_cold": 0.15666,
+    "usd_per_feed_load_cached_warm": 0.15666
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 3566025,
+     "light (10 feed loads)": 237735,
+     "ordinary (40)": 950940
+    },
+    "tokens_per_feed_load": 23774,
+    "usd_per_day": {
+     "heavy (150)": 25.7175,
+     "light (10 feed loads)": 1.7145,
+     "ordinary (40)": 6.858
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 25.7175,
+     "light (10 feed loads)": 1.7145,
+     "ordinary (40)": 6.858
+    },
+    "usd_per_feed_load": 0.17145,
+    "usd_per_feed_load_cached_cold": 0.17145,
+    "usd_per_feed_load_cached_warm": 0.17145
+   },
+   "system_tokens": 0
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 886140,
+     "light (10 feed loads)": 59076,
+     "ordinary (40)": 236304
+    },
+    "tokens_per_feed_load": 5908,
+    "usd_per_day": {
+     "heavy (150)": 10.7452,
+     "light (10 feed loads)": 0.7163,
+     "ordinary (40)": 2.8654
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 10.7452,
+     "light (10 feed loads)": 0.7163,
+     "ordinary (40)": 2.8654
+    },
+    "usd_per_feed_load": 0.07163,
+    "usd_per_feed_load_cached_cold": 0.07163,
+    "usd_per_feed_load_cached_warm": 0.07163
+   },
+   "cache_engaged": false,
+   "cache_measured": true,
+   "confirmations_per_item": 0.317,
+   "items": 40,
+   "model": "claude-opus-4-8",
+   "set": "s2",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 2008395,
+     "light (10 feed loads)": 133893,
+     "ordinary (40)": 535572
+    },
+    "tokens_per_feed_load": 13389,
+    "usd_per_day": {
+     "heavy (150)": 18.8382,
+     "light (10 feed loads)": 1.2559,
+     "ordinary (40)": 5.0235
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 18.8382,
+     "light (10 feed loads)": 1.2559,
+     "ordinary (40)": 5.0235
+    },
+    "usd_per_feed_load": 0.12559,
+    "usd_per_feed_load_cached_cold": 0.12559,
+    "usd_per_feed_load_cached_warm": 0.12559
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 3538080,
+     "light (10 feed loads)": 235872,
+     "ordinary (40)": 943488
+    },
+    "tokens_per_feed_load": 23587,
+    "usd_per_day": {
+     "heavy (150)": 25.4273,
+     "light (10 feed loads)": 1.6952,
+     "ordinary (40)": 6.7806
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 25.4273,
+     "light (10 feed loads)": 1.6952,
+     "ordinary (40)": 6.7806
+    },
+    "usd_per_feed_load": 0.16951,
+    "usd_per_feed_load_cached_cold": 0.16951,
+    "usd_per_feed_load_cached_warm": 0.16951
+   },
+   "system_tokens": 0
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 1114560,
+     "light (10 feed loads)": 74304,
+     "ordinary (40)": 297216
+    },
+    "tokens_per_feed_load": 7430,
+    "usd_per_day": {
+     "heavy (150)": 11.6718,
+     "light (10 feed loads)": 0.7781,
+     "ordinary (40)": 3.1125
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 11.1378,
+     "light (10 feed loads)": 0.7425,
+     "ordinary (40)": 2.9701
+    },
+    "usd_per_feed_load": 0.07781,
+    "usd_per_feed_load_cached_cold": 0.07758,
+    "usd_per_feed_load_cached_warm": 0.07425
+   },
+   "cache_engaged": true,
+   "cache_measured": true,
+   "confirmations_per_item": 0.186,
+   "items": 546,
+   "model": "claude-opus-5-5",
+   "set": "s30",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 1871910,
+     "light (10 feed loads)": 124794,
+     "ordinary (40)": 499176
+    },
+    "tokens_per_feed_load": 12479,
+    "usd_per_day": {
+     "heavy (150)": 17.1946,
+     "light (10 feed loads)": 1.1463,
+     "ordinary (40)": 4.5852
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 14.6784,
+     "light (10 feed loads)": 0.9786,
+     "ordinary (40)": 3.9142
+    },
+    "usd_per_feed_load": 0.11463,
+    "usd_per_feed_load_cached_cold": 0.10119,
+    "usd_per_feed_load_cached_warm": 0.09786
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 4057695,
+     "light (10 feed loads)": 270513,
+     "ordinary (40)": 1082052
+    },
+    "tokens_per_feed_load": 27051,
+    "usd_per_day": {
+     "heavy (150)": 29.578,
+     "light (10 feed loads)": 1.9719,
+     "ordinary (40)": 7.8875
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 18.8974,
+     "light (10 feed loads)": 1.2598,
+     "ordinary (40)": 5.0393
+    },
+    "usd_per_feed_load": 0.19719,
+    "usd_per_feed_load_cached_cold": 0.12931,
+    "usd_per_feed_load_cached_warm": 0.12598
+   },
+   "system_tokens": 694
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 1105245,
+     "light (10 feed loads)": 73683,
+     "ordinary (40)": 294732
+    },
+    "tokens_per_feed_load": 7368,
+    "usd_per_day": {
+     "heavy (150)": 16.2177,
+     "light (10 feed loads)": 1.0812,
+     "ordinary (40)": 4.3247
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 16.2177,
+     "light (10 feed loads)": 1.0812,
+     "ordinary (40)": 4.3247
+    },
+    "usd_per_feed_load": 0.10812,
+    "usd_per_feed_load_cached_cold": 0.10812,
+    "usd_per_feed_load_cached_warm": 0.10812
+   },
+   "cache_engaged": false,
+   "cache_measured": false,
+   "confirmations_per_item": 0.483,
+   "items": 40,
+   "model": "claude-opus-5",
+   "set": "s2",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 2939085,
+     "light (10 feed loads)": 195939,
+     "ordinary (40)": 783756
+    },
+    "tokens_per_feed_load": 19594,
+    "usd_per_day": {
+     "heavy (150)": 31.7296,
+     "light (10 feed loads)": 2.1153,
+     "ordinary (40)": 8.4612
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 31.7296,
+     "light (10 feed loads)": 2.1153,
+     "ordinary (40)": 8.4612
+    },
+    "usd_per_feed_load": 0.21153,
+    "usd_per_feed_load_cached_cold": 0.21153,
+    "usd_per_feed_load_cached_warm": 0.21153
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 3821985,
+     "light (10 feed loads)": 254799,
+     "ordinary (40)": 1019196
+    },
+    "tokens_per_feed_load": 25480,
+    "usd_per_day": {
+     "heavy (150)": 32.5223,
+     "light (10 feed loads)": 2.1682,
+     "ordinary (40)": 8.6726
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 32.5223,
+     "light (10 feed loads)": 2.1682,
+     "ordinary (40)": 8.6726
+    },
+    "usd_per_feed_load": 0.21682,
+    "usd_per_feed_load_cached_cold": 0.21682,
+    "usd_per_feed_load_cached_warm": 0.21682
+   },
+   "system_tokens": 0
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 719685,
+     "light (10 feed loads)": 47979,
+     "ordinary (40)": 191916
+    },
+    "tokens_per_feed_load": 4798,
+    "usd_per_day": {
+     "heavy (150)": 5.2899,
+     "light (10 feed loads)": 0.3527,
+     "ordinary (40)": 1.4106
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 5.2899,
+     "light (10 feed loads)": 0.3527,
+     "ordinary (40)": 1.4106
+    },
+    "usd_per_feed_load": 0.03527,
+    "usd_per_feed_load_cached_cold": 0.03527,
+    "usd_per_feed_load_cached_warm": 0.03527
+   },
+   "cache_engaged": false,
+   "cache_measured": false,
+   "confirmations_per_item": 0.197,
+   "items": 100,
+   "model": "claude-sonnet-4-5-20250929",
+   "set": "s5",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 1241730,
+     "light (10 feed loads)": 82782,
+     "ordinary (40)": 331128
+    },
+    "tokens_per_feed_load": 8278,
+    "usd_per_day": {
+     "heavy (150)": 7.7788,
+     "light (10 feed loads)": 0.5186,
+     "ordinary (40)": 2.0743
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 7.7788,
+     "light (10 feed loads)": 0.5186,
+     "ordinary (40)": 2.0743
+    },
+    "usd_per_feed_load": 0.05186,
+    "usd_per_feed_load_cached_cold": 0.05186,
+    "usd_per_feed_load_cached_warm": 0.05186
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 2694465,
+     "light (10 feed loads)": 179631,
+     "ordinary (40)": 718524
+    },
+    "tokens_per_feed_load": 17963,
+    "usd_per_day": {
+     "heavy (150)": 12.704,
+     "light (10 feed loads)": 0.8469,
+     "ordinary (40)": 3.3877
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 12.704,
+     "light (10 feed loads)": 0.8469,
+     "ordinary (40)": 3.3877
+    },
+    "usd_per_feed_load": 0.08469,
+    "usd_per_feed_load_cached_cold": 0.08469,
+    "usd_per_feed_load_cached_warm": 0.08469
+   },
+   "system_tokens": 0
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 752895,
+     "light (10 feed loads)": 50193,
+     "ordinary (40)": 200772
+    },
+    "tokens_per_feed_load": 5019,
+    "usd_per_day": {
+     "heavy (150)": 5.785,
+     "light (10 feed loads)": 0.3857,
+     "ordinary (40)": 1.5427
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 5.785,
+     "light (10 feed loads)": 0.3857,
+     "ordinary (40)": 1.5427
+    },
+    "usd_per_feed_load": 0.03857,
+    "usd_per_feed_load_cached_cold": 0.03857,
+    "usd_per_feed_load_cached_warm": 0.03857
+   },
+   "cache_engaged": false,
+   "cache_measured": false,
+   "confirmations_per_item": 0.233,
+   "items": 100,
+   "model": "claude-sonnet-4-6",
+   "set": "s5",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 1379430,
+     "light (10 feed loads)": 91962,
+     "ordinary (40)": 367848
+    },
+    "tokens_per_feed_load": 9196,
+    "usd_per_day": {
+     "heavy (150)": 8.8348,
+     "light (10 feed loads)": 0.589,
+     "ordinary (40)": 2.3559
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 8.8348,
+     "light (10 feed loads)": 0.589,
+     "ordinary (40)": 2.3559
+    },
+    "usd_per_feed_load": 0.0589,
+    "usd_per_feed_load_cached_cold": 0.0589,
+    "usd_per_feed_load_cached_warm": 0.0589
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 2725650,
+     "light (10 feed loads)": 181710,
+     "ordinary (40)": 726840
+    },
+    "tokens_per_feed_load": 18171,
+    "usd_per_day": {
+     "heavy (150)": 13.1187,
+     "light (10 feed loads)": 0.8746,
+     "ordinary (40)": 3.4983
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 13.1187,
+     "light (10 feed loads)": 0.8746,
+     "ordinary (40)": 3.4983
+    },
+    "usd_per_feed_load": 0.08746,
+    "usd_per_feed_load_cached_cold": 0.08746,
+    "usd_per_feed_load_cached_warm": 0.08746
+   },
+   "system_tokens": 0
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 1016550,
+     "light (10 feed loads)": 67770,
+     "ordinary (40)": 271080
+    },
+    "tokens_per_feed_load": 6777,
+    "usd_per_day": {
+     "heavy (150)": 5.1964,
+     "light (10 feed loads)": 0.3464,
+     "ordinary (40)": 1.3857
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 4.9294,
+     "light (10 feed loads)": 0.3286,
+     "ordinary (40)": 1.3145
+    },
+    "usd_per_feed_load": 0.03464,
+    "usd_per_feed_load_cached_cold": 0.03453,
+    "usd_per_feed_load_cached_warm": 0.03286
+   },
+   "cache_engaged": true,
+   "cache_measured": true,
+   "confirmations_per_item": 0.138,
+   "items": 1136,
+   "model": "claude-sonnet-5-5",
+   "set": "core",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 1545885,
+     "light (10 feed loads)": 103059,
+     "ordinary (40)": 412236
+    },
+    "tokens_per_feed_load": 10306,
+    "usd_per_day": {
+     "heavy (150)": 6.9333,
+     "light (10 feed loads)": 0.4622,
+     "ordinary (40)": 1.8489
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 5.9298,
+     "light (10 feed loads)": 0.3953,
+     "ordinary (40)": 1.5813
+    },
+    "usd_per_feed_load": 0.04622,
+    "usd_per_feed_load_cached_cold": 0.0412,
+    "usd_per_feed_load_cached_warm": 0.03953
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 3788370,
+     "light (10 feed loads)": 252558,
+     "ordinary (40)": 1010232
+    },
+    "tokens_per_feed_load": 25256,
+    "usd_per_day": {
+     "heavy (150)": 12.3531,
+     "light (10 feed loads)": 0.8235,
+     "ordinary (40)": 3.2942
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 7.0127,
+     "light (10 feed loads)": 0.4675,
+     "ordinary (40)": 1.8701
+    },
+    "usd_per_feed_load": 0.08235,
+    "usd_per_feed_load_cached_cold": 0.04842,
+    "usd_per_feed_load_cached_warm": 0.04675
+   },
+   "system_tokens": 694
+  },
+  {
+   "batch": {
+    "tokens_per_day": {
+     "heavy (150)": 1011285,
+     "light (10 feed loads)": 67419,
+     "ordinary (40)": 269676
+    },
+    "tokens_per_feed_load": 6742,
+    "usd_per_day": {
+     "heavy (150)": 4.8626,
+     "light (10 feed loads)": 0.3242,
+     "ordinary (40)": 1.2967
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 4.8626,
+     "light (10 feed loads)": 0.3242,
+     "ordinary (40)": 1.2967
+    },
+    "usd_per_feed_load": 0.03242,
+    "usd_per_feed_load_cached_cold": 0.03242,
+    "usd_per_feed_load_cached_warm": 0.03242
+   },
+   "cache_engaged": false,
+   "cache_measured": false,
+   "confirmations_per_item": 0.17,
+   "items": 100,
+   "model": "claude-sonnet-5",
+   "set": "s5",
+   "shipped": {
+    "tokens_per_day": {
+     "heavy (150)": 1621215,
+     "light (10 feed loads)": 108081,
+     "ordinary (40)": 432324
+    },
+    "tokens_per_feed_load": 10808,
+    "usd_per_day": {
+     "heavy (150)": 6.6763,
+     "light (10 feed loads)": 0.4451,
+     "ordinary (40)": 1.7804
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 6.6763,
+     "light (10 feed loads)": 0.4451,
+     "ordinary (40)": 1.7804
+    },
+    "usd_per_feed_load": 0.04451,
+    "usd_per_feed_load_cached_cold": 0.04451,
+    "usd_per_feed_load_cached_warm": 0.04451
+   },
+   "solo": {
+    "tokens_per_day": {
+     "heavy (150)": 3638520,
+     "light (10 feed loads)": 242568,
+     "ordinary (40)": 970272
+    },
+    "tokens_per_feed_load": 24257,
+    "usd_per_day": {
+     "heavy (150)": 10.6675,
+     "light (10 feed loads)": 0.7112,
+     "ordinary (40)": 2.8447
+    },
+    "usd_per_day_cached_warm": {
+     "heavy (150)": 10.6675,
+     "light (10 feed loads)": 0.7112,
+     "ordinary (40)": 2.8447
+    },
+    "usd_per_feed_load": 0.07112,
+    "usd_per_feed_load_cached_cold": 0.07112,
+    "usd_per_feed_load_cached_warm": 0.07112
+   },
+   "system_tokens": 0
+  }
+ ]
+}

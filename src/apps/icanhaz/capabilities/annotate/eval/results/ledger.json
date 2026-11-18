@@ -1,0 +1,267 @@
+{
+ "by": {
+  "caching|claude-haiku-4-5-20251001": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 42,
+   "in": 26441,
+   "out": 7156,
+   "retried": 0,
+   "usd": 0.0622
+  },
+  "caching|claude-haiku-5-5": {
+   "cache_read": 825860,
+   "cache_write": 694,
+   "calls": 1191,
+   "in": 238987,
+   "out": 468890,
+   "retried": 55,
+   "usd": 0.2667
+  },
+  "caching|claude-opus-4-8": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 42,
+   "in": 36760,
+   "out": 6848,
+   "retried": 0,
+   "usd": 0.355
+  },
+  "caching|claude-opus-5-5": {
+   "cache_read": 28454,
+   "cache_write": 694,
+   "calls": 42,
+   "in": 7696,
+   "out": 11688,
+   "retried": 0,
+   "usd": 0.2737
+  },
+  "caching|claude-sonnet-5-5": {
+   "cache_read": 28454,
+   "cache_write": 694,
+   "calls": 42,
+   "in": 7696,
+   "out": 9465,
+   "retried": 0,
+   "usd": 0.1146
+  },
+  "hostile|claude-fable-5-2": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 177,
+   "in": 333504,
+   "out": 266105,
+   "retried": 22,
+   "usd": 13.3122
+  },
+  "hostile|claude-haiku-5-5": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 2259,
+   "in": 4316052,
+   "out": 3209130,
+   "retried": 421,
+   "usd": 2.0361
+  },
+  "hostile|claude-opus-5-5": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 354,
+   "in": 667008,
+   "out": 445241,
+   "retried": 99,
+   "usd": 11.5729
+  },
+  "hostile|claude-sonnet-5-5": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 789,
+   "in": 1482405,
+   "out": 851241,
+   "retried": 226,
+   "usd": 11.4772
+  },
+  "judge|claude-fable-5": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 42,
+   "in": 36760,
+   "out": 11496,
+   "retried": 10,
+   "usd": 0.9424
+  },
+  "judge|claude-fable-5-1": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 42,
+   "in": 36844,
+   "out": 8790,
+   "retried": 16,
+   "usd": 0.8079
+  },
+  "judge|claude-fable-5-2": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 624,
+   "in": 576480,
+   "out": 222731,
+   "retried": 213,
+   "usd": 13.5211
+  },
+  "judge|claude-haiku-4-5-20251001": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 315,
+   "in": 205053,
+   "out": 53548,
+   "retried": 97,
+   "usd": 0.4728
+  },
+  "judge|claude-haiku-5-5": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 24442,
+   "in": 25594018,
+   "out": 11627854,
+   "retried": 4346,
+   "usd": 8.3732
+  },
+  "judge|claude-opus-4-5-20251101": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 42,
+   "in": 26441,
+   "out": 6588,
+   "retried": 17,
+   "usd": 0.2969
+  },
+  "judge|claude-opus-4-6": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 42,
+   "in": 26483,
+   "out": 6993,
+   "retried": 16,
+   "usd": 0.3072
+  },
+  "judge|claude-opus-4-7": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 126,
+   "in": 110910,
+   "out": 20920,
+   "retried": 35,
+   "usd": 1.0776
+  },
+  "judge|claude-opus-4-8": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 126,
+   "in": 110280,
+   "out": 20815,
+   "retried": 42,
+   "usd": 1.0718
+  },
+  "judge|claude-opus-5": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 126,
+   "in": 110280,
+   "out": 35710,
+   "retried": 24,
+   "usd": 1.4442
+  },
+  "judge|claude-opus-5-5": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 1728,
+   "in": 1572096,
+   "out": 519647,
+   "retried": 501,
+   "usd": 16.6813
+  },
+  "judge|claude-sonnet-4-5-20250929": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 315,
+   "in": 205053,
+   "out": 47848,
+   "retried": 91,
+   "usd": 1.3329
+  },
+  "judge|claude-sonnet-4-6": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 315,
+   "in": 205368,
+   "out": 52278,
+   "retried": 85,
+   "usd": 1.4003
+  },
+  "judge|claude-sonnet-5": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 315,
+   "in": 286734,
+   "out": 57691,
+   "retried": 74,
+   "usd": 1.1504
+  },
+  "judge|claude-sonnet-5-5": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 5039,
+   "in": 4434801,
+   "out": 1123897,
+   "retried": 1288,
+   "usd": 20.1086
+  },
+  "pilot|claude-fable-5-2": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 42,
+   "in": 37767,
+   "out": 15603,
+   "retried": 0,
+   "usd": 0.9263
+  },
+  "pilot|claude-haiku-5-5": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 42,
+   "in": 37767,
+   "out": 15383,
+   "retried": 0,
+   "usd": 0.0115
+  },
+  "pilot|claude-opus-5-5": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 42,
+   "in": 37767,
+   "out": 12159,
+   "retried": 0,
+   "usd": 0.3942
+  },
+  "pilot|claude-sonnet-5-5": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "calls": 42,
+   "in": 37767,
+   "out": 9669,
+   "retried": 0,
+   "usd": 0.1722
+  },
+  "reference|claude-fable-5-2": {
+   "cache_read": 3306466,
+   "cache_write": 20313,
+   "calls": 5093,
+   "in": 530021,
+   "out": 1070637,
+   "retried": 1055,
+   "usd": 47.9302
+  }
+ },
+ "calls": 43838,
+ "total_usd": 157.8936
+}

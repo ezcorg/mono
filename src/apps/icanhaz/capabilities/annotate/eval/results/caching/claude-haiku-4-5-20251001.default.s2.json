@@ -1,0 +1,66 @@
+{
+ "batch": {
+  "calls": 2,
+  "calls_that_read_the_cache": 0,
+  "calls_that_wrote_it": 0,
+  "latency_marked": {
+   "max": 15594,
+   "p50": 15594,
+   "p90": 15594
+  },
+  "latency_plain": {
+   "max": 13098,
+   "p50": 13098,
+   "p90": 13098
+  },
+  "marked": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "in": 3997,
+   "out": 2889,
+   "usd": 0.01844
+  },
+  "plain": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "in": 3997,
+   "out": 2792,
+   "usd": 0.01796
+  },
+  "same_action_pct": 90.0
+ },
+ "items": 40,
+ "model": "claude-haiku-4-5-20251001",
+ "rubric": "default",
+ "set": "s2",
+ "solo": {
+  "calls": 40,
+  "calls_that_read_the_cache": 0,
+  "calls_that_wrote_it": 0,
+  "latency_marked": {
+   "max": 2232,
+   "p50": 1551,
+   "p90": 1764
+  },
+  "latency_plain": {
+   "max": 1849,
+   "p50": 1544,
+   "p90": 1740
+  },
+  "marked": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "in": 22444,
+   "out": 4267,
+   "usd": 0.04378
+  },
+  "plain": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "in": 22444,
+   "out": 4107,
+   "usd": 0.04298
+  },
+  "same_action_pct": 97.5
+ }
+}
