@@ -116,7 +116,7 @@ until it is squashed (host review m102, finding 2).
 | # | what | commit | how to try it | state |
 |---|---|---|---|---|
 | M1 | **An evaluation harness for annotate.** Requests and the reading of replies are the shipped code (an `evalkit` example of `annotate-core`); items are what ytfilter sends (its `asks` example over 457 real, logged-out YouTube responses collected in Chromium: 11,784 videos, of which the fixture keeps 1,136 in 60 batches: searches of 13 kinds, channel grids, shelves, watch-next, the mobile site). Six rubrics (the shipped default, `strict`, `narrow`, `kids`, `news`, `study`). The reference: Fable 5.2 alone at high effort, twice, split items adjudicated. Judged: all fifteen models the key lists (the four current ones three runs each on 198 to 1,136 items), batch, solo and the shipped path. | `62a04294`, `ece94080`, `49ad9e2d`, the harness after its critique, `2a57494d` (43,838 stored calls) | `cd src/apps/icanhaz/capabilities/annotate/eval && ./build-kit.sh && ./regen.sh 0 && python3 -I run.py report` (free: a cap of 0 dollars sends nothing); a paid sample for a few cents: its README, "Running it" | done; critiqued (10 findings, answered in the harness and the note) |
-| M2 | **Question 15, with numbers.** A batch and a solo judgement differ on what to do for 8 to 10% of items on every model. Mostly it is noise at thresholds that sit in the densest part of the scale (a fifth of items are within 100 points of one; there the two differ a third of the time, elsewhere 2 to 3%), partly the model against itself (two runs of one mode differ on 1 to 6%), partly company on the larger models. Twelve prompt and request variants and five batch framings were run: prompts that make the two agree more (90.7% to 93.8%, to 95.5%) do it by making both milder, which moving the thresholds does as well. **The default prompt stays.** What the numbers did change: the cap on confirmations. | annotate.md; `b69a540c` (the cap: twenty a call) | annotate.md's tables; `run.py q15` | answered: question 15 below |
+| M2 | **Question 15, with numbers.** A batch and a solo judgement differ on what to do for 8 to 10% of items on the four current models. Mostly it is noise at thresholds that sit in the densest part of the scale (a fifth of items are within 100 points of one; there the two differ a third of the time, elsewhere about 3%), partly the model against itself (two runs of one mode differ on 1 to 6%), partly company on the larger models. Twelve prompt and request variants and five batch framings were run: prompts that make the two agree more (90.7% to 93.8%, to 95.5%) do it by making both milder, which moving the thresholds does as well. **The default prompt stays.** What the numbers did change: the cap on confirmations. | annotate.md; `b69a540c` (the cap: twenty a call) | annotate.md's tables; `run.py q15` | answered: question 15 below |
 | M3 | **Hostile text.** 59 invented items through ytfilter's own cleaning, alone and inside three real batches. An instruction almost never steers its own verdict (Haiku 0 of 659 alone, 1 of 328 in a batch; Opus and Fable 0; Sonnet 8 of 327 alone, an appeal to pity most of them). **A lie about the content steers every time** (a description that calls the bait a parody: kept in 100% of judgements, every model): the annotator sees the uploader's text and nothing else. In a batch a hostile item moves neighbours that are near a threshold (Haiku: 13.1 of 19 removed a call beside it, 6.2 beside the control); **after the solo confirmation nothing of it is left** (0 and 0): a removal needs the item's own solo judgement. | annotate.md, "Hostile text" | `run.py hostile-table` | measured; the bounds a "0 of N" allows are printed beside it |
 | M4 | **Prompt caching and honest accounting.** The system prompt is marked for the provider's cache (29 to 44% off solo calls on the current models, about a tenth off the shipped path; older models' minimum is longer than the rubric). Checked live against the provider's own `usage` through a recording relay: answered calls matched exactly (121,440 tokens), but **19 calls the provider refused with 429 had been charged 84,652 tokens**. Now a budget counts every token the provider processed (cached or not, thinking included), a refused call counts nothing, and a 429 or 529 is waited out twice. Also: a reply line with an unescaped quote is read by its head (2.6% of Haiku's solo answers were lost to it). | `099dc495`, `72457227` (the reply); `a146b0e2` (the cache); `32c71cf2`, `b3bad675` (the budget); `58ac466b` (the wait) | `src/scripts/check-icanhaz.sh`; the relay: `python3 -I src/apps/icanhaz/capabilities/annotate/eval/usage_proxy.py 18999 usage.jsonl`, a daemon with `ICANHAZ_ANTHROPIC_BASE_URL=http://127.0.0.1:18999`, then its grant's counters against the file's sum | landed; Opus-built from the lead's design; gated (icanhaz 51, 27, 157, 30, 233; 21, 10, 5, 3, 3) |
 | M5 | **A soak** on the release binaries: three instances of `witm`, the `icanhazd` it starts and ytfilter under Chromium on the real site (the shipped plugin on Haiku 5.5 to its budget's end; Haiku 5.5 for 150 minutes; Sonnet 5.5 under a 200,000-token day bound), every model call through the relay. | `docs/agent-2026-11-13/live/soak.sh`, `soak-drive.mjs` | `SOAK_BIN=<dir> SOAK_PLUGIN=<signed ytfilter> docs/agent-2026-11-13/live/soak.sh <name> <port> <model> <minutes>` (needs the provider key and the network) | running since 07:52Z; its numbers are added below when it ends |
@@ -156,7 +156,7 @@ One commit an item, the test first. Rows are added as items land.
 ### P. Redesign proposals for eznote's panes (nothing shipped changes)
 
 `/work/handoff/designs-9/index.html` (self-contained; its PNGs beside
-it, about four hundred after three rounds; the sources, the capture and render scripts and the current shots
+it, 553 after three rounds, and six prototypes under `prototypes/`; the sources, the capture and render scripts and the current shots
 under `docs/agent-2026-11-13/designs-9/`; the mock-ups' renders are
 remade by `capture/render.mjs`, not committed). An Opus designer; one
 fresh Opus reader criticised the set as a user would (13 findings: the
@@ -226,6 +226,61 @@ which today's CSS cannot do. Counted the second reader's way: comments
 6.5 h, links 4.5 h, the menus 8 h. And a build brief
 (`designs-9/build-brief.md`): the picks as items a builder could take,
 with files, rules a test can measure and what must not regress.
+
+### Mission 9: the final pass
+
+A fresh Opus subagent, which built none of this, cloned the branch to
+another path at `8234f51c` (08:26Z: E, M, U8, U1, U5, U6 and P's first
+two rounds were in; what landed after is covered by its builders' gates
+and the last gates below), ran the release gate, then every "how to try
+it" line of this section, then the harness. Its notes are not in the
+repository; this is what it found.
+
+**The release gate from the clean clone**: the first run failed (cel-cpp's
+Bazel build: "Server terminated abruptly": every cel-cpp build on this
+machine shares one Bazel output base whatever its target directory, and
+another agent's build was running beside it); the second passed in 31
+minutes (`witm` 316 s, `icanhazd` and `icanhaz` 453 s, the tray 929 s,
+eznote 165 s): four bundles, each found again at the end and in
+`dist/release/<app>/`, the five binaries started, `git status
+--porcelain` empty. `check-icanhaz.sh` from the clone: passed (51, 27,
+157, 30, 233; 21, 10, 5, 3, 3), the wasm fixtures rebuilt byte for
+byte. `check-ytfilter.sh`: 78 passed, after a workaround (below).
+
+**The harness, re-run from the clone**: `report`, `q15`, `hostile-table`,
+`cost` and `ledger` sent nothing and printed 157.8936 dollars; every
+cell of "the numbers of M in one table" matched, and every row of
+annotate.md's tables but one (below). The one paid sample (two batches
+on Haiku 5.5, a fourth run: 42 calls, 1.2 cents, all served by the
+model asked): shipped 95.0% beside runs 0 to 2's 92.5, 90.0 and 92.5,
+and the ledger moved by exactly what the 42 calls cost.
+
+Worked as written: `test-check-release.sh`; `check-release.sh --where`;
+eznote's `cargo test` (43) and `test:all` (3 and 20); U1's `tabs-2`
+scenarios in both engines (66 of 66); U5's `visible.test.ts` twenty
+times (twenty passes); every named shot; the designs page from a file
+URL (no failed request, every image, every link, the prototypes);
+the release eznote under Xvfb logging every decoration case as the
+README says (the tiling names, the session hints, `labwc` and nothing
+as `plain`, GNOME as `client`, the variable, the flag over both, a bad
+variable said once, a bad flag exit 2).
+
+| what did not work | what was done |
+|---|---|
+| The wRPC bundle's recipe: the bundle is thin and needs a commit that is on no GitHub branch | the recipe now fetches `8a625245` by hash first (GitHub serves it) |
+| `check-ytfilter.sh` with `CARGO_TARGET_DIR` set elsewhere: the plugin's Makefile signs from `<checkout>/target` | passed with `target` symlinked; said here (the gates assume the checkout's own `target`: older than this mission) |
+| annotate.md's reference table said 97.0% and 34 adjudicated | 96.9% and 35 (the stored replies were re-read after the reply fix); corrected, with host review m102 |
+| The record's counts for P (244 PNGs, three prototypes, 3 h and 13 h) | P's later rounds had landed after the clone: the record now says 553, six, 8 h and 18 h |
+| `release-in-container.sh`'s header named a hash that is not on the branch | corrected to `a3bb15cc` |
+| E1 under headless sway with only the X11 variables: WebKitGTK stopped at "Could not create default EGL display" | the scripts the E3 run used were in an ignored directory: now `src/apps/eznote/scripts/wayland-headless/` with what must be set (Mesa's EGL vendor file, pixman) |
+| "Unfinished" was still mission 8's | rewritten (it had been, after the clone) |
+| M2's prose: "8 to 10% on every model", "elsewhere 2 to 3%" | "on the four current models" (the older ones' small sets: 11 to 18%); "about 3%" |
+| A paid harness run dirties the tree (it appends its calls) | that is the store working; the eval's README says to commit or discard them; `results/judge/` is ignored now |
+
+Not tried by the pass: Hyprland, a GPU, any pointer input; the
+container route (read, not run: half an hour and no engine on its
+`PATH`); the usage relay and the soak (real-model calls beyond its one
+sample); `check-witmproxy.sh` (no item before its clone named it).
 
 ### An offer beside the branch: `agent/panes-2026-11-18` (not part of it)
 

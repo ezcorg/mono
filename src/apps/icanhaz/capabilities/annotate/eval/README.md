@@ -89,7 +89,9 @@ A call is keyed by the experiment, the model, the rubric, the mode, the
 run's number and digests of the system prompt and the user turn. A
 stored call is never sent again, so re-running a finished command costs
 nothing and rewrites its summary; changing the prompt (in `prompt.rs`)
-changes the digests, and the affected calls are sent anew. A failed
+changes the digests, and the affected calls are sent anew. A paid run appends its calls to
+`results/calls/<experiment>.<model>.jsonl` beside the gzipped ones:
+commit them (they are results) or discard them. A failed
 attempt (after eight tries with backoff) is written to
 `<experiment>.errors.jsonl`, never scored, and retried on the next run.
 An answer cut off or unreadable is counted as "no answer", which the

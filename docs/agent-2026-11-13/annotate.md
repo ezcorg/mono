@@ -1214,12 +1214,13 @@ to 336 items), and little else.
 | Fable 5.2 (198) | 8.9 | 2.0 / 1.7 | 22.1 | 31.3 / 2.6 | 3.3 / 2.1 | 0.0 / 0.0 | 15.0 / 10.0 |
 
 - **Mostly it is the threshold.** A batch and a solo judgement of the
-  same item differ on what to do for 8 to 10% of items on every model.
+  same item differ on what to do for 8 to 10% of items on the four
+  current models (11 to 18% on the older ones' small sets).
   The scores do not shift on average (the mean difference is within 30
   points of 1,000 on every label), but one judgement of an item varies
   from another by 70 to 125 points, and about a fifth of the items sit
   within 100 points of a threshold when judged alone: there the two
-  differ a third of the time, elsewhere 2 to 3%. Feed items often give
+  differ a third of the time, elsewhere about 3%. Feed items often give
   a title and nothing else (460 of the 1,136), the guidance says to
   keep such scores near the middle, and the middle is close under the
   thresholds.
