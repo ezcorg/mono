@@ -1126,58 +1126,75 @@ impl Applications {
     /// unused. The daemon calls this after restoring grants; `declare` after
     /// each new declaration.
     pub async fn prune(&self, app: &str) {
-        let removed: Vec<String> = {
+        let removed = {
             let mut state = self.state();
-            let current: HashSet<String> = state
-                .current_worlds(app)
+            self.forget_unused(&mut state, app)
+        };
+        self.delete_rows(app, removed).await;
+    }
+
+    /// What `prune` forgets, under `state`'s lock (and the grant store's,
+    /// taken here: the lock order allows it under `state`): every
+    /// declaration of a retired world ([`State::retired`]), and every one
+    /// that is not its world's current and that no live grant names; their
+    /// environments and routes with them. The digests forgotten, whose rows
+    /// the caller deletes once the lock is released
+    /// ([`Applications::delete_rows`]). `declare` calls it before it decides
+    /// anything (U3 fix 1), so no declare records beside a world that is
+    /// retired and not yet forgotten.
+    fn forget_unused(&self, state: &mut State, app: &str) -> Vec<String> {
+        let current: HashSet<String> = state
+            .current_worlds(app)
+            .into_iter()
+            .map(|d| d.digest.clone())
+            .collect();
+        let mut grants = self.store();
+        let unused: Vec<String> = {
+            let held = |d: &Declared| {
+                d.every_kind()
+                    .iter()
+                    .any(|k| grants.names_key(&provided_env_key(app, &d.digest, k)))
+            };
+            let Some(by_digest) = state.declarations.get(app) else {
+                return Vec::new();
+            };
+            // Each world asked once (U3 fix 6).
+            let worlds: HashSet<&str> = by_digest.values().map(|d| d.world.as_str()).collect();
+            let retired: HashSet<&str> = worlds
                 .into_iter()
-                .map(|d| d.digest.clone())
+                .filter(|world| state.retired(app, world, &held))
                 .collect();
-            let mut grants = self.store();
-            let unused: Vec<String> = {
-                let held = |d: &Declared| {
-                    d.every_kind()
-                        .iter()
-                        .any(|k| grants.names_key(&provided_env_key(app, &d.digest, k)))
-                };
-                let Some(by_digest) = state.declarations.get(app) else {
-                    return;
-                };
-                let worlds: HashSet<&str> = by_digest.values().map(|d| d.world.as_str()).collect();
-                let retired: HashSet<&str> = worlds
-                    .into_iter()
-                    .filter(|world| state.retired(app, world, &held))
-                    .collect();
-                // What no grant names and is not its world's current, and
-                // every declaration of a retired world (none of which a
-                // grant names).
-                by_digest
-                    .values()
-                    .filter(|d| {
-                        retired.contains(d.world.as_str())
-                            || (!current.contains(&d.digest) && !held(d))
-                    })
-                    .map(|d| d.digest.clone())
-                    .collect()
-            };
-            let Some(by_digest) = state.declarations.get_mut(app) else {
-                return;
-            };
-            for digest in &unused {
-                if let Some(d) = by_digest.remove(digest) {
-                    for k in d.every_kind() {
-                        grants.remove_environment(&provided_env_key(app, digest, &k));
-                    }
+            // What no grant names and is not its world's current, and every
+            // declaration of a retired world (none of which a grant names).
+            by_digest
+                .values()
+                .filter(|d| {
+                    retired.contains(d.world.as_str()) || (!current.contains(&d.digest) && !held(d))
+                })
+                .map(|d| d.digest.clone())
+                .collect()
+        };
+        let Some(by_digest) = state.declarations.get_mut(app) else {
+            return Vec::new();
+        };
+        for digest in &unused {
+            if let Some(d) = by_digest.remove(digest) {
+                for k in d.every_kind() {
+                    grants.remove_environment(&provided_env_key(app, digest, &k));
                 }
             }
-            drop(grants);
-            // A route to a forgotten declaration answers nothing already
-            // (`provider` wants a current one); this frees its WIT.
-            state.retain_routes(|r| r.app != app || !unused.contains(&r.digest));
-            unused
-        };
+        }
+        drop(grants);
+        // A route to a forgotten declaration answers nothing already
+        // (`provider` wants a current one); this frees its WIT.
+        state.retain_routes(|r| r.app != app || !unused.contains(&r.digest));
+        unused
+    }
+
+    /// Delete the stored rows of `app`'s forgotten declarations `digests`.
+    async fn delete_rows(&self, app: &str, digests: Vec<String>) {
         if let Some(db) = self.db() {
-            for digest in removed {
+            for digest in digests {
                 let key = format!("appdecl:{app}:{digest}");
                 if let Err(err) = db.state_delete("broker", &key).await {
                     tracing::warn!(?err, key, "could not delete an unused declaration");
@@ -2197,8 +2214,30 @@ impl<C: AsOrigin + Send + Sync + 'static>
         // Check, install and record under one lock: two identical declares
         // racing must not both install (one would replace the membrane the
         // other's first grant is minted under).
+        let forgotten;
         let decl = {
             let mut state = self.state();
+            // First, what is retired or unused is forgotten (U3 fix 1),
+            // under this lock: a world retired since the last prune (its
+            // last grant revoked) cannot own a name again by what this
+            // declare withdraws, nor be declared again in its old slot
+            // past the bound (fix 2).
+            forgotten = self.forget_unused(&mut state, &app);
+            // The worlds counted toward the bound: every world kept now,
+            // none retired. Asked in both arms below: the same bytes of a
+            // world not counted are a new world's (fix 2).
+            let counted: HashSet<String> = state
+                .declarations
+                .get(&app)
+                .into_iter()
+                .flat_map(HashMap::values)
+                .map(|d| d.world.clone())
+                .collect();
+            if !counted.contains(world.as_str()) && counted.len() >= MAX_CURRENT_WORLDS {
+                return Ok(Err(Denied::Unsupported(format!(
+                    "an application declares at most {MAX_CURRENT_WORLDS} worlds"
+                ))));
+            }
             // The same bytes declared again: nothing new (it becomes its
             // world's latest declaration again if a later one had replaced
             // it, or another world's had taken one of its names), or
@@ -2274,30 +2313,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 None => {
                     // New bytes. Of a world the application has, they replace
                     // that world's current declaration; of a new world they
-                    // stand beside the others, up to the bound, which counts
-                    // the worlds that are not retired (U3: the same decision
-                    // `prune` makes, so a world whose last grant went since
-                    // the last prune frees its place now).
-                    let grants = self.store();
-                    let held = |d: &Declared| {
-                        d.every_kind()
-                            .iter()
-                            .any(|k| grants.names_key(&provided_env_key(&app, &d.digest, k)))
-                    };
-                    let worlds: HashSet<&str> = state
-                        .declarations
-                        .get(&app)
-                        .into_iter()
-                        .flat_map(HashMap::values)
-                        .map(|d| d.world.as_str())
-                        .filter(|w| !state.retired(&app, w, &held))
-                        .collect();
-                    drop(grants);
-                    if !worlds.contains(world.as_str()) && worlds.len() >= MAX_CURRENT_WORLDS {
-                        return Ok(Err(Denied::Unsupported(format!(
-                            "an application declares at most {MAX_CURRENT_WORLDS} worlds"
-                        ))));
-                    }
+                    // stand beside the others, up to the bound (asked above).
                     (
                         kinds.clone(),
                         opaque.clone(),
@@ -2396,6 +2412,8 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 Some(recorded)
             }
         };
+        // The rows of what was forgotten before deciding (U3 fix 1).
+        self.delete_rows(&app, forgotten).await;
         if let (Some(decl), Some(db)) = (&decl, self.db()) {
             let row = serde_json::to_vec(decl).context("encode a declaration")?;
             if let Err(err) = db

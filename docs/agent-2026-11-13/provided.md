@@ -1013,16 +1013,23 @@ bound at `declare`, which counts the worlds that are not retired.
   new grant against `current_for`'s declaration, which a world that owns
   nothing never is. Its names are granted against the bytes that took
   them, never the retired bytes.
-- **When.** At every `declare`: the bound counts the worlds not retired
-  before the new one is recorded, and `prune` after it forgets what
-  retired (the declare that took a world's last name retires it at
-  once). At restore: `settle` prunes every application once grants are
-  restored, so a world whose last grant went while the daemon was down
-  retires then. A grant's release or revocation does not prune at once:
-  nothing reads the retired world in between (it owns no names, so no
-  lookup finds it), and the next declare's bound decides by the same
-  function, so a released grant frees its world's slot for that very
-  declare.
+- **When.** At every `declare`, first, under the declarations' lock and
+  before it decides anything: every world retired by then is forgotten
+  (`forget_unused`, what `prune` does), so the bound counts the worlds
+  kept, all of them live, whichever arm the declare takes (the same bytes
+  of a world forgotten are a new world's), and nothing this declare
+  withdraws can make a world that retired since the last prune own a
+  name again (fixes 1 and 2 of the critique: a world retired by a revoke
+  came back that way, and its exact bytes could be declared again past
+  the bound). The prune after the declare records forgets what the
+  declare itself retired. At restore: `settle` prunes every application
+  once grants are restored, so a world whose last grant went while the
+  daemon was down retires then. A grant's release or revocation does not
+  prune: revocations end in the grant store, which knows no
+  applications, and nothing reads a retired world in between (it owns no
+  names, so no lookup finds it, and a name can only move at a declare,
+  which forgets it first). So a released grant frees its world's slot for
+  that very declare.
 - **Nothing a name resolves to changes when a world retires.** Retiring
   removes only declarations that own no name and that no grant names:
   `current_for` answers the same for every name before and after, and
