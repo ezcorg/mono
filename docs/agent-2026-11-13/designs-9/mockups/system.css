@@ -104,3 +104,4 @@
 .btn { font: 500 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-fg); background: transparent; border: 1px solid var(--ezco-mde-divider); border-radius: 5px; padding: 4px 10px; }
 .btn.primary { background: var(--ezco-mde-accent-strong); border-color: transparent; color: #fff; }
 .btn.quiet { border-color: transparent; color: var(--ezco-mde-ink-muted); }
+.row.is-active .kbd { color: rgba(255, 255, 255, 0.85); border-color: rgba(255, 255, 255, 0.4); }

@@ -296,7 +296,7 @@ mock(
     'Comments B: one list of threads beside the note',
     `.th { padding: 8px; border-radius: var(--ezco-mde-row-radius); }
 .th + .th { margin-top: 2px; }
-.th.is-current { background: var(--ezco-mde-row-current-bg); box-shadow: inset 2px 0 0 var(--ezco-mde-comment-color); }
+.th.is-current { background: var(--ezco-mde-comment-highlight-faint); box-shadow: inset 2px 0 0 var(--ezco-mde-comment-color); }
 .th.is-hover { background: var(--ezco-mde-context-menu-item-bg-hover); }
 .th .first { font-family: var(--ezco-mde-font); font-size: 15px; line-height: 22px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .th .about { font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); margin-top: 3px; }
