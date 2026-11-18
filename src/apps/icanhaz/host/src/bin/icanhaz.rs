@@ -1302,24 +1302,48 @@ async fn main() -> anyhow::Result<()> {
             let res = editor_client::get(&client, (), &grant)
                 .await
                 .context("calling configuration-editor.get");
+            // The declared fields, to tell a value left out (a secret or a
+            // private field) from one that is not there.
+            let declared = editor_client::fields(&client, (), &grant).await;
             release(&client, &grant).await;
             let snapshot = match res? {
                 Ok(snapshot) => snapshot,
                 Err(e) => bail!("{e}"),
             };
             if let Some(field) = field {
-                // `<instance>.<field>`, or a bare field of the one instance.
-                let (instance, name) = match field.split_once('.') {
-                    Some((instance, name)) => (Some(instance), name),
+                // `<instance>.<field>`: the last dot splits, so an instance
+                // may have dots in its name (`ghcr.io.username`). A bare
+                // field is the one instance's.
+                let (instance, name) = match field.rsplit_once('.') {
+                    Some((instance, name)) => (Some(instance.to_string()), name),
                     None => (None, field.as_str()),
                 };
-                let value = snapshot
+                let instance = match instance {
+                    Some(instance) => instance,
+                    None => match snapshot.instances.as_slice() {
+                        [one] => one.name.clone(),
+                        [] => bail!("`{capability}` has no stored instance"),
+                        several => bail!(
+                            "`{capability}` has several instances: name one as `<instance>.{name}` ({})",
+                            several.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(", ")
+                        ),
+                    },
+                };
+                let stored = snapshot
                     .instances
                     .iter()
-                    .filter(|i| instance.is_none_or(|want| i.name == want))
-                    .flat_map(|i| i.values.iter())
-                    .find(|v| v.name == name)
-                    .with_context(|| format!("`{capability}` has no stored `{field}`"))?;
+                    .find(|i| i.name == instance)
+                    .with_context(|| format!("`{capability}` has no instance `{instance}`"))?;
+                let Some(value) = stored.values.iter().find(|v| v.name == name) else {
+                    let is_declared = matches!(&declared, Ok(Ok(fields)) if fields.iter().any(|f| f.name == name));
+                    if is_declared {
+                        bail!(
+                            "`{name}` is a secret or a private value of `{capability}`: \
+                             `settings` does not read those (the tray shows a private one)"
+                        );
+                    }
+                    bail!("`{capability}` has no stored `{name}` in `{instance}`");
+                };
                 use icanhaz_host::configuration_serve::bindings::ezco::ezcap::forms::ActualInput;
                 let text = match &value.value {
                     ActualInput::Str(t) | ActualInput::Select(t) | ActualInput::Datetime(t) => {

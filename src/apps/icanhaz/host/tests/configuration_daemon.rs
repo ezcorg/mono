@@ -1072,3 +1072,69 @@ async fn a_multi_line_value_round_trips_through_the_command_line() {
     );
     assert_eq!(out.stdout, three.as_bytes());
 }
+
+/// Host B 9: `settings --field` names the instance by the last dot (an
+/// instance name may hold dots), refuses a bare field among several
+/// instances by naming them, and says a private value is private.
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_field_names_instances_and_private_values() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let daemon = start(dir.path(), &[]).await;
+    let ok = |out: std::process::Output| {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out
+    };
+    for instance in ["local", "box.lan"] {
+        ok(cli(
+            &daemon,
+            &[
+                "capability",
+                "configure",
+                "inference",
+                instance,
+                "kind=echo",
+                "models=echo",
+            ],
+        ));
+    }
+    let out = ok(cli(
+        &daemon,
+        &[
+            "capability",
+            "settings",
+            "inference",
+            "--field",
+            "box.lan.kind",
+        ],
+    ));
+    assert_eq!(out.stdout, b"echo");
+    let out = cli(
+        &daemon,
+        &["capability", "settings", "inference", "--field", "kind"],
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains("several instances") && err.contains("box.lan"),
+        "{err}"
+    );
+    ok(cli(
+        &daemon,
+        &[
+            "capability",
+            "configure",
+            "annotate",
+            "default",
+            "goals=to read less",
+        ],
+    ));
+    let out = cli(
+        &daemon,
+        &["capability", "settings", "annotate", "--field", "policy"],
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.contains("private"), "{err}");
+}
