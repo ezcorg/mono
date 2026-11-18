@@ -69,7 +69,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use annotate_core::refusal::{GATE_TAG, OUT_OF_SCOPE};
+use annotate_core::refusal::{GATE_TAG, OUT_OF_SCOPE, SPENT, is_provider_error, is_spent};
 use bytes::Bytes;
 use futures::StreamExt as _;
 use http_body_util::BodyExt as _;
@@ -1222,10 +1222,9 @@ impl AnnotatorClient {
                     }
                 }
                 Err(err) => {
-                    if let Some((status, detail)) = background_ending(err) {
-                        outcome.status = status;
-                        outcome.detail = Some(detail);
-                    }
+                    let (status, detail) = background_ending(err);
+                    outcome.status = status;
+                    outcome.detail = Some(detail);
                 }
             }
         }
@@ -1264,10 +1263,10 @@ const ENDING_LIFE: Duration = Duration::from_secs(120);
 const MAX_ENDINGS: usize = 1024;
 
 /// The endings of background annotate tasks that did not annotate an item
-/// (host review H6-3): `denied`, `unavailable` or `failed`, per item, from
-/// the task's own outcomes or its call's error. Not `unreachable` (the
-/// next call says that itself), and not `pending`. An item annotated
-/// since is forgotten. Bounded by [`MAX_ENDINGS`] and [`ENDING_LIFE`].
+/// (host review H6-3): `denied`, `budget`, `unavailable`, `failed` or
+/// `unreachable`, per item, from the task's own outcomes or its call's
+/// error; never `pending`. An item annotated since is forgotten. Bounded
+/// by [`MAX_ENDINGS`] and [`ENDING_LIFE`].
 #[derive(Default)]
 struct Endings {
     by_key: HashMap<Key, (Instant, wit::AnnotationStatus, String)>,
@@ -1282,18 +1281,13 @@ impl Endings {
                         self.by_key.remove(key);
                         continue;
                     }
-                    Some((at::Status::Denied, detail)) => {
-                        (wit::AnnotationStatus::Denied, detail.unwrap_or_default())
-                    }
-                    Some((at::Status::Failed, detail)) => {
-                        (wit::AnnotationStatus::Failed, detail.unwrap_or_default())
-                    }
+                    Some((status @ (at::Status::Denied | at::Status::Failed), detail)) => (
+                        wire_status(status, detail.as_deref()),
+                        detail.unwrap_or_default(),
+                    ),
                     Some((at::Status::Pending, _)) | None => continue,
                 },
-                Err(err) => match background_ending(err) {
-                    Some(ending) => ending,
-                    None => continue,
-                },
+                Err(err) => background_ending(err),
             };
             if self.by_key.len() >= MAX_ENDINGS && !self.by_key.contains_key(key) {
                 self.by_key
@@ -1321,27 +1315,28 @@ impl Endings {
 }
 
 /// What an item waiting on a background annotate task that ended in `err`
-/// is told: `None` leaves it `pending`.
-///
-/// TODO: a structured `unreachable` (and `budget`) case in the WIT's
-/// `annotation-status` would say it exactly; a plugin WIT bump stops every
-/// held grant, so it waits (`src/apps/icanhaz/docs/next.md`).
-fn background_ending(err: &ServiceError) -> Option<(wit::AnnotationStatus, String)> {
+/// is told. Always an ending (plugin WIT 0.0.10): before `unreachable`
+/// existed a lost icanhaz left the item `pending`, which never ends.
+fn background_ending(err: &ServiceError) -> (wit::AnnotationStatus, String) {
     match err {
+        // `classify` took the gate's tag and `out of scope: ` off already:
+        // what is left begins with the spent tag when it is a budget.
+        ServiceError::Capability(CapabilityError::Denied(s)) if s.starts_with(SPENT) => {
+            (wit::AnnotationStatus::Budget, s.clone())
+        }
         ServiceError::Capability(CapabilityError::Denied(s)) => {
-            Some((wit::AnnotationStatus::Denied, s.clone()))
+            (wit::AnnotationStatus::Denied, s.clone())
         }
         // Read the same as on the synchronous path.
-        ServiceError::Capability(CapabilityError::Unavailable) => Some((
+        ServiceError::Capability(CapabilityError::Unavailable) => (
             wit::AnnotationStatus::Unavailable,
             "the annotator grant is not held".to_string(),
-        )),
-        ServiceError::Failed(s) => Some((wit::AnnotationStatus::Failed, s.clone())),
-        // icanhaz lost mid-task (its deadline, a reset): the answer is not
-        // here, which is `pending`, not `failed` (code critique 2: it read
-        // as "the model's replies could not be used"). The next call's own
-        // stored lookup says `unreachable` if icanhaz is still away.
-        ServiceError::Unreachable(_) => None,
+        ),
+        ServiceError::Failed(s) => (wit::AnnotationStatus::Failed, s.clone()),
+        // icanhaz lost mid-task (its deadline, a reset): no answer could be
+        // had, which is neither `failed` (code critique 2: it read as "the
+        // model's replies could not be used") nor `pending` for ever.
+        ServiceError::Unreachable(s) => (wit::AnnotationStatus::Unreachable, s.clone()),
     }
 }
 
@@ -1404,15 +1399,27 @@ const MAX_EXTENSIONS: usize = 16;
 /// The most model names `models()` hands a plugin.
 const MAX_MODELS: usize = 256;
 
+/// The plugin's status for a daemon outcome: `icanhaz:annotate`'s four,
+/// and the two its `detail` tags carry (annotate.md, "Mission 8"): a
+/// `denied` whose detail is the spent tag is `budget`, a `failed` whose
+/// detail is the provider tag (an error frame: the provider answered an
+/// error, or none) is `unreachable`. The one place the tags are read.
+fn wire_status(status: at::Status, detail: Option<&str>) -> wit::AnnotationStatus {
+    let detail = detail.unwrap_or_default();
+    match status {
+        at::Status::Annotated => wit::AnnotationStatus::Annotated,
+        at::Status::Pending => wit::AnnotationStatus::Pending,
+        at::Status::Denied if is_spent(detail) => wit::AnnotationStatus::Budget,
+        at::Status::Denied => wit::AnnotationStatus::Denied,
+        at::Status::Failed if is_provider_error(detail) => wit::AnnotationStatus::Unreachable,
+        at::Status::Failed => wit::AnnotationStatus::Failed,
+    }
+}
+
 fn from_wire_outcome(o: at::Outcome) -> wit::AnnotationOutcome {
     wit::AnnotationOutcome {
         subject: cut(o.subject, MAX_SUBJECT),
-        status: match o.status {
-            at::Status::Annotated => wit::AnnotationStatus::Annotated,
-            at::Status::Pending => wit::AnnotationStatus::Pending,
-            at::Status::Denied => wit::AnnotationStatus::Denied,
-            at::Status::Failed => wit::AnnotationStatus::Failed,
-        },
+        status: wire_status(o.status, o.detail.as_deref()),
         annotation: o.annotation.map(|a| wit::Annotation {
             subject: cut(a.subject, MAX_SUBJECT),
             content: cut(a.content, MAX_NAME),
@@ -1605,6 +1612,13 @@ mod tests {
             denied("inference denied: out of scope: spends fewer than 20 tokens").as_deref(),
             Some("spends fewer than 20 tokens")
         );
+        // A spent budget (mission 8): still the gate's refusal, read as
+        // before, its sentences after the spent tag.
+        assert_eq!(
+            denied("inference denied: out of scope: budget spent: spends fewer than 20 tokens")
+                .as_deref(),
+            Some("budget spent: spends fewer than 20 tokens")
+        );
         // A model the grant's list does not cover.
         assert_eq!(
             denied("inference denied: this grant covers echo, not `x`").as_deref(),
@@ -1678,6 +1692,64 @@ mod tests {
         assert_eq!(text, b"hello world");
         let usage = ended.expect("ended").expect("usage");
         assert_eq!((usage.input_tokens, usage.output_tokens), (3, 2));
+    }
+
+    /// Mission 8: `icanhaz:annotate`'s four statuses, and the two cases
+    /// its `detail` tags carry, read in one place; text that only looks
+    /// like a tag in another position is not one.
+    #[test]
+    fn the_details_tags_are_budget_and_unreachable() {
+        use annotate_core::refusal::PROVIDER;
+        let spent = format!("{GATE_TAG}{OUT_OF_SCOPE}{SPENT}spends fewer than 20 tokens");
+        for (status, detail, expected) in [
+            (
+                at::Status::Denied,
+                spent.as_str(),
+                wit::AnnotationStatus::Budget,
+            ),
+            (
+                at::Status::Denied,
+                "inference denied: out of scope: spends fewer than 20 tokens",
+                wit::AnnotationStatus::Denied,
+            ),
+            (
+                at::Status::Failed,
+                &format!("{PROVIDER}HTTP 500") as &str,
+                wit::AnnotationStatus::Unreachable,
+            ),
+            (
+                at::Status::Failed,
+                "the reply had 3 lines for 4 items",
+                wit::AnnotationStatus::Failed,
+            ),
+            // A tag under the other status means nothing.
+            (
+                at::Status::Failed,
+                spent.as_str(),
+                wit::AnnotationStatus::Failed,
+            ),
+            (
+                at::Status::Denied,
+                &format!("{PROVIDER}HTTP 500") as &str,
+                wit::AnnotationStatus::Denied,
+            ),
+            (
+                at::Status::Annotated,
+                spent.as_str(),
+                wit::AnnotationStatus::Annotated,
+            ),
+            (at::Status::Pending, "", wit::AnnotationStatus::Pending),
+        ] {
+            let got = from_wire_outcome(at::Outcome {
+                subject: "s".into(),
+                status,
+                annotation: None,
+                source: None,
+                verdict: None,
+                detail: Some(detail.to_string()),
+            });
+            assert_eq!(got.status, expected, "{status:?} {detail}");
+        }
     }
 
     #[tokio::test]
@@ -1873,29 +1945,43 @@ mod tests {
     /// and the next load's own call says `unreachable` if icanhaz is still
     /// away. A refusal and the provider's error are what they are.
     #[test]
-    fn a_background_task_that_lost_icanhaz_leaves_its_items_pending() {
+    /// Plugin WIT 0.0.10: a background task that lost icanhaz ends its
+    /// items `unreachable` (before, they stayed `pending`, which never
+    /// ends); a spent budget is `budget`, any other refusal `denied`.
+    fn a_background_task_that_lost_icanhaz_ends_its_items_unreachable() {
         let lost = ServiceError::Unreachable("icanhaz did not answer within the deadline".into());
-        assert_eq!(background_ending(&lost), None);
+        assert!(matches!(
+            background_ending(&lost),
+            (wit::AnnotationStatus::Unreachable, _)
+        ));
         let failed = ServiceError::Failed("the provider answered 501".into());
         assert!(matches!(
             background_ending(&failed),
-            Some((wit::AnnotationStatus::Failed, _))
+            (wit::AnnotationStatus::Failed, _)
         ));
         let denied = ServiceError::Capability(CapabilityError::Denied("out of scope".into()));
         assert!(matches!(
             background_ending(&denied),
-            Some((wit::AnnotationStatus::Denied, _))
+            (wit::AnnotationStatus::Denied, _)
+        ));
+        let spent = ServiceError::Capability(CapabilityError::Denied(format!(
+            "{SPENT}spends fewer than 20 tokens"
+        )));
+        assert!(matches!(
+            background_ending(&spent),
+            (wit::AnnotationStatus::Budget, _)
         ));
         let gone = ServiceError::Capability(CapabilityError::Unavailable);
         assert!(matches!(
             background_ending(&gone),
-            Some((wit::AnnotationStatus::Unavailable, _))
+            (wit::AnnotationStatus::Unavailable, _)
         ));
     }
 
     /// Host review H6-3: a background task's refusal or failure is told to
     /// the next lookup of the same items, for a while; an annotation since
-    /// forgets it; losing icanhaz is not recorded; the record is bounded.
+    /// forgets it; losing icanhaz is recorded as `unreachable` (plugin WIT
+    /// 0.0.10); the record is bounded.
     #[test]
     fn a_background_tasks_ending_is_told_to_the_next_lookup() {
         let key = |n: usize| {
@@ -1925,7 +2011,7 @@ mod tests {
         let annotated: Finished = Ok(HashMap::from([(key(0), outcome(at::Status::Annotated))]));
         endings.record(&[key(0)], &annotated, t);
         assert_eq!(endings.get(&key(0), t), None);
-        // A call's error, for every item of the task; not `unreachable`.
+        // A call's error, for every item of the task, `unreachable` too.
         let failed: Finished = Err(ServiceError::Failed("the provider answered 501".into()));
         endings.record(&[key(1), key(2)], &failed, t);
         assert!(matches!(
@@ -1934,7 +2020,41 @@ mod tests {
         ));
         let lost: Finished = Err(ServiceError::Unreachable("the deadline".into()));
         endings.record(&[key(3)], &lost, t);
-        assert_eq!(endings.get(&key(3), t), None);
+        assert!(matches!(
+            endings.get(&key(3), t),
+            Some((wit::AnnotationStatus::Unreachable, _))
+        ));
+        // The tags, through a task's own outcomes.
+        let tagged = |status: at::Status, detail: String| -> Finished {
+            Ok(HashMap::from([(
+                key(4),
+                at::Outcome {
+                    detail: Some(detail),
+                    ..outcome(status)
+                },
+            )]))
+        };
+        endings.record(
+            &[key(4)],
+            &tagged(
+                at::Status::Denied,
+                format!("{GATE_TAG}{OUT_OF_SCOPE}{SPENT}x"),
+            ),
+            t,
+        );
+        assert!(matches!(
+            endings.get(&key(4), t),
+            Some((wit::AnnotationStatus::Budget, _))
+        ));
+        endings.record(
+            &[key(4)],
+            &tagged(at::Status::Failed, "provider: HTTP 500".into()),
+            t,
+        );
+        assert!(matches!(
+            endings.get(&key(4), t),
+            Some((wit::AnnotationStatus::Unreachable, _))
+        ));
         // Bounded: the oldest goes first.
         for n in 10..10 + 2 * MAX_ENDINGS {
             endings.record(&[key(n)], &failed, t + Duration::from_millis(n as u64));
