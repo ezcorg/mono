@@ -47,3 +47,7 @@ src/wasm/*
 
 .vitest-attachments
 **/__screenshots__/
+
+# Scratch files and comparison artifacts (AGENTS.md: use `tmp/`, not `/tmp`).
+/tmp/
+tmp/

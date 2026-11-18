@@ -484,7 +484,9 @@ Any program can call them without stubs with `icanhaz call` (icanhaz's
 README, "What applications serve"): the types are read from the daemon,
 values are WAVE. Run against a `witm run --plugins-icanhaz child
 --plugins-icanhaz-consent surface` with one plugin installed (each grant
-approved at the child's page, `http://127.0.0.1:7779`):
+approved at the child's page, `http://127.0.0.1:7779`; the pin's second
+half is the publisher the first command prints, which is the key the
+plugin was signed with, so yours differs):
 
 ```console
 $ icanhaz call witmproxy witmproxy:host/plugins installed --daemon unix:$HOME/.local/state/witmproxy/icanhaz/icanhazd.sock
