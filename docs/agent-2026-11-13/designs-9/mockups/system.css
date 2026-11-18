@@ -38,14 +38,16 @@
   --ezco-mde-row-current-bg: #e3effc;     /* "you are here": fg on it 14.4:1 */
   --ezco-mde-rail-bg: #f4f4f6;            /* the start side's surface */
   --ezco-mde-row-current-bar: #1a6fbf;    /* the bar: 4.43:1 on the tint, 4.8:1 on the rail */
-  --ezco-mde-focus-ring: 0 0 0 2px var(--ezco-mde-accent);
+  --ezco-mde-focus-color: #1a6fbf;        /* 3:1 or more on the note, the rail and the tint */
+  --ezco-mde-focus-ring: 0 0 0 2px var(--ezco-mde-focus-color);
   --ezco-mde-motion: 120ms ease-out;
 }
 :root[data-theme="dark"] {
   --ezco-mde-ink-muted: #a1a1aa;          /* 6.50:1 on bg, 6.12:1 on the rail */
   --ezco-mde-accent-ink: #54a8f2;         /* 6.56:1 */
   --ezco-mde-accent-strong: #1d6fd0;      /* white on it 4.96:1 */
-  --ezco-mde-row-current-bg: #1f3347;     /* fg on it 10.2:1 */
+  --ezco-mde-row-current-bg: #24405e;     /* fg on it 8.4:1; 1.36:1 against the rail */
+  --ezco-mde-focus-color: #3b9eef;
   --ezco-mde-rail-bg: #29292d;
   --ezco-mde-row-current-bar: #3b9eef;    /* 4.51:1 on the tint */
 }

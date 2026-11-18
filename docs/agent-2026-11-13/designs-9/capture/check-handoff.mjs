@@ -3,14 +3,16 @@
 // ?empty, and list any request that failed (a sheet, a face): none should.
 //
 //   node check-handoff.mjs [/work/handoff/designs-9]
+import fs from 'node:fs'
 import path from 'node:path'
 import { chromium } from './lib.mjs'
 
 const root = path.resolve(process.argv[2] ?? '/work/handoff/designs-9')
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM_BIN ?? '/work/bin/pw-chromium', headless: true })
 let bad = 0
-for (const name of ['panebar', 'rail', 'history']) {
-    for (const q of ['', '?dark', '?empty']) {
+const names = fs.readdirSync(path.join(root, 'prototypes')).filter((f) => f.endsWith('.html')).map((f) => f.slice(0, -5))
+for (const name of names) {
+    for (const q of ['', '?dark', '?empty', ...(name === 'links' ? ['?many'] : [])]) {
         const page = await browser.newPage()
         const failed = []
         page.on('requestfailed', (r) => failed.push(r.url()))

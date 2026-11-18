@@ -1,0 +1,172 @@
+{
+ "comments": [
+  {
+   "key": "Tab",
+   "what": "div \"The old BramleyThe Bramley by the gate carri\"",
+   "ring": false,
+   "said": ""
+  },
+  {
+   "key": "Tab",
+   "what": "listitem \"Ruth on “Take each leader back”\"",
+   "ring": true,
+   "said": ""
+  },
+  {
+   "key": "ArrowDown",
+   "what": "listitem \"Marek on “Vigorous and triploid”\"",
+   "ring": true,
+   "said": ""
+  },
+  {
+   "key": "Enter",
+   "what": "listitem \"Marek on “Vigorous and triploid”, open\"",
+   "ring": true,
+   "said": "Opened Marek's thread"
+  },
+  {
+   "key": "Tab",
+   "what": "button \"👍 1\"",
+   "ring": true,
+   "said": "Opened Marek's thread"
+  },
+  {
+   "key": "Enter",
+   "what": "button \"👍 2\"",
+   "ring": true,
+   "said": "Reaction added"
+  },
+  {
+   "key": "Escape",
+   "what": "listitem \"Marek on “Vigorous and triploid”, open\"",
+   "ring": true,
+   "said": "Reaction added"
+  },
+  {
+   "key": "r",
+   "what": "textarea \"Reply\"",
+   "ring": true,
+   "said": "Reaction added"
+  },
+  {
+   "key": "type “Yes.”",
+   "what": "textarea \"Reply\"",
+   "ring": true,
+   "said": "Reaction added"
+  },
+  {
+   "key": "Control+Enter",
+   "what": "listitem \"Marek on “Vigorous and triploid”, open\"",
+   "ring": true,
+   "said": "Replied to Marek"
+  },
+  {
+   "key": "r",
+   "what": "textarea \"Reply\"",
+   "ring": true,
+   "said": "Replied to Marek"
+  },
+  {
+   "key": "Escape",
+   "what": "listitem \"Marek on “Vigorous and triploid”, open\"",
+   "ring": true,
+   "said": "Replied to Marek"
+  },
+  {
+   "key": "ArrowDown",
+   "what": "listitem \"Ines on “Cut the hawthorn back”, resolved\"",
+   "ring": true,
+   "said": "Replied to Marek"
+  },
+  {
+   "key": "ArrowDown",
+   "what": "listitem \"Ruth on “Formative pruning only”\"",
+   "ring": true,
+   "said": "Replied to Marek"
+  },
+  {
+   "key": "Enter",
+   "what": "listitem \"Ruth on “Formative pruning only”, open\"",
+   "ring": true,
+   "said": "Opened Ruth's thread"
+  },
+  {
+   "key": "Tab",
+   "what": "button \"Show 4 earlier replies\"",
+   "ring": true,
+   "said": "Opened Ruth's thread"
+  },
+  {
+   "key": "Enter",
+   "what": "button \"👍 3\"",
+   "ring": true,
+   "said": "Showed every reply"
+  },
+  {
+   "key": "Escape",
+   "what": "listitem \"Ruth on “Formative pruning only”, open\"",
+   "ring": true,
+   "said": "Showed every reply"
+  },
+  {
+   "key": "Escape",
+   "what": "listitem \"Ruth on “Formative pruning only”\"",
+   "ring": true,
+   "said": "Showed every reply"
+  },
+  {
+   "key": "Escape",
+   "what": "div \"The old BramleyThe Bramley by the gate carri\"",
+   "ring": false,
+   "said": "Back in the note"
+  },
+  {
+   "key": "Tab",
+   "what": "listitem \"Ruth on “Formative pruning only”\"",
+   "ring": true,
+   "said": "Back in the note"
+  },
+  {
+   "key": "End",
+   "what": "listitem \"Ruth on “words taken out”\"",
+   "ring": true,
+   "said": "Back in the note"
+  },
+  {
+   "key": "Enter",
+   "what": "listitem \"Ruth on “words taken out”, open\"",
+   "ring": true,
+   "said": "Opened Ruth's thread"
+  },
+  {
+   "key": "Escape",
+   "what": "listitem \"Ruth on “words taken out”\"",
+   "ring": true,
+   "said": "Opened Ruth's thread"
+  },
+  {
+   "key": "Escape",
+   "what": "div \"The old BramleyThe Bramley by the gate carri\"",
+   "ring": false,
+   "said": "Back in the note"
+  },
+  {
+   "key": "click the third mark",
+   "what": "listitem \"Ines on “Cut the hawthorn back”, resolved, o\"",
+   "ring": true,
+   "said": "Back in the note"
+  },
+  {
+   "key": "Escape",
+   "what": "listitem \"Ines on “Cut the hawthorn back”, resolved\"",
+   "ring": true,
+   "said": "Back in the note"
+  },
+  {
+   "key": "Escape",
+   "what": "div \"The old BramleyThe Bramley by the gate carri\"",
+   "ring": false,
+   "said": "Back in the note"
+  }
+ ]
+}
