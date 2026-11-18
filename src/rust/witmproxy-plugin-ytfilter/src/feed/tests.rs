@@ -259,6 +259,81 @@ fn an_age_is_never_the_channel_on_a_channels_grid() {
     );
 }
 
+/// A continuation holding one video lockup whose rows are `rows` (each a
+/// list of parts, a part linking a channel when its second element is
+/// true).
+fn lockup_continuation(rows: &[&[(&str, bool)]]) -> Vec<u8> {
+    let rows: Vec<Value> = rows
+        .iter()
+        .map(|parts| {
+            let parts: Vec<Value> = parts
+                .iter()
+                .map(|(text, links)| {
+                    let mut t = serde_json::json!({ "content": text });
+                    if *links {
+                        t["commandRuns"] = serde_json::json!([{
+                            "onTap": {"innertubeCommand": {"browseEndpoint": {"browseId": "UCxxxxxxxxxxxxxxxxxxxxxx"}}}
+                        }]);
+                    }
+                    serde_json::json!({ "text": t })
+                })
+                .collect();
+            serde_json::json!({ "metadataParts": parts })
+        })
+        .collect();
+    serde_json::to_vec(&serde_json::json!({
+        "onResponseReceivedActions": [{"appendContinuationItemsAction": {"continuationItems": [
+            {"richItemRenderer": {"content": {"lockupViewModel": {
+                "contentId": "abcdefghijk",
+                "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                "metadata": {"lockupMetadataViewModel": {
+                    "title": {"content": "A video"},
+                    "metadata": {"contentMetadataViewModel": {"metadataRows": rows}}
+                }}
+            }}}}
+        ]}}]
+    }))
+    .expect("JSON")
+}
+
+/// m104 H2: a row whose first part links to a channel is the byline,
+/// whatever its name reads like: a channel named "3M", "1975" or "A Long
+/// Time Ago" is the channel, and the next row's views and age are read.
+#[test]
+fn a_linked_channel_is_the_byline_whatever_its_name_reads_like() {
+    for name in ["3M", "1975", "A Long Time Ago", "Linus Tech Tips"] {
+        let body = lockup_continuation(&[
+            &[(name, true)],
+            &[("1.2M views", false), ("3 days ago", false)],
+        ]);
+        let feed = parse("application/json", &body);
+        let item = &feed.items()[0];
+        assert_eq!(item.channel.as_deref(), Some(name), "{name}");
+        assert_eq!(item.views.as_deref(), Some("1.2M views"), "{name}");
+        assert_eq!(item.age.as_deref(), Some("3 days ago"), "{name}");
+    }
+    // A lone linked row is the byline too; with no byline, every row's
+    // parts are the stats.
+    let alone = parse(
+        "application/json",
+        &lockup_continuation(&[&[("1975", true)]]),
+    );
+    assert_eq!(alone.items()[0].channel.as_deref(), Some("1975"));
+    let unlinked = parse(
+        "application/json",
+        &lockup_continuation(&[&[("2mo ago", false)], &[("1.2M views", false)]]),
+    );
+    let item = &unlinked.items()[0];
+    assert_eq!(
+        (
+            item.channel.as_deref(),
+            item.views.as_deref(),
+            item.age.as_deref()
+        ),
+        (None, Some("1.2M views"), Some("2mo ago"))
+    );
+}
+
 #[test]
 fn the_player_response_is_never_read() {
     // On the desktop watch page `ytInitialPlayerResponse` comes first and

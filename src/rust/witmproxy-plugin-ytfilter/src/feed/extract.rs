@@ -405,8 +405,11 @@ fn lockup(r: V<'_>) -> Option<Item> {
     // The byline row (the channel) comes first, except on the channel's own
     // grid, where the only row is the stats row: [views, age], [age] for a
     // members-only video, or [watching] when live. A row whose first part
-    // links to a channel is a byline even when it is alone; one whose first
-    // part reads as an age or a view count never is.
+    // links to a channel is the byline, alone or not, whatever its name
+    // reads like (m104 H2: channels are named "3M", "1975", "A Long Time
+    // Ago"); a row that links none is the byline only when another row
+    // follows it and its first part reads as neither an age nor a view
+    // count. With no byline, every row's parts are the stats.
     let links_channel = all_rows
         .at(0)
         .get("metadataParts")
@@ -419,12 +422,12 @@ fn lockup(r: V<'_>) -> Option<Item> {
         .get("browseEndpoint")
         .exists();
     let first = rows.first().and_then(|row| row.first().cloned().flatten());
-    let byline = (rows.len() >= 2 || links_channel)
-        && !first.as_deref().is_some_and(|f| is_age(f) || is_views(f));
+    let byline = links_channel
+        || (rows.len() >= 2 && !first.as_deref().is_some_and(|f| is_age(f) || is_views(f)));
     let (channel, stats) = if byline {
         (first, rows.get(1).cloned().unwrap_or_default())
     } else {
-        (None, rows.first().cloned().unwrap_or_default())
+        (None, rows.concat())
     };
     // The stats by what they say, else by place ([views, age]).
     let stats: Vec<String> = stats.into_iter().flatten().collect();
