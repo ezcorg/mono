@@ -102,7 +102,7 @@ type Field = {
 const rowsFor = (text: string) => Math.min(14, Math.max(3, text.split("\n").length + 1));
 type Configured = { name: string; value: Value | null; set: boolean };
 type Instance = { name: string; owner: string; values: Configured[] };
-type ConfigurationView = {
+export type ConfigurationView = {
   capability: string;
   instance_noun: string;
   owner_prefix: string;
@@ -767,7 +767,7 @@ function ProviderLine(props: { c: CapabilityView }) {
   );
 }
 
-function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => void }) {
+export function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => void }) {
   type Draft = Record<string, string | boolean>;
   const [editing, setEditing] = createSignal<string | null>(null); // instance name, "" = new
   const [name, setName] = createSignal("");
@@ -940,8 +940,8 @@ function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => vo
       <Show when={editing() !== null}>
         <form class="form" onSubmit={(e) => { e.preventDefault(); save(); }}>
           <Show when={!props.cfg.single}>
-            <label class="field">
-              <span class="field-name">name</span>
+            <div class="field">
+              <label class="field-name" for={`cfg-${props.cfg.capability}-name`}>name</label>
               <input
                 id={`cfg-${props.cfg.capability}-name`}
                 value={name()}
@@ -950,12 +950,15 @@ function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => vo
                 onInput={(e) => setName(e.currentTarget.value)}
               />
               <span class="field-desc dim">how this {props.cfg.instance_noun} is referred to here</span>
-            </label>
+            </div>
           </Show>
           <For each={props.cfg.fields}>
             {(f) => (
-              <label class="field" classList={{ check: f.input_type === "boolean" }}>
-                <span class="field-name">{f.name}{f.optional ? <span class="dim"> (optional)</span> : ""}</span>
+              <div class="field" classList={{ check: f.input_type === "boolean" }}>
+                <label class="field-name" for={`cfg-${props.cfg.capability}-${f.name}`}>
+                  {f.name}
+                  {f.optional ? <span class="dim"> (optional)</span> : ""}
+                </label>
                 <Show when={isSelect(f.input_type)}>
                   <select
                     id={`cfg-${props.cfg.capability}-${f.name}`}
@@ -1002,22 +1005,32 @@ function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => vo
                       discover
                     </button>
                     <Show when={whyNot()}>{(w) => <span class="dim"> {w()}</span>}</Show>
+                    <span aria-live="polite">
+                      <Show when={asking() !== null}>
+                        <span class="dim"> asking {String(draft()["kind"] ?? "the backend")}… </span>
+                      </Show>
+                    </span>
                     <Show when={asking() !== null}>
-                      <span class="dim"> asking {String(draft()["kind"] ?? "the backend")}… </span>
                       <button type="button" class="mini" onClick={() => setAsking(null)}>cancel</button>
                     </Show>
-                    <Show when={findErr()}>{(e) => <div class="form-err">{e()}</div>}</Show>
+                    <div class="form-err" aria-live="polite">{findErr() ?? ""}</div>
                     <Show when={found()}>
                       {(ids) => (
                         <div class="found">
                           <Show when={ids().length > 12}>
-                            <input type="text" placeholder="filter" value={filter()} onInput={(e) => setFilter(e.currentTarget.value)} />
+                            <input
+                              type="text"
+                              aria-label="filter the listed models"
+                              placeholder="filter"
+                              value={filter()}
+                              onInput={(e) => setFilter(e.currentTarget.value)}
+                            />
                           </Show>
                           <Show when={ids().length > 0} fallback={<div class="dim">the provider listed no models</div>}>
                             <div class="found-list">
                               <For each={ids().filter((m) => m.includes(filter()))}>
                                 {(m) => (
-                                  <div class="found-item">
+                                  <label class="found-item">
                                     <input
                                       type="checkbox"
                                       checked={picked().has(m) || listed(draft()["models"]).includes(m)}
@@ -1030,7 +1043,7 @@ function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => vo
                                       }}
                                     />{" "}
                                     {m}
-                                  </div>
+                                  </label>
                                 )}
                               </For>
                             </div>
@@ -1044,7 +1057,7 @@ function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: () => vo
                     </Show>
                   </div>
                 </Show>
-              </label>
+              </div>
             )}
           </For>
           <Show when={error()}>{(e) => <div class="form-err">{e()}</div>}</Show>
