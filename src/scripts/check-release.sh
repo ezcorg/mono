@@ -444,8 +444,11 @@ display_env=(WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 
 # Without a GL driver installed system-wide (NixOS without
 # hardware.graphics), libglvnd finds no EGL vendor and WebKit's web
 # process aborts ("Could not create default EGL display"): the window
-# opens, blank. The store has Mesa all the same.
-if [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ] && [ ! -d /run/opengl-driver ] && [ -d /nix/store ]; then
+# opens, blank. The store has Mesa all the same. On NixOS only: another
+# distribution with Nix installed has its own Mesa, which its binaries
+# (built outside the shell) must use, and a `find` over a whole store
+# there is slow for nothing (review of U8, 11).
+if [ "$os_id" = nixos ] && [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ] && [ ! -d /run/opengl-driver ] && [ -d /nix/store ]; then
   mesa=$(find /nix/store -maxdepth 6 -path '*mesa*' -name 50_mesa.json 2> /dev/null | head -n1 || true)
   [ -z "$mesa" ] || display_env+=(__EGL_VENDOR_LIBRARY_FILENAMES="$mesa")
 fi
