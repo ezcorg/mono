@@ -253,7 +253,11 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, launch: Launch) -> tauri::Result<()>
             }
             #[cfg(target_os = "linux")]
             if decorations.mode == crate::decorations::Mode::Bare {
-                leave_resizing_to_the_compositor(&window, verbose)?;
+                // Best effort (m100 H7): the window is made and registered;
+                // failing `open` here would forget a live window.
+                if let Err(e) = leave_resizing_to_the_compositor(&window, verbose) {
+                    eprintln!("eznote: the window keeps Tauri's edge resizing: {e}");
+                }
             }
             Ok(window)
         });
