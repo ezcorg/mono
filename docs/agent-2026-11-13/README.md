@@ -284,6 +284,29 @@ container route (read, not run: half an hour and no engine on its
 `PATH`); the usage relay and the soak (real-model calls beyond its one
 sample); `check-witmproxy.sh` (no item before its clone named it).
 
+### Mission 9: the last gates
+
+On the final code (`25e4c7cf`: every commit after it is the record's),
+in a worktree reset to it, under one systemd unit with no provider key
+in its environment, in order, the witmproxy gate alone and last
+(11:13Z; the tree clean after):
+
+| gate | result | counts |
+|---|---|---|
+| `src/scripts/check-icanhaz.sh` | passed | lib 52, 27, 163, 30, 247; the daemons' suites 21, 12, 5, 3, 3 (563 in all) |
+| `src/scripts/check-ytfilter.sh` | passed | 66, 15, 1, 1 (83) |
+| `src/scripts/check-tray.sh` | passed | 11 DOM tests; the crate's 12 |
+| `src/scripts/check-noshorts.sh` | passed | 31; 14 and one ignored (45) |
+| `src/scripts/check-witmproxy.sh` | passed | 574; 581 with `remote`; `fresh_install` 12; the packaged checks (1,167) |
+
+No test failed, load-sensitive or otherwise. The editor's and eznote's
+suites last ran on their own last change (eznote `test:all` 3 and 21
+after m104 H7; the `tabs-2` scenarios in both engines; the editor's
+typecheck). The release gate: from a clean clone at `8234f51c` by the
+final pass (above), `--only eznote` and `--only tray` on the builders'
+last commits, and once more from a clean clone of the final tip
+(the line below).
+
 ### An offer beside the branch: `agent/panes-2026-11-18` (not part of it)
 
 At the operator's word (m103), with the window's remaining budget: P's
@@ -356,7 +379,7 @@ out of the container and the CA a build secret.
 | host m104 H1 | the container's `chown -R` of `--out`: under a rootless engine the bundles end up owned by an id the user cannot delete, and an existing directory is re-owned and partly emptied | `8771bdad` (a non-empty `--out` is refused; only what the run made is re-owned) | landed |
 | H2 | ytfilter: the age-or-views test overrode a row that links a channel (a channel named "3M" or "1975" lost its name and the real stats) | `0bb15864` (a row that links a channel is the byline, whatever it reads like) | landed |
 | H3 | ytfilter's `clean` strips too much: emoji sequences, Persian and Indic joiners, Mongolian; the cleaned text is shown on the review page | `66f8c021` (a single joiner or selector between two visible characters stays; runs and edges go) | landed |
-| H4 | the refused rubric's redaction of the private policy split on backticks, so a backtick in the text escaped it | `4ee9fc03` (a structured parser error that quotes nothing of a private field) | landed |
+| H4 | the refused rubric's redaction of the private policy split on backticks, so a backtick in the text escaped it | `4ee9fc03` (a structured parser error that quotes nothing of a private field) | landed; the plausible half is left with a TODO: a write-grant holder who saves labels alone can learn from the refusal that the stored policy names a label they dropped |
 | H5, H6 | bind mounts without an SELinux label; on NixOS the gate ends "every bundle there" for bundles whose interpreter is in the store | `f8849268`, `96af74d0` | landed |
 | H7, H9 | U6's margin stays when the window is maximized; the strip's end room is added for a clamp at its start too | `b18a8918`, `7fc368e9` (maximized only: Tauri's GTK resize handler still takes a fullscreen window's edge); `c78b1f4a` | landed; H7 not seen in a release build; H9 has no scenario of its own |
 | H8 | the release test's stand-in build never clears `bundle/appimage` as the real bundler does; the tab scenario can pass having clicked nothing | the scenario: `aec07f97`; the release test: `86e4b067` (the stand-in clears `bundle/appimage`, tray then eznote) | landed |
