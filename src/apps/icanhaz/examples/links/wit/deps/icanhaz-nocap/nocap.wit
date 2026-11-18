@@ -32,7 +32,7 @@ interface types {
     /// requester's suggestion, a store hash, used when the human picks none).
     component(component-request),
     /// A kind an application registered with the daemon provides and
-    /// admits itself (witmproxy's plugin capabilities): declared to the
+    /// admits itself (a plugin host's plugin capabilities): declared to the
     /// daemon as WIT (`applications.declare`), so its scope is type-checked
     /// and shown here, and held here, so the tray lists, narrows and revokes
     /// it. Appended last: the cases above keep their wire values.
@@ -54,7 +54,7 @@ interface types {
 
   record provided-request {
     /// A kind path in the application's declared WIT:
-    /// `witmproxy:plugin/capabilities.local-storage-client`.
+    /// `proxy:plugin/capabilities.local-storage-client`.
     kind: string,
     /// The application that declared it.
     app: string,

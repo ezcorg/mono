@@ -1,13 +1,13 @@
 package icanhaz:nocap@0.1.0;
 
 /// What the tray does with grants and applications, for a daemon without
-/// one: a headless `icanhazd`, the child witmproxy starts. The `icanhaz
+/// one: a headless `icanhazd`, the child an application starts. The `icanhaz
 /// grants` and `icanhaz applications` commands call it.
 ///
 /// **The operator's only**: an anonymous caller on the daemon's `0600`
 /// Unix socket from the daemon's own uid (and the tray, in-process, which
 /// calls the services directly). Every function refuses a page, an iroh
-/// peer, an application session (witmproxy's included) and a loopback TCP
+/// peer, an application session and a loopback TCP
 /// caller, through the one gate the component store's operator functions
 /// pass too.
 ///
@@ -45,7 +45,7 @@ interface operator {
     app: option<string>,
     subject: option<string>,
     /// The kind's interface path (`inference`, `icanhaz:annotate/annotate@0.1.0`,
-    /// `witmproxy:plugin/capabilities.local-storage-client`).
+    /// `proxy:plugin/capabilities.local-storage-client`).
     kind: string,
     /// What it is of, without the scope (`inference (any model)`); a kind
     /// an application provides is named by its resource.

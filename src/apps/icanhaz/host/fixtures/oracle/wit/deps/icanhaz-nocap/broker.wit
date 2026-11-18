@@ -96,7 +96,7 @@ interface broker {
   }
 
   /// Ask the human on behalf of another host. `capability.kind` names a kind
-  /// this broker does not provide (`witmproxy:plugin/capabilities.logger`):
+  /// this broker does not provide (`proxy:plugin/capabilities.logger`):
   /// the human sees the kind, the scope as sentences and the reason, and may
   /// append clauses. No grant is issued here; the caller enforces the
   /// returned scope in its own store (and type-checks it there, since this

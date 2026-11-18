@@ -73,7 +73,7 @@ pub enum CapabilityDto {
         path: String,
         summary: String,
     },
-    /// A kind a registered application provides (a plugin host's plugin
+    /// A kind a registered application provides (a plugin host's
     /// capabilities): its path, the application, and what the grant is
     /// pinned to there (a plugin id). Narrowed only through the scope.
     Provided {

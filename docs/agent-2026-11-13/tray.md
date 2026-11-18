@@ -129,17 +129,24 @@ name (the application `witmproxy` is `proxy` in the tests, its kinds
 `proxy:plugin/…`, its declarations `proxy:@ezco/noshorts`). No code
 matches on the name: every literal outside the CLI below was a test's.
 
-What stays, each with its reason:
+What stays, each with its reason (after the fix round, host B 8: **45
+mentions in 13 files**; 167 in 47 before it):
 
 | where | mentions | why it stays |
 |---|---|---|
-| `host/src/bin/icanhaz.rs`, the `icanhaz witmproxy …` subcommand | 41 | A client of what witmproxy serves (`witmproxy:host/plugin-storage`, `plugins`), generated from witmproxy's own WIT (`../../witmproxy/wit/host`). It *is* icanhaz knowing witmproxy: a finding, not a wording. Making it generic (`icanhaz provided call <interface> <function>`, typed from the declaration the daemon holds) is design work, listed in `next.md` already ("a generic `icanhaz provided`"); the lead decides. |
-| `README.md`, "What applications serve" | 9 | Documents that subcommand; goes with it. |
-| `host/src/wit_value_stubs_tests.rs` | 10 | A test of the stub generator against a real application's WIT, read from witmproxy's tree at build time. Pointing it at `fixtures/kvapp` would lose the real interface's shapes; it is a test's data, the one place the dependency is honest. |
-| `wit/*.wit` (`nocap`, `broker`, `operator`, `configuration`, `applications`) and their vendored copies under `capabilities/`, `examples/`, `host/fixtures/*/wit/deps/` | 2 to 3 per file | Doc comments only, in the WIT every shipped component and fixture is built from. Not reworded in this round: whether a doc change moves a component's bytes depends on whether it imports that interface (adding `discover-models` to `operator.wit` moved none, B5), and a moved hash would stop what stored chains and grants name; each file wants that check. |
-| `wit/deps/ezco-ezcap-0.1.0/package.wit` | 3 | A copy of `ezco:ezcap`, shared with witmproxy, whose own subject it partly is. |
-| `broker/migrations/001_configuration_and_state.sql` | 1 | A comment in an applied migration: sqlx checks each applied migration's checksum at open, so editing it would refuse every existing store. |
-| `docs/next.md` | 15 | The pairing's own roadmap (W2, `witmproxy:host` as a declaration of its own): a cross-reference about the pairing, which the brief allows in docs about it. |
+| `wit/deps/ezco-ezcap-0.1.0/package.wit` and its six vendored copies | 3 each | A copy of `ezco:ezcap`, shared with witmproxy, whose own subject it partly is. |
+| `docs/next.md` | 15 | The pairing's own roadmap (W2, `witmproxy:host` as a declaration of its own): a cross-reference about the pairing. |
+| `README.md` 241-244, `install_record.rs`, `daemon.rs`, `icanhazd.rs` | 7 | A3's install record, added by another builder; that builder's to reword. |
+| `README.md`, "The tray" | 1 | `witm` as one of the binaries `check-release.sh` builds. |
+| `broker/migrations/001_configuration_and_state.sql` | 1 | A comment in an applied migration: sqlx checks each applied migration's checksum at open. |
+
+Gone in the fix round: the `icanhaz witmproxy` subcommand (it is `witm
+host …` now, in witmproxy's own tree, and its stub test reads an icanhaz
+fixture, `host/fixtures/provided-host`, instead of witmproxy's WIT), and
+the daemon's WIT doc comments. Rewording those moved no component:
+`build-wasm.sh --check` passed after re-vendoring them, and the seven
+shipped components and `links` built to the same hashes (annotate
+`4e459dc7…`, watch `0b3a1b16…`, …).
 
 Nothing on the wire was renamed: no stored grant, declaration or
 application record changes.
