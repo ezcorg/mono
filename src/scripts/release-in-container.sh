@@ -39,14 +39,21 @@
 # re-signs TLS (installed into the image's trust store at build time as a
 # build secret, not written into the Containerfile).
 #
-# Needs podman (run rootful here; rootless is untried) or docker with
-# BuildKit (untried), git, and network access for the image's packages
-# and the build's downloads. The stage (the bundles, about 200 MB, most of
-# it the repository's history) is a temporary directory under $TMPDIR,
-# removed at the end. A podman installed by hand (not a distribution's package) needs an
-# /etc/containers/policy.json: `{"default":[{"type":"insecureAcceptAnything"}]}`
-# accepts any image, as distributions' default does. The base image is
-# named in full (docker.io/library/...), so no registries.conf is needed.
+# Run once whole (2026-11-18, on f5a2a750, this repository's NixOS VM):
+# podman 5.8.6 rootful, behind a TLS-re-signing proxy with `--extra-ca`;
+# 28 minutes on a target volume two failed runs had warmed, all six
+# bundles (deb, rpm, AppImage per app) in the output directory, the
+# smoke and the tree check passed. Not run: docker, rootless podman, the
+# image built without `--extra-ca`, a run on another host.
+#
+# Needs podman or docker with BuildKit, git, and network access for the
+# image's packages and the build's downloads. The stage (the bundles,
+# about 200 MB, most of it the repository's history) is a temporary
+# directory under $TMPDIR, removed at the end. A podman installed by hand
+# (not a distribution's package) needs an /etc/containers/policy.json:
+# `{"default":[{"type":"insecureAcceptAnything"}]}` accepts any image, as
+# distributions' default does. The base image is named in full
+# (docker.io/library/...), so no registries.conf is needed.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
@@ -111,6 +118,9 @@ while read -r status path _; do
 done < <(git submodule status)
 
 # What runs inside: the clone, its submodules from the bundles, the gate.
+# (pnpm's store is named on the run's command line: left to itself, pnpm
+# keeps it on the project's filesystem, the container's, so the volume
+# would stay empty.)
 cat > "$stage/inside.sh" << 'INSIDE'
 set -euo pipefail
 git clone --quiet /stage/mono.bundle /build/mono
@@ -141,5 +151,6 @@ echo "== run: check-release.sh ${gate_args[*]} (bundles to $out)"
   -v "$stage:/stage:ro" -v "$out:/out" \
   -v mono-release-target:/build/target -v mono-release-cargo:/opt/cargo/registry \
   -v mono-release-cache:/root/.cache -v mono-release-pnpm:/root/.local/share/pnpm \
+  --env npm_config_store_dir=/root/.local/share/pnpm/store \
   "$image" bash /stage/inside.sh "${gate_args[@]}"
 echo "release-in-container: the bundles are in $out"

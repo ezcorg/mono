@@ -120,4 +120,18 @@ RUN cd /tmp \
  && install -m 755 "bazel-${BAZEL_VERSION}-linux-x86_64" /usr/local/bin/bazel \
  && rm "bazel-${BAZEL_VERSION}-linux-x86_64"*
 
+# The AppImage runtime, fetched here rather than by the bundle step. The
+# AppImage step's appimagetool (linuxdeploy-plugin-appimage) downloads it
+# on every run unless LDAI_RUNTIME_FILE names one, and its downloader
+# refuses a chunked reply ("downloaded data size of 944632 does not match
+# content-length of -1"), which is what this VM's proxy sends: the tray's
+# AppImage failed so in the first full run here.
+# TODO: the type2 runtime has only a rolling `continuous` release; pin a
+# digest once it has versioned ones.
+RUN mkdir -p /opt/appimage \
+ && curl -sSfL -o /opt/appimage/runtime-x86_64 \
+      https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 \
+ && sha256sum /opt/appimage/runtime-x86_64
+ENV LDAI_RUNTIME_FILE=/opt/appimage/runtime-x86_64
+
 WORKDIR /build
