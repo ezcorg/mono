@@ -784,13 +784,8 @@ mod model_tests {
         let store = crate::store::Store::open_with(dir.path().join("icanhaz.db"), &source)
             .await
             .expect("a store");
-        let text = |name: &str, v: &str| crate::configuration::UserInput {
-            name: name.into(),
-            value: Value::Str(v.into()),
-        };
         // Written as an older install did, before saving checked the rubric
         // (U4): straight to the store, which still loads it.
-        let _ = text;
         let owner = format!("{NAME}/{}", crate::configuration::SINGLE);
         for (name, value) in [
             ("model", "echo-large"),

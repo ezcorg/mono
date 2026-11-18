@@ -11,7 +11,7 @@
 //! shared: validation against the schema, secret masking on the way out, and
 //! "keep the stored secret when the form left it blank" on the way in.
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context as _, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::store::Store;
@@ -510,22 +510,35 @@ impl Declared {
     /// keeps the stored one; unknown names, ill-typed values and missing
     /// required inputs are refused before anything is written.
     pub async fn set(&self, store: &Store, instance: &str, inputs: &[UserInput]) -> Result<()> {
+        // The refusals (`owner`, `resolve`, the row check) are the one line
+        // the tray, the command line and a grant's caller are shown
+        // (`to_string`, the outermost message): they go out as they are,
+        // with no context over them. The store's own failures get one.
         let owner = self.owner(instance)?;
         let existing: Vec<(String, Value)> = store
             .configuration(&owner)
-            .await?
+            .await
+            .context("while attempting to read the instance's stored values")?
             .into_iter()
             .filter_map(|(n, v)| serde_json::from_value(v).ok().map(|v| (n, v)))
             .collect();
         let rows = self.resolve(inputs, &existing)?;
         if let Some(RowCheck(check)) = self.check {
-            check(&rows).map_err(|line| anyhow::anyhow!(line))?;
+            if let Err(line) = check(&rows) {
+                bail!(line);
+            }
         }
-        store.clear_configuration(&owner).await?;
+        store
+            .clear_configuration(&owner)
+            .await
+            .context("while attempting to clear the instance's stored values")?;
         for (name, value) in rows {
+            let value = serde_json::to_value(&value)
+                .context("while attempting to encode a value for the store")?;
             store
-                .set_configuration(&owner, &name, &serde_json::to_value(&value)?)
-                .await?;
+                .set_configuration(&owner, &name, &value)
+                .await
+                .context("while attempting to store a value")?;
         }
         Ok(())
     }
