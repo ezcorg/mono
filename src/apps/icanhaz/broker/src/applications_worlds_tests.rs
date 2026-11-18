@@ -343,6 +343,53 @@ async fn a_name_in_two_current_worlds_goes_to_the_later_and_is_said_once() {
     assert_eq!(d.apps.provider(PLUGINS).expect("served").digest, host);
 }
 
+/// Critique A5 3, the reviewer's probe: a later world names a served
+/// interface as a kind it does not serve, so the interface is that world's
+/// and nobody serves it. Its functions are not granted under the world
+/// that served it before: a function belongs to the declaration its
+/// interface belongs to (before, `broker.request` of `<iface>.<function>`
+/// was granted under the host world's digest, and a person was asked to
+/// consent to something nobody serves).
+#[tokio::test]
+async fn a_function_belongs_to_the_world_its_interface_belongs_to() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, _) = d.app("proxy").await;
+    client::declare(&s, (), &the_host_world())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut plugin = plugin_world(PLUGIN_WORLD);
+    plugin.wit = encoded(
+        &[HOST_IFACES],
+        &PLUGIN_WORLD.replace(
+            "import capabilities;",
+            "import capabilities;\n  import proxy:host/plugin-storage@0.1.0;",
+        ),
+    );
+    plugin.kinds.push(STORAGE.into());
+    client::declare(&s, (), &plugin).await.unwrap().unwrap();
+    assert!(d.apps.provider(STORAGE).is_none());
+    for kind in [STORAGE.to_string(), format!("{STORAGE}.get")] {
+        let asked = d
+            .broker
+            .request(
+                ReqCtx::default(),
+                provided("proxy", &kind, Some("p")),
+                "r".into(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(asked, Err(Denied::Unsupported(_))),
+            "{kind}: {asked:?}"
+        );
+    }
+    // Its own `request-for` of the function is refused too: the world the
+    // interface belongs to does not name it.
+    assert!(own_grant(&s, &format!("{STORAGE}.get")).await.is_err());
+}
+
 /// At most eight current worlds per application: the ninth is refused,
 /// and a world already current may still be declared again.
 #[tokio::test]

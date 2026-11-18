@@ -505,11 +505,30 @@ impl State {
     /// route ([`Applications::provider`], which the daemon's forwarding
     /// asks) share, so no two of them can disagree on which digest a name
     /// is checked against now.
+    ///
+    /// A function of a served interface (`ns:pkg/iface@x.y.z.func`) is not
+    /// a name of its own here: it belongs to the declaration its interface
+    /// belongs to, and only if that declaration names it too (critique A5
+    /// 3: resolved alone, a function could stay granted under a world that
+    /// no longer has its interface, a consent for something nobody serves).
+    /// A name shaped like a function whose interface no current
+    /// declaration names (a declared resource kind such as
+    /// `ns:pkg/iface@1.0.0.resource`) is resolved alone, as any other.
     fn current_for(&self, app: &str, name: &str) -> Option<&Declared> {
-        self.current_worlds(app)
-            .into_iter()
-            .filter(|d| d.names(name))
-            .max_by_key(|d| d.seq)
+        let latest_naming = |n: &str| {
+            self.current_worlds(app)
+                .into_iter()
+                .filter(|d| d.names(n))
+                .max_by_key(|d| d.seq)
+        };
+        let owner = interface_of(name);
+        if owner == name {
+            return latest_naming(name);
+        }
+        match latest_naming(&owner) {
+            Some(d) => Some(d).filter(|d| d.names(name)),
+            None => latest_naming(name),
+        }
     }
 
     /// Keep only the routes `keep` says yes to.
@@ -1481,6 +1500,22 @@ fn valid_kind_path(kind: &str) -> bool {
 /// read as another's).
 fn valid_pin(pin: &str) -> Result<(), String> {
     valid_subject(pin).map_err(|e| e.replace("a subject", "a pin"))
+}
+
+/// The interface `kind` is a function of, when it is one
+/// (`ns:pkg/iface@x.y.z.func`: a served interface's are always versioned),
+/// else `kind` itself. A resource method of a declared kind
+/// (`ns:pkg/iface.resource`, unversioned) is its own name, as before.
+fn interface_of(kind: &str) -> String {
+    match ezcap::Kind::new(kind).parse() {
+        Ok(parts) if parts.version.is_some() && parts.path.len() == 1 => format!(
+            "{}/{}@{}",
+            parts.package,
+            parts.interface,
+            parts.version.as_deref().unwrap_or_default()
+        ),
+        _ => kind.to_string(),
+    }
 }
 
 fn resolve_wit(wit: &[u8]) -> Result<wit_parser::Resolve, Denied> {
