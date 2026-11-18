@@ -22,8 +22,13 @@
 //! its **head** alone, strictly: `{`, `"i"` with an integer, `,`, `"labels"`
 //! with one complete JSON value that is an object (read by serde_json's own
 //! streaming reader, not by counting braces), `,`, `"reason"`, `:`, with
-//! JSON's whitespace between them and nothing else. The labels are the
+//! JSON's whitespace between them and nothing else, and the line must end
+//! with the reason's closing `"` and the object's `}`. The labels are the
 //! head's; the reason is salvaged as display text (`salvaged_reason`).
+//!
+//! A line cut short (a model that spent its output bound inside `reason`)
+//! answers nothing, recovered or not: a verdict that acts must not stand
+//! on a reply the provider stopped (L1, mission 7).
 //!
 //! Only that order. What follows the first broken string is the item's
 //! text, as the model copied it, and an item's text may hold
@@ -210,11 +215,15 @@ fn head(line: &str) -> Option<Line> {
     };
     cursor.eat(b',')?;
     cursor.key("reason")?;
-    // The reason's text, if it is a string at all.
-    let reason = match cursor.eat(b'"') {
-        Some(()) => salvaged_reason(&line[cursor.at..]),
-        None => String::new(),
-    };
+    // The reason: a string that the line closes. A line that does not end
+    // with the reason's closing quote and the object's `}` was cut (a
+    // model that spent its output bound inside `reason`, L1), and a cut
+    // line answers nothing, as the strict path never answered it: a
+    // verdict that acts must not stand on a reply the provider stopped.
+    cursor.eat(b'"')?;
+    let rest = line[cursor.at..].strip_suffix('}')?.trim_end();
+    let text = rest.strip_suffix('"')?;
+    let reason = salvaged_reason(text);
     Some(Line {
         i: Some(i),
         labels: Some(labels),
@@ -222,16 +231,11 @@ fn head(line: &str) -> Option<Line> {
     })
 }
 
-/// A broken reason, `rest` being the line after its opening quote: up to
-/// the line's last `"` before its final `}` (all of `rest` when there is
-/// none, as in a line cut short), with `\"`, `\\`, `\n` and `\t` unescaped
-/// and nothing else interpreted (`é` stays as written), control
+/// A broken reason's text (between its opening quote and the line's last
+/// `"` before its final `}`), with `\"`, `\\`, `\n` and `\t` unescaped and
+/// nothing else interpreted (`\u00e9` stays as written), control
 /// characters dropped. Display text, as the strict path's reason is.
-fn salvaged_reason(rest: &str) -> String {
-    let raw = rest
-        .rfind('}')
-        .and_then(|end| rest[..end].rfind('"'))
-        .map_or(rest, |close| &rest[..close]);
+fn salvaged_reason(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars();
     while let Some(c) = chars.next() {
@@ -430,13 +434,25 @@ mod tests {
             out[0].as_ref().map(|a| a.reason.as_str()),
             Some("say \"hi\" \\ \"q\" a\nb\tc \\u00e9 \\/ bell")
         );
-        // No closing quote (cut short): the whole remainder.
+        // Cut short (no closing quote and brace): no answer (L1, a model
+        // that spent its bound inside `reason`), at each cut in the reason.
         let cut = r#"{"i":0,"labels":{"clickbait":1},"reason":"cut "short"#;
+        assert_eq!(parse_reply(cut, 1, &labels()), vec![None]);
+        let start = UNESCAPED.find("\"reason\"").expect("the line has a reason");
+        for at in start..UNESCAPED.len() {
+            assert_eq!(
+                parse_reply(&UNESCAPED[..at], 1, &labels()),
+                vec![None],
+                "cut at {at}"
+            );
+        }
+        // Whitespace before the final brace is the line's own.
+        let spaced = r#"{"i":0,"labels":{"clickbait":1},"reason":"a "b" c"  }"#;
         assert_eq!(
-            parse_reply(cut, 1, &labels())[0]
+            parse_reply(spaced, 1, &labels())[0]
                 .as_ref()
                 .map(|a| a.reason.as_str()),
-            Some("cut \"short")
+            Some("a \"b\" c")
         );
         // A long one is cut as the strict path cuts.
         let long = format!(
