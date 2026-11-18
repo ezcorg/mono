@@ -2085,9 +2085,9 @@ async fn parallel_calls_do_not_overspend_a_small_budget() {
 // drafts, so the labels are the rules') and with a scripted backend over
 // `echo` that plays the injected batch.
 
-/// The component's bound on confirmations per call
-/// (`annotate_core::MAX_CONFIRMATIONS`).
-const CONFIRMATIONS: usize = 8;
+/// The component's bound on confirmations per call (the one number, in
+/// `annotate_core::confirm`).
+const CONFIRMATIONS: usize = annotate_core::confirm::MAX_CONFIRMATIONS;
 
 /// One model call as the scripted backend saw it: the user turn the
 /// component sent, and the turn `echo` was handed instead (`echo` replies
@@ -2414,7 +2414,8 @@ async fn the_injected_batch_costs_the_bound_and_no_more() {
         let mut expected = vec![20];
         expected.extend(std::iter::repeat_n(1, CONFIRMATIONS));
         assert_eq!(items_per_call(&calls), expected);
-        // The first eight (in feed order) were judged alone; the rest wait.
+        // The first `CONFIRMATIONS` (in feed order, here all twenty) were
+        // judged alone; any rest would wait.
         for (j, o) in out.iter().enumerate() {
             if j < CONFIRMATIONS {
                 let want = if acting.contains(&j) {
@@ -2438,13 +2439,16 @@ async fn the_injected_batch_costs_the_bound_and_no_more() {
     }
 }
 
-/// Past the bound: ten items the batch would remove, eight confirmations.
-/// The last two come back `pending` (no annotation, no verdict); their
-/// batch answer is stored with its `batch` (host review 12, H4), never
-/// returned as a verdict (`stored` says `pending`), and a later call
-/// confirms each alone: one call each, no batch slot paid again.
+/// Past the bound: 25 items the batch would remove (of 27, in two batches of
+/// twenty and seven), twenty confirmations. The last five come back
+/// `pending` (no annotation, no verdict); their batch answer is stored with
+/// its `batch` (host review 12, H4), never returned as a verdict (`stored`
+/// says `pending`), and a later call confirms each alone: one call each, no
+/// batch slot paid again.
 #[tokio::test]
 async fn past_the_bound_the_rest_wait_and_a_later_call_confirms_them() {
+    const ACTING: usize = 25;
+    const ITEMS: usize = 27;
     let calls = Calls::default();
     let h = Harness::build(vec![echo_provider()], scripted(calls.clone(), honest), None).await;
     h.configure(&[("rules", text(RULES))]).await;
@@ -2452,18 +2456,20 @@ async fn past_the_bound_the_rest_wait_and_a_later_call_confirms_them() {
     let grant = h.annotate_grant(READER, &inference, None);
     let session = h.open(&grant).await;
     let version = h.rubric_version(&session).await;
-    let acting: Vec<usize> = (0..10).collect();
-    let items = page("bbbbbbbb", 12, &acting);
+    let acting: Vec<usize> = (0..ACTING).collect();
+    let items = page("bbbbbbbb", ITEMS, &acting);
+    // The batch an item was asked in: the first twenty, then the rest.
+    let batch = |j: usize| if j < 20 { "20" } else { "7" };
 
     let out = h.annotate(&session, &items, Mode::Complete).await.unwrap();
-    let mut expected = vec![12];
+    let mut expected = vec![20, ITEMS - 20];
     expected.extend(std::iter::repeat_n(1, CONFIRMATIONS));
     assert_eq!(items_per_call(&calls), expected);
     for o in &out[..CONFIRMATIONS] {
         assert_eq!(o.verdict, Some(Verdict::NotWorthIt), "{o:?}");
         assert_eq!(batch_of(o).as_deref(), Some("1"));
     }
-    for (j, o) in out.iter().enumerate().take(10).skip(CONFIRMATIONS) {
+    for (j, o) in out.iter().enumerate().take(ACTING).skip(CONFIRMATIONS) {
         assert_eq!(o.status, Status::Pending, "{o:?}");
         assert!(o.annotation.is_none() && o.verdict.is_none(), "{o:?}");
         let row = h
@@ -2472,33 +2478,33 @@ async fn past_the_bound_the_rest_wait_and_a_later_call_confirms_them() {
             .expect("the batch answer is stored");
         assert_eq!(
             row.extensions,
-            vec![annotate_core::Field::new("batch", "12")]
+            vec![annotate_core::Field::new("batch", batch(j))]
         );
     }
-    for o in &out[10..] {
+    for (j, o) in out.iter().enumerate().skip(ACTING) {
         assert_eq!(o.verdict, Some(Verdict::Undecided));
-        assert_eq!(batch_of(o).as_deref(), Some("12"));
+        assert_eq!(batch_of(o).as_deref(), Some(batch(j)));
     }
 
     // The stored batch rows act, so they are not a verdict: `pending`.
     calls.lock().unwrap().clear();
     let stored = h.annotate(&session, &items, Mode::Stored).await.unwrap();
-    for o in &stored[CONFIRMATIONS..10] {
+    for o in &stored[CONFIRMATIONS..ACTING] {
         assert_eq!(o.status, Status::Pending, "{o:?}");
         assert!(o.annotation.is_none() && o.verdict.is_none(), "{o:?}");
     }
     assert_eq!(items_per_call(&calls), Vec::<usize>::new());
 
     let later = h.annotate(&session, &items, Mode::Complete).await.unwrap();
-    assert_eq!(items_per_call(&calls), vec![1, 1]);
-    for o in &later[CONFIRMATIONS..10] {
+    assert_eq!(items_per_call(&calls), vec![1; ACTING - CONFIRMATIONS]);
+    for o in &later[CONFIRMATIONS..ACTING] {
         assert_eq!(o.source, Some(Source::Model), "{o:?}");
         assert_eq!(o.verdict, Some(Verdict::NotWorthIt), "{o:?}");
         assert_eq!(batch_of(o).as_deref(), Some("1"));
     }
     assert!(later[..CONFIRMATIONS]
         .iter()
-        .chain(&later[10..])
+        .chain(&later[ACTING..])
         .all(|o| o.source == Some(Source::Store)));
 }
 

@@ -493,11 +493,20 @@ item is kept with the solo labels.
   judged alone (or by the rules) is never asked again: one item costs at
   most two model calls per rubric version. A single-item `annotate` call is
   already alone.
-- **Bounded.** At most **eight** confirmations per `annotate` call
-  (`annotate_core::confirm::MAX_CONFIRMATIONS`), in feed order. Eight, for a
-  call of up to 64: an honest page of twenty to forty items has a few
-  removals, so eight covers it in one call, and it bounds what a hostile
-  title can make a load spend to eight single-item calls. They go through
+- **Bounded.** At most **twenty** confirmations per `annotate` call
+  (`annotate_core::confirm::MAX_CONFIRMATIONS`), in feed order: one
+  batch's worth. Eight until mission 9, which measured it (the lead's
+  harness, `capabilities/annotate/eval`: 1,136 real feed items in 60
+  calls of at most twenty, three runs): at eight the batch wanted more
+  than eight confirmations in 6 of 180 calls on Haiku 5.5 and 19 of 180
+  on Sonnet 5.5 (pages of bait, where the filter matters most), and the
+  first load missed 52% of what the reference removes on Haiku (60% on
+  Sonnet) against 43% (46%) once a later call had confirmed the pending
+  items. At twenty the first load is the settled result, for 12% more
+  solo calls on Haiku and 32% on Sonnet over the whole corpus. What a
+  hostile title can make a load spend is then twenty single-item calls
+  (each the cached system prompt and one line), and the lent grant's
+  budget as before. They go through
   the same inference session as the batch (reserved at admission, settled
   on the usage frame, under the lent grant's clauses); no new way to spend.
 - **Fails toward keeping.** Past the bound, or when a confirmation fails,
@@ -534,9 +543,9 @@ prompt), for a 20-item batch:
 
 | acting | echo (honest) | scripted (every item rated to act in the batch) |
 |---|---|---|
-| 0 | 1 call, 221 tokens | 9 calls, 317 tokens |
-| 2 | 3 calls, 269 tokens (233 + 2 × 18) | 9 calls, 323 tokens |
-| 5 | 6 calls, 341 tokens (251 + 5 × 18) | 9 calls, 329 tokens |
+| 0 | 1 call, 221 tokens | 21 calls, 461 tokens |
+| 2 | 3 calls, 269 tokens (233 + 2 × 18) | 21 calls, 473 tokens |
+| 5 | 6 calls, 341 tokens (251 + 5 × 18) | 21 calls, 491 tokens |
 
 With a real model every call also pays the system prompt (about 2.7 KB, the
 heuristics and labels: some 700 tokens, read off the reservation) and its
@@ -544,7 +553,7 @@ thinking, which is per call. An estimate, not a measurement (no real-model
 calls were made for this): a single-item call is about a quarter of a
 20-item batch, more where the model thinks at length; so two removals add
 about half a batch to a page's cost, five about one and a quarter batches,
-the bound about two. The settled figure of every call is in the daemon's log
+the bound (twenty) about five. The settled figure of every call is in the daemon's log
 (`RUST_LOG=icanhaz_host::inference=debug`, "inference call settled").
 
 **Latency.** The batches run one after another as before; then one more
@@ -571,7 +580,7 @@ filtered from the store on the next.
   `shared-store` on such a kept record is every holder's: the fail-open
   direction again.
 - A hostile title spending the confirmations: rating all its neighbours to
-  act costs at most eight single-item calls per load, paid from the lent
+  act costs at most twenty single-item calls per load, paid from the lent
   grant, and leaves the rest of the page `pending` (unfiltered) for that
   load. It cannot get a neighbour removed.
 

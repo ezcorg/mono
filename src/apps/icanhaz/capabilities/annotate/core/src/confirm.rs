@@ -20,12 +20,20 @@ use crate::rubric::{Rubric, Verdict};
 /// At most this many confirmations in one `annotate` call; past it, an item
 /// that would act is `pending` (kept) and a later call confirms it.
 ///
-/// Eight, for a call of up to 64 items: a page of twenty to forty feed items
-/// has a few removals, so eight covers an honest page in one call; and it
-/// bounds what a hostile title can spend of the lent grant to eight
-/// single-item calls a call (each the system prompt and one line), whatever
-/// it makes the batch say.
-pub const MAX_CONFIRMATIONS: usize = 8;
+/// Twenty, one batch's worth (`rubric::DEFAULT_BATCH`), measured (m9, the
+/// lead's harness in `capabilities/annotate/eval`: 1,136 real feed items in
+/// 60 calls of at most twenty, three runs). At eight the batch wanted more
+/// than eight confirmations in 6 of 180 calls on Haiku 5.5 and 19 of 180 on
+/// Sonnet 5.5 (pages of bait, where the filter matters most), and the first
+/// load missed 52% of what the reference removes on Haiku (60% on Sonnet)
+/// against 43% (46%) once a later call had confirmed the pending items. At
+/// twenty the first load is the settled result, for 12% more solo calls on
+/// Haiku and 32% on Sonnet over the whole corpus.
+///
+/// What bounds a hostile title's spend is then twenty single-item calls an
+/// `annotate` call (each the cached system prompt and one line), whatever it
+/// makes the batch say, and, as before, the lent grant's budget.
+pub const MAX_CONFIRMATIONS: usize = 20;
 
 /// Whether the verdict `rubric` gives `labels` acts on the item: removes it.
 /// `not-worth-it` is the one verdict a consumer acts on; `worth-it` and
