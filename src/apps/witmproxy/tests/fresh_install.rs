@@ -722,3 +722,73 @@ async fn a_keychain_recorded_database_with_no_keychain_fails_with_one_error() {
         .count();
     assert_eq!(keys, 1, "no second key file");
 }
+
+/// U7: one proxy per instance. A second `witm run` on a live instance,
+/// with ports of its own free, is refused before it writes anything: one
+/// sentence naming the instance's root and the running proxy's pid, the
+/// first's `services.json` and operator token unchanged, and `witm plugin
+/// add` (which opens the database while the proxy runs) still works. Once
+/// the first stops, the next start succeeds; a `kill -9`'d holder leaves
+/// no lock behind (the lock is the kernel's, gone with the process; the
+/// pid in the file may be stale, and is only said).
+#[tokio::test]
+async fn a_second_run_on_a_live_instance_is_refused() {
+    let machine = Machine::new();
+    let plugin = noop_plugin();
+    let proxy = machine.start_proxy().await;
+    let pid = proxy.child.id().expect("the proxy runs");
+    let token = machine.root().join("operator.token");
+    let services = machine.root().join("services.json");
+    let live_token = std::fs::read_to_string(&token).expect("the running proxy wrote its token");
+    let live_services = std::fs::read_to_string(&services).expect("services.json");
+
+    // Refused at once; one that started instead would run until stopped,
+    // so it is given the generous start deadline and no more.
+    let (status, out) = tokio::time::timeout(
+        READY,
+        machine.run_to_end(&[
+            "run",
+            "--proxy-bind-addr",
+            "127.0.0.1:0",
+            "--web-bind-addr",
+            "127.0.0.1:0",
+        ]),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("a second `witm run` started beside the first and kept running"));
+    assert!(
+        !status.success(),
+        "a second `witm run` started beside the first:\n{out}"
+    );
+    let root = machine.root();
+    let root = root.display();
+    assert!(
+        out.contains(&format!(
+            "another witm proxy is running on the instance at {root} (pid {pid})"
+        )),
+        "the refusal names the root and the holder:\n{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&token).ok().as_deref(),
+        Some(live_token.as_str()),
+        "the live proxy's token is where it was:\n{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&services).ok().as_deref(),
+        Some(live_services.as_str()),
+        "the live proxy's services.json is where it was:\n{out}"
+    );
+    let (status, out) = machine.run_to_end(&["plugin", "add", &plugin]).await;
+    assert!(
+        status.success(),
+        "`witm plugin add` works while the proxy runs:\n{out}\n{}",
+        proxy.output()
+    );
+
+    // Stopped, the next start succeeds; killed, so does the one after.
+    proxy.stop().await;
+    let second = machine.start_proxy().await;
+    second.kill().await;
+    let third = machine.start_proxy().await;
+    third.stop().await;
+}

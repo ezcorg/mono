@@ -1244,6 +1244,12 @@ impl ResolvedCli {
         let app_dir = self.instance.root();
         // 0o700: the app dir holds the config (with secrets), CA key, and DB.
         crate::util::fs_secure::create_dir_secure(&app_dir)?;
+        // One proxy per instance (U7): held until this function returns,
+        // taken before anything of the instance is written, so a second
+        // `witm run` or `serve` on a live instance stops here, whatever
+        // ports it was given.
+        let _instance_lock =
+            hold_instance_lock(&app_dir).context("while attempting to take the instance's lock")?;
 
         info!("Loaded proxy configuration");
 
@@ -1806,4 +1812,67 @@ async fn reload_plugin_file(
             warn!("Failed to load plugin from {:?}: {}", path, e);
         }
     }
+}
+
+// ==============================================================================
+// One proxy per instance (U7)
+// ==============================================================================
+
+/// The lock file in an instance's root that a running proxy holds.
+pub(crate) const INSTANCE_LOCK: &str = "witm-run.lock";
+
+/// Take the instance's run lock (an advisory `flock`, exclusive, not
+/// waited for) and write this process's pid into its file; the lock lasts
+/// as long as the returned file is open, so it ends with the process
+/// however it ends (a `kill -9` included). A second proxy on the same
+/// root gets one sentence naming the root and the holder's pid, read back
+/// from the file: that pid can be stale (a reused number, a file from a
+/// crashed holder), and is only said; the lock, not the file, decides.
+///
+/// Its own file, not the database key marker's `flock`: that one guards
+/// one decision (which key the database has), taken and released by every
+/// command that opens the database, `witm plugin add` and `witm db key`
+/// among them, which must keep working while a proxy runs. This one is
+/// taken by `run` and `serve` only. `--user` and the system instance have
+/// different roots, so different locks.
+pub(crate) fn hold_instance_lock(root: &std::path::Path) -> Result<std::fs::File> {
+    use std::io::{Read as _, Seek as _, Write as _};
+    let path = root.join(INSTANCE_LOCK);
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&path)
+        .with_context(|| format!("while attempting to open {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            let mut holder = String::new();
+            let _ = file.read_to_string(&mut holder);
+            let holder = holder.trim();
+            let holder = if holder.is_empty() {
+                String::new()
+            } else {
+                format!(" (pid {holder})")
+            };
+            anyhow::bail!(
+                "another witm proxy is running on the instance at {}{holder}: stop it first, \
+                 or give this one another instance (`--user`, or the system one)",
+                root.display()
+            );
+        }
+        Err(std::fs::TryLockError::Error(e)) => {
+            return Err(e).with_context(|| format!("while attempting to lock {}", path.display()));
+        }
+    }
+    file.set_len(0)
+        .and_then(|()| file.rewind())
+        .and_then(|()| writeln!(file, "{}", std::process::id()))
+        .and_then(|()| file.flush())
+        .with_context(|| format!("while attempting to write this pid into {}", path.display()))?;
+    Ok(file)
 }
