@@ -896,7 +896,10 @@ what the daemon and the tests counted, not what the provider billed.
   and rebuilds cel-cpp for twenty minutes.
 - The vendored wRPC submodule (`src/rust/wrpc`) moved by this branch
   (`8a625245..ed8b83c6`): those commits are in `/work/handoff/wrpc.bundle`
-  (`git -C src/rust/wrpc fetch /work/handoff/wrpc.bundle HEAD:refs/heads/mission6`,
+  (first `git -C src/rust/wrpc fetch origin 8a62524595c642c1414fde3dee32a79230f8aa61`:
+  the bundle is thin and needs that commit, which is on no branch of the
+  GitHub repository but is served by hash (mission 9's final pass);
+  then `git -C src/rust/wrpc fetch /work/handoff/wrpc.bundle HEAD:refs/heads/mission6`,
   then `git submodule update src/rust/wrpc`).
 - The tray (`cd src/apps/icanhaz/app && pnpm tauri dev`) does not start in
   the dev shell as it is: the binary panics loading
