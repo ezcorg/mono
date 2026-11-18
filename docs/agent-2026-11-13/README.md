@@ -142,6 +142,7 @@ One commit an item, the test first. Rows are added as items land.
 | U1 | A click on a shrunk tab at the strip's very end no longer moves the strip under the pointer (m92 H9). The cause: the newly shown tab's strip was 8px shorter, so the browser clamped the scroll; the shortfall is now given to the strip as room at its end, which goes away as the strip is scrolled back. | `bc48d93d` | the `tabs-2` scenarios in Chromium and Firefox (the scenario now clicks every shrunk tab in view with the strip at its very end; it failed first in both: the strip moved from 531px to 538px) | landed; 66 of 66 scenarios in both engines, the workspace suites 28 |
 | U5 | `visible.test.ts`, "a comment's thread": **the test was wrong, not the editor.** A script's `.click()` moves no focus, so an Escape sent before the reply field took the caret reached the note and closed the card. With a real click, focus is on the Reply button inside the card and Escape there puts the reply away. The test now clicks as a person does and waits for the caret. | `e7473fe2` | `vitest run src/lib/editor/visible.test.ts`, twenty times | landed; failures alone in 20 runs: 6 before, 0 after; the whole file: 13 before, 0 after; under a 12-core CPU hog: 7 of 10 before, 0 after |
 | U6 | In eznote's `plain` mode a press on the right pane's scrollbar's outer pixels resized the window. The panes at the window's right and bottom edges now keep their scrollbars out of Tauri's resize strip (5px by the screen's scale). | `90b44059` | eznote's `test:all` (the browser test failed first: the scroller ended at 900, not 895); `U6-edge-{before,after}.png` | landed; seen in the release build under openbox: before, a press 2px from the edge resized **and** scrolled; after, it only resizes, and a press 6px in only scrolls. A live change of scale is not tested |
+| Y1 | Two things the evaluation corpus showed in ytfilter. **Invisible characters**: `text::clean` let Unicode tag characters through (an instruction spelled in them reached the model whole; it steered nothing in 700 judgements); it now drops every default-ignorable character but Mongolian's free variation selectors, which shape the letter before them (tags, all variation selectors, the soft hyphen, the Hangul fillers, the annotation marks, …; a subdivision's flag becomes a plain flag, an emoji keeps its shape without its selector). **An age read as the channel**: on a channel's own grid a members-only video's lockup has the age alone in its first row; a row that reads as an age or a view count is never the channel, and a row with no text is not a row. | `908e2ec8`, `8f20263e` | `src/scripts/check-ytfilter.sh` (each range failed first; the fixture is cut from a real response, scrubbed) | landed; three entries of the fixtures' `MANIFEST.json` were wrong for the same reason (collaboration videos read by position) and are corrected by hand; `tools/feed.py` would bring them back if the manifest were regenerated |
 
 ### P. Redesign proposals for eznote's panes (nothing shipped changes)
 
@@ -156,15 +157,15 @@ and put the answer 54,000px down); every finding is answered on the
 page (section 5) and the mock-ups were redrawn. On the page: a question
 first ("the overview" names no pane in the code: it was read as the
 vault seen whole; say if you meant something else); the three things to
-build first with hours (the system's colours and rows, 3 h: white on the
+build first with hours (the system's colours and rows, 8 h after the second reader: white on the
 accent is 3.36:1 in light and 2.87:1 in dark today; pane bar A "names,
 not paths", 4 h; the rail with outline A over tree A, 6 h); one shared
 system (tokens, row height, the current mark, focus, empty states, how a
 pane is told from its neighbour without a heading); then each of the
 eleven panes as it is (light and dark, 1440 and 700, measured from the
 DOM, the keyboard walked) beside one or two alternatives with what each
-answers, gives up and costs; a cost table (13 h for the first three,
-56 h for everything proposed). Found on the way and written in
+answers, gives up and costs; a cost table (18 h for the first three
+after the second reader's count). Found on the way and written in
 SESSION.md: the outline's current-section mark does not follow the
 scroll in the workspace layout; the palette's list stays drawn after Tab
 leaves the tab's field; the note's column starts at three different
@@ -189,6 +190,21 @@ stops where today's walk takes thirty, history). Two rules changed by
 building them: a tab's floor is about eight characters (at mission 8's
 four, names read "I…"), and of two tabs with one name the folder gives
 way first.
+
+**A second reader used round two** as the maintainer would (opened the
+prototypes by script, used them by keyboard and pointer, read the
+override): nine findings, answered on the page (section 5). The
+prototypes were not in the hand-off at all (they are now, under
+`designs-9/prototypes/`, checked from a file URL by
+`capture/check-handoff.mjs`); the override hid every H1 of the outline
+and made disabled look like a muted row (fixed; a pointed-at menu row
+still takes the keyboard's fill, which CSS cannot fix: listed as code);
+the page claimed more than its tables showed (the lede and the eight
+"done when" checks now say which pass with the override: three pass,
+two in part, three need code); each prototype lost the keyboard's
+place somewhere (fixed); and **the costs were optimistic: the system is
+8 h, not 3, and the first three picks 18 h, not 13**, counted from
+what the override could not do.
 
 ## Mission 8 (2026-11-17): the maintainer used the release builds
 
