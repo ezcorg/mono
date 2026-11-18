@@ -4,7 +4,7 @@
    Injected into the running demo by capture/system.mjs (page.addStyleTag,
    after the editor's own sheet is mounted, so equal specificity wins by
    order). Nothing shipped is touched. What CSS cannot do is listed on the
-   page with the code it needs (section 0.3).
+   page with the code it needs (section 0.5).
 
    1. The new tokens, both themes (the values the first round's table
       computed), and the old tokens they correct.

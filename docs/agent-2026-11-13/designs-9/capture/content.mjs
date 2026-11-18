@@ -657,7 +657,7 @@ ${h.sysKeys()}`,
         },
         {
             id: 'r2-spec',
-            title: '0.4 The system as a spec',
+            title: '0.3 The system as a spec',
             html: `<p>What a builder builds pick 1 from. Every value is in <code>system/override.css</code>, which is this spec as CSS; every picture in this section is a render of the real demo with that sheet injected (<code>capture/states.mjs</code>), not a mock-up.</p>
 <h3>Tokens</h3>
 <p>New, and the existing ones whose values change. Ratios computed (WCAG 2; text 4.5, a ring or bar 3).</p>
@@ -710,7 +710,7 @@ ${[['rest', 'ink (or the muted ink for secondary rows), no fill'], ['hover', 'th
         },
         {
             id: 'r2-protos',
-            title: '0.5 Three panes as working prototypes',
+            title: '0.4 Three panes as working prototypes',
             html: `<p>Each is one HTML file with a little script, on the app's tokens and the system (<code>prototypes/make.mjs</code> writes them; open <code>prototypes/panebar.html</code>, <code>rail.html</code>, <code>history.html</code> from the repository, with <code>?dark</code> or <code>?empty</code>). Hover and focus are real (<code>:hover</code>, <code>:focus-visible</code>), the keys are the proposal's, and <code>capture/proto.mjs</code> drives them as a person would and shoots each state; the tables below are its walks, read from the DOM after each key.</p>
 <p><b>Which three.</b> Pick 2 (pane bar A) and pick 3 (the rail: outline A over tree A), and <b>history A</b>: of the other panes its critique was the strongest, every point met on first use (five identical “You” cards, raw Markdown quoted, two time formats, no frame for the version shown, a false “Created the note” when empty), and its proposal is the one with a keyboard flow worth proving (list, show, act, back).</p>
 
@@ -735,7 +735,7 @@ ${h.frames(['proto-panebar-motion-700.png', 'proto-panebar-motion-2-focus.png', 
 <div class="why"><h4>What the prototype showed</h4><ul>
 <li>Two lists in one rail need one Tab stop each and nothing more: Tab from the outline lands on the tree's open note, so the thirty stops of today's walk become two.</li>
 <li>← on a file goes to its folder, ← again closes it, → opens it: the tree pattern, which today's tree lacks (← did nothing).</li>
-<li>Enter in the outline makes that heading the section in view: the mark is the reader's place, so it must follow the scroll too (the code in 0.3).</li>
+<li>Enter in the outline makes that heading the section in view: the mark is the reader's place, so it must follow the scroll too (the code in 0.5).</li>
 </ul></div>
 
 <h3>History A</h3>
@@ -751,7 +751,7 @@ ${h.frames(['proto-history-key-03.png', 'proto-history-key-04.png', 'proto-histo
         },
         {
             id: 'r2-code',
-            title: '0.3 What the override cannot do: the code it needs',
+            title: '0.5 What the override cannot do: the code it needs',
             html: `<table class="measure"><thead><tr><th>what</th><th>the code (file, what changes)</th></tr></thead><tbody>${NEEDS_CODE.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('')}</tbody></table>`,
         },
     ],
