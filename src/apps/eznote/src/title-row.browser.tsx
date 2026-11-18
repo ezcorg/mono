@@ -559,10 +559,10 @@ describe("eznote's title row", () => {
     expect(found).toEqual([]);
   });
 
-  // m104 H7: maximized or fullscreen, Tauri's resize zone is off, so the
-  // panes' scrollers stand at the window's edge again (the app marks the
-  // window `is-filled` then): no margin left at the screen's edge.
-  it("leaves the edge panes' scrollers at the edge when the window is maximized or fullscreen", async () => {
+  // m104 H7: maximized, Tauri's resize zone is off, so the panes'
+  // scrollers stand at the window's edge again (the app marks the window
+  // `is-filled` then): no margin left at the screen's edge.
+  it("leaves the edge panes' scrollers at the edge when the window is maximized", async () => {
     const note = Array.from({ length: 80 }, (_, i) => `A line of the note, the ${i + 1}th.`).join("\n\n");
     document.documentElement.classList.add("is-linux-plain");
     const { app } = await windowWith(900, [["a.md"]], false, { mode: "plain", layout: UBUNTU }, note);

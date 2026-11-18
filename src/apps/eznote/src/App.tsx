@@ -166,13 +166,15 @@ function App() {
     // `plain`: the panes' scrollers clear of the window's resize edge.
     if (DECORATIONS?.mode === "plain") {
       stopEdge = resizeEdge(app);
-      // Maximized or fullscreen, the resize zone is off (Tauri's handler
-      // and tao's skip a maximized window; a fullscreen one has no edge):
-      // `is-filled` gives the panes' scrollers the edge back (m104 H7).
+      // Maximized, the resize zone is off (tauri-runtime-wry's handler
+      // skips a maximized window): `is-filled` gives the panes' scrollers
+      // the edge back (m104 H7). Not fullscreen: that handler checks
+      // `is_maximized` only, so a press at a fullscreen window's edge is
+      // still taken for a resize, and the scrollers keep their margin.
       const win = getCurrentWindow();
       const filled = () =>
-        void Promise.all([win.isMaximized(), win.isFullscreen()]).then(
-          ([maximized, fullscreen]) => app.classList.toggle("is-filled", maximized || fullscreen),
+        void win.isMaximized().then(
+          (maximized) => app.classList.toggle("is-filled", maximized),
           () => {},
         );
       filled();
