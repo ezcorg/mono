@@ -739,6 +739,93 @@ async fn a_storage_grant_stops_once_at_the_switch_and_then_outlives_the_plugin_w
     daemon.stop().await;
 }
 
+/// W2 shown by the plugin WIT bump it was built for (mission 8, A5 step
+/// 6): a program holds a `witmproxy:host` grant made while the proxy's
+/// plugin world was 0.0.9 (its encodings as a 0.0.9 build wrote them,
+/// kept in `tests/fixtures/declarations/`), and still reads after the
+/// proxy declares the 0.0.10 plugin world: the host world's bytes, and so
+/// its digest, did not move. Both digests are printed for the record.
+#[tokio::test]
+async fn a_host_grant_made_under_plugin_0_0_9_reads_after_the_0_0_10_bump() {
+    use icanhaz_client::applications::{Declaration, declare};
+    const PLUGIN_0_0_9: &[u8] =
+        include_bytes!("../../tests/fixtures/declarations/plugin-world-0.0.9.wasm");
+    const HOST_AT_0_0_9: &[u8] =
+        include_bytes!("../../tests/fixtures/declarations/host-world-at-plugin-0.0.9.wasm");
+    assert_eq!(
+        HOST_AT_0_0_9,
+        icanhaz::HOST_DECLARED_WIT,
+        "the host world's bytes are the same across the bump"
+    );
+    assert_ne!(PLUGIN_0_0_9, icanhaz::PLUGIN_DECLARED_WIT);
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    let tray_dir = dir.path().join("tray");
+    let daemon = super::modes_tests::tray_daemon(&tray_dir).await;
+    let url = super::modes_tests::ws_of(daemon.ready());
+    let options = super::modes_tests::remote_at(&url, &tray_dir);
+    let stranger = Client::mux(&url).expect("url");
+    let proxy_side = icanhaz::start_with(&options, &root, &overrides())
+        .await
+        .expect("started")
+        .expect("not off")
+        .icanhaz;
+    let (ca, config) = create_ca_and_config().await;
+    let (db, _db_dir) = create_db().await;
+    let (registry, mut proxy, feed) = witmproxy_over(&proxy_side, db, &ca, config).await;
+    proxy_side.serve(&registry);
+    let id = install(&registry, &test_component_path().expect("built"), true).await;
+    let subject = registry.plugins().get(&id).expect("installed").subject();
+    let declared = async |declaration: &Declaration| {
+        Client::call(
+            CONTROL_DEADLINE,
+            declare(proxy_side.client(), (), declaration),
+        )
+        .await
+        .expect("the daemon answers")
+        .expect("declared")
+    };
+
+    // The proxy as a 0.0.9 build declared itself: the plugin world, then
+    // the host world, on its serving socket.
+    let plugin_9 = declared(&Declaration {
+        wit: bytes::Bytes::from_static(PLUGIN_0_0_9),
+        ..icanhaz::declaration()
+    })
+    .await;
+    let host_9 = declared(&Declaration {
+        wit: bytes::Bytes::from_static(HOST_AT_0_0_9),
+        ..icanhaz::host_declaration()
+    })
+    .await;
+    let held = grant(&stranger, PLUGIN_STORAGE, Some(&subject), "true")
+        .await
+        .expect("granted under the 0.0.9 build's declarations");
+    let value = bytes::Bytes::from_static(b"before the bump");
+    Client::call(CALL, plugin_storage::set(&stranger, (), &held, "k", &value))
+        .await
+        .expect("forwarded")
+        .expect("written");
+
+    // The 0.0.10 build declares itself: the plugin world moves, the host
+    // world does not.
+    let plugin_10 = proxy_side.declare_kinds().await.expect("both declared");
+    let host_10 = declared(&icanhaz::host_declaration()).await;
+    println!("plugin world: 0.0.9 {plugin_9}, 0.0.10 {plugin_10}");
+    println!("host world:   at 0.0.9 {host_9}, at 0.0.10 {host_10}");
+    assert_ne!(plugin_9, plugin_10, "the plugin world moved");
+    assert_eq!(host_9, host_10, "the host world's digest did not");
+    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &held, "k"))
+        .await
+        .expect("still forwarded after the bump")
+        .expect("read");
+    assert_eq!(got.as_deref(), Some(&b"before the bump"[..]));
+    feed.abort();
+    proxy.shutdown().await;
+    daemon.stop().await;
+}
+
 /// The second client as a person uses it: `witm host` (it was `icanhaz
 /// witmproxy` before mission 8), against a daemon somebody else runs (here
 /// with consent `auto`, the human saying yes), reading what the plugin
