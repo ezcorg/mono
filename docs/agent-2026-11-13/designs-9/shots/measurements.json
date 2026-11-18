@@ -8548,5 +8548,71 @@
     "selected": null
    }
   }
+ },
+ "settings-broken": {
+  "light-wide": {
+   "file": "settings-broken-light-wide.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 560,
+     "height": 77
+    },
+    "background": "rgb(255, 255, 255)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [],
+    "selected": null
+   },
+   "hover": {
+    "before": {
+     "bg": "rgb(255, 255, 255)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "auto"
+    },
+    "after": {
+     "bg": "rgb(255, 255, 255)",
+     "color": "rgb(29, 29, 31)",
+     "cursor": "auto",
+     "text": "Repaired .settings/theo/device"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  },
+  "dark-wide": {
+   "file": "settings-broken-dark-wide.png",
+   "pane": {
+    "rect": {
+     "left": 80,
+     "top": 34,
+     "width": 560,
+     "height": 77
+    },
+    "background": "rgb(30, 30, 30)",
+    "ariaLabel": null,
+    "heading": false,
+    "rows": [],
+    "selected": null
+   },
+   "hover": {
+    "before": {
+     "bg": "rgb(30, 30, 30)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "auto"
+    },
+    "after": {
+     "bg": "rgb(30, 30, 30)",
+     "color": "rgb(245, 245, 245)",
+     "cursor": "auto",
+     "text": "Repaired .settings/theo/device"
+    }
+   },
+   "focus": {
+    "focusable": false
+   }
+  }
  }
 }

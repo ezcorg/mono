@@ -33,6 +33,11 @@ function figure(file, caption) {
     return `<figure><a href="${img(file)}"><img src="${img(file)}" alt="${esc(caption.replace(/<[^>]+>/g, ''))}" loading="lazy"></a><figcaption>${caption}</figcaption></figure>`
 }
 
+/** A figure showing `shown` and linking to `whole`. */
+function figureOf(shown, whole, caption) {
+    return `<figure><a href="${img(whole)}"><img src="${img(shown)}" alt="${esc(caption.replace(/<[^>]+>/g, ''))}" loading="lazy"></a><figcaption>${caption} <a href="${img(whole)}">(whole window)</a></figcaption></figure>`
+}
+
 /** The four conditions of a scene, wide first. */
 function fourShots(scene) {
     const conds = [
@@ -113,7 +118,39 @@ function keyboard() {
 // The page
 // ------------------------------------------------------------------------------
 
-const helpers = { figure, fourShots, rowsTable, consistencyTable, keyboard, esc, contrast, parseColor, exists, m }
+/** A pane's current shot beside its alternatives, row by condition. */
+function compare(scene, alts, { conds = ['light-wide', 'dark-wide', 'light-narrow'] } = {}) {
+    const label = { 'light-wide': 'light, 1440', 'dark-wide': 'dark, 1440', 'light-narrow': 'light, 700', 'dark-narrow': 'dark, 700' }
+    return conds
+        .map((cond) => {
+            // The wide shots as their pane's crop (crop.mjs), linked to the
+            // whole window.
+            const pic = (file, caption) => (exists(`crop-${file}`) ? figureOf(`crop-${file}`, file, caption) : figure(file, caption))
+            const cells = [pic(`${scene}-${cond}.png`, `<b>now</b> · ${label[cond]}`), ...alts.map(([name, title]) => pic(`mock-${name}-${cond}.png`, `<b>${esc(title)}</b> · ${label[cond]}`))]
+            return `<div class="grid g${cells.length}">${cells.join('')}</div>`
+        })
+        .join('')
+}
+
+/** The new tokens, each with its values and the ratios it is used at. */
+function tokenTable(rows) {
+    const body = rows
+        .map(([name, light, dark, why, pairs]) => {
+            const ratios = pairs
+                .map(([what, fl, bl, fd, bd, min]) => {
+                    const l = contrast(fl, bl, bl)
+                    const d = contrast(fd, bd, bd)
+                    const cls = (v) => (v < min ? 'bad' : 'ok')
+                    return `${esc(what)}: <span class="${cls(l)}">${l.toFixed(2)}</span> / <span class="${cls(d)}">${d.toFixed(2)}</span> (needs ${min})`
+                })
+                .join('<br>')
+            return `<tr><th><code>${esc(name)}</code></th><td><span class="chip" style="background:${light}"></span> <code>${esc(light)}</code></td><td><span class="chip" style="background:${dark}"></span> <code>${esc(dark)}</code></td><td>${why}</td><td>${ratios}</td></tr>`
+        })
+        .join('')
+    return `<div class="scroll"><table class="measure"><thead><tr><th>new token</th><th>light</th><th>dark</th><th>why it is needed</th><th>contrast light / dark</th></tr></thead><tbody>${body}</tbody></table></div>`
+}
+
+const helpers = { figure, fourShots, rowsTable, consistencyTable, keyboard, compare, tokenTable, esc, contrast, parseColor, exists, m }
 const sections = content.sections(helpers)
 const nav = sections.map((s) => `<li><a href="#${s.id}">${esc(s.title)}</a>${s.children ? `<ol>${s.children.map((c) => `<li><a href="#${c.id}">${esc(c.title)}</a></li>`).join('')}</ol>` : ''}</li>`).join('')
 const html = `<!doctype html>

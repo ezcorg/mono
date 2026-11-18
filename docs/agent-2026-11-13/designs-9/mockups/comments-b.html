@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Comments B: one list of threads beside the note</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="frame.css"><link rel="stylesheet" href="system.css">
+<style>
+.tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; }
+.tab { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; min-width: 0; max-width: 200px; border: 1px solid transparent; border-bottom: 0; position: relative; }
+.tab .name { overflow: hidden; text-overflow: ellipsis; }
+.tab .x { font-family: var(--cm-icon-font-family); font-size: 11px; color: var(--ezco-mde-ink-muted); width: 14px; text-align: center; visibility: hidden; }
+.tab.is-hover { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
+.tab.is-hover .x, .tab.is-shown .x { visibility: visible; }
+.tab.is-shown { color: var(--ezco-mde-fg); background: var(--ezco-mde-bg); border-color: var(--ezco-mde-divider); margin-bottom: -1px; height: 29px; }
+.pane-head.is-focused .tab.is-shown::before { content: ''; position: absolute; left: -1px; right: -1px; top: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--ezco-mde-accent); }
+.tab .dir { color: var(--ezco-mde-ink-muted); }
+.tab-add { height: 28px; width: 28px; display: inline-flex; align-items: center; justify-content: center; font-family: var(--cm-icon-font-family); font-size: 12px; color: var(--ezco-mde-ink-muted); flex: none; }
+.th { padding: 8px; border-radius: var(--ezco-mde-row-radius); }
+.th + .th { margin-top: 2px; }
+.th.is-current { background: var(--ezco-mde-row-current-bg); box-shadow: inset 2px 0 0 var(--ezco-mde-comment-color); }
+.th.is-hover { background: var(--ezco-mde-context-menu-item-bg-hover); }
+.th .first { font-family: var(--ezco-mde-font); font-size: 15px; line-height: 22px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.th .about { font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); margin-top: 3px; }
+.th .about b { font-weight: 600; color: var(--ezco-mde-fg); }
+.resolved { opacity: 0.7; }
+.filter { display: flex; gap: 2px; margin: 4px 0 10px; }
+.filter span { font: 400 12px/16px var(--ezco-mde-chrome-font); padding: 4px 8px; border-radius: 5px; color: var(--ezco-mde-ink-muted); }
+.filter span.on { color: var(--ezco-mde-fg); box-shadow: 0 0 0 1px var(--ezco-mde-divider); }</style></head>
+<body><div class="win"><div class="head"><div class="lights"><i></i><i></i><i></i></div><div class="panes-head"><div class="pane-head is-focused"><div class="tabs"><div class="tab is-shown"><span class="name">Pruning plan</span><span class="x"></span></div><div class="tab"><span class="name">Inbox</span><span class="x"></span></div><div class="tab"><span class="name">Soil tests</span><span class="x"></span></div><span class="tab-add"></span></div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="body"><div class="pane"><div class="rail "></div><div class="gutter"></div><div class="note"><h3 style="margin-top:8px">The old Bramley</h3>
+<p>The Bramley by the gate carries most of the crop and most of the trouble. Last year's water shoots shaded the centre and the fruit there stayed small.</p>
+<h4>Leaders</h4>
+<p><mark>Take each leader back by a third</mark>, to an outward-facing bud.</p>
+<h5>Tip-bearers</h5>
+<p>Leave the tip-bearing laterals alone: cutting them removes next year's fruit.</p>
+<h6>Spur thinning on the north side</h6>
+<p>Thin the oldest spur systems to two or three buds, starting from the trunk.</p>
+<h3>The hedge line</h3>
+<p>Cut the hawthorn back before the birds start nesting in March.</p>
+<h2>The young trees</h2>
+<p>Formative pruning only: an open centre, three or four main branches.</p></div><div class="side"><div class="filter"><span class="on">Open 2</span><span>Resolved 1</span><span>All notes</span></div>
+<div class="th is-current"><div class="first">A third feels like a lot for a tree this old. Could we do a quarter this year and the rest next winter?</div><div class="about"><b>Ruth</b> on “Take each leader back…” · 21 h · 1 reply · 👍 2</div></div>
+<div class="th is-hover"><div class="first">It is triploid, so the pollinators have to flower at the same time. Worth checking the group.</div><div class="about"><b>Marek</b> on “Vigorous and triploid” · 16 h · 👍 1</div></div></div></div></div></div></body></html>

@@ -48,3 +48,6 @@ ol.keys { font: 12px/1.45 Menlo, Consolas, monospace; padding-left: 26px; }
 .alt { margin: 18px 0 30px; }
 .alt h4 { font-size: 16px; color: var(--ink); }
 @media (max-width: 900px) { .g4, .g3, .g2, .pair, .cols { grid-template-columns: 1fr; } .toc ol { columns: 1; } }
+span.chip { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid #0002; vertical-align: -2px; }
+.proposal { margin: 10px 0 34px; }
+.proposal h4 { font-size: 16px; color: var(--ink); margin-top: 22px; }

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pane bar A: names, not paths</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="frame.css"><link rel="stylesheet" href="system.css">
+<style>
+.tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; }
+.tab { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; min-width: 0; max-width: 200px; border: 1px solid transparent; border-bottom: 0; position: relative; }
+.tab .name { overflow: hidden; text-overflow: ellipsis; }
+.tab .x { font-family: var(--cm-icon-font-family); font-size: 11px; color: var(--ezco-mde-ink-muted); width: 14px; text-align: center; visibility: hidden; }
+.tab.is-hover { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
+.tab.is-hover .x, .tab.is-shown .x { visibility: visible; }
+.tab.is-shown { color: var(--ezco-mde-fg); background: var(--ezco-mde-bg); border-color: var(--ezco-mde-divider); margin-bottom: -1px; height: 29px; }
+.pane-head.is-focused .tab.is-shown::before { content: ''; position: absolute; left: -1px; right: -1px; top: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--ezco-mde-accent); }
+.tab .dir { color: var(--ezco-mde-ink-muted); }
+.tab-add { height: 28px; width: 28px; display: inline-flex; align-items: center; justify-content: center; font-family: var(--cm-icon-font-family); font-size: 12px; color: var(--ezco-mde-ink-muted); flex: none; }
+.pane-head .tabs { padding-left: 0; }</style></head>
+<body><div class="win"><div class="head"><div class="lights"><i></i><i></i><i></i></div><div class="panes-head"><div class="pane-head is-focused"><div class="tabs"><div class="tab"><span class="name">Pruning plan</span><span class="x"></span></div><div class="tab is-hover"><span class="name">Inbox</span><span class="x"></span></div><div class="tab is-shown"><span class="name">Soil tests</span><span class="x"></span></div><div class="tab"><span class="name">Apples</span><span class="x"></span></div><div class="tab"><span class="name">Reading list</span><span class="x"></span></div><span class="tab-add"></span></div></div><div class="pane-head"><div class="tabs"><div class="tab"><span class="name">Orchard map</span><span class="x"></span></div><div class="tab is-shown"><span class="name">Notes from Ruth</span><span class="x"></span></div><div class="tab"><span class="dir">journal /</span><span class="name">2026-11-17</span><span class="x"></span></div><span class="tab-add"></span></div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="body"><div class="pane"><div class="gutter"></div><div class="note"><h1>Soil tests</h1><p>pH 6.4 by the gate, 6.9 under the walnut. Potassium low in the north bed.</p></div><div class="balance"></div></div><div class="pane"><div class="gutter"></div><div class="note"><h1>Notes from Ruth</h1><p style="margin-top:4px">She read the <a>Pruning plan</a> and wants the ladder section first.</p></div><div class="balance"></div></div></div></div></body></html>

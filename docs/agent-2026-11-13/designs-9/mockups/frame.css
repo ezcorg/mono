@@ -1,0 +1,54 @@
+/* The window the mock-ups stand in: eznote's layout as the demo measures it
+   (a 35px title row whose start keeps 80px for the window's lights and whose
+   end keeps 80px for the theme switch; the rail 220px; the block gutter
+   48px; the note's column 760px of Source Serif at 20/30; the end side
+   360px), so a mock-up and the current shot of the same pane line up. Only
+   what a pane's proposal changes is drawn differently. */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--ezco-mde-bg); color: var(--ezco-mde-fg); font-family: var(--ezco-mde-chrome-font); overflow: hidden; }
+.win { height: 100vh; display: flex; flex-direction: column; }
+
+/* ---- The title row: the lights, the panes' heads, the theme switch. */
+.head { height: 35px; flex: none; display: flex; align-items: flex-end; border-bottom: 1px solid var(--ezco-mde-divider); position: relative; }
+.lights { position: absolute; left: 14px; top: 14px; display: flex; gap: 8px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+.lights i:nth-child(1) { background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+.toggle { position: absolute; right: 14px; top: 6px; height: 24px; width: 76px; border-radius: 6px; background: var(--ezco-mde-context-menu-item-bg-hover); display: flex; align-items: center; justify-content: space-around; font-size: 12px; color: var(--ezco-mde-ink-muted); }
+.toggle b { width: 22px; height: 20px; border-radius: 4px; background: var(--ezco-mde-bg); display: inline-flex; align-items: center; justify-content: center; font-weight: 400; color: var(--ezco-mde-fg); }
+.panes-head { display: flex; flex: 1; height: 100%; padding-left: 80px; padding-right: 100px; }
+.pane-head { flex: 1; display: flex; align-items: flex-end; min-width: 0; position: relative; }
+.pane-head + .pane-head { border-left: 1px solid var(--ezco-mde-divider); padding-left: 8px; }
+
+/* ---- The body: one or two panes, each a row of rail, gutter, note, side. */
+.body { flex: 1; display: flex; min-height: 0; }
+.pane { flex: 1; display: flex; justify-content: center; min-width: 0; overflow: hidden; position: relative; }
+.pane + .pane { border-left: 1px solid var(--ezco-mde-divider); }
+.rail { width: 220px; flex: none; padding: 8px 0 8px 0; overflow: hidden; }
+.rail.surface { background: var(--ezco-mde-rail-bg); padding: 8px 4px; }
+.gutter { width: 48px; flex: none; }
+.note { width: 760px; flex: 0 1 760px; min-width: 0; padding: 12px 8px 0 0; font-family: var(--ezco-mde-font); font-size: 20px; line-height: 30px; overflow: hidden; }
+.side { width: 360px; flex: none; padding: 4px 20px 0 12px; position: relative; }
+.balance { flex: 0 1 252px; }
+
+/* ---- The note's text, at the editor's sizes (the 1.25 scale on 20px). */
+.note h1 { font-size: 61px; line-height: 1.2; margin: 6px 0 12px; font-weight: 700; letter-spacing: -0.01em; }
+.note h2 { font-size: 48.8px; line-height: 1.25; margin: 56px 0 8px; font-weight: 700; }
+.note h3 { font-size: 39px; line-height: 1.3; margin: 40px 0 8px; font-weight: 700; }
+.note h4 { font-size: 31.25px; line-height: 1.4; margin: 28px 0 6px; font-weight: 700; }
+.note h5 { font-size: 25px; line-height: 1.5; margin: 20px 0 4px; font-weight: 700; }
+.note h6 { font-size: 20px; line-height: 1.5; margin: 16px 0 4px; font-weight: 700; }
+.note p { margin: 12px 0 0; }
+.note ul { margin: 8px 0 0; padding-left: 22px; list-style: '– '; }
+.note a { color: var(--ezco-mde-link-color); text-decoration: none; }
+.note a.new { color: color-mix(in srgb, var(--ezco-mde-link-color) 60%, var(--ezco-mde-bg)); text-decoration: underline dotted; text-underline-offset: 4px; }
+.note mark { background: var(--ezco-mde-comment-highlight); color: inherit; border-radius: 3px; padding: 0 2px; }
+
+/* ---- Narrow (700): one pane, no rail (the outline's container rule), the
+   note to the edges. */
+@media (max-width: 760px) {
+  .rail:not(.keep), .balance { display: none; }
+  .note { flex: 1 1 auto; padding-left: 0; }
+  .gutter { width: 40px; }
+  .side { width: 240px; padding: 4px 12px 0 8px; }
+}

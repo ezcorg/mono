@@ -1,0 +1,106 @@
+/* ==========================================================================
+   The proposed shared system for eznote's panes
+   ==========================================================================
+   Loaded after tokens.css (the app's own tokens, as the demo computes them).
+   Everything here is built from those tokens; the few new ones are named
+   `--ezco-mde-*` like the rest and listed on the page's system section with
+   why each is needed and its contrast in both themes. */
+
+:root {
+  /* ---- Spacing: one 4px scale (2 for hairline gaps). */
+  --ezco-mde-space-1: 2px;
+  --ezco-mde-space-2: 4px;
+  --ezco-mde-space-3: 8px;
+  --ezco-mde-space-4: 12px;
+  --ezco-mde-space-5: 16px;
+  --ezco-mde-space-6: 24px;
+  --ezco-mde-space-7: 32px;
+
+  /* ---- Type: the chrome's face at two sizes, two weights. The note's face
+     only for a note's own words quoted (a comment's passage, a version's
+     change); the mono face only for code. */
+  --ezco-mde-chrome-size: 13px;
+  --ezco-mde-chrome-line: 18px;
+  --ezco-mde-meta-size: 12px;
+  --ezco-mde-meta-line: 16px;
+
+  /* ---- Rows: one height for every list beside the note and every menu,
+     a compact one for the dense tree alternative. (The existing
+     --ezco-mde-row-pad-x / -radius / -inset stay; pad-y is derived.) */
+  --ezco-mde-row-height: 28px;
+  --ezco-mde-row-height-compact: 24px;
+  --ezco-mde-indent: 12px;
+
+  /* ---- New colours (both themes; ratios on the page). */
+  --ezco-mde-ink-muted: #6b6b70;          /* 5.30:1 on bg, 4.95:1 on the rail */
+  --ezco-mde-accent-ink: #1a6fbf;         /* the accent as text: 5.16:1 */
+  --ezco-mde-accent-strong: #1a6fbf;      /* a fill under white text: 5.16:1 */
+  --ezco-mde-row-current-bg: #e3effc;     /* "you are here": fg on it 14.4:1 */
+  --ezco-mde-rail-bg: #f7f7f8;            /* the start side's surface */
+  --ezco-mde-focus-ring: 0 0 0 2px var(--ezco-mde-accent);
+  --ezco-mde-motion: 120ms ease-out;
+}
+:root[data-theme="dark"] {
+  --ezco-mde-ink-muted: #a1a1aa;          /* 6.50:1 on bg, 6.12:1 on the rail */
+  --ezco-mde-accent-ink: #54a8f2;         /* 6.56:1 */
+  --ezco-mde-accent-strong: #1d6fd0;      /* white on it 4.96:1 */
+  --ezco-mde-row-current-bg: #1f3347;     /* fg on it 10.2:1 */
+  --ezco-mde-rail-bg: #232326;
+}
+
+/* ---- A row: the one idiom of every list and menu. */
+.row {
+  box-sizing: border-box;
+  height: var(--ezco-mde-row-height);
+  display: flex;
+  align-items: center;
+  gap: var(--ezco-mde-space-3);
+  padding: 0 var(--ezco-mde-space-3);
+  border-radius: var(--ezco-mde-row-radius);
+  font: 400 var(--ezco-mde-chrome-size) / var(--ezco-mde-chrome-line) var(--ezco-mde-chrome-font);
+  color: var(--ezco-mde-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color var(--ezco-mde-motion);
+}
+.row > .name { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.row > .meta { flex: none; }
+.row.compact { height: var(--ezco-mde-row-height-compact); }
+.row.muted { color: var(--ezco-mde-ink-muted); }
+.row.is-hover { background: var(--ezco-mde-context-menu-item-bg-hover); }
+/* Where you are (the open note, the section in view): a tint and a bar,
+   ink unchanged, so it reads at a glance and never shouts. */
+.row.is-current { background: var(--ezco-mde-row-current-bg); box-shadow: inset 2px 0 0 var(--ezco-mde-accent); color: var(--ezco-mde-fg); }
+/* The keyboard's place: the same ring in every pane, menus included. */
+.row.is-focus { box-shadow: var(--ezco-mde-focus-ring) inset; }
+.row.is-current.is-focus { box-shadow: inset 2px 0 0 var(--ezco-mde-accent), var(--ezco-mde-focus-ring) inset; }
+/* A menu's chosen row (the palette's, a menu's): the strong accent under
+   white, which passes AA in both themes. */
+.row.is-active { background: var(--ezco-mde-accent-strong); color: #fff; }
+.row.is-active .meta, .row.is-active .glyph { color: rgba(255, 255, 255, 0.85); }
+.row.danger { color: var(--ezco-mde-danger); }
+
+.meta { font: 400 var(--ezco-mde-meta-size) / var(--ezco-mde-meta-line) var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); }
+.glyph { font-family: var(--cm-icon-font-family); font-size: 14px; width: 16px; text-align: center; color: var(--ezco-mde-ink-muted); flex: none; }
+.chev { width: 16px; height: 16px; flex: none; color: var(--ezco-mde-ink-muted); display: inline-flex; align-items: center; justify-content: center; }
+.chev svg { width: 12px; height: 12px; }
+.spacer { flex: 1; }
+.kbd { font: 400 11px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); border: 1px solid var(--ezco-mde-divider); border-radius: 4px; padding: 0 4px; }
+
+/* ---- The empty and error lines: one sentence where the first row would
+   be, what would appear and how to make it; an error says what failed and
+   offers the one act that helps. */
+.empty-line { padding: var(--ezco-mde-space-2) var(--ezco-mde-space-3); font: 400 var(--ezco-mde-chrome-size) / var(--ezco-mde-chrome-line) var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); max-width: 30ch; }
+.empty-line b { color: var(--ezco-mde-fg); font-weight: 600; }
+.error-line { padding: var(--ezco-mde-space-2) var(--ezco-mde-space-3); font: 400 var(--ezco-mde-chrome-size) / var(--ezco-mde-chrome-line) var(--ezco-mde-chrome-font); color: var(--ezco-mde-fg); border-left: 2px solid var(--ezco-mde-danger); }
+
+/* ---- Quoted words of a note: its face, its ink receded. */
+.passage { font-family: var(--ezco-mde-font); font-size: 15px; line-height: 22px; color: var(--ezco-mde-fg); }
+.passage del { color: var(--ezco-mde-ink-muted); text-decoration: line-through 1.5px var(--ezco-mde-danger); }
+.passage ins { color: var(--ezco-mde-fg); text-decoration: underline 2px color-mix(in srgb, var(--ezco-mde-suggestion-color) 70%, transparent); text-underline-offset: 3px; background: color-mix(in srgb, var(--ezco-mde-suggestion-color) 10%, transparent); }
+
+/* ---- A button of the chrome (quiet, and the one primary). */
+.btn { font: 500 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-fg); background: transparent; border: 1px solid var(--ezco-mde-divider); border-radius: 5px; padding: 4px 10px; }
+.btn.primary { background: var(--ezco-mde-accent-strong); border-color: transparent; color: #fff; }
+.btn.quiet { border-color: transparent; color: var(--ezco-mde-ink-muted); }
