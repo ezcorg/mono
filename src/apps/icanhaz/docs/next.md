@@ -10,19 +10,13 @@ repository root), not here.
 
 ## Decided, not started
 
-- **`unreachable` and `budget` in the plugin WIT's `annotation-status`**
-  (host review H6-4, `docs/agent-2026-11-13/youtube.md`, fix round B).
-  Today a background annotate task that lost icanhaz is reported as
-  `pending` (witmproxy's `served.rs`, `background_ending`), and a spent
-  budget as `denied` with the gate's sentence, the same as any other
-  refusal. So ytfilter cannot say "icanhaz went away mid-call" for an
-  item, nor "today's budget is spent" (its `Off::Budget` sentence is never
-  chosen). The cases: `unreachable` (the task's call to the daemon ended
-  without an answer: its deadline, a reset), and `budget` (inference
-  refused the item for a scope clause over `state.tokens` or
-  `state.day_tokens`, which the gate knows structurally). It waited on
-  W2 (a plugin WIT bump stopped every held `witmproxy:host` grant), which
-  is built (mission 8): it is next.
+- ~~**`unreachable` and `budget` in the plugin WIT's `annotation-status`**~~
+  Built in mission 8 (A5): `witmproxy:plugin@0.0.10`, W2 first. Left: the
+  two as real cases of `icanhaz:annotate` (they travel as `detail`
+  prefixes, `annotate_core::refusal::{SPENT, PROVIDER}`) when that
+  interface next takes a version for its own reasons; and a whole
+  annotate call refused for its budget still reads as a refusal in
+  ytfilter (the call's error is the gate's sentence).
 
 - **The MCP front.** `docs/mcp.md`. Deferred on purpose: the waiting model
   (consent, streams, sessions as pollable handles) wants more thought

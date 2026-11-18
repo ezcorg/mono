@@ -548,7 +548,13 @@ whose `rubric()` names the criteria in force. The logic is the plain library
   runs it under the inference grant the requester **delegated** to the
   annotate grant, so that grant's model list and budget clauses hold and its
   `state.tokens` pays. A refusal (`out of scope: …`) is `denied` on that
-  batch's items; stored hits in the same call still come back.
+  batch's items; stored hits in the same call still come back. Two fixed
+  prefixes of `detail` say more, structurally (mission 8,
+  `annotate_core::refusal`): a `denied` whose detail is `out of scope:
+  budget spent: …` is a spent budget (the gate found the clause would
+  admit with every `state.*` counter at zero), and a `failed` whose detail
+  starts with `provider: ` ended in the provider's error frame, not in a
+  reply that could not be used.
 - `icanhaz:nocap/settings`: the rubric, a builtin declaration of the daemon's
   (`annotate`, one instance, edited in the tray or with `icanhaz capability
   configure annotate default …`): `labels`, `heuristics`, `rules`, `model`

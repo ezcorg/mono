@@ -911,3 +911,46 @@ the daemon's text; a provider cannot forge the spent tag (it is put by
 the gate, and a provider's text arrives only under the provider tag or
 in a `failed` without one). A plugin compiled for 0.0.9: what the
 0.0.8 to 0.0.9 bump did (inference.md) is done again, and said.
+
+### As built (mission 8, A5 part 2)
+
+On W2 (provided.md, "Mission 8"), so the bump moved the plugin world's
+digest alone.
+
+- **The gate** (`ezcap` `Membrane::admits_unspent`, `GrantStore::admit`):
+  on an out-of-scope refusal the lineage's `allow` is evaluated once more
+  with every `state.*` counter at zero and the call as it is. If it
+  admits, the sentences begin with `broker::SPENT` (`budget spent: `), so
+  the text reads `out of scope: budget spent: …`. `spent` is a tag, not a
+  field of `Denied::OutOfScope`: `denied` is `icanhaz:nocap`'s variant, and
+  a field would be a new version for every application. Every counter is
+  zeroed, the inference gate's own reservation for the call included, so
+  a budget smaller than one request reads as spent (a clause over
+  `call.args` alone never does).
+- **The tags** (`annotate_core::refusal`): `SPENT` beside `OUT_OF_SCOPE`,
+  `PROVIDER` (`provider: `), `is_spent`, `is_provider_error`. The
+  annotator tags a `failed` with `PROVIDER` when inference ends in an
+  error frame; a reply that came and could not be used, and a
+  non-refusal `Err` from `complete` (no provider configured), are
+  untagged.
+- **witmproxy**: `witmproxy:plugin@0.0.10` with `budget` and
+  `unreachable` (a TODO at the WIT for `icanhaz:annotate`'s own cases);
+  `served::wire_status` is the one reader of the tags (outcomes and
+  background endings); `background_ending` ends a task that lost icanhaz
+  `unreachable`, never `pending`.
+- **ytfilter**: `Off::Budget` chosen, `ModelUnreachable` new, both with
+  their partial forms (youtube.md, "Mission 8").
+- **A plugin compiled for 0.0.9** is refused: `witm plugin add` of the
+  noop plugin built against the 0.0.9 WIT says `component imports
+  instance witmproxy:plugin/capabilities@0.0.9, but a matching
+  implementation was not found in the linker` (tried). An installed one
+  meets the same linker when it loads (not tried): rebuild it against
+  0.0.10. As at 0.0.9, no shim keeps the old world linked.
+
+Hostile parties: a plugin learns one bit more about its own grant
+(spent, rather than refused). A provider cannot forge the spent tag: its
+text arrives only in an error frame, which the annotator puts under
+`PROVIDER` as `failed`, and a tag under the other status is read as
+nothing (`the_details_tags_are_budget_and_unreachable`,
+`the_gates_words_are_refusals`). A web page and a remote peer gain
+nothing: no new call, no new text from them.
