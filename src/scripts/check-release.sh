@@ -225,19 +225,37 @@ check_linkage() {
   local bin found bad=0
   command -v readelf > /dev/null || { echo "check-release: no readelf (binutils) to check the binaries' linkage" >&2; return 1; }
   for bin in "$@"; do
+    # A path readelf cannot read is not "a binary that links nothing": it
+    # fails, named as what it is (a wrapper script is the likely one).
+    if [ ! -e "$bin" ]; then
+      echo "check-release: $bin is missing" >&2
+      bad=2
+      continue
+    fi
+    if ! readelf -h "$bin" > /dev/null 2>&1; then
+      if [ "$(head -c 2 "$bin" 2> /dev/null)" = '#!' ]; then
+        echo "check-release: $bin is a script ($(head -n1 "$bin" | cut -c1-80)), not a binary: its linkage cannot be checked" >&2
+      else
+        echo "check-release: $bin is not an ELF file: its linkage cannot be checked" >&2
+      fi
+      bad=2
+      continue
+    fi
     found=$(nix_linkage "$bin")
     if [ -n "$found" ]; then
       echo "check-release: $bin links the Nix store, and runs only where these paths exist: $(echo "$found" | head -n1 | cut -c1-160)" >&2
-      bad=1
+      [ "$bad" = 2 ] || bad=1
     fi
   done
+  # 2: a path not checked at all, which --allow-nix-linkage does not
+  # excuse; 1: a binary that links the store, which it does.
   if [ "$bad" = 0 ]; then
     echo "check-release: on $os_name: $# binaries link no /nix/store path"
-  elif [ "$allow_nix" = 1 ]; then
+  elif [ "$bad" = 1 ] && [ "$allow_nix" = 1 ]; then
     echo "check-release: going on (--allow-nix-linkage): ship none of these off this machine" >&2
     bad=0
   fi
-  return "$bad"
+  [ "$bad" = 0 ]
 }
 
 # Before building: one sentence, and a refusal where the shell's linkage

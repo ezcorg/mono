@@ -130,6 +130,22 @@ else
   echo "test-check-release: no store-linked binary or no readelf here; the linkage cases are not run"
 fi
 
+# A path the linkage check cannot read as an ELF file is a failure, named
+# as what it is, never counted as a binary that links nothing (review of
+# U8, 7): a missing path, a shell wrapper, a file of another kind.
+if command -v readelf > /dev/null; then
+  cases=$((cases + 1))
+  printf '#!/bin/sh\nexec true\n' > "$dir/wrapper"
+  printf 'not a program\n' > "$dir/notelf"
+  if where ubuntu -u IN_NIX_SHELL PATH="$dir/bin" -- --where "$dir/missing" "$dir/wrapper" "$dir/notelf" > "$dir/w7.out" 2>&1; then
+    expect "unreadable binaries passed the linkage check: $(cat "$dir/w7.out")"
+  fi
+  grep -q "check-release: $dir/missing is missing" "$dir/w7.out" || expect "the missing binary was not named: $(cat "$dir/w7.out")"
+  grep -q "check-release: $dir/wrapper is a script" "$dir/w7.out" || expect "the wrapper was not named a script: $(cat "$dir/w7.out")"
+  grep -q "check-release: $dir/notelf is not an ELF file" "$dir/w7.out" || expect "the non-ELF file was not named: $(cat "$dir/w7.out")"
+  ! grep -q "binaries link no" "$dir/w7.out" || expect "unreadable paths were counted as clean"
+fi
+
 if [ "$failures" = 0 ]; then
   echo "test-check-release: 2 lists, $((${#good[@]} + ${#bad[@]})) bundles; $cases places: ok"
   rm -rf "$dir"
