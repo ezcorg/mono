@@ -1,0 +1,8 @@
+{
+ "about": "One narrow concern: money schemes. Everything else is left alone.",
+ "settings": {
+  "labels": "get-rich: promotes gambling, speculative trading, crypto picks, passive-income schemes or any promise of fast or easy money\nfinancial-education: explains how money, markets or personal finance work, soberly and without a promise of returns",
+  "heuristics": "Only money matters here. An item that is not about money, investing, gambling or earning scores 0 on both labels, whatever else is wrong or right with it. A promise of returns, urgency to buy now, a named coin or stock to get into, or an income claim in the title points to get-rich. A lecture, an explainer or a regulator's or newsroom's report on the same subject is financial-education, not get-rich. When an item gives too little to go on, say so in the reason and keep scores near the middle rather than guessing.",
+  "policy": "not-worth-it: get-rich >= 700\nworth-it: financial-education >= 700"
+ }
+}

@@ -1,0 +1,8 @@
+{
+ "about": "A news diet: reporting over outrage and speculation.",
+ "settings": {
+  "labels": "outrage: frames events to provoke anger, fear or contempt toward a person or group rather than to inform\nspeculation: predictions, rumours, leaks or commentary presented as news, with little that is established\nreporting: first-hand or well-sourced reporting or explanation of events by an accountable newsroom or a named expert",
+  "heuristics": "Only current affairs matter here: news, politics, the economy, public controversies. An item that is not about current affairs scores 0 on all three labels. For one that is, look at the framing in the title and description: capital letters, 'destroys', 'humiliates', 'exposed', countdowns and anonymous 'insiders' point to outrage or speculation; a plain statement of what happened, an interview, or an explainer points to reporting. A live stream of rolling coverage from a newsroom is reporting. When an item gives too little to go on, say so in the reason and keep scores near the middle rather than guessing.",
+  "policy": "not-worth-it: outrage >= 700\nnot-worth-it: speculation >= 750\nworth-it: reporting >= 700"
+ }
+}

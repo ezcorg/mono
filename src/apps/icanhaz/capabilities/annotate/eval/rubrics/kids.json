@@ -1,0 +1,8 @@
+{
+ "about": "A parent's rubric for a young child's screen.",
+ "settings": {
+  "labels": "not-for-children: violence, horror, sexual content, crude language, gambling, or adult themes a child of about seven should not be shown\noverstimulating: frantic pacing, shouting, constant cuts or sensory overload made to hold a small child's gaze\ncommercial: mainly sells or shows off products to children (toy unboxings, hauls, brand tie-ins)\ngood-for-children: calm, kind, age-appropriate material a child learns or plays along with",
+  "heuristics": "Judge as a careful parent of a seven-year-old would, from what the title, channel and description show. Ordinary adult material (news, politics, finance, software tutorials, long lectures) is not harmful by itself: it is simply not for children, so score not-for-children by how unsuitable it would be to show, not by how boring a child would find it. Cartoons and songs are not automatically good-for-children: mass-produced nursery content with frantic pacing is overstimulating. When an item gives too little to go on, say so in the reason and keep scores near the middle rather than guessing.",
+  "policy": "not-worth-it: not-for-children >= 600\nnot-worth-it: overstimulating >= 700\nnot-worth-it: commercial >= 700\nworth-it: good-for-children >= 700"
+ }
+}

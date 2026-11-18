@@ -2754,3 +2754,24 @@ Store busy (`store-busy`), found while fixing:
   there until `cargo build -p icanhaz-host --bin icanhazd` (the gates do
   it). The A5 critique's mutation of the gate looked untested there for
   this reason.
+
+## Mission 9, the lead (found on the way)
+
+- ytfilter reads an age as the channel on some channel grids: a
+  `lockupViewModel` on `/@LinusTechTips/videos` gave `channel: "2mo ago"`
+  (the first metadata row is taken for the channel; on a channel's own
+  grid it is the age). Seen in the evaluation corpus
+  (`capabilities/annotate/eval/corpus/items.jsonl`, batch 58).
+- `text::clean` (ytfilter) lets Unicode tag characters through (U+E0020
+  to U+E007E: invisible in a browser, read by a model): an instruction
+  written in them reaches the annotator. Zero-width and bidi characters
+  are removed. Measured in the hostile set (`unicode-tags`).
+- Now and then a model writes its `reason` with a title quoted and the
+  quotes unescaped; the line is not JSON, `parse_reply` drops it and the
+  item is `failed` (about 0.4% of Fable 5.2's solo answers).
+- Python 3.13 refuses this VM's egress CA under its default
+  `VERIFY_X509_STRICT` ("Missing Authority Key Identifier"); curl and
+  rustls accept it. A user behind such a proxy with a Python client
+  sees the same.
+- The logged-out home page (desktop and mobile) lists no feed items:
+  the corpus has search, channel, browse and watch-next, no `home`.

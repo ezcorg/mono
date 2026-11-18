@@ -1,0 +1,8 @@
+{
+ "about": "A study session: only material that teaches survives.",
+ "settings": {
+  "labels": "teaches: sets out to teach a skill or explain a subject, with enough substance that a learner would come away knowing more\ndistraction: entertainment, music, vlogs, pranks, drama, sport highlights, trailers or anything else a person studying would regret opening",
+  "heuristics": "The reader is studying and wants nothing on the page but material to learn from. A lecture, a tutorial, a worked example, a documentary or a careful explainer teaches. A short clip can teach if it shows one thing properly, but a tip reel or a 'hack' compilation does not. News is a distraction unless it explains its subject in depth. Score distraction by how surely the item pulls a learner away, not by whether it is bad: a good film trailer is still a distraction. When an item gives too little to go on, say so in the reason and keep scores near the middle rather than guessing.",
+  "policy": "not-worth-it: distraction >= 600\nworth-it: teaches >= 700"
+ }
+}

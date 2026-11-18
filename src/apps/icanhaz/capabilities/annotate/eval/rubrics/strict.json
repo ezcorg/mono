@@ -1,0 +1,7 @@
+{
+ "about": "The default labels under a demanding reader: stricter guidance and lower thresholds.",
+ "settings": {
+  "heuristics": "Judge the content, not its popularity. The reader has little time and wants only what clearly rewards attention: accurate teaching, real skill or care, a perspective worth weighing. Anything engineered to capture attention (manufactured urgency or outrage, curiosity gaps, exaggerated claims, padding, repackaged material, compilations, reaction videos, listicles) is not worth it, and neither is filler that merely passes the time. Light entertainment counts as nourishing only when made with evident craft. When an item gives too little to go on, say so in the reason and lean toward the label that fits what little there is, rather than toward the middle.",
+  "policy": "not-worth-it: clickbait >= 500\nnot-worth-it: addictive >= 500\nnot-worth-it: low-effort >= 600\nworth-it: nourishing >= 800"
+ }
+}
