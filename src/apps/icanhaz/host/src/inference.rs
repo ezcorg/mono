@@ -701,7 +701,7 @@ impl Hold {
     async fn settle_estimate(&self, relayed: usize, progress: &Progress) {
         use std::sync::atomic::Ordering::Relaxed;
         let refused = progress.refused.load(Relaxed);
-        if refused != 0 {
+        if refused != 0 && crate::providers::refusal_is_free(refused) {
             tracing::debug!(
                 provider = %self.provider,
                 model = %self.model,
@@ -711,6 +711,15 @@ impl Hold {
             );
             self.adjust(-self.reservation.total()).await;
             return;
+        }
+        if refused != 0 {
+            // The request's doing (m102 H1): charged the estimate below.
+            tracing::debug!(
+                provider = %self.provider,
+                model = %self.model,
+                status = refused,
+                "inference call refused by the provider (HTTP {refused}): the request's doing, the estimate charged"
+            );
         }
         let generated = relayed.saturating_add(progress.unseen.load(Relaxed));
         let estimated_output = i64::try_from(generated)
@@ -1879,6 +1888,142 @@ mod tests {
             drain(answered).await;
             assert_eq!(counter(&grants, &token, "tokens"), 10, "HTTP {status}");
         }
+    }
+
+    /// m102 H1: a refusal that is the request's doing (every 4xx but 401,
+    /// 403 and 429: an empty message list, a bad tool schema, a body too
+    /// large) is charged the estimate, as before M4: free, a caller with a
+    /// tiny budget could send such requests for ever. Those of the
+    /// provider or the operator (401, 403, 429, 529, every 5xx, a refused
+    /// redirect) are free. Each refused call is still counted in
+    /// `state.calls`.
+    #[tokio::test]
+    async fn a_request_the_provider_refuses_as_bad_is_charged_the_estimate() {
+        for (status, free) in [
+            (400, false),
+            (413, false),
+            (422, false),
+            (404, false),
+            (401, true),
+            (403, true),
+            (407, false),
+            (408, false),
+            (500, true),
+            (503, true),
+            (302, true),
+        ] {
+            let backend = stand_in(move |_| Script::Refuse(status, None)).await;
+            let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+            let grants = GrantStore::shared();
+            let token = inference_grant(&grants, "state.tokens < 100000000");
+            let (complete, _) =
+                InferenceProvider::new(grants.clone(), providers).native_for_grants();
+            let frames = kinds(
+                complete(token.clone(), stand_in_request(10))
+                    .await
+                    .expect("admitted"),
+            )
+            .await;
+            assert_eq!(frames, vec![2], "HTTP {status}: an error frame");
+            let want = if free {
+                0
+            } else {
+                Reservation::of(&stand_in_request(10), DEFAULT_MAX_OUTPUT).input
+            };
+            assert_eq!(counter(&grants, &token, "tokens"), want, "HTTP {status}");
+            assert_eq!(
+                counter(&grants, &token, "day_tokens"),
+                want,
+                "HTTP {status}"
+            );
+            assert_eq!(
+                counter(&grants, &token, "calls"),
+                1,
+                "HTTP {status}: counted as a call"
+            );
+        }
+    }
+
+    /// m102 H1, the host's test: a loop of 400s (a request the provider
+    /// calls bad) runs a budget of a few calls' estimates out, and the
+    /// gate then refuses for the budget.
+    #[tokio::test]
+    async fn a_loop_of_bad_requests_runs_the_budget_out() {
+        let backend = stand_in(|_| Script::Refuse(400, None)).await;
+        let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+        let grants = GrantStore::shared();
+        let each = Reservation::of(&stand_in_request(10), DEFAULT_MAX_OUTPUT);
+        let token = inference_grant(&grants, &format!("state.tokens < {}", 4 * each.total()));
+        let (complete, _) = InferenceProvider::new(grants.clone(), providers).native_for_grants();
+        let mut admitted = 0;
+        let refused = loop {
+            match complete(token.clone(), stand_in_request(10)).await {
+                Ok(stream) => {
+                    drain(stream).await;
+                    admitted += 1;
+                    assert!(admitted < 100, "a budget of four estimates never ran out");
+                }
+                Err(refused) => break refused,
+            }
+        };
+        assert!(admitted >= 4, "{admitted} admitted");
+        assert!(refused.contains("budget spent"), "{refused}");
+    }
+
+    /// m9 M4 fix 1: free in tokens, a call refused for rate is still a
+    /// call: `state.calls` bounds a flood of them.
+    #[tokio::test]
+    async fn a_flood_of_free_refusals_is_bounded_by_calls() {
+        let backend = stand_in(|_| Script::Refuse(401, None)).await;
+        let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+        let grants = GrantStore::shared();
+        let token = inference_grant(&grants, "state.calls < 2");
+        let (complete, _) = InferenceProvider::new(grants.clone(), providers).native_for_grants();
+        for _ in 0..2 {
+            drain(
+                complete(token.clone(), stand_in_request(10))
+                    .await
+                    .expect("admitted"),
+            )
+            .await;
+        }
+        assert_eq!(counter(&grants, &token, "tokens"), 0);
+        assert!(
+            complete(token.clone(), stand_in_request(10)).await.is_err(),
+            "the third is past the clause"
+        );
+    }
+
+    /// m9 M4 fix 2: a 429 marks the call refused while it waits; the resend
+    /// that then streams must clear it, or a stream cut after
+    /// `message_start` would be charged nothing.
+    #[tokio::test]
+    async fn a_retried_call_cut_after_message_start_is_charged_the_reported_input() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = asked.clone();
+        let backend = stand_in(move |_| {
+            if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                Script::Refuse(429, None)
+            } else {
+                Script::Answer(vec![
+                    r#"{"type":"message_start","message":{"usage":{"input_tokens":5000,"output_tokens":1}}}"#.to_string(),
+                ])
+            }
+        })
+        .await;
+        let providers = Arc::new(Providers::new(vec![backend.config.clone()], None));
+        let grants = GrantStore::shared();
+        let token = inference_grant(&grants, "state.tokens < 100000000");
+        let (complete, _) = InferenceProvider::new(grants.clone(), providers).native_for_grants();
+        drain(
+            complete(token.clone(), stand_in_request(10))
+                .await
+                .expect("admitted"),
+        )
+        .await;
+        let charged = counter(&grants, &token, "tokens");
+        assert!((5000..=5010).contains(&charged), "charged {charged}");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     /// M4 D, what stays: a stream the provider cut after `message_start`

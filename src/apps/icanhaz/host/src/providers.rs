@@ -385,6 +385,21 @@ pub async fn send(
     }
 }
 
+/// Whether a provider's refusal with `status`, before any byte of a stream,
+/// costs the call nothing (m102 H1): only when it is the provider's or the
+/// operator's doing, never the request's.
+///
+/// | status | charged | whose doing |
+/// |---|---|---|
+/// | 429, 529 | nothing | the provider's rate limit, its overload |
+/// | every 5xx | nothing | the provider's outage |
+/// | 401, 403 | nothing | the operator's key or account |
+/// | a redirect (3xx), refused | nothing | the operator's `base_url` |
+/// | every other 4xx (400, 404, 407, 408, 413, 422, …) | the estimate, as before M4 D | the request's: an empty message list, a bad tool schema, a body too large; a caller could send such requests for ever |
+pub fn refusal_is_free(status: u16) -> bool {
+    matches!(status, 300..=399 | 401 | 403 | 429 | 500..=599)
+}
+
 /// A provider's answer that is not a stream (any status but success: a
 /// redirect, which is never followed, a 4xx, a 5xx): what to say, and
 /// `progress.refused` set to the status. No byte of a stream was read, so

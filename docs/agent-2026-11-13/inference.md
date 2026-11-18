@@ -138,21 +138,33 @@ unchanged: it bounds the whole prompt, cached or not. The `echo`
 backend and OpenAI-compatible backends report no cache figures and
 count as before.
 
-**A call the provider refused with an HTTP status is charged nothing**
-(M4 D, from a live run under a rate limit: 19 answers of 429 had been
-charged 84,652 tokens of input reservation, for calls the provider
-billed nothing). When a backend's answer is any status but success (a
-4xx, a 5xx, a redirect, which is never followed) and no byte of a
-stream was read, the backend says so to the hold (`Progress::refused`,
-set where each backend checks the status, not read from the error's
-words), and the whole reservation is given back: `state.tokens` and
-`state.day_tokens` do not move; the debug line says "refused by the
-provider (HTTP 429): nothing charged". Not a hole: the reservation
-still bounds what is in flight, a caller cannot make the provider
-refuse, and a refused call is no work done. Everything else that ends
-without a usage frame is charged the estimate as before (a connection
-that failed after the request was sent, a stream cut mid-way, a caller
-that left, a stream with no usage): the provider may have billed it.
+**A call the provider refused for its own or the operator's reasons is
+charged nothing** (M4 D, narrowed by the host's review m102 H1). When a
+backend's answer is a status but success and no byte of a stream was
+read, the backend says so to the hold (`Progress::refused`, set where
+each backend checks the status, not read from the error's words), and
+one function decides (`providers::refusal_is_free`):
+
+| status | charged | whose doing |
+|---|---|---|
+| 429, 529 | nothing | the provider's rate limit, its overload |
+| every 5xx | nothing | the provider's outage |
+| 401, 403 | nothing | the operator's key or account |
+| a redirect (3xx), refused | nothing | the operator's `base_url` |
+| every other 4xx (400, 404, 407, 408, 413, 422, …) | the estimate, as before | the request's: an empty message list, a bad tool schema, a body too large |
+
+A refund is the whole reservation: `state.tokens` and `state.day_tokens`
+do not move; the debug line says "refused by the provider (HTTP 429):
+nothing charged", or that the request's refusal was charged. Everything
+else that ends without a usage frame is charged the estimate (a
+connection that failed after the request was sent, a stream cut
+mid-way, a caller that left, a stream with no usage): the provider may
+have billed it. What a token budget does not bound, then: a flood of
+calls the provider refuses for rate, or for a bad key, is free in
+tokens. Each is still a call: `state.calls` counts every admitted call,
+refused or answered, and a clause over it (`state.calls < 1000`) bounds
+them; a request the provider calls bad is charged, so a loop of them
+runs a token budget out.
 
 **A rate limit is waited out, twice at most** (M4 E). A 429 (rate
 limited) or 529 (overloaded) before any output means "again in a
