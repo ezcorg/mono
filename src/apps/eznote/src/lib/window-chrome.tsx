@@ -172,7 +172,7 @@ export function windowHandles(
 // the row draws the window's controls: which ones and on which side as
 // GTK's `gtk-decoration-layout` says (read by the Rust side, given to the
 // page before it draws as `window.__EZNOTE_DECORATIONS__`, and again when
-// it changes). In the chrome's language: 28px round targets, the menus'
+// it changes). In the chrome's language: 28px wide, as tall as the toggle, the menus'
 // hover tint, close in the danger colour only while pointed at; maximize
 // shows restore while the window is maximized. A tiling compositor
 // (`bare`) and the compositor's own frame (`system`) get none.

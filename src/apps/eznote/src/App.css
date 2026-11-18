@@ -118,10 +118,12 @@ body {
   pointer-events: none !important;
 }
 
-/* The window's controls (Linux, `client`: m8 D4), as GTK's decoration
-   layout places them: 28px round targets in the chrome's language, the
-   menus' hover tint, close in the danger colour only while pointed at.
-   Their group takes no press of its own (a gap between two is a handle). */
+/* The window's controls (Linux, `client` and `plain`: m8 D4), as GTK's
+   decoration layout places them: 28px wide and as tall as the theme
+   toggle, sized from the row as it is (on the names' line, the row's gap
+   clear of its bottom border: m100 H2), rounded as it is; the menus'
+   hover tint, close in the danger colour only while pointed at. Their
+   group takes no press of its own (a gap between two is a handle). */
 .window-controls {
   display: flex;
   align-items: center;
@@ -147,18 +149,18 @@ body {
   align-items: center;
   justify-content: center;
   width: 28px;
-  height: 28px;
+  height: calc(2 * (15px - 1px - var(--eznote-row-gap)));
   padding: 0;
   border: none;
-  border-radius: 50%;
+  border-radius: 6px;
   background: transparent;
   color: var(--ezco-mde-fg);
   opacity: 0.72;
   transition: background-color 120ms ease, opacity 120ms ease, color 120ms ease;
 }
 .window-control > svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.4;

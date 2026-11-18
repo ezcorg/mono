@@ -275,9 +275,10 @@ describe("eznote's title row", () => {
       // At the end the controls come after the toggle.
       const toggle = app.querySelector(".theme-toggle")!.getBoundingClientRect();
       for (const control of app.querySelectorAll(".window-chrome-end .window-control")) expect(control.getBoundingClientRect().left).toBeGreaterThan(toggle.right);
+      // 28px wide, as tall as the toggle: sized from the row (m100 H2).
       for (const control of app.querySelectorAll(".window-control")) {
         const r = control.getBoundingClientRect();
-        expect([r.width, r.height]).toEqual([28, 28]);
+        expect([r.width, r.height]).toEqual([28, toggle.height]);
       }
       for (const width of [900, 700, 480]) {
         app.style.width = `${width}px`;
@@ -433,17 +434,23 @@ describe("eznote's title row", () => {
     const h = head.getBoundingClientRect();
     const rowTop = h.top + head.clientTop;
     const rowBottom = rowTop + head.clientHeight;
-    const t = app.querySelector(".theme-toggle")!.getBoundingClientRect();
-    const above = t.top - rowTop;
-    const below = rowBottom - t.bottom;
     const out: string[] = [];
-    if (below < GAP - EPS) out.push(`${where}: ${below.toFixed(2)}px under the toggle (row ${rowTop.toFixed(2)}..${rowBottom.toFixed(2)}, toggle ${t.top.toFixed(2)}..${t.bottom.toFixed(2)})`);
-    if (above < GAP - EPS) out.push(`${where}: ${above.toFixed(2)}px over the toggle`);
+    // The toggle, and the window controls where the mode draws them
+    // (m100 H2: they ended on the border as the toggle had).
+    const parts: [string, Element][] = [["the toggle", app.querySelector(".theme-toggle")!]];
+    for (const control of app.querySelectorAll(".window-control")) parts.push([`the control ${control.getAttribute("aria-label")}`, control]);
+    for (const [what, part] of parts) {
+      const t = part.getBoundingClientRect();
+      const above = t.top - rowTop;
+      const below = rowBottom - t.bottom;
+      if (below < GAP - EPS) out.push(`${where}: ${below.toFixed(2)}px under ${what} (row ${rowTop.toFixed(2)}..${rowBottom.toFixed(2)}, ${t.top.toFixed(2)}..${t.bottom.toFixed(2)})`);
+      if (above < GAP - EPS) out.push(`${where}: ${above.toFixed(2)}px over ${what}`);
+    }
     return out;
   }
 
   for (const mode of ["client", "plain", "bare", "system"] as DecorationMode[]) {
-    it(`leaves a gap of ${GAP}px or more under and over the theme toggle in \`${mode}\`, both themes, at 900, 700 and 480, whatever the font and the scale`, async () => {
+    it(`leaves a gap of ${GAP}px or more under and over the theme toggle and the window controls in \`${mode}\`, both themes, at 900, 700 and 480, whatever the font and the scale`, async () => {
       const found: string[] = [];
       const { app } = await windowWith(900, [EIGHT.slice(0, 3)], false, { mode, layout: UBUNTU });
       try {
