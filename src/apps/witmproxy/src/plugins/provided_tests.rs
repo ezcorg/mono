@@ -128,6 +128,9 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     let (db, _db_dir) = create_db().await;
     let (registry, mut proxy, feed) = witmproxy_over(&under.icanhaz, db.clone(), &ca, config).await;
     under.icanhaz.serve(&registry);
+    // A W2 daemon serves the host world for witmproxy: nothing to say
+    // (host A5 1; the probe is a refusal before any consent).
+    assert!(!under.icanhaz.host_world_unserved().await);
     let stranger = under
         .stranger
         .clone()

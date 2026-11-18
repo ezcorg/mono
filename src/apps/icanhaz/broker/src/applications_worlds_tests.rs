@@ -390,6 +390,46 @@ async fn a_function_belongs_to_the_world_its_interface_belongs_to() {
     assert!(own_grant(&s, &format!("{STORAGE}.get")).await.is_err());
 }
 
+/// Host A5 1: witmproxy tells a daemon from before W2 by a `request-for`
+/// of a host-world interface under a scope that is never valid. The kind
+/// is checked before the scope, and the scope before any consent: where
+/// the host world is current for it the refusal is the scope's; where only
+/// the plugin world is (what an old daemon keeps, the last declared), the
+/// kind's. Nobody is asked either way.
+#[tokio::test]
+async fn the_old_daemon_probe_is_refused_before_consent_either_way() {
+    // Consent says yes to anything (registration needs it): a refusal of
+    // the probe is then the daemon's own, before any consent.
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, _) = d.app("proxy").await;
+    let never = ScopeWire {
+        when: "true) || (true".into(),
+        allow: "true".into(),
+    };
+    let probe = async |s: &Socket| {
+        client::request_for(
+            s,
+            (),
+            "probe",
+            &provided("proxy", PLUGINS, None),
+            &never,
+            "r",
+        )
+        .await
+        .expect("invoke request-for")
+    };
+    client::declare(&s, (), &plugin_world(PLUGIN_WORLD))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(probe(&s).await, Err(Denied::Unsupported(_))));
+    client::declare(&s, (), &the_host_world())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(probe(&s).await, Err(Denied::InvalidScope(_))));
+}
+
 /// At most eight current worlds per application: the ninth is refused,
 /// and a world already current may still be declared again.
 #[tokio::test]

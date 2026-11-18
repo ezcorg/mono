@@ -856,7 +856,7 @@ Two worlds, built by `build.rs` as two encodings:
 Keeping the old name for the plugin half means the upgraded proxy's
 first declare replaces the combined declaration in its own slot; the
 host world is new beside it. Every connection that declared the one
-declares the two, the plugin world first; one-off commands and iroh
+declares the two (as built: the host world first, host A5 1); one-off commands and iroh
 sessions, which serve nothing, declare only the plugin world.
 
 **The switch, once.** A grant another program holds on `witmproxy:host`
@@ -935,7 +935,8 @@ witmproxy (`build.rs`): `declared-plugin-wit.wasm` (world
 `declared-host-wit.wasm` (world `witmproxy:declaration/host`,
 `wit/host/` only), plus two test encodings (the plugin world with other
 bytes, and mission 7's combined one). `icanhaz::declarations(serving)`
-is what a connection declares, plugin world first; `declare_kinds`
+is what a connection declares: the host world first and the plugin world last
+(host A5 1, below); `declare_kinds`
 returns the plugin world's digest.
 
 Tests: `broker/src/applications_worlds_tests.rs` (each point above,
@@ -952,3 +953,28 @@ throughout). The design asked for `icanhaz witmproxy storage get` (now
 grant per call, so it holds
 nothing across a restart: the holder is a program with its own grant,
 as `served_through_*` use.
+
+### After the host review (m95, A5 fix round)
+
+- **The order** is the host world first, the plugin world last (host A5
+  1). A daemon from before W2 keeps one current declaration per
+  application, the last declared; with the plugin world last, a new proxy
+  against such a daemon (a remote one, or the tray still on its old
+  binary) keeps every plugin's grants, and only `witmproxy:host` is
+  unserved. On a W2 daemon the order changes nothing: at the switch the
+  host world takes the served interfaces from the combined declaration
+  (said once at warn), then the plugin world replaces it in its slot
+  (`a_storage_grant_stops_once_at_the_switch_…` holds).
+- **Telling an old daemon**: after declaring, a serving proxy asks
+  `request-for` of `witmproxy:host/plugins` under a scope no daemon
+  accepts (`true) || (true`). Both daemons check the kind before the
+  scope and the scope before consent, so nobody is asked: an old daemon
+  refuses the kind (only the plugin world is current), a W2 one the
+  scope. On the first, once a process, at warn: "this icanhaz daemon is
+  older than this proxy: it keeps one declaration per application, so
+  `witmproxy:host` is not served through it (plugins are unaffected);
+  upgrade icanhaz". Tested: the probe's two answers at the broker, and no
+  warning against a W2 daemon; not against a real mission-7 daemon.
+- **A function kind** resolves through its interface (critique A5 3), and
+  the gate's equality is one function, `Served::admits_grant_of`
+  (critique A5 1).

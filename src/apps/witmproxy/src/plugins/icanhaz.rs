@@ -1490,11 +1490,13 @@ impl Icanhaz {
     // Grants held at the daemon
     // --------------------------------------------------------------------------
 
-    /// Declare witmproxy's plugin world at the daemon ([`declaration`]),
-    /// and its host world after it when this handle serves
-    /// ([`declarations`]): a no-op when these very bytes are declared
-    /// already. Returns the plugin world's digest, the one witmproxy's own
-    /// kinds are checked against.
+    /// Declare witmproxy's worlds at the daemon ([`declarations`]: the
+    /// host world when this handle serves, then the plugin world): a no-op
+    /// when these very bytes are declared already. Returns the plugin
+    /// world's digest, the one witmproxy's own kinds are checked against.
+    /// When serving, asks once whether the daemon serves the host world for
+    /// it, and says at warn, once a process, when it does not (a daemon
+    /// from before W2).
     pub async fn declare_kinds(&self) -> Result<String> {
         let mut plugin_digest = None;
         for declaration in declarations(self.provided.is_some()) {
@@ -1506,9 +1508,59 @@ impl Icanhaz {
             .context("declare witmproxy's plugin kinds at icanhaz")?
             .map_err(refusal)
             .context("declare witmproxy's plugin kinds")?;
-            plugin_digest.get_or_insert(digest);
+            plugin_digest = Some(digest);
+        }
+        if self.provided.is_some()
+            && self.host_world_unserved().await
+            && !OLD_DAEMON_SAID.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            warn!(
+                "this icanhaz daemon is older than this proxy: it keeps one declaration per \
+                 application, so `witmproxy:host` is not served through it (plugins are \
+                 unaffected); upgrade icanhaz"
+            );
         }
         plugin_digest.context("declare at least the plugin world (`declarations` always has it)")
+    }
+
+    /// Whether the daemon, right after [`declarations`], does not count a
+    /// served interface of the host world among witmproxy's kinds: what a
+    /// daemon from before W2 does, keeping only the last declaration (the
+    /// plugin world) current. Asked with a call such a daemon answers: a
+    /// `request-for` of `witmproxy:host/plugins` under a scope that is
+    /// never valid. Both daemons check the kind before the scope and the
+    /// scope before any consent, so no human is asked and nothing is
+    /// granted: an old one refuses the kind (`unsupported`), a W2 one the
+    /// scope (`invalid-scope`). Anything else (no answer) is not taken as
+    /// old: nothing is said.
+    pub(crate) async fn host_world_unserved(&self) -> bool {
+        let want = WireKind::Provided(ProvidedRequest {
+            kind: provided::PLUGINS.to_string(),
+            app: daemons::APPLICATION.to_string(),
+            pinned: None,
+            declaration: None,
+        });
+        // An escape out of the clause's parentheses: refused by every
+        // daemon's canonical form, before consent.
+        let never = Scope {
+            when: "true) || (true".to_string(),
+            allow: "true".to_string(),
+        };
+        matches!(
+            Client::call(
+                CONTROL_DEADLINE,
+                apps::request_for(
+                    &self.client,
+                    (),
+                    "witmproxy-probe",
+                    &want,
+                    &never,
+                    "does this daemon serve witmproxy:host for witmproxy?",
+                ),
+            )
+            .await,
+            Ok(Err(Denied::Unsupported(_)))
+        )
     }
 
     /// Ask for `kind` on `subject`'s behalf under `scope`: consent at the
@@ -2219,17 +2271,29 @@ pub fn host_declaration() -> Declaration {
     }
 }
 
-/// What one connection declares, in order: the plugin world, and with
-/// `serving` the host world after it. One-off commands and iroh sessions
-/// serve nothing, so they declare the plugin world alone and leave the host
-/// world, and its route, to the running proxy. The plugin world first: a
-/// proxy upgraded from one combined declaration replaces it in its world
-/// before the host world takes the served interfaces.
+/// Whether [`Icanhaz::declare_kinds`] has said the daemon is older than W2:
+/// once a process.
+static OLD_DAEMON_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What one connection declares, in order: with `serving` the host world,
+/// and the plugin world last. One-off commands and iroh sessions serve
+/// nothing, so they declare the plugin world alone and leave the host
+/// world, and its route, to the running proxy.
+///
+/// The plugin world last (host A5 1): a daemon from before W2 keeps one
+/// current declaration per application, the last declared, so against one
+/// the plugin world stays current and every plugin keeps its grants; only
+/// `witmproxy:host` is then unserved ([`Icanhaz::declare_kinds`] says so).
+/// On a W2 daemon the order changes nothing: at the switch from the one
+/// combined declaration the host world takes the served interfaces first
+/// (the daemon says so once), then the plugin world replaces the combined
+/// one in its slot.
 pub fn declarations(serving: bool) -> Vec<Declaration> {
-    let mut all = vec![declaration()];
+    let mut all = Vec::new();
     if serving {
         all.push(host_declaration());
     }
+    all.push(declaration());
     all
 }
 
@@ -2812,11 +2876,11 @@ mod tests {
                     .any(|s| s.interface == served && s.pin_required == pin)
             );
         }
-        // One connection declares the plugin world first, the host world
-        // when it serves; a command or an iroh session the plugin world
-        // alone.
+        // One connection declares the host world when it serves, then the
+        // plugin world; a command or an iroh session the plugin world alone.
         let serving: Vec<Vec<u8>> = declarations(true).iter().map(|d| d.wit.to_vec()).collect();
-        assert_eq!(serving, [PLUGIN_DECLARED_WIT, HOST_DECLARED_WIT]);
+        // The host world first, the plugin world last (host A5 1).
+        assert_eq!(serving, [HOST_DECLARED_WIT, PLUGIN_DECLARED_WIT]);
         let alone: Vec<Vec<u8>> = declarations(false).iter().map(|d| d.wit.to_vec()).collect();
         assert_eq!(alone, [PLUGIN_DECLARED_WIT]);
         // Each world is the one the design names: the plugin world under
