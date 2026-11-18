@@ -28,6 +28,8 @@ body { overflow: hidden; }
 .note ins { text-decoration: underline 2px color-mix(in srgb, var(--ezco-mde-suggestion-color) 70%, transparent); text-underline-offset: 4px; background: color-mix(in srgb, var(--ezco-mde-suggestion-color) 10%, transparent); }
 .note del { color: var(--ezco-mde-ink-muted); text-decoration: line-through 2px var(--ezco-mde-danger); }
 .said { font: 400 13px/18px var(--ezco-mde-chrome-font); padding: 8px; color: var(--ezco-mde-ink-muted); }
+/* Under 600px the list stands under the note, not over its text. */
+@media (max-width: 599px) { .side { left: 0 !important; right: 0; width: auto !important; top: auto !important; height: 42%; border-left: 0; border-top: 1px solid var(--ezco-mde-divider); padding-top: 4px; overflow-y: auto; } .pane.has-side .note { right: 8px; bottom: 42%; overflow-y: auto; } }
 @media (max-width: 760px) { .side { width: 240px; margin-left: 0; } .banner .ro { display: none; } .banner .btn { padding: 4px 6px; white-space: nowrap; } .banner { gap: 6px; flex-wrap: wrap; } }
 
 </style>
@@ -38,20 +40,20 @@ body { overflow: hidden; }
 <body><div class="win"><div class="head"><div class="panes-head"><div class="pane-head is-focused"><div style="height:28px;display:flex;align-items:center;padding:0 10px;border:1px solid var(--ezco-mde-divider);border-bottom:0;border-radius:6px 6px 0 0;margin-bottom:-1px;background:var(--ezco-mde-bg);font:400 13px/18px var(--ezco-mde-chrome-font)">Pruning plan</div></div></div><div class="toggle" aria-label="Color theme"><span>☀</span><span>◐</span><b>☾</b></div></div>
 <div class="body"><div class="pane has-side"><div class="gutter"></div><div class="note"><div class="notebody" tabindex="0" id="note"></div></div><div class="side" role="listbox" aria-label="History of the note" id="list"></div></div></div></div>
 <script>
-const ENTRIES = [["yesterday","17:10","Took out 3 words","<del>, Ruth does not</del>","Open questions","<p>Is it worth grafting a second variety onto the Bramley? Marek thinks so<del>, Ruth does not</del>; the research in <a>Grafting methods</a> is less sure.</p>"],["","14:35","Added 26 words under “Open questions”","<ins>Is it worth grafting a second variety onto the Bramley? Marek thinks so…</ins>","Open questions","<p><ins>Is it worth grafting a second variety onto the Bramley? Marek thinks so, Ruth does not; the research in Grafting methods is less sure.</ins></p>"],["","11:20","Added “Tools and timing”","<ins>Secateurs, cleaned and sharpened; the long-handled loppers…</ins>","Tools and timing","<ul><li><ins>Secateurs, cleaned and sharpened</ins></li><li><ins>The long-handled loppers</ins></li><li><ins>A pruning saw for anything over 2 cm</ins></li></ul>"],["","09:50","A third → a quarter; added “The young trees”","a <del>third</del> <ins>quarter</ins>","Leaders","<p>Take each leader back by a <del>third</del> <ins>quarter</ins>, to an outward-facing bud.</p>"],["","08:05","Created the note","","Pruning plan, winter 2026","<p>The orchard needs a proper winter prune this year.</p>"]]
+const ENTRIES = [["yesterday","17:10","Took out 3 words","<del>, Ruth does not</del>","Open questions","<p>Is it worth grafting a second variety onto the Bramley? Marek thinks so<del>, Ruth does not</del>; the research in <a>Grafting methods</a> is less sure.</p>"],["","14:35","Added 26 words under “Open questions”","<ins>Is it worth grafting a second variety onto the Bramley? Marek thinks so…</ins>","Open questions","<p><ins>Is it worth grafting a second variety onto the Bramley? Marek thinks so, Ruth does not; the research in Grafting methods is less sure.</ins></p>"],["","11:20","Added “Tools and timing”","<ins>Secateurs, cleaned and sharpened; the long-handled loppers…</ins>","Tools and timing","<ul><li><ins>Secateurs, cleaned and sharpened</ins></li><li><ins>The long-handled loppers</ins></li><li><ins>A pruning saw for anything over 2 cm</ins></li></ul>"],["","09:50","A third → a quarter; added “The young trees”","a <del>third</del> <ins>quarter</ins>","Leaders","<p>Take each leader back by a <del>third</del> <ins>quarter</ins>, to an outward-facing bud.</p>"],["","08:05","First saved: 5 headings, 64 words","<ins>The orchard needs a proper winter prune this year…</ins>","Pruning plan, winter 2026","<p><ins>The orchard needs a proper winter prune this year.</ins></p>"]]
 const empty = new URLSearchParams(location.search).has('empty')
-let sel = 0, shown = -1
+let sel = 0, shown = -1, said = ''
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 const NOTE = '<h2 data-g="H2" style="margin-top:8px">Open questions</h2><p data-g="¶">Is it worth grafting a second variety onto the Bramley? Marek thinks so; the research in <a>Grafting methods</a> is less sure.</p>'
 function render(focusList) {
   const list = document.getElementById('list')
   if (empty) { list.innerHTML = '<div class="empty-line">No saved versions yet; one is kept each time the note is saved.</div>' } else {
-    list.innerHTML = ENTRIES.map(([day, t, what, words], i) => '<div class="en' + (i === shown || (shown < 0 && i === sel) ? ' is-current' : '') + '" role="option" aria-selected="' + (i === sel) + '" tabindex="' + (i === sel ? 0 : -1) + '" data-i="' + i + '"><div class="line"><span class="t">' + t + '</span><span>' + esc(what) + '</span>' + (day ? '<span class="spacer"></span><span class="meta">' + day + '</span>' : '') + '</div>' + (words ? '<div class="passage">' + words + '</div>' : '') + '</div>').join('')
+    list.innerHTML = (said ? '<div class="said" role="status">' + esc(said) + '</div>' : '') + ENTRIES.map(([day, t, what, words], i) => '<div class="en' + (i === shown || (shown < 0 && i === sel) ? ' is-current' : '') + '" role="option" aria-selected="' + (i === sel) + '" tabindex="' + (i === sel ? 0 : -1) + '" data-i="' + i + '"><div class="line"><span class="t">' + t + '</span><span>' + esc(what) + '</span>' + (day ? '<span class="spacer"></span><span class="meta">' + day + '</span>' : '') + '</div>' + (words ? '<div class="passage">' + words + '</div>' : '') + '</div>').join('')
   }
   const note = document.getElementById('note')
   if (shown >= 0) {
     const [, t, what, , heading, body] = ENTRIES[shown]
-    note.innerHTML = '<div class="banner" role="region" aria-label="A version shown"><span><b>' + (shown === 0 ? 'Yesterday, ' : '') + t + '</b><span class="ro"> · read only</span></span><span class="spacer"></span><button class="btn" data-act="undo">Undo this change</button><button class="btn primary" data-act="restore">Restore this version</button><span class="kbd">Esc</span></div><h2 data-g="H2" style="margin-top:8px">' + esc(heading) + '</h2>' + body
+    note.innerHTML = '<div class="banner" role="region" aria-label="A version shown"><span><b>Yesterday, ' + t + '</b><span class="ro"> · read only</span></span><span class="spacer"></span><button class="btn" data-act="undo">Undo this change</button><button class="btn primary" data-act="restore">Restore this version</button><span class="kbd">Esc</span></div><h2 data-g="H2" style="margin-top:8px">' + esc(heading) + '</h2>' + body
   } else note.innerHTML = NOTE
   if (focusList) list.querySelector('[tabindex="0"]')?.focus()
 }
@@ -61,15 +63,18 @@ render()
 // acts; Escape puts the entry away, Escape again goes back to the note.
 document.getElementById('list').addEventListener('keydown', (e) => {
   if (empty) return
-  if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(sel + 1, ENTRIES.length - 1); render(true) }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, 0); render(true) }
-  else if (e.key === 'Home') { e.preventDefault(); sel = 0; render(true) }
-  else if (e.key === 'End') { e.preventDefault(); sel = ENTRIES.length - 1; render(true) }
+  // With an entry shown, the arrows show the next one: the banner always
+  // names the row the ring is on.
+  const move = (to) => { sel = to; if (shown >= 0) shown = sel; render(true) }
+  if (e.key === 'ArrowDown') { e.preventDefault(); move(Math.min(sel + 1, ENTRIES.length - 1)) }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); move(Math.max(sel - 1, 0)) }
+  else if (e.key === 'Home') { e.preventDefault(); move(0) }
+  else if (e.key === 'End') { e.preventDefault(); move(ENTRIES.length - 1) }
   else if (e.key === 'Enter') { e.preventDefault(); shown = sel; render(true) }
   else if (e.key === 'Escape') { e.preventDefault(); if (shown >= 0) { shown = -1; render(true) } else document.getElementById('note').focus() }
   else if (e.key === 'Tab' && !e.shiftKey && shown >= 0) { e.preventDefault(); document.querySelector('.banner .btn').focus() }
 })
 document.getElementById('list').addEventListener('click', (e) => { const r = e.target.closest('.en'); if (!r) return; sel = shown = +r.dataset.i; render(true) })
 document.getElementById('note').addEventListener('keydown', (e) => { if (e.key === 'Escape' && shown >= 0) { e.preventDefault(); shown = -1; render(true) } })
-document.getElementById('note').addEventListener('click', (e) => { const b = e.target.closest('.btn'); if (!b) return; document.getElementById('list').insertAdjacentHTML('afterbegin', '<div class="said" role="status">' + (b.dataset.act === 'restore' ? 'Restored the text of ' + ENTRIES[shown][1] + ': a new version (Ctrl Z takes it back).' : 'Undid the change of ' + ENTRIES[shown][1] + '.') + '</div>') })
+document.getElementById('note').addEventListener('click', (e) => { const b = e.target.closest('.btn'); if (!b) return; said = (b.dataset.act === 'restore' ? 'Restored the text of ' + ENTRIES[shown][1] + ': a new version (Ctrl Z takes it back).' : 'Undid the change of ' + ENTRIES[shown][1] + '.'); render() })
 </script></body></html>

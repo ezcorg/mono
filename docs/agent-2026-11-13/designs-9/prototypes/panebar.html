@@ -13,15 +13,17 @@ body { overflow: hidden; }
 
 .tabs { display: flex; align-items: flex-end; min-width: 0; height: 100%; }
 .strip { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; overflow: hidden; }
-.tab { flex: 0 1 auto; min-width: 92px; max-width: 200px; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; border: 1px solid transparent; border-bottom: 0; position: relative; cursor: default; }
-.tab .name { overflow: hidden; text-overflow: ellipsis; min-width: 4ch; flex: 0 1 auto; }
+.tab { flex: 0 1 auto; min-width: calc(8ch + 40px); max-width: 200px; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; border: 1px solid transparent; border-bottom: 0; position: relative; cursor: default; }
+.tab .name { overflow: hidden; text-overflow: ellipsis; min-width: 8ch; flex: 0 1 auto; }
+/* The floor: eight characters of a name (and a twin's folder's first ones). */
+.tab:has(.dir) { min-width: calc(11ch + 46px); }
 /* A twin's folder gives way before its name does. */
-.tab .dir { color: var(--ezco-mde-ink-muted); flex: 0 100 auto; min-width: 3.5ch; overflow: hidden; text-overflow: ellipsis; }
+.tab .dir { color: var(--ezco-mde-ink-muted); flex: 0 100 auto; min-width: 2.5ch; overflow: hidden; text-overflow: ellipsis; }
 .tab .x { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; font: 400 12px/1 var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); visibility: hidden; }
 .tab:hover { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
 .tab:hover .x, .tab.is-shown .x, .tab:focus-visible .x { visibility: visible; }
 .tab .x:hover { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
-.tab.is-shown { flex: 0 0.2 auto; min-width: 104px; color: var(--ezco-mde-fg); background: var(--ezco-mde-bg); border-color: var(--ezco-mde-divider); margin-bottom: -1px; height: 29px; }
+.tab.is-shown { flex: 0 0.2 auto; color: var(--ezco-mde-fg); background: var(--ezco-mde-bg); border-color: var(--ezco-mde-divider); margin-bottom: -1px; height: 29px; }
 .tab:focus-visible { box-shadow: var(--ezco-mde-focus-ring) inset; }
 .pane-head.is-focused .tab.is-shown::before { content: ''; position: absolute; left: -1px; right: -1px; top: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--ezco-mde-accent); }
 .more { display: none; flex: none; height: 24px; margin: 0 0 3px 4px; padding: 0 8px; align-items: center; border-radius: 5px; border: 0; background: transparent; font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; box-shadow: 0 0 0 1px var(--ezco-mde-divider); }
@@ -29,6 +31,11 @@ body { overflow: hidden; }
 .more:focus-visible { box-shadow: var(--ezco-mde-focus-ring); }
 .pane-head.folded .strip > .tab:not(.is-shown) { display: none; }
 .pane-head.folded .more { display: inline-flex; }
+/* Folded and still short of room (two panes at 480): the shown tab's name
+   gives way to an ellipsis rather than slide under the count. */
+.pane-head.folded .tab.is-shown { flex: 0 1 auto; min-width: 0; }
+.pane-head.folded .tab.is-shown .name { min-width: 3ch; }
+.list { max-height: 60vh; overflow-y: auto; }
 .add { flex: none; height: 28px; width: 28px; border: 0; background: transparent; color: var(--ezco-mde-ink-muted); font: 400 16px/1 var(--ezco-mde-chrome-font); border-radius: 5px; }
 .add:hover { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
 .add:focus-visible { box-shadow: var(--ezco-mde-focus-ring) inset; }
@@ -47,16 +54,24 @@ body { overflow: hidden; }
 <script>
 const PANES = [
   { tabs: [['Pruning plan', 'garden'], ['Inbox', ''], ['Soil tests', 'garden'], ['Apples', 'garden/varieties'], ['Reading list', ''], ['A very long note about grafting heritage apples onto dwarfing rootstock', 'writing/research']], shown: 2 },
-  { tabs: [['Orchard map', 'garden'], ['Notes from Ruth', 'writing'], ['2026-11-17', 'journal/2026'], ['2026-11-17', 'meetings']], shown: 1 },
+  { tabs: [['Orchard map', 'garden'], ['Notes from Ruth', 'writing'], ['Plan', 'journal/2025'], ['Plan', 'journal/2026']], shown: 1 },
 ]
+// `?many`: forty-six tabs in the first pane (the list must scroll).
+if (new URLSearchParams(location.search).has('many')) for (let n = 1; n <= 40; n++) PANES[0].tabs.push(['Journal ' + n, 'journal/2026'])
 let focused = 0
 const empty = new URLSearchParams(location.search).has('empty')
 if (empty) { PANES.length = 1; PANES[0].tabs = []; PANES[0].shown = -1 }
 // A name twice in a pane's tabs shows the shortest folder that tells them apart.
 const label = (pane, i) => {
   const [name, dir] = pane.tabs[i]
-  const twin = pane.tabs.some(([n], j) => j !== i && n === name)
-  return twin && dir ? dir.split('/')[0] : null
+  const twins = pane.tabs.filter(([n], j) => j !== i && n === name).map(([, d]) => d.split('/'))
+  if (!twins.length || !dir) return null
+  const parts = dir.split('/')
+  for (let k = 1; k <= parts.length; k++) {
+    const mine = parts.slice(-k).join('/')
+    if (!twins.some((t) => t.slice(-k).join('/') === mine)) return mine
+  }
+  return dir
 }
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 const heads = document.getElementById('heads'), bodies = document.getElementById('bodies')
@@ -105,7 +120,13 @@ function closeTab(p, i) {
   pane.tabs.splice(i, 1)
   if (pane.shown >= pane.tabs.length) pane.shown = pane.tabs.length - 1
   else if (i < pane.shown) pane.shown--
-  render(() => heads.children[p].querySelector('.tab.is-shown')?.focus())
+  // The last tab closed: the focus to the pane's note, never to the body.
+  render(() => (heads.children[p].querySelector('.tab.is-shown') ?? bodies.children[p].querySelector('.notebody')).focus())
+}
+let untitled = 0
+function newTab(p) {
+  PANES[p].tabs.push([untitled++ ? 'Untitled ' + untitled : 'Untitled', ''])
+  show(p, PANES[p].tabs.length - 1, true)
 }
 function openList(p) {
   closeList()
@@ -129,8 +150,9 @@ heads.addEventListener('click', (e) => {
   const h = e.target.closest('.pane-head'); if (!h) return
   const p = +h.dataset.p
   if (e.target.closest('.x')) return closeTab(p, +e.target.closest('.tab').dataset.i)
-  const tab = e.target.closest('.tab'); if (tab) return show(p, +tab.dataset.i)
+  const tab = e.target.closest('.tab'); if (tab) return show(p, +tab.dataset.i, true)
   if (e.target.closest('.more')) return openList(p)
+  if (e.target.closest('.add')) return newTab(p)
 })
 bodies.addEventListener('mousedown', (e) => { const n = e.target.closest('.notebody'); if (n && +n.dataset.p !== focused) { focused = +n.dataset.p; for (const h of heads.children) h.classList.toggle('is-focused', +h.dataset.p === focused) } })
 bodies.addEventListener('focusin', (e) => { const n = e.target.closest('.notebody'); if (n) { focused = +n.dataset.p; for (const h of heads.children) h.classList.toggle('is-focused', +h.dataset.p === focused) } })
@@ -158,9 +180,25 @@ document.addEventListener('keydown', (e) => {
   const rows = [...list.querySelectorAll('.row')], at = rows.indexOf(e.target)
   if (e.key === 'ArrowDown') { e.preventDefault(); rows[Math.min(at + 1, rows.length - 1)].focus() }
   else if (e.key === 'ArrowUp') { e.preventDefault(); rows[Math.max(at - 1, 0)].focus() }
-  else if (e.key === 'Escape') { e.preventDefault(); closeList(true) }
-  else if (e.key === 'Enter') { e.preventDefault(); const p = +list.dataset.p, i = e.target.dataset.i; closeList(); if (i !== undefined) show(p, +i, true) }
+  else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeList(true) }
+  else if (e.key === 'Enter') { e.preventDefault(); const p = +list.dataset.p, i = e.target.dataset.i, made = e.target.dataset.new; closeList(); if (made) newTab(p); else if (i !== undefined) show(p, +i, true) }
 })
 document.addEventListener('mousedown', (e) => { if (list && !list.contains(e.target) && !e.target.closest('.more')) closeList() })
+// The order a pane's parts are reached in: its head (the strip, the count,
+// "+"), then its note, then the next pane's head. The heads stand in one row
+// above the notes in the DOM, so Tab and Shift+Tab are routed by pane.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || list) return
+  const note = e.target.closest?.('.notebody'), head = e.target.closest?.('.pane-head')
+  const stops = (p) => [...heads.children[p].querySelectorAll('.tab.is-shown, .more, .add')].filter((x) => x.offsetWidth > 0)
+  if (note && e.shiftKey) { e.preventDefault(); stops(+note.dataset.p).at(-1)?.focus() }
+  else if (note && !e.shiftKey && heads.children[+note.dataset.p + 1]) { e.preventDefault(); stops(+note.dataset.p + 1)[0]?.focus() }
+  else if (head) {
+    const p = +head.dataset.p, st = stops(p), at = e.target.closest('.tab') ? 0 : st.indexOf(e.target.closest('.more, .add'))
+    if (!e.shiftKey && at === st.length - 1) { e.preventDefault(); bodies.children[p].querySelector('.notebody').focus() }
+    else if (e.shiftKey && at === 0 && p > 0) { e.preventDefault(); bodies.children[p - 1].querySelector('.notebody').focus() }
+    else if (at >= 0) { e.preventDefault(); st[at + (e.shiftKey ? -1 : 1)]?.focus() }
+  }
+})
 render()
 </script></body></html>

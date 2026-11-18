@@ -41,7 +41,7 @@ async function walk(page, name, keys, clip) {
 }
 
 async function rest(name, extra = '') {
-    for (const [tag, size] of [['wide', { width: 1440, height: 900 }], ['narrow', { width: 700, height: 900 }]]) {
+    for (const [tag, size] of [['wide', { width: 1440, height: 900 }], ['narrow', { width: 700, height: 900 }], ['phone', { width: 480, height: 800 }]]) {
         for (const theme of ['light', 'dark']) {
             const page = await browser.newPage({ viewport: size })
             await page.goto(url(name, [theme === 'dark' ? 'dark' : '', extra].filter(Boolean).join('&')))
@@ -59,11 +59,13 @@ try {
     {
         const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
         await page.goto(url('panebar'))
-        await page.locator('.tab', { hasText: 'Inbox' }).hover()
+        await page.locator('.tab', { hasText: 'Orchard map' }).hover()
         await shot(page, 'panebar-hover', { x: 0, y: 0, width: 900, height: 120 })
         await page.mouse.move(1400, 800)
         // From the window's start: the strip is one Tab stop (the shown tab).
-        await walk(page, 'panebar', ['Tab', 'ArrowRight', 'ArrowRight', 'Enter', 'ArrowRight', 'Delete', 'Escape', 'Tab', 'Tab'], { x: 0, y: 0, width: 1440, height: 140 })
+        // (At 1440 the first pane, six tabs in 720px, is folded: the walk goes
+        // through its three stops, its note, then the second pane's strip.)
+        await walk(page, 'panebar', ['Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'ArrowRight', 'ArrowRight', 'Enter', 'ArrowLeft', 'Delete', 'Escape', 'Shift+Tab'], { x: 0, y: 0, width: 1440, height: 140 })
         // The two panes: a press in the second pane's note moves the focus line.
         await page.locator('.notebody').nth(1).click()
         await shot(page, 'panebar-motion-2-focus', { x: 0, y: 0, width: 1440, height: 140 })
@@ -86,6 +88,16 @@ try {
         walks['panebar-fold'] = steps
         await page.close()
     }
+    {
+        // Forty-six tabs: the pane folds at 1440 and its list scrolls.
+        const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+        await page.goto(url('panebar', 'many'))
+        await page.locator('.more').first().click()
+        await page.waitForTimeout(100)
+        walks['panebar-many'] = await page.evaluate(() => { const l = document.querySelector('.list'); return { rows: l.querySelectorAll('.row').length, height: Math.round(l.getBoundingClientRect().height), scrolls: l.scrollHeight > l.clientHeight } })
+        await shot(page, 'panebar-many', { x: 0, y: 0, width: 900, height: 700 })
+        await page.close()
+    }
 
     // ---- The rail
     await rest('rail')
@@ -98,6 +110,10 @@ try {
         await shot(page, 'rail-hover', { x: 0, y: 0, width: 760, height: 900 })
         await page.mouse.move(1400, 800)
         await walk(page, 'rail', ['Tab', 'ArrowDown', 'ArrowDown', 'Enter', 'Tab', 'ArrowUp', 'ArrowLeft', 'ArrowLeft', 'ArrowRight', 'End', 'Enter', 'Escape'], { x: 0, y: 0, width: 760, height: 900 })
+        // Type-ahead in the tree, and the outline after another note opened.
+        await page.locator('#tree [tabindex="0"]').focus()
+        await walk(page, 'rail-type', ['w', 'r'], { x: 0, y: 0, width: 760, height: 900 })
+        walks['rail-outline-after'] = await page.evaluate(() => [...document.querySelectorAll('#outline .name')].map((n) => n.textContent))
         await page.close()
     }
 

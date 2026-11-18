@@ -25,7 +25,10 @@
   --ezco-mde-row-current-bg: #e3effc;     /* fg on it 14.4:1 */
   --ezco-mde-row-current-bar: #1a6fbf;    /* 4.43:1 on the tint */
   --ezco-mde-rail-bg: #f4f4f6;
-  --ezco-mde-focus-ring: 0 0 0 2px var(--ezco-mde-accent);
+  /* The ring's colour passes 3:1 on the note, the rail and the current
+     tint alike (the accent was 2.89:1 on the tint). */
+  --ezco-mde-focus-color: #1a6fbf;        /* 5.16 note, 4.70 rail, 4.43 tint */
+  --ezco-mde-focus-ring: 0 0 0 2px var(--ezco-mde-focus-color);
   --ezco-mde-row-height: 28px;
   --ezco-mde-row-line: 18px;
   --ezco-mde-row-pad-y: 5px;               /* was 7px: 28 = 5 + 18 + 5 */
@@ -42,8 +45,9 @@
   --ezco-mde-ink-muted: #a1a1aa;          /* 6.50:1 on bg */
   --ezco-mde-accent-ink: #54a8f2;
   --ezco-mde-accent-strong: #1d6fd0;      /* white on it 4.96:1 */
-  --ezco-mde-row-current-bg: #1f3347;
-  --ezco-mde-row-current-bar: #3b9eef;    /* 4.51:1 on the tint */
+  --ezco-mde-row-current-bg: #24405e;     /* 1.36:1 on the rail (was 1.12); fg 8.4:1 */
+  --ezco-mde-focus-color: #3b9eef;        /* 5.81 note, 5.05 rail, 3.72 tint */
+  --ezco-mde-row-current-bar: #3b9eef;    /* 3.72:1 on the tint */
   --ezco-mde-rail-bg: #29292d;
   --ezco-mde-context-menu-item-color-muted: var(--ezco-mde-ink-muted);
   --cm-search-result-select-bg: var(--ezco-mde-accent-strong);
@@ -57,7 +61,8 @@
   box-shadow: -100vw 0 0 100vw var(--ezco-mde-rail-bg);
   clip-path: inset(0 0 0 -100vw);
   min-height: var(--ezco-mde-rail-height, 100vh);
-  padding: 4px;
+  /* No padding of its own: the rail's width is the row's measure, and 4px
+     here moved the note 4px (the second reader's check 7). */
 }
 
 /* ---- 2. One row ---------------------------------------------------------- */
@@ -78,20 +83,25 @@
 .ezco-mde-sidebar-link { padding-left: 8px; padding-right: 8px; border-radius: var(--ezco-mde-row-radius); }
 /* The outline: the note's title (the tab names it) left out; three steps
    of 12px at most; second level in ink, deeper in the muted ink. */
-.ezco-mde-sidebar-item:has(> .ezco-mde-sidebar-link[data-level="1"]) { display: none; }
-.ezco-mde-sidebar-item { padding-left: calc(max(0, min(var(--depth, 0), 3) - 1) * 12px); }
+/* Every heading listed, H1s included (a note may have several); leaving
+   out only the note's title heading is code (sidebar.ts, section 0.5).
+   Three steps of 12px; a level deeper than the third says so with a dot. */
+.ezco-mde-sidebar-item { padding-left: calc(min(var(--depth, 0), 3) * 12px); }
+.ezco-mde-sidebar-link[data-level="5"]::before { content: "· "; color: var(--ezco-mde-ink-muted); }
+.ezco-mde-sidebar-link[data-level="6"]::before { content: "·· "; color: var(--ezco-mde-ink-muted); }
 .ezco-mde-sidebar-link { color: var(--ezco-mde-ink-muted); }
-.ezco-mde-sidebar-link[data-level="2"] { color: var(--ezco-mde-fg); font-weight: 400; }
+.ezco-mde-sidebar-link[data-level="1"], .ezco-mde-sidebar-link[data-level="2"] { color: var(--ezco-mde-fg); font-weight: 400; }
 /* The tree: names in ink; a note's glyph hidden (its column kept, so names
    align); the vault's own folder not listed. */
 .ezco-mde-files-item { color: var(--ezco-mde-fg); }
 .ezco-mde-files-item[data-path$=".md"] > .ezco-mde-files-icon { visibility: hidden; }
 .ezco-mde-files-item[data-path="comments"], .ezco-mde-files-item[data-path^="comments/"] { display: none; }
 .ezco-mde-files-icon { color: var(--ezco-mde-ink-muted); }
-/* Links: names in ink (the list is not prose); its meta muted. */
-.ezco-mde-links-name { color: var(--ezco-mde-fg); }
-.ezco-mde-links-link:hover .ezco-mde-links-name { color: var(--ezco-mde-fg); }
-.ezco-mde-links-dangling .ezco-mde-links-name { opacity: 1; color: var(--ezco-mde-ink-muted); }
+/* Links keep the link's colour, at AA (the accent as text); a link that
+   leads nowhere is the same colour, dotted, so it reads as a link to make,
+   not as a disabled row. */
+.ezco-mde-links-name, .ezco-mde-links-link:hover .ezco-mde-links-name { color: var(--ezco-mde-accent-ink); }
+.ezco-mde-links-dangling .ezco-mde-links-name { opacity: 1; text-decoration: underline dotted; text-underline-offset: 3px; }
 .ezco-mde-links-folder, .ezco-mde-links-meta { font-size: 12px; }
 /* History: entries as rows, not cards. */
 .ezco-mde-history-entry { margin-bottom: 2px; }
@@ -128,16 +138,30 @@
   /* The ring alone says "the keyboard is here" (the app also filled it). */
   background: transparent;
 }
+/* The current row keeps its tint under the ring. */
+.ezco-mde-sidebar-link.is-active:focus-visible,
+.ezco-mde-files-item.is-current:focus-visible { background: var(--ezco-mde-row-current-bg); }
 .ezco-mde-sidebar-link.is-active:focus-visible,
 .ezco-mde-files-item.is-current:focus-visible,
 .ezco-mde-history-entry.is-selected:focus-visible > .ezco-mde-history-bubble {
   box-shadow: inset 3px 0 0 var(--ezco-mde-row-current-bar), var(--ezco-mde-focus-ring) inset;
 }
 
-/* Active (a menu's chosen row): the strong accent under white. */
-.ezco-mde-context-menu-item:focus, .ezco-mde-context-menu-item:focus-visible { background: var(--ezco-mde-accent-strong); color: #fff; }
-/* Disabled: the muted ink, not opacity (which took text under 3:1). */
-.ezco-mde-context-menu-item[aria-disabled="true"] { opacity: 1; color: var(--ezco-mde-ink-muted); }
+/* Menus. The menu moves the focus to the row under the pointer
+   (ui/context-menu.ts), so a pointed-at row and the keyboard's row are both
+   :focus; only the keyboard's is :focus-visible. Pointed at: the faint fill,
+   as hover everywhere. The keyboard's row, which Enter acts on (selected):
+   the strong accent under white. */
+.ezco-mde-context-menu-item:focus { background: var(--ezco-mde-context-menu-item-bg-hover); color: inherit; }
+/* (The app also turns a focused row's icon white: back to the muted ink
+   when the row is only pointed at; measured 1.14:1 before.) */
+.ezco-mde-context-menu-item:focus:not(:focus-visible) .ezco-mde-context-menu-item-icon { color: var(--ezco-mde-ink-muted); }
+.ezco-mde-context-menu-item:focus-visible { background: var(--ezco-mde-accent-strong); color: #fff; }
+/* Disabled: its own cue, unlike a secondary row at rest (which is the
+   muted ink, full strength): faded to 40%, no hover, the default cursor.
+   WCAG's contrast rule excepts an inactive control; a secondary row is
+   never faded, so the two cannot be confused. */
+.ezco-mde-context-menu-item[aria-disabled="true"] { opacity: 0.4; color: inherit; background: transparent; cursor: default; }
 
 /* The palette's chosen row: codeblock sets its own select colour on the
    toolbar's panel, so the token is set there too, and the row's fill named. */

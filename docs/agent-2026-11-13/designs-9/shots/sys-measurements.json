@@ -4,17 +4,17 @@
    "file": "sys-outline-light-wide.png",
    "pane": {
     "rect": {
-     "left": 80,
-     "top": 39,
+     "left": 20,
+     "top": 35,
      "width": 220,
-     "height": 308
+     "height": 336
     },
     "background": "rgb(244, 244, 246)",
     "ariaLabel": "Document outline",
     "heading": false,
     "rows": [
      {
-      "text": "Before the first frost",
+      "text": "Pruning plan, winter 2026",
       "top": 0,
       "height": 28,
       "boxLeft": 0,
@@ -28,7 +28,7 @@
       "depth": ""
      },
      {
-      "text": "The old Bramley",
+      "text": "Before the first frost",
       "top": 28,
       "height": 28,
       "boxLeft": 12,
@@ -37,12 +37,12 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(107, 107, 112)",
+      "color": "rgb(29, 29, 31)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
      {
-      "text": "Leaders",
+      "text": "The old Bramley",
       "top": 56,
       "height": 28,
       "boxLeft": 24,
@@ -56,11 +56,25 @@
       "depth": ""
      },
      {
-      "text": "Tip-bearers",
+      "text": "Leaders",
       "top": 84,
       "height": 28,
-      "boxLeft": 24,
-      "textLeft": 32,
+      "boxLeft": 36,
+      "textLeft": 44,
+      "fontSize": "13px",
+      "fontFamily": "Inter",
+      "fontWeight": "400",
+      "lineHeight": "18px",
+      "color": "rgb(107, 107, 112)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Tip-bearers",
+      "top": 112,
+      "height": 28,
+      "boxLeft": 36,
+      "textLeft": 52.3,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -71,10 +85,10 @@
      },
      {
       "text": "Spur thinning on the north side",
-      "top": 112,
+      "top": 140,
       "height": 28,
-      "boxLeft": 24,
-      "textLeft": 32,
+      "boxLeft": 36,
+      "textLeft": 56.4,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -85,10 +99,10 @@
      },
      {
       "text": "The hedge line",
-      "top": 140,
+      "top": 168,
       "height": 28,
-      "boxLeft": 12,
-      "textLeft": 20,
+      "boxLeft": 24,
+      "textLeft": 32,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -99,10 +113,10 @@
      },
      {
       "text": "The young trees",
-      "top": 168,
+      "top": 196,
       "height": 28,
-      "boxLeft": 0,
-      "textLeft": 8,
+      "boxLeft": 12,
+      "textLeft": 20,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -113,10 +127,10 @@
      },
      {
       "text": "Ashmead's Kernel",
-      "top": 196,
+      "top": 224,
       "height": 28,
-      "boxLeft": 12,
-      "textLeft": 20,
+      "boxLeft": 24,
+      "textLeft": 32,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -127,10 +141,10 @@
      },
      {
       "text": "Blenheim Orange",
-      "top": 224,
+      "top": 252,
       "height": 28,
-      "boxLeft": 12,
-      "textLeft": 20,
+      "boxLeft": 24,
+      "textLeft": 32,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -141,10 +155,10 @@
      },
      {
       "text": "Tools and timing",
-      "top": 252,
+      "top": 280,
       "height": 28,
-      "boxLeft": 0,
-      "textLeft": 8,
+      "boxLeft": 12,
+      "textLeft": 20,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -155,10 +169,10 @@
      },
      {
       "text": "Open questions",
-      "top": 280,
+      "top": 308,
       "height": 28,
-      "boxLeft": 0,
-      "textLeft": 8,
+      "boxLeft": 12,
+      "textLeft": 20,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -184,7 +198,7 @@
      "bg": "rgba(0, 0, 0, 0.06)",
      "color": "rgb(29, 29, 31)",
      "cursor": "pointer",
-     "text": "Before the first frost"
+     "text": "Pruning plan, winter 2026"
     }
    },
    "focus": {
@@ -194,24 +208,24 @@
     "outline": "none 3px rgb(29, 29, 31)",
     "outlineOffset": "0px",
     "boxShadow": "none",
-    "background": "rgba(0, 0, 0, 0)"
+    "background": "rgba(0, 0, 0, 0.06)"
    }
   },
   "dark-wide": {
    "file": "sys-outline-dark-wide.png",
    "pane": {
     "rect": {
-     "left": 80,
-     "top": 39,
+     "left": 20,
+     "top": 35,
      "width": 220,
-     "height": 308
+     "height": 336
     },
     "background": "rgb(41, 41, 45)",
     "ariaLabel": "Document outline",
     "heading": false,
     "rows": [
      {
-      "text": "Before the first frost",
+      "text": "Pruning plan, winter 2026",
       "top": 0,
       "height": 28,
       "boxLeft": 0,
@@ -225,7 +239,7 @@
       "depth": ""
      },
      {
-      "text": "The old Bramley",
+      "text": "Before the first frost",
       "top": 28,
       "height": 28,
       "boxLeft": 12,
@@ -234,12 +248,12 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(161, 161, 170)",
+      "color": "rgb(228, 228, 231)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
      {
-      "text": "Leaders",
+      "text": "The old Bramley",
       "top": 56,
       "height": 28,
       "boxLeft": 24,
@@ -253,11 +267,25 @@
       "depth": ""
      },
      {
-      "text": "Tip-bearers",
+      "text": "Leaders",
       "top": 84,
       "height": 28,
-      "boxLeft": 24,
-      "textLeft": 32,
+      "boxLeft": 36,
+      "textLeft": 44,
+      "fontSize": "13px",
+      "fontFamily": "Inter",
+      "fontWeight": "400",
+      "lineHeight": "18px",
+      "color": "rgb(161, 161, 170)",
+      "background": "rgba(0, 0, 0, 0)",
+      "depth": ""
+     },
+     {
+      "text": "Tip-bearers",
+      "top": 112,
+      "height": 28,
+      "boxLeft": 36,
+      "textLeft": 52.3,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -268,24 +296,24 @@
      },
      {
       "text": "Spur thinning on the north side",
-      "top": 112,
+      "top": 140,
       "height": 28,
-      "boxLeft": 24,
-      "textLeft": 32,
+      "boxLeft": 36,
+      "textLeft": 56.4,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
       "color": "rgb(228, 228, 231)",
-      "background": "rgb(31, 51, 71)",
+      "background": "rgb(36, 64, 94)",
       "depth": ""
      },
      {
       "text": "The hedge line",
-      "top": 140,
+      "top": 168,
       "height": 28,
-      "boxLeft": 12,
-      "textLeft": 20,
+      "boxLeft": 24,
+      "textLeft": 32,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -296,10 +324,10 @@
      },
      {
       "text": "The young trees",
-      "top": 168,
+      "top": 196,
       "height": 28,
-      "boxLeft": 0,
-      "textLeft": 8,
+      "boxLeft": 12,
+      "textLeft": 20,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -310,10 +338,10 @@
      },
      {
       "text": "Ashmead's Kernel",
-      "top": 196,
+      "top": 224,
       "height": 28,
-      "boxLeft": 12,
-      "textLeft": 20,
+      "boxLeft": 24,
+      "textLeft": 32,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -324,10 +352,10 @@
      },
      {
       "text": "Blenheim Orange",
-      "top": 224,
+      "top": 252,
       "height": 28,
-      "boxLeft": 12,
-      "textLeft": 20,
+      "boxLeft": 24,
+      "textLeft": 32,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -338,10 +366,10 @@
      },
      {
       "text": "Tools and timing",
-      "top": 252,
+      "top": 280,
       "height": 28,
-      "boxLeft": 0,
-      "textLeft": 8,
+      "boxLeft": 12,
+      "textLeft": 20,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -352,10 +380,10 @@
      },
      {
       "text": "Open questions",
-      "top": 280,
+      "top": 308,
       "height": 28,
-      "boxLeft": 0,
-      "textLeft": 8,
+      "boxLeft": 12,
+      "textLeft": 20,
       "fontSize": "13px",
       "fontFamily": "Inter",
       "fontWeight": "400",
@@ -367,7 +395,7 @@
     ],
     "selected": {
      "text": "Spur thinning on the north side",
-     "background": "rgb(31, 51, 71)",
+     "background": "rgb(36, 64, 94)",
      "color": "rgb(228, 228, 231)"
     }
    },
@@ -381,7 +409,7 @@
      "bg": "rgba(245, 245, 245, 0.1)",
      "color": "rgb(228, 228, 231)",
      "cursor": "pointer",
-     "text": "Before the first frost"
+     "text": "Pruning plan, winter 2026"
     }
    },
    "focus": {
@@ -391,7 +419,7 @@
     "outline": "none 3px rgb(228, 228, 231)",
     "outlineOffset": "0px",
     "boxShadow": "none",
-    "background": "rgba(0, 0, 0, 0)"
+    "background": "rgba(245, 245, 245, 0.1)"
    }
   },
   "light-narrow": {
@@ -412,8 +440,8 @@
    "file": "sys-files-light-wide.png",
    "pane": {
     "rect": {
-     "left": 80,
-     "top": 347,
+     "left": 20,
+     "top": 371,
      "width": 220,
      "height": 597
     },
@@ -572,7 +600,7 @@
       "fontWeight": "400",
       "lineHeight": "18px",
       "color": "rgb(29, 29, 31)",
-      "background": "rgba(0, 0, 0, 0.06)",
+      "background": "rgba(0, 0, 0, 0)",
       "depth": "1"
      },
      {
@@ -651,8 +679,8 @@
    "file": "sys-files-dark-wide.png",
    "pane": {
     "rect": {
-     "left": 80,
-     "top": 347,
+     "left": 20,
+     "top": 371,
      "width": 220,
      "height": 597
     },
@@ -783,7 +811,7 @@
       "fontWeight": "400",
       "lineHeight": "18px",
       "color": "rgb(228, 228, 231)",
-      "background": "rgb(31, 51, 71)",
+      "background": "rgb(36, 64, 94)",
       "depth": "2"
      },
      {
@@ -811,7 +839,7 @@
       "fontWeight": "400",
       "lineHeight": "18px",
       "color": "rgb(228, 228, 231)",
-      "background": "rgba(245, 245, 245, 0.1)",
+      "background": "rgba(0, 0, 0, 0)",
       "depth": "1"
      },
      {
@@ -859,7 +887,7 @@
     ],
     "selected": {
      "text": "Pruning plan.md",
-     "background": "rgb(31, 51, 71)",
+     "background": "rgb(36, 64, 94)",
      "color": "rgb(228, 228, 231)"
     }
    },
@@ -890,8 +918,8 @@
    "file": "sys-files-light-narrow.png",
    "pane": {
     "rect": {
-     "left": 4,
-     "top": 39,
+     "left": 0,
+     "top": 35,
      "width": 220,
      "height": 597
     },
@@ -1050,7 +1078,7 @@
       "fontWeight": "400",
       "lineHeight": "18px",
       "color": "rgb(29, 29, 31)",
-      "background": "rgba(0, 0, 0, 0.06)",
+      "background": "rgba(0, 0, 0, 0)",
       "depth": "1"
      },
      {
@@ -1129,8 +1157,8 @@
    "file": "sys-files-dark-narrow.png",
    "pane": {
     "rect": {
-     "left": 4,
-     "top": 39,
+     "left": 0,
+     "top": 35,
      "width": 220,
      "height": 597
     },
@@ -1261,7 +1289,7 @@
       "fontWeight": "400",
       "lineHeight": "18px",
       "color": "rgb(228, 228, 231)",
-      "background": "rgb(31, 51, 71)",
+      "background": "rgb(36, 64, 94)",
       "depth": "2"
      },
      {
@@ -1289,7 +1317,7 @@
       "fontWeight": "400",
       "lineHeight": "18px",
       "color": "rgb(228, 228, 231)",
-      "background": "rgba(245, 245, 245, 0.1)",
+      "background": "rgba(0, 0, 0, 0)",
       "depth": "1"
      },
      {
@@ -1337,7 +1365,7 @@
     ],
     "selected": {
      "text": "Pruning plan.md",
-     "background": "rgb(31, 51, 71)",
+     "background": "rgb(36, 64, 94)",
      "color": "rgb(228, 228, 231)"
     }
    },
@@ -1370,7 +1398,7 @@
    "file": "sys-links-light-wide.png",
    "pane": {
     "rect": {
-     "left": 352,
+     "left": 288,
      "top": 602,
      "width": 760,
      "height": 298
@@ -1389,7 +1417,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1403,7 +1431,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1417,7 +1445,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1431,7 +1459,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1445,7 +1473,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1459,7 +1487,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1473,7 +1501,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1487,7 +1515,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(107, 107, 112)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1501,7 +1529,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(107, 107, 112)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      }
@@ -1527,7 +1555,7 @@
     "tag": "button",
     "outline": "none 3px rgb(29, 29, 31)",
     "outlineOffset": "0px",
-    "boxShadow": "rgb(36, 144, 233) 0px 0px 0px 2px inset",
+    "boxShadow": "rgb(26, 111, 191) 0px 0px 0px 2px inset",
     "background": "rgba(0, 0, 0, 0.06)"
    }
   },
@@ -1535,7 +1563,7 @@
    "file": "sys-links-dark-wide.png",
    "pane": {
     "rect": {
-     "left": 352,
+     "left": 288,
      "top": 602,
      "width": 760,
      "height": 298
@@ -1554,7 +1582,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1568,7 +1596,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1582,7 +1610,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1596,7 +1624,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1610,7 +1638,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1624,7 +1652,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1638,7 +1666,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1652,7 +1680,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(161, 161, 170)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1666,7 +1694,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(161, 161, 170)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      }
@@ -1693,7 +1721,7 @@
     "outline": "none 3px rgb(228, 228, 231)",
     "outlineOffset": "0px",
     "boxShadow": "rgb(59, 158, 239) 0px 0px 0px 2px inset",
-    "background": "rgba(245, 245, 245, 0.1)"
+    "background": "rgba(245, 245, 245, 0.08)"
    }
   },
   "light-narrow": {
@@ -1702,7 +1730,7 @@
     "rect": {
      "left": 48,
      "top": 602,
-     "width": 620,
+     "width": 380,
      "height": 298
     },
     "background": "rgb(255, 255, 255)",
@@ -1719,7 +1747,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1733,7 +1761,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1747,7 +1775,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1761,7 +1789,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1775,7 +1803,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1789,7 +1817,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1803,7 +1831,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(29, 29, 31)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1817,7 +1845,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(107, 107, 112)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1831,7 +1859,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(107, 107, 112)",
+      "color": "rgb(26, 111, 191)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      }
@@ -1857,7 +1885,7 @@
     "tag": "button",
     "outline": "none 3px rgb(29, 29, 31)",
     "outlineOffset": "0px",
-    "boxShadow": "rgb(36, 144, 233) 0px 0px 0px 2px inset",
+    "boxShadow": "rgb(26, 111, 191) 0px 0px 0px 2px inset",
     "background": "rgba(0, 0, 0, 0.06)"
    }
   },
@@ -1867,7 +1895,7 @@
     "rect": {
      "left": 48,
      "top": 602,
-     "width": 620,
+     "width": 380,
      "height": 298
     },
     "background": "rgb(30, 30, 30)",
@@ -1884,7 +1912,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1898,7 +1926,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1912,7 +1940,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1926,7 +1954,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1940,7 +1968,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1954,7 +1982,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1968,7 +1996,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(228, 228, 231)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1982,7 +2010,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(161, 161, 170)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      },
@@ -1996,7 +2024,7 @@
       "fontFamily": "Inter",
       "fontWeight": "400",
       "lineHeight": "18px",
-      "color": "rgb(161, 161, 170)",
+      "color": "rgb(84, 168, 242)",
       "background": "rgba(0, 0, 0, 0)",
       "depth": ""
      }
@@ -2082,7 +2110,7 @@
      "bg": "rgba(0, 0, 0, 0)",
      "color": "rgb(29, 29, 31)",
      "cursor": "auto",
-     "text": "MA@marek17h[–]Vigorous and tri"
+     "text": "MA@marek18h[–]Vigorous and tri"
     }
    },
    "focus": {
@@ -2149,7 +2177,7 @@
      "bg": "rgba(0, 0, 0, 0)",
      "color": "rgb(228, 228, 231)",
      "cursor": "auto",
-     "text": "MA@marek17h[–]Vigorous and tri"
+     "text": "MA@marek18h[–]Vigorous and tri"
     }
    },
    "focus": {
@@ -2216,7 +2244,7 @@
      "bg": "rgba(0, 0, 0, 0)",
      "color": "rgb(29, 29, 31)",
      "cursor": "auto",
-     "text": "MA@marek17h[–]Vigorous and tri"
+     "text": "MA@marek18h[–]Vigorous and tri"
     }
    },
    "focus": {
@@ -2283,7 +2311,7 @@
      "bg": "rgba(0, 0, 0, 0)",
      "color": "rgb(228, 228, 231)",
      "cursor": "auto",
-     "text": "MA@marek17h[–]Vigorous and tri"
+     "text": "MA@marek18h[–]Vigorous and tri"
     }
    },
    "focus": {
@@ -2984,7 +3012,7 @@
    "file": "sys-selection-menu-light-wide.png",
    "pane": {
     "rect": {
-     "left": 598,
+     "left": 534,
      "top": 197,
      "width": 210,
      "height": 392
@@ -3205,7 +3233,7 @@
    "file": "sys-selection-menu-dark-wide.png",
    "pane": {
     "rect": {
-     "left": 598,
+     "left": 534,
      "top": 197,
      "width": 210,
      "height": 392
@@ -3427,7 +3455,7 @@
    "pane": {
     "rect": {
      "left": 294,
-     "top": 168,
+     "top": 107,
      "width": 210,
      "height": 392
     },
@@ -3648,7 +3676,7 @@
    "pane": {
     "rect": {
      "left": 294,
-     "top": 168,
+     "top": 107,
      "width": 210,
      "height": 392
     },
@@ -3870,7 +3898,7 @@
    "file": "sys-block-menu-light-wide.png",
    "pane": {
     "rect": {
-     "left": 321,
+     "left": 257,
      "top": 156,
      "width": 210,
      "height": 383
@@ -3889,8 +3917,8 @@
       "fontFamily": "Inter",
       "fontWeight": "500",
       "lineHeight": "18px",
-      "color": "rgb(255, 255, 255)",
-      "background": "rgb(26, 111, 191)",
+      "color": "rgb(107, 107, 112)",
+      "background": "rgba(0, 0, 0, 0.06)",
       "depth": ""
      },
      {
@@ -4081,7 +4109,7 @@
     "focusable": true,
     "tabIndex": -1,
     "tag": "button",
-    "outline": "none 3px rgb(255, 255, 255)",
+    "outline": "none 3px rgb(29, 29, 31)",
     "outlineOffset": "0px",
     "boxShadow": "none",
     "background": "rgba(0, 0, 0, 0)"
@@ -4091,7 +4119,7 @@
    "file": "sys-block-menu-dark-wide.png",
    "pane": {
     "rect": {
-     "left": 321,
+     "left": 257,
      "top": 156,
      "width": 210,
      "height": 383
@@ -4110,8 +4138,8 @@
       "fontFamily": "Inter",
       "fontWeight": "500",
       "lineHeight": "18px",
-      "color": "rgb(255, 255, 255)",
-      "background": "rgb(29, 111, 208)",
+      "color": "rgb(161, 161, 170)",
+      "background": "rgba(245, 245, 245, 0.1)",
       "depth": ""
      },
      {
@@ -4302,7 +4330,7 @@
     "focusable": true,
     "tabIndex": -1,
     "tag": "button",
-    "outline": "none 3px rgb(255, 255, 255)",
+    "outline": "none 3px rgb(245, 245, 245)",
     "outlineOffset": "0px",
     "boxShadow": "none",
     "background": "rgba(0, 0, 0, 0)"
@@ -4313,7 +4341,7 @@
    "pane": {
     "rect": {
      "left": 17,
-     "top": 185,
+     "top": 186,
      "width": 210,
      "height": 383
     },
@@ -4331,8 +4359,8 @@
       "fontFamily": "Inter",
       "fontWeight": "500",
       "lineHeight": "18px",
-      "color": "rgb(255, 255, 255)",
-      "background": "rgb(26, 111, 191)",
+      "color": "rgb(107, 107, 112)",
+      "background": "rgba(0, 0, 0, 0.06)",
       "depth": ""
      },
      {
@@ -4523,7 +4551,7 @@
     "focusable": true,
     "tabIndex": -1,
     "tag": "button",
-    "outline": "none 3px rgb(255, 255, 255)",
+    "outline": "none 3px rgb(29, 29, 31)",
     "outlineOffset": "0px",
     "boxShadow": "none",
     "background": "rgba(0, 0, 0, 0)"
@@ -4534,7 +4562,7 @@
    "pane": {
     "rect": {
      "left": 17,
-     "top": 185,
+     "top": 186,
      "width": 210,
      "height": 383
     },
@@ -4552,8 +4580,8 @@
       "fontFamily": "Inter",
       "fontWeight": "500",
       "lineHeight": "18px",
-      "color": "rgb(255, 255, 255)",
-      "background": "rgb(29, 111, 208)",
+      "color": "rgb(161, 161, 170)",
+      "background": "rgba(245, 245, 245, 0.1)",
       "depth": ""
      },
      {
@@ -4744,7 +4772,7 @@
     "focusable": true,
     "tabIndex": -1,
     "tag": "button",
-    "outline": "none 3px rgb(255, 255, 255)",
+    "outline": "none 3px rgb(245, 245, 245)",
     "outlineOffset": "0px",
     "boxShadow": "none",
     "background": "rgba(0, 0, 0, 0)"
@@ -5927,16 +5955,16 @@
    "button.ezco-mde-links-link \"Pruning toolsgardencreate\" in Not written yet [ring]",
    "button.ezco-mde-links-link \"Ladder safetygardencreate\" in Not written yet [ring]",
    "article.ezco-mde-comment-card \"Comment by @marek\" [ring]",
-   "button.ezco-mde-comment-fold \"Collapse\" [no ring]",
-   "button.ezco-mde-comment-menu-button \"Comment menu\" [no ring]",
-   "button.ezco-mde-comment-tool-button \"React\" [no ring]",
-   "button.ezco-mde-comment-reply-field \"Reply (in the editor’s own syntax)\" [no ring]",
+   "button.ezco-mde-comment-fold \"Collapse\" [ring]",
+   "button.ezco-mde-comment-menu-button \"Comment menu\" [ring]",
+   "button.ezco-mde-comment-tool-button \"React\" [ring]",
+   "button.ezco-mde-comment-reply-field \"Reply (in the editor’s own syntax)\" [ring]",
    "article.ezco-mde-comment-card \"Comment by @ruth\" [ring]",
-   "button.ezco-mde-comment-fold \"Collapse\" [no ring]",
-   "button.ezco-mde-comment-menu-button \"Comment menu\" [no ring]",
-   "button.ezco-mde-comment-tool-button \"React\" [no ring]",
-   "button.ezco-mde-comment-fold \"Collapse\" [no ring]",
-   "button.ezco-mde-comment-tool-button \"Reply to @theo\" [no ring]"
+   "button.ezco-mde-comment-fold \"Collapse\" [ring]",
+   "button.ezco-mde-comment-menu-button \"Comment menu\" [ring]",
+   "button.ezco-mde-comment-tool-button \"React\" [ring]",
+   "button.ezco-mde-comment-fold \"Collapse\" [ring]",
+   "button.ezco-mde-comment-tool-button \"Reply to @theo\" [ring]"
   ],
   "back": [
    "button.ezco-mde-block-icon \"Block actions\"",
@@ -5963,12 +5991,12 @@
    "ArrowRight → li.ezco-mde-files-item \"Scratch.md\" in Files [ring]"
   ],
   "outline": [
-   "a.ezco-mde-sidebar-link \"Before the first frost\" in Document outline",
-   "ArrowDown → a.ezco-mde-sidebar-link \"Before the first frost\" in Document outline [ring]",
-   "ArrowDown → a.ezco-mde-sidebar-link \"Before the first frost\" in Document outline [ring]",
+   "a.ezco-mde-sidebar-link \"Pruning plan, winter 2026\" in Document outline",
+   "ArrowDown → a.ezco-mde-sidebar-link \"Pruning plan, winter 2026\" in Document outline [ring]",
+   "ArrowDown → a.ezco-mde-sidebar-link \"Pruning plan, winter 2026\" in Document outline [ring]",
+   "Tab → a.ezco-mde-sidebar-link \"Before the first frost\" in Document outline [ring]",
    "Tab → a.ezco-mde-sidebar-link \"The old Bramley\" in Document outline [ring]",
-   "Tab → a.ezco-mde-sidebar-link \"Leaders\" in Document outline [ring]",
-   "Enter → a.ezco-mde-sidebar-link \"Leaders\" in Document outline [ring]"
+   "Enter → a.ezco-mde-sidebar-link \"The old Bramley\" in Document outline [ring]"
   ]
  }
 }

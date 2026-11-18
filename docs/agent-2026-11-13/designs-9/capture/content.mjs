@@ -567,7 +567,7 @@ ${h.compare('block-menu', [['blockmenu-a', 'A: the system list beside the block'
  *  first column says whether it is in the set I would build. */
 export const COSTS = [
     // [build, item, hours, risk]
-    ['first', 'The system: nine tokens, the contrast fixes, one row, one current mark, one focus ring (1)', 3, 'codeblock\'s palette and menu colours are shared with code windows; every pane\'s tests see new computed colours'],
+    ['first', 'The system: the sheet (2 h) and what 0.5 shows it needs in code: the menus\' hover class (1), the rail\'s surface and the + and fold placed (1), codeblock\'s palette rows (1.5), the title heading and the outline\'s and links\' one Tab stop (1.5), the comments\' room (1) (1)', 8, 'codeblock\'s rows and colours are shared with code windows; every pane\'s tests see new computed colours; the column\'s balance is m5\'s'],
     ['first', 'Pane bar A: names, not paths, and its narrow fold (2.1)', 4, 'the tab strip is shared with code fences (they must keep paths and mono); C6\'s width stages and their tests'],
     ['first', 'Outline A: the chrome list, the current-section fix, the keys (2.3)', 4, 'the scroll source: a workspace pane\'s body, not the window, with a sticky rail; the m5 column rule re-tested'],
     ['first', 'Tree A: the dense list, the vault\'s own folders hidden (2.2)', 2, 'hiding comments/ needs the vault to say which folders are its own (a setting to show them)'],
@@ -599,7 +599,7 @@ export const intro = () => {
     return `
 <h1>eznote's panes: what is wrong, and what to do instead</h1>
 <p class="lede">Mission 9, item P: proposals only; nothing here changes shipped code. <b>One question for you first:</b> your list names “the overview”, and no pane in the editor or eznote has that name. I read it as <i>the vault seen whole</i> (what a new tab, browsing at <code>/</code> and an empty vault show) and proposed for that in 2.8; if you meant something else, say what, and that section is redone.</p>
-<p class="lede"><b>Second round</b> (<a href="#round2">section 0</a>): pick 1 written as one style sheet and shot <b>in the real app</b> beside today's, measured (every row 28px, every contrast AA, the ring on each key); the system as a spec a builder can build from, with real renders of each state; and pane bar A, the rail and history A as <b>working prototypes</b>, walked by the keys. The first round follows below it.</p>
+<p class="lede"><b>Second round</b> (<a href="#round2">section 0</a>): pick 1 written as one style sheet and shot <b>in the real app</b> beside today's, and measured: rows 28px in the outline, the tree, the links and both menus (not yet in history, the palette or the tabs), every pane's text AA in both themes, a ring on every key of the walk; of the eight “done when” checks it passes three and part of two, and the rest need the code listed in 0.5; the system as a spec a builder can build from, with real renders of each state; and pane bar A, the rail and history A as <b>working prototypes</b>, walked by the keys. The first round follows below it.</p>
 <div class="answer"><h2 style="margin-top:0;border:0;padding:0">What I would build first</h2>
 <ol>
 <li><b>The system's colours and rows</b> (section 1), <b>${first[0][2]} h</b>. White on the accent fails AA (3.36:1 light, 2.87:1 dark), so do the accent as text (3.36:1) and the muted grey (3.95:1). One row height, one current mark, one focus ring for every pane, and every later proposal is cheaper on top of it.</li>
@@ -617,12 +617,16 @@ export const intro = () => {
 // ------------------------------------------------------------------------------
 
 export const NEEDS_CODE = [
+    ['Leaving out only the note\'s title heading', '<code>extensions/sidebar.ts</code>: skip the first heading when it is the note\'s title (the tab names it). CSS cannot tell the title from another H1: the first override hid every H1 (a note with “Part one / Part two” lost both); removed'],
     ['A note\'s name without “.md” in the tree', '<code>extensions/file-tree.ts</code>: the row\'s name from the base name less the extension for notes (the path stays in <code>data-path</code> and the title)'],
     ['Comment documents out of the links panel and the palette', '<code>extensions/links-panel.ts</code> (skip backlinks whose source is under the vault\'s comments folder) and the palette\'s search source (<code>commands/palette.ts</code> or the vault\'s search): the same filter'],
     ['The outline\'s current section from the pane\'s scroll', '<code>extensions/sidebar.ts</code>: observe the nearest scrolling ancestor (the workspace\'s <code>.ezco-mde-pane-body</code>), not the window; mark the last heading above a reading line'],
     ['Tabs named by the note, not the path', '<code>workspace/tabs.ts</code> (the label) and codeblock\'s <code>panels/tab-strip.ts</code> (the pane head opts in to the chrome\'s face; code fences keep paths and mono)'],
     ['History\'s words without Markdown\'s syntax; rows grouped by day', '<code>extensions/history-panel.ts</code> (the passage from the rendered text; the day on a day\'s first row)'],
-    ['Hover and the keyboard\'s place told apart in menus', '<code>ui/context-menu.ts</code> moves the focus to the hovered row, so a pointer and a key look the same; a hover class instead of the focus would let the ring mean the keyboard'],
+    ['Hover and the keyboard\'s place told apart in menus', 'drawn apart now by CSS (<code>:focus</code> against <code>:focus-visible</code>), which leans on the browser\'s heuristic; properly: <code>ui/context-menu.ts</code> sets a hover class on pointing and moves the focus only by keys'],
+    ['The tree\'s “+” and the rail\'s fold off the rows', '<code>styles.ts</code> (<code>.ezco-mde-files-add</code>, <code>.ezco-mde-rail-toggle</code>): their places are fixed against the old row height'],
+    ['One Tab stop for the outline and the links', '<code>extensions/sidebar.ts</code> and <code>links-panel.ts</code>: a roving tabindex and the arrows (check 4)'],
+    ['The comments\' room no longer moving the note', '<code>extensions/comment-margin.ts</code> and the row\'s balance in <code>styles.ts</code> (check 7)'],
     ['The rail\'s surface over the pane\'s whole height', 'approximated here with <code>min-height: var(--ezco-mde-rail-height)</code> and a clipped shadow to the window\'s edge; exactly: a pane-level background in <code>styles.ts</code> behind the rail\'s column'],
     ['The palette\'s and settings\' rows (mono, 22px)', 'codeblock\'s <code>ToolbarCore</code> styles (<code>--cm-font-family</code> on result rows): the editor\'s palette opts in to the chrome\'s face and the row height'],
     ['The tree\'s vault folders hidden', 'hidden here by CSS (<code>[data-path="comments"]</code>), but the tree\'s keys still count the hidden rows (Home landed on the row after it): the filter belongs in <code>file-tree.ts</code>, before the rows are made'],
@@ -638,21 +642,33 @@ export const round2 = (h) => ({
             id: 'r2-real',
             title: '0.1 The override in the real app',
             html: `<p>The same vault, the same scenes and the same scripts as section 2's shots; the only difference is the injected sheet. Today's on the left. Run: <code>DESIGNS_OVERRIDE=../system/override.css DESIGNS_PREFIX=sys- node capture.mjs &lt;scenes&gt;</code>.</p>
-<h4>The outline</h4>${h.sysCompare('outline')}
-<h4>The file tree</h4>${h.sysCompare('files')}
-<h4>Links and backlinks</h4>${h.sysCompare('links')}
-<h4>Comments</h4>${h.sysCompare('comments')}
-<h4>History, an entry shown</h4>${h.sysCompare('history-shown')}
-<h4>The selection menu</h4>${h.sysCompare('selection-menu')}
-<h4>The block menu</h4>${h.sysCompare('block-menu')}
-<h4>The palette</h4>${h.sysCompare('palette')}`,
+<h4>The outline</h4>${h.sysCompare('outline')}<p class="status"><b>Better</b>: one face, 28px rows, AA, a quiet current mark. Still wrong: the mark is not the section in view (code), and H4 to H6 share the third step (a dot says deeper).</p>
+<h4>The file tree</h4>${h.sysCompare('files')}<p class="status"><b>Better</b>: ink names, 28px, no note glyphs, no <code>comments/</code>. New problem: the tree's “+” and the rail's fold chevron now sit over its first rows, which moved up (their places are in <code>styles.ts</code>: code).</p>
+<h4>Links and backlinks</h4>${h.sysCompare('links')}<p class="status"><b>Better than the first override</b>, which had taken the links' colour away (they read as disabled): now the accent as text at 5.16:1, a link to make dotted. Still listed: the comment documents and “line 4” (code).</p>
+<h4>Comments</h4>${h.sysCompare('comments')}<p class="status"><b>Unchanged</b> except the focus ring: the cards are comments A's work, all code.</p>
+<h4>History, an entry shown</h4>${h.sysCompare('history-shown')}<p class="status"><b>Different, not better yet</b>: rows instead of cards, the current mark on the shown one; still five “You” bylines and raw “##” in the words (code).</p>
+<h4>The selection menu</h4>${h.sysCompare('selection-menu')}<p class="status"><b>Better contrast, same layout</b>: 28px rows, the chosen row 5.16:1; the pointed-at row is now the faint fill and the keyboard's row the strong one. Still over the selection, still thirteen rows (selection A is code).</p>
+<h4>The block menu</h4>${h.sysCompare('block-menu')}<p class="status"><b>Better contrast, same layout.</b></p>
+<h4>The palette</h4>${h.sysCompare('palette')}<p class="status"><b>Better contrast only</b>: the chosen row is 5.16:1 now; the rows are still codeblock's mono at 22px (code).</p>`,
         },
         {
             id: 'r2-measured',
             title: '0.2 Measured: what the override claims, read from the DOM',
             html: `<p>Each pane's rows (their label's box and computed style), light and dark at 1440, today against the override. Contrast is the worst row's text against what it is drawn on (its own fill if it has one), WCAG 2; 4.5 is AA for this size. The focus ring is checked by the keyboard walk below (a script's <code>focus()</code> does not set <code>:focus-visible</code>, keys do).</p>
 ${h.sysTable([['Outline', 'outline'], ['File tree', 'files'], ['Links', 'links'], ['History (entry shown)', 'history-shown'], ['Selection menu', 'selection-menu'], ['Block menu', 'block-menu'], ['Palette', 'palette'], ['Tab strip (8 tabs)', 'tabs8']])}
+<h4>The eight “done when” checks (0.3), with the override</h4>
+<table class="measure"><thead><tr><th>check</th><th>with the override</th><th>what fails, and why</th></tr></thead><tbody>
+<tr><td>1. every row 28px</td><td class="bad">in part</td><td>outline, tree, links, both menus: 28. History's entries 51 to 128px (rows of several lines, in history-panel.ts), the palette 22/38 (codeblock), the tabs 28/31: code.</td></tr>
+<tr><td>2. every text 4.5:1</td><td class="ok">passes</td><td>both themes, the palette's and menus' chosen rows included (the table above).</td></tr>
+<tr><td>3. the current bar 3:1 on its tint; current unlike hover</td><td class="ok">passes</td><td>4.43:1 light, 3.72:1 dark.</td></tr>
+<tr><td>4. each pane one Tab stop, arrows inside</td><td class="bad">fails</td><td>the tree passes; the outline is a stop a heading and ↓ does not move; the links take nine stops (sidebar.ts, links-panel.ts: code).</td></tr>
+<tr><td>5. no heading</td><td class="ok">passes</td><td>(today too).</td></tr>
+<tr><td>6. no row in the note's face or mono</td><td class="bad">in part</td><td>the outline is now the chrome's face; the palette and the tabs are still mono (codeblock: code).</td></tr>
+<tr><td>7. the note's first line keeps its place</td><td class="bad">fails</td><td>352px today and with the override (the first override gave the rail 4px of padding and moved it to 356px: removed), 292px when the comments open: the comments' room moves the column (comment-margin.ts and the row's balance in styles.ts: code).</td></tr>
+<tr><td>8. an empty pane says so</td><td class="bad">fails</td><td>the comments panel does not open on a note without comments, history invents “Created the note” (code).</td></tr>
+</tbody></table>
 <h4>The keyboard walked with the override: does what has the focus draw a ring?</h4>
+<p class="status">A ring is a 2px box-shadow, inset or outside (the first test counted inset rings only, and wrongly marked the comment cards' buttons “no ring”; re-run).</p>
 ${h.sysKeys()}`,
         },
         {
@@ -665,10 +681,10 @@ ${h.tokenTable([
     ['--ezco-mde-ink-muted (new)', '#6b6b70', '#a1a1aa', 'secondary text; also the new value of <code>--ezco-mde-context-menu-item-color-muted</code>, which was a 50% alpha (3.95:1)', [['on the note', '#6b6b70', '#ffffff', '#a1a1aa', '#1e1e1e', 4.5], ['on the rail', '#6b6b70', '#f4f4f6', '#a1a1aa', '#29292d', 4.5], ['on a current row', '#6b6b70', '#e3effc', '#a1a1aa', '#1f3347', 4.5]]],
     ['--ezco-mde-accent-ink (new); --ezco-mde-link-color (changed in light)', '#1a6fbf', '#54a8f2', 'the accent as text', [['on the note', '#1a6fbf', '#ffffff', '#54a8f2', '#1e1e1e', 4.5]]],
     ['--ezco-mde-accent-strong (new); menus\' and the palette\'s chosen row', '#1a6fbf', '#1d6fd0', 'a fill under white text', [['white on it', '#ffffff', '#1a6fbf', '#ffffff', '#1d6fd0', 4.5]]],
-    ['--ezco-mde-row-current-bg (new)', '#e3effc', '#1f3347', '“you are here”', [['ink on it', '#1d1d1f', '#e3effc', '#e4e4e7', '#1f3347', 4.5]]],
-    ['--ezco-mde-row-current-bar (new)', '#1a6fbf', '#3b9eef', 'the current mark\'s 3px bar', [['on the tint', '#1a6fbf', '#e3effc', '#3b9eef', '#1f3347', 3], ['on the rail', '#1a6fbf', '#f4f4f6', '#3b9eef', '#29292d', 3]]],
+    ['--ezco-mde-row-current-bg (new)', '#e3effc', '#24405e', '“you are here”; dark was #1f3347, 1.12:1 against the rail, now 1.36:1', [['ink on it', '#1d1d1f', '#e3effc', '#e4e4e7', '#24405e', 4.5]]],
+    ['--ezco-mde-row-current-bar (new)', '#1a6fbf', '#3b9eef', 'the current mark\'s 3px bar', [['on the tint', '#1a6fbf', '#e3effc', '#3b9eef', '#24405e', 3], ['on the rail', '#1a6fbf', '#f4f4f6', '#3b9eef', '#29292d', 3]]],
     ['--ezco-mde-rail-bg (new)', '#f4f4f6', '#29292d', 'the start side\'s surface', [['ink on it', '#1d1d1f', '#f4f4f6', '#e4e4e7', '#29292d', 4.5]]],
-    ['--ezco-mde-focus-ring (new)', '0 0 0 2px accent', '0 0 0 2px accent', 'the one focus ring', [['on the note', '#2490e9', '#ffffff', '#3b9eef', '#1e1e1e', 3], ['on the rail', '#2490e9', '#f4f4f6', '#3b9eef', '#29292d', 3]]],
+    ['--ezco-mde-focus-color, --ezco-mde-focus-ring (new)', '#1a6fbf', '#3b9eef', 'the one focus ring, 2px, in a colour that passes 3:1 on the note, the rail and the current tint (the accent was 2.89:1 on the tint)', [['on the note', '#1a6fbf', '#ffffff', '#3b9eef', '#1e1e1e', 3], ['on the rail', '#1a6fbf', '#f4f4f6', '#3b9eef', '#29292d', 3], ['on the current tint', '#1a6fbf', '#e3effc', '#3b9eef', '#24405e', 3]]],
     ['--ezco-mde-row-height, -row-line (new); -row-pad-y, -row-pad-x (changed)', '28, 18; 5, 8 px', 'same', 'one row: 5 + 18 + 5 (pad-y was 7, pad-x 10)', []],
     ['--ezco-mde-motion (new)', '120ms ease-out', 'same', 'the one transition (hover and current fills)', []],
 ])}
@@ -677,9 +693,9 @@ ${h.tokenTable([
 <table class="measure"><tbody>${(() => { const a = h.anatomy; return a ? [['height', `${a.height}px`], ['padding top / bottom', `${a.padTop} / ${a.padBottom}`], ['line height, type', `${a.lineHeight}, ${a.fontSize} the chrome's face`], ['padding end', a.padEnd], ['padding start', `${a.padStart} (8 + 16 a level)`], ['icon column', `${a.iconWidth}px wide, at ${Math.round(a.iconLeft)}px`], ['gap icon → name', a.gap + ' (the tree\'s own; menus 10px: one value, 8px, is the spec)'], ['name starts at', `${Math.round(a.nameLeft)}px`], ['corner', a.radius], ['current bar', '3px, inset, at the row\'s start'], ['focus ring', '2px, inset, the accent']].map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('') : '<tr><td>not measured</td></tr>' })()}</tbody></table></div>
 <h3>The states</h3>
 <table class="measure"><thead><tr><th>state</th><th>light</th><th>dark</th><th>the rule</th></tr></thead><tbody>
-${[['rest', 'ink (or the muted ink for secondary rows), no fill'], ['hover', 'the faint fill (<code>--ezco-mde-context-menu-item-bg-hover</code>), 120ms; never a bar'], ['current', 'the tint and the 3px bar; ink unchanged; outranks hover'], ['selected (a menu\'s or the palette\'s chosen row)', 'the strong accent under white'], ['focus (by a key)', 'the 2px ring alone, inside the row; with current, both'], ['disabled', 'the muted ink, not opacity (opacity took the text under 3:1)']].map(([st, rule]) => `<tr><th>${st}</th><td>${h.figure(`state-${st.split(' ')[0]}-light.png`, st)}</td><td>${h.figure(`state-${st.split(' ')[0]}-dark.png`, st)}</td><td>${rule}</td></tr>`).join('')}
+${[['rest', 'ink (or the muted ink for secondary rows), no fill'], ['hover', 'the faint fill (<code>--ezco-mde-context-menu-item-bg-hover</code>), 120ms; never a bar'], ['current', 'the tint and the 3px bar; ink unchanged; outranks hover'], ['currentfocus', 'current with the keyboard on it: the tint stays, the ring on it (4.43:1 light, 3.72:1 dark on the tint)'], ['selected (a menu\'s row the keys are on: Enter acts on it)', 'the strong accent under white'], ['menuhover (a menu\'s row pointed at)', 'the faint fill, as hover everywhere: not the keyboard\'s row'], ['focus (by a key)', 'the 2px ring alone, inside the row'], ['disabled', 'faded to 40%, no hover, the default cursor: unlike a secondary row, which is the muted ink at full strength (WCAG excepts an inactive control from the contrast rule)']].map(([st, rule]) => `<tr><th>${st}</th><td>${h.figure(`state-${st.split(' ')[0]}-light.png`, st)}</td><td>${h.figure(`state-${st.split(' ')[0]}-dark.png`, st)}</td><td>${rule}</td></tr>`).join('')}
 </tbody></table>
-<p class="status">Selected and disabled are rows of the real block menu; disabled was set on one by the script (no row is disabled in this note), and drawn by the sheet.</p>
+<p class="status">Menu hover is told from the keyboard's row by <code>:focus</code> against <code>:focus-visible</code> (the menu moves the focus to the row under the pointer; only a key makes it visible): a CSS stand-in for a hover class in <code>ui/context-menu.ts</code> (0.5). Selected and disabled are rows of the real block menu; disabled was set on one by the script (no row is disabled in this note), and drawn by the sheet.</p>
 <h3>Empty and error states</h3>
 <p>One muted sentence where the first row would be: what would appear and how to make it. An error: one line in ink after a 2px danger rule, what failed in the reader's words, the one act that helps. The sentences are section 1's table; drawn in the prototypes:</p>
 <div class="grid g3">${h.pic('proto-rail-empty-light-wide.png', 'the rail: an empty vault, no headings')}${h.pic('proto-history-empty-light-wide.png', 'history: no saved versions')}${h.figure('mock-settings-error-a-light-wide.png', 'an error (settings A, a mock-up)')}</div>
@@ -692,7 +708,7 @@ ${[['rest', 'ink (or the muted ink for secondary rows), no fill'], ['hover', 'th
 <li>Draw a row of another height than 28px (24px in a list that says it is dense).</li>
 <li>Colour a glyph by file type, or show a glyph on every row.</li>
 <li>Move the note's column when it opens, closes or fills.</li>
-<li>Show nothing when asked for and empty; show a “Created” or any made-up entry.</li>
+<li>Show nothing when asked for and empty; invent an entry (today's empty history shows “Created the note”, stamped with the time it was opened; a real first version is named for what it saved).</li>
 <li>Be more than one Tab stop (a list is one stop; the arrows move inside it).</li>
 </ul>
 <h3>How to tell it is done (each could be a test)</h3>
@@ -721,33 +737,40 @@ ${[['rest', 'ink (or the muted ink for secondary rows), no fill'], ['hover', 'th
 <h4>In motion: the window narrowed, the focus moved</h4>
 ${h.frames(['proto-panebar-motion-1440.png', 'proto-panebar-motion-1200.png', 'proto-panebar-motion-1000.png', 'proto-panebar-motion-860.png'], ['1440', '1200: names shrink to their floor', '1000: the left pane folds', '860'])}
 ${h.frames(['proto-panebar-motion-700.png', 'proto-panebar-motion-2-focus.png', 'proto-panebar-fold-2.png', 'proto-panebar-fold-5.png'], ['700: both folded', 'a press in the second pane: the focus line moves', 'its count opened by the keys', 'a tab chosen from it'])}
+${h.frames(['proto-panebar-light-phone.png', 'proto-panebar-dark-phone.png', 'proto-panebar-many.png'], ['480, light', '480, dark', '46 tabs: the list scrolls'])}
 <div class="cols" style="grid-template-columns:1fr 1fr"><div><h4>The keys, from the window's start</h4>${h.walkTable('panebar')}</div><div><h4>At 700: the count by the keys</h4>${h.walkTable('panebar-fold')}</div></div>
 <div class="why"><h4>What the prototype showed</h4><ul>
-<li>The fold must come before the names go: at a 62px floor (C6's four characters) a strip of six tabs read “I…”, “A…”; the floor is now about eight characters (92px), and below it the pane folds. That is the rule to build.</li>
-<li>Two notes of one name: the folder before the name must give way before the name, and keep its first letters (“jou… 2026-11-17”), or two tabs read alike.</li>
+<li>The fold must come before the names go: at C6's four characters six tabs read “I…”, “A…”. The floor is eight characters of a name (a tab's minimum width is set from it, so a tab cannot shrink past it); when the tabs at their floors do not fit, the pane folds. At 1440 a pane of six tabs in 720px folds, and the frames show it.</li>
+<li>Two notes of one name show the shortest end of their folders that tells them apart (<i>2025 / Plan</i>, <i>2026 / Plan</i> for <code>journal/2025</code> and <code>journal/2026</code>); the folder gives way before the name.</li>
+<li>The second reader's breaks, fixed: a click on a tab keeps the focus on it; Tab and Shift+Tab go head, note, next head, pane by pane; “+” and “+ New tab” make a tab; Tab closes the count's list; closing a pane's last tab puts the focus in its note; forty-six tabs (<code>?many</code>) give a list 540px tall that scrolls; at 480 the folded shown tab ends in an ellipsis beside its count.</li>
 <li>The strip as one Tab stop with ←/→, Enter, Delete and Escape back to the note works; the count is a second stop only while folded.</li>
 </ul></div>
 
 <h3>The rail: outline A over tree A, no switcher</h3>
 <div class="grid g2">${h.pic('proto-rail-light-wide.png', 'light, 1440: 42 files, a long name, two levels open')}${h.pic('proto-rail-dark-wide.png', 'dark')}</div>
 <div class="grid g4 small">${h.figure('proto-rail-light-narrow.png', '700: the tree alone (the outline goes under 720px)')}${h.figure('proto-rail-dark-narrow.png', '700, dark')}${h.figure('proto-rail-hover.png', 'a row hovered: the fill, under the current mark')}${h.pic('proto-rail-empty-light-wide.png', 'empty: an empty vault, a note with no headings')}</div>
+${h.frames(['proto-rail-light-phone.png', 'proto-rail-dark-phone.png', 'proto-rail-type-02.png'], ['480: the tree over the note', '480, dark', 'type-ahead: “wr”'])}
 <h4>The keys</h4>${h.walkTable('rail')}
 <p class="status">${h.pw['rail-count'] ? `Rows drawn ${h.pw['rail-count'].tree} of ${h.pw['rail-count'].files} paths (folders closed hide the rest); a long name ends in an ellipsis: ${h.pw['rail-count'].long ? 'yes' : 'no'}.` : ''}</p>
 <div class="why"><h4>What the prototype showed</h4><ul>
 <li>Two lists in one rail need one Tab stop each and nothing more: Tab from the outline lands on the tree's open note, so the thirty stops of today's walk become two.</li>
 <li>← on a file goes to its folder, ← again closes it, → opens it: the tree pattern, which today's tree lacks (← did nothing).</li>
 <li>Enter in the outline makes that heading the section in view: the mark is the reader's place, so it must follow the scroll too (the code in 0.5).</li>
+<li>The second reader's breaks, fixed: a click on an outline row keeps the focus; the outline is the shown note's (another note opened, it lists that note's title); type-ahead in the tree (“wr” finds <i>writing</i>); the outline and the tree scroll apart, so End in one leaves the other; one row height, 28px, in both; the outline goes under 720px as the app's rule says, the tree stays; under 600px the tree lies over the note's start with a shadow rather than leave the note 204px; a long name is shown whole while the keyboard is on it.</li>
 </ul></div>
 
 <h3>History A</h3>
 <div class="grid g2">${h.pic('proto-history-light-wide.png', 'light, 1440')}${h.pic('proto-history-dark-wide.png', 'dark')}</div>
 <div class="grid g4 small">${h.figure('proto-history-light-narrow.png', '700, light')}${h.figure('proto-history-dark-narrow.png', '700, dark')}${h.figure('proto-history-hover.png', 'a row hovered')}${h.pic('proto-history-empty-light-wide.png', 'empty: no saved versions')}</div>
+${h.frames(['proto-history-light-phone.png', 'proto-history-dark-phone.png'], ['480: the list under the note', '480, dark'])}
 <h4>The keys: the list, an entry shown, its acts, back</h4>${h.walkTable('history')}
 ${h.frames(['proto-history-key-03.png', 'proto-history-key-04.png', 'proto-history-key-05.png', 'proto-history-key-07.png'], ['↓: the next entry', 'Enter: shown, the banner over the note', 'Tab: Undo this change', 'Escape: the note back'])}
 <div class="why"><h4>What the prototype showed</h4><ul>
 <li>The banner's acts are reached by Tab from the shown entry and Escape from them puts the entry away: one flow, no mouse.</li>
 <li>Two lines of the words are enough to tell entries apart; the clamp must cut at a word.</li>
-<li>Restore and Undo need a sentence after them in the list (“Restored the text of 14:35: a new version (Ctrl Z takes it back)”), as today's panel says.</li>
+<li>Restore and Undo need a sentence after them in the list (“Restored the text of 14:35: a new version (Ctrl Z takes it back)”), as today's panel says; pressed twice it is one line, replaced.</li>
+<li>The second reader's breaks, fixed: with an entry shown, ↑/↓ show the next one, so the banner always names the row the ring is on; every banner names its day; under 600px the list stands under the note instead of over its text; the first entry is “First saved: 5 headings, 64 words”, not an invented “Created the note”.</li>
+<li><b>Is history among the first things to build?</b> No: it comes after the first three (section 4: 6 h, its risk the summaries without Markdown's syntax). It was prototyped third because its critique was the strongest of the rest, not because it comes third.</li>
 </ul></div>`,
         },
         {
@@ -785,7 +808,7 @@ export const sections = (h) => {
 <div class="scroll"><table class="measure"><thead><tr><th></th><th>item (section)</th><th>hours</th><th>the risk in it</th></tr></thead><tbody>${costRows}
 <tr><th></th><th>the first three</th><th>${total('first')}</th><th></th></tr><tr><th></th><th>everything I would build</th><th>${total('mine')}</th><th></th></tr><tr><th></th><th>every alternative on the page</th><th>${total('all')}</th><th></th></tr></tbody></table></div>`,
         },
-        { id: 'findings', title: '5. The fresh reader\'s findings, and what changed', html: FINDINGS },
+        { id: 'findings', title: '5. The fresh readers\' findings, and what changed', html: FINDINGS },
         { ...later, id: 'later', title: '6. What is not here', html: later.html.replace(/<h3>The three I would build first<\/h3>[\s\S]*?<h3>Not here<\/h3>/, '') },
         { id: 'how', title: '7. How this was made', html: HOW },
     ]
@@ -793,6 +816,7 @@ export const sections = (h) => {
 
 const HOW = `<div class="note"><p><b>How the shots were made.</b> eznote is the markdown editor's library in a Tauri window, with <code>createWorkspace({ chrome: 'window' })</code>: the panes' heads of tabs are the window's title row. The library's demo in its workspace mode (<code>?tabs</code>) is built the same way (<code>chrome: 'window'</code>, the same options for the rail, comments, history, settings), so it stands for eznote here; it was run in Chromium, not in WebKitGTK. The demo's page around its window (its header, the rounded frame) is hidden by a capture-only style sheet so the window fills the viewport as eznote's does; nothing else is changed. <b>The current shots therefore show the demo's chrome</b>, its drawn macOS lights included: the demo is the one place here where the panes can be driven and measured by script. eznote on the maintainer's Hyprland runs in the <code>bare</code> mode (mission 9, E1: no window controls at all; the theme switch at the row's end with a 4px gap under it), and <b>every mock-up draws that row</b>. Keys are written as on Linux (Ctrl, not ⌘). One difference: eznote passes no <code>history</code> option, only <code>versions</code>, so its history panel reads the vault's version log directly; the demo's panel is drawn by the same code.</p>
 <p>The vault is the capture's own: forty notes in nested folders (a garden, a book in progress, a journal), written through the demo's vault so the indexes take them in. The main note, <i>garden/Pruning plan.md</i>, has headings six deep, links out to notes that exist and to two that do not, five notes linking to it, two comment threads (one with a reply) with reactions, and a day of saved versions (written under Playwright's clock, 08:05 to 17:10 on 17 November). <i>Scratch.md</i> has none of these: the empty states. Light and dark; wide is 1440×900, narrow is 700×900 (the outline is not drawn under 720px, so its narrow shot shows its absence). Every number in the tables is read from the DOM by the capture script (<code>capture/capture.mjs</code>, <code>capture/measure.mjs</code>), not judged by eye; a click on a shot opens it at full size.</p>
+<p><b>The demo needs its packages built first</b>: <code>pnpm --filter "@joinezco/markdown-editor^..." --filter "!@joinezco/iroh-web" run build</code> at the root (the demo reads codeblock and the others from their <code>dist/</code>; a stale <code>src/typescript/codeblock/dist</code> keeps it from loading, as the second reader found).</p>
 <p><b>To remake it</b> (from <code>docs/agent-2026-11-13/designs-9/capture/</code>, the demo served by <code>pnpm dev --port 5191 --strictPort</code> in <code>src/typescript/markdown-editor</code>, Chromium by <code>/work/bin/pw-chromium</code> or <code>PW_CHROMIUM_BIN</code>): <code>node seed.mjs</code> (a fresh profile under the worktree's <code>tmp/</code>, the vault written), <code>node capture.mjs</code> (the current shots and <code>shots/measurements.json</code>), <code>node ../mockups/make.mjs &amp;&amp; node build-tokens.mjs &amp;&amp; node render.mjs</code> (the mock-ups' HTML, the app's tokens for them, their PNGs), <code>node crop.mjs</code> (the panes' crops), <code>node build-page.mjs</code> (this page; <code>--to &lt;dir&gt;</code> for a copy with every PNG beside it).</p></div>`
 
 const FINDINGS = `<p>A fresh Opus reader looked at the page as the maintainer would. One bounded round; each finding as numbered there.</p>
@@ -821,4 +845,18 @@ const FINDINGS = `<p>A fresh Opus reader looked at the page as the maintainer wo
 <li><b>Costs optimistic, no total.</b> Changed: one table with a risk per item and totals (section 4); history A, the outline's current-section fix and pane bar A are raised (6, 2 and 4 h). The first three come to 13 h, not the reader's 9; everything on the page to about 85 h, of which my set is about 56.</li>
 <li><b>Smaller.</b> Changed: the dark rail surface is lighter (<code>#29292d</code>, 1.15:1 against the note, was 1.06:1) and the light one a touch darker (<code>#f4f4f6</code>); the rail's surface runs from the window's edge; a pane's current shot and its mock-ups are cropped to the same region; every image opens in a new tab.</li>
 </ol>
-<p><b>What a second reader would still say:</b> the mock-ups are still pictures (a person cannot press anything), the current shots are Chromium's and the demo's, and no proposal has been tried on the maintainer's desktop.</p>`
+<h3 id="findings-2">The second reader (round two), and what changed</h3>
+<p>A second fresh reader used section 0 as the maintainer would, opening each prototype and using it by keyboard and pointer. One bounded round; numbered as there.</p>
+<ol class="findings">
+<li><b>He could not open the prototypes from the deliverable.</b> Changed: they are in the hand-off beside the page (<code>prototypes/</code>, with the <code>mockups/</code> sheets and the <code>fonts/</code> they load), linked from 0.4 in light, dark and empty; <code>capture/check-handoff.mjs</code> opened all nine from the hand-off's file URL with no failed request.</li>
+<li><b>The page claimed more than its tables.</b> Changed: the lede says what the tables show; 0.2 has the eight checks with the override (passes 2, 3, 5; in part 1 and 6; fails 4, 7, 8, each with its code); the ring test counts rings outside the element too, and the re-run walk has no “no ring” left.</li>
+<li><b>The override hid every H1.</b> Changed: the rule is gone; every heading is listed; leaving out only the note's title heading is code, in 0.5. Three steps of indent, a dot for each level deeper.</li>
+<li><b>The six states read as four or five.</b> Changed: disabled is faded (40%, no hover), unlike a muted row; links have their colour back at 5.16:1, a link to make dotted; a menu's pointed-at row is the faint fill and the keyboard's row the strong one (CSS, with the code that does it properly in 0.5); the current row keeps its tint under the ring, and the ring is a new <code>--ezco-mde-focus-color</code> that passes 3:1 on the tint (4.43 light, 3.72 dark); the dark tint is <code>#24405e</code>, 1.36:1 against the rail. Eight states re-rendered in both themes.</li>
+<li><b>The pane bar prototype.</b> Changed, each: a click keeps the focus on the tab; Tab and Shift+Tab go head, note, next head; “+” and “+ New tab” make a tab; Tab closes the list; the last tab closed puts the focus in the note; forty-six tabs give a list that scrolls (540px); two notes named Plan read <i>2025 / Plan</i> and <i>2026 / Plan</i>; the floor is eight characters of a name, set as the tab's minimum, so the pane folds before names are cut (at 1440 six tabs in one pane fold, and the frames show it); at 480 the folded shown tab ends in an ellipsis beside its count.</li>
+<li><b>The rail prototype.</b> Changed, each: a click on an outline row keeps the focus; the outline is the shown note's; type-ahead in the tree; the two lists scroll apart; one row height (28px); the outline goes under 720px (the app's rule; the page now says the same); under 600px the tree lies over the note; a long name shows whole while the keyboard is on it. The override's tree is 28px too: one answer.</li>
+<li><b>The history prototype.</b> Changed, each: under 600px the list stands under the note; with an entry shown the arrows show the next, so the banner acts on the row the ring is on; every banner names its day; Restore twice is one line; the first entry is named for what it saved. History is not among the first three to build; said in 0.4.</li>
+<li><b>The system's 3 h was not believable.</b> Changed: 8 h, counted from what 0.5 lists as code; the first three come to 18 h (the top of the page and section 4 follow).</li>
+<li><b>Pane by pane, said on the page:</b> under each pair in 0.1: the tree better (its “+” and the fold now over rows: code); the outline better (deep levels share the third step, with a dot); links, worse in the first override, now with their colour; history different, not better (code); menus better contrast, same layout.</li>
+</ol>
+<p>Also: section 7 says the demo needs its packages built first (a stale codeblock <code>dist/</code> keeps it from loading).</p>
+<p><b>What a third reader would still say:</b> the override proves the colours and rows, not the half that is code (titles, filters, the scroll source, the comments' room); the prototypes are pages beside the product, in Chromium; the mock-ups of the other panes are still pictures (a person cannot press anything), the current shots are Chromium's and the demo's, and no proposal has been tried on the maintainer's desktop.</p>`

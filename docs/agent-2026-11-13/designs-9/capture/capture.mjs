@@ -69,7 +69,10 @@ const ringOf = (page) =>
         if (!el || el === document.body) return ''
         const s = getComputedStyle(el)
         const outline = s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0
-        const shadow = /inset/.test(s.boxShadow) && /\b(1\.5|2|3)px\b/.test(s.boxShadow) && s.boxShadow.includes('0px 0px 0px')
+        // A ring: a box-shadow of 0 0 0 Npx (N of 1.5 or more), inset or
+        // outside the element (the second reader: buttons draw theirs
+        // outside, and the first test counted inset rings only).
+        const shadow = /0px 0px 0px (1\.5|2|3)px/.test(s.boxShadow)
         const ownBubble = el.querySelector(':scope > .ezco-mde-history-bubble')
         const bubble = ownBubble && getComputedStyle(ownBubble).boxShadow.includes('0px 0px 0px')
         return outline || shadow || bubble ? ' [ring]' : ' [no ring]'

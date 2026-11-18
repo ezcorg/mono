@@ -6,73 +6,93 @@
    "ring": true
   },
   {
-   "key": "ArrowRight",
-   "what": "tab \"Apples×\"",
+   "key": "Tab",
+   "what": "button \"5 more ▾\"",
+   "ring": true
+  },
+  {
+   "key": "Tab",
+   "what": "button \"New tab\"",
+   "ring": true
+  },
+  {
+   "key": "Tab",
+   "what": "div \"Soil testsIn garden. The note shown in t\"",
+   "ring": false
+  },
+  {
+   "key": "Tab",
+   "what": "tab \"Notes from Ruth×\"",
    "ring": true
   },
   {
    "key": "ArrowRight",
-   "what": "tab \"Reading list×\"",
+   "what": "tab \"2025 /Plan×\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowRight",
+   "what": "tab \"2026 /Plan×\"",
    "ring": true
   },
   {
    "key": "Enter",
-   "what": "tab \"Reading list×\"",
+   "what": "tab \"2026 /Plan×\"",
    "ring": true
   },
   {
-   "key": "ArrowRight",
-   "what": "tab \"A very long note about grafting heritage\"",
+   "key": "ArrowLeft",
+   "what": "tab \"2025 /Plan×\"",
    "ring": true
   },
   {
    "key": "Delete",
-   "what": "tab \"Reading list×\"",
+   "what": "tab \"Plan×\"",
    "ring": true
   },
   {
    "key": "Escape",
-   "what": "div \"Reading listThe note shown in this pane.\"",
+   "what": "div \"PlanIn journal/2026. The note shown in t\"",
    "ring": false
   },
   {
-   "key": "Tab",
-   "what": "div \"Notes from RuthIn writing. The note show\"",
-   "ring": false
-  },
-  {
-   "key": "Tab",
-   "what": "body",
-   "ring": false
+   "key": "Shift+Tab",
+   "what": "button \"New tab\"",
+   "ring": true
   }
  ],
  "panebar-fold": [
   {
    "key": "Shift+Tab",
-   "what": "button \"3 more ▾\"",
+   "what": "button \"5 more ▾\"",
    "ring": true
   },
   {
    "key": "Enter",
-   "what": "menuitem \"Orchard mapgarden\"",
+   "what": "menuitem \"Pruning plangarden\"",
    "ring": true
   },
   {
    "key": "ArrowDown",
-   "what": "menuitem \"Notes from Ruthwriting\"",
+   "what": "menuitem \"Inbox\"",
    "ring": true
   },
   {
    "key": "ArrowDown",
-   "what": "menuitem \"2026-11-17journal/2026\"",
+   "what": "menuitem \"Soil testsgarden\"",
    "ring": true
   },
   {
    "key": "Enter",
-   "what": "tab \"journal /2026-11-17×\"",
+   "what": "tab \"Soil tests×\"",
    "ring": true
   }
  ],
+ "panebar-many": {
+  "rows": 47,
+  "height": 540,
+  "scrolls": true
+ },
  "rail-count": {
   "tree": 29,
   "files": 42,
@@ -139,6 +159,21 @@
    "what": "div \"ScratchOpened from the tree.\"",
    "ring": false
   }
+ ],
+ "rail-type": [
+  {
+   "key": "w",
+   "what": "treeitem \"writing\"",
+   "ring": true
+  },
+  {
+   "key": "r",
+   "what": "treeitem \"writing\"",
+   "ring": true
+  }
+ ],
+ "rail-outline-after": [
+  "Scratch"
  ],
  "history": [
   {

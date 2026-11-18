@@ -34,6 +34,12 @@ try {
         await page.mouse.move(1400, 880)
         await settle(page, 200)
         await around(page, row('Pruning plan'), `state-current-${theme}.png`)
+        // The current row with the keyboard on it: the tint stays, the ring on it.
+        await row('Pruning plan').focus()
+        await page.keyboard.press('ArrowDown')
+        await page.keyboard.press('ArrowUp')
+        await settle(page, 200)
+        await around(page, row('Pruning plan'), `state-currentfocus-${theme}.png`)
         // Focus by the keys, as a person reaches it.
         await row('Pruning plan').focus()
         await page.keyboard.press('ArrowDown')
@@ -49,6 +55,11 @@ try {
             await settle(page, 200)
             const chosen = menu.locator('.ezco-mde-context-menu-item:focus')
             if (await chosen.count()) await around(page, chosen, `state-selected-${theme}.png`)
+            // A menu row pointed at: hover, apart from the keyboard's row.
+            const pointed = menu.locator('.ezco-mde-context-menu-item').nth(5)
+            await pointed.hover()
+            await settle(page, 200)
+            await around(page, pointed, `state-menuhover-${theme}.png`)
             // Disabled: a real menu row given aria-disabled by the script
             // (no menu row is disabled in this note), shot as the sheet draws it.
             const other = menu.locator('.ezco-mde-context-menu-item').nth(3)

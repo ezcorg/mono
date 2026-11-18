@@ -11,7 +11,15 @@ body { overflow: hidden; }
 .notebody { outline: none; }
 .notebody:focus-visible { box-shadow: none; }
 
-.rail { padding-top: 6px; overflow-y: auto; }
+.rail { padding-top: 6px; overflow: hidden; display: flex; flex-direction: column; }
+/* Two lists, each scrolling on its own: End in the tree never scrolls the
+   outline away. */
+#outline { flex: 0 1 auto; max-height: 45%; overflow-y: auto; }
+#tree { flex: 1 1 0; overflow-y: auto; min-height: 0; }
+/* The whole of a long name while the keyboard is on it, not only in a
+   tooltip. */
+#tree .row:focus-visible { height: auto; min-height: 28px; white-space: normal; }
+#tree .row:focus-visible .name { white-space: normal; overflow-wrap: anywhere; }
 .rail .split { margin: 10px 4px 8px; border-top: 1px solid var(--ezco-mde-divider); }
 .rail .row { cursor: default; }
 .rail .row .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -19,7 +27,11 @@ body { overflow: hidden; }
 .chev svg { transition: transform var(--ezco-mde-motion); }
 [aria-expanded="true"] > .chev svg { transform: rotate(90deg); }
 .note .say { font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); margin-top: 18px; }
-@media (max-width: 760px) { #outline, .rail .split { display: none; } .rail { display: block !important; width: 220px; padding-left: 4px; } .gutter { left: 220px; } .note { left: 268px; } }
+/* Under 720px the outline goes (the app's container rule); the tree,
+   asked for, stays. Under 600px the tree lies over the note's start, with a
+   shadow, rather than squeezing the note to 200px. */
+@media (max-width: 719px) { #outline, .rail .split { display: none; } .rail { display: flex !important; width: 220px; padding-left: 4px; } .gutter { left: 220px; } .note { left: 268px; } }
+@media (max-width: 599px) { .rail { width: 240px; z-index: 3; box-shadow: var(--ezco-mde-chrome-shadow); } .gutter { left: 0; } .note { left: 48px; } }
 
 </style>
 <script>
@@ -30,9 +42,9 @@ body { overflow: hidden; }
 <div class="body"><div class="pane"><div class="rail surface keep"><div id="outline" role="tree" aria-label="Document outline"></div><div class="split"></div><div id="tree" role="tree" aria-label="Files"></div></div><div class="gutter"></div><div class="note"><div class="notebody" tabindex="0" id="note"></div></div></div></div></div>
 <script>
 const PATHS = ["Inbox.md","Reading list.md","Scratch.md","garden/Orchard map.md","garden/Pruning plan.md","garden/Soil tests.md","garden/orchard-map.svg","garden/suppliers/Hedgerow nursery.md","garden/suppliers/Seed swap.md","garden/varieties/Apples.md","garden/varieties/Pears.md","garden/varieties/Plums.md","garden/varieties/heritage/Ashmead's Kernel.md","garden/varieties/heritage/Blenheim Orange.md","garden/varieties/heritage/Egremont Russet.md","journal/2026/2026-11-14.md","journal/2026/2026-11-15.md","journal/2026/2026-11-16.md","journal/2026/2026-11-17.md","journal/2026/2026-11-18.md","journal/2026/october/2026-10-03.md","journal/2026/october/2026-10-11.md","journal/2026/october/2026-10-25.md","meetings/2026-11-10 allotment committee.md","meetings/2026-11-17 planting day.md","people/Ines.md","people/Marek.md","people/Ruth.md","recipes/Apple chutney.md","templates/Daily.md","templates/Meeting.md","writing/Notes from Ruth.md","writing/Outline for the book.md","writing/essay drafts/On grafting.md","writing/essay drafts/The long view.md","writing/essay drafts/Winter work.md","writing/research/A very long note about grafting heritage apples onto dwarfing rootstock.md","writing/research/Frost dates.md","writing/research/Grafting methods.md","writing/research/Rootstocks.md","writing/research/sources/Bunyard 1920.md","writing/research/sources/Hogg 1884.md"]
-const HEADINGS = [[2,"Before the first frost"],[3,"The old Bramley"],[4,"Leaders"],[5,"Tip-bearers"],[6,"Spur thinning on the north side"],[3,"The hedge line"],[2,"The young trees"],[3,"Ashmead's Kernel"],[3,"Blenheim Orange"],[2,"Tools and timing"],[2,"Open questions"]]
+const HEADINGS = [[1,"Pruning plan, winter 2026"],[2,"Before the first frost"],[3,"The old Bramley"],[4,"Leaders"],[5,"Tip-bearers"],[6,"Spur thinning on the north side"],[3,"The hedge line"],[2,"The young trees"],[3,"Ashmead's Kernel"],[3,"Blenheim Orange"],[2,"Tools and timing"],[2,"Open questions"]]
 const empty = new URLSearchParams(location.search).has('empty')
-let current = "garden/Pruning plan.md", section = 1
+let current = "garden/Pruning plan.md", section = 2
 const open = new Set(['garden', 'garden/varieties', 'writing', 'writing/research'])
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 const chev = '<span class="chev"><svg viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>'
@@ -57,18 +69,23 @@ function renderTree() {
     const name = r.path.split('/').pop(), note = name.endsWith('.md')
     const shown = note ? name.slice(0, -3) : name
     const lead = r.dir ? chev : note ? '<span class="chev"></span>' : '<span class="glyph">\uf1c5</span>'
-    return '<div class="row compact' + (r.path === current ? ' is-current' : '') + '" role="treeitem" aria-level="' + (r.depth + 1) + '"' + (r.dir ? ' aria-expanded="' + open.has(r.path) + '"' : '') + (r.path === current ? ' aria-current="page"' : '') + ' tabindex="' + (r.path === focusPath ? 0 : -1) + '" data-path="' + esc(r.path) + '" title="' + esc(r.path) + '" style="padding-left:' + (4 + r.depth * 16) + 'px">' + lead + '<span class="name">' + esc(shown) + '</span>' + (!r.dir && !note ? '<span class="meta">' + name.split('.').pop() + '</span>' : '') + '</div>'
+    return '<div class="row' + (r.path === current ? ' is-current' : '') + '" role="treeitem" aria-level="' + (r.depth + 1) + '"' + (r.dir ? ' aria-expanded="' + open.has(r.path) + '"' : '') + (r.path === current ? ' aria-current="page"' : '') + ' tabindex="' + (r.path === focusPath ? 0 : -1) + '" data-path="' + esc(r.path) + '" title="' + esc(r.path) + '" style="padding-left:' + (4 + r.depth * 16) + 'px">' + lead + '<span class="name">' + esc(shown) + '</span>' + (!r.dir && !note ? '<span class="meta">' + name.split('.').pop() + '</span>' : '') + '</div>'
   }).join('')
 }
-function renderOutline() {
+// The outline is the shown note's: the main note's headings, another
+// note's title alone.
+const headingsOf = () => (current === "garden/Pruning plan.md" ? HEADINGS : [[1, current.split('/').pop().replace(/.md$/, '')]])
+function renderOutline(focusAt) {
   const o = document.getElementById('outline')
   if (empty) { o.innerHTML = '<div class="empty-line">No headings yet. A line starting with <b>#</b> makes one.</div>'; return }
-  o.innerHTML = HEADINGS.map(([level, name], i) => '<div class="row' + (i === section ? ' is-current' : '') + (level > 2 ? ' muted' : '') + '" role="treeitem" aria-level="' + (level - 1) + '" tabindex="' + (i === section ? 0 : -1) + '" data-i="' + i + '" style="padding-left:' + (8 + Math.min(level - 2, 2) * 12) + 'px">' + (level > 4 ? '<span class="dot">·</span>' : '') + '<span class="name">' + esc(name) + '</span></div>').join('')
+  if (section >= headingsOf().length) section = 0
+  o.innerHTML = headingsOf().map(([level, name], i) => '<div class="row' + (i === section ? ' is-current' : '') + (level > 2 ? ' muted' : '') + '" role="treeitem" aria-level="' + (level - 1) + '" tabindex="' + (i === section ? 0 : -1) + '" data-i="' + i + '" style="padding-left:' + (8 + Math.min(level - 1, 3) * 12) + 'px">' + (level > 4 ? '<span class="dot">' + (level > 5 ? '··' : '·') + '</span>' : '') + '<span class="name">' + esc(name) + '</span></div>').join('')
+  if (focusAt !== undefined) document.querySelector('#outline [data-i="' + focusAt + '"]')?.focus()
 }
 function renderNote() {
   const name = current.split('/').pop().replace(/\.md$/, '')
   document.getElementById('tabname').textContent = empty ? 'New tab' : name
-  document.getElementById('note').innerHTML = empty ? '<p class="say">An empty vault: the note\'s place says how to begin.</p>' : '<h1 data-g="H1">' + esc(name) + '</h1>' + (current.endsWith('Pruning plan.md') ? '<h3 data-g="H3">' + esc(HEADINGS[section][1]) + '</h3><p data-g="¶">The outline\'s current row is the section in view.</p>' : '<p data-g="¶">Opened from the tree.</p>')
+  document.getElementById('note').innerHTML = empty ? '<p class="say">An empty vault: the note\'s place says how to begin.</p>' : '<h1 data-g="H1">' + esc(name) + '</h1>' + (current.endsWith('Pruning plan.md') ? '<h3 data-g="H3">' + esc(headingsOf()[section][1]) + '</h3><p data-g="¶">The outline\'s current row is the section in view.</p>' : '<p data-g="¶">Opened from the tree.</p>')
 }
 renderOutline(); renderTree(); renderNote()
 
@@ -86,13 +103,13 @@ document.getElementById('tree').addEventListener('keydown', (e) => {
   else if (e.key === 'End') { e.preventDefault(); go(items[items.length - 1]) }
   else if (e.key === 'ArrowRight' && el.hasAttribute('aria-expanded')) { e.preventDefault(); if (!open.has(p)) { open.add(p); refocus() } else go(items[at + 1]) }
   else if (e.key === 'ArrowLeft') { e.preventDefault(); if (open.has(p)) { open.delete(p); refocus() } else { const parent = p.split('/').slice(0, -1).join('/'); if (parent) { focusPath = parent; refocus() } } }
-  else if (e.key === 'Enter') { e.preventDefault(); if (el.hasAttribute('aria-expanded')) { open.has(p) ? open.delete(p) : open.add(p); refocus() } else { current = p; renderNote(); refocus() } }
+  else if (e.key === 'Enter') { e.preventDefault(); if (el.hasAttribute('aria-expanded')) { open.has(p) ? open.delete(p) : open.add(p); refocus() } else { current = p; renderNote(); renderOutline(); refocus() } }
   else if (e.key === 'Escape') { e.preventDefault(); document.getElementById('note').focus() }
 })
 document.getElementById('tree').addEventListener('click', (e) => {
   const el = e.target.closest('[role="treeitem"]'); if (!el) return
   focusPath = el.dataset.path
-  if (el.hasAttribute('aria-expanded')) { open.has(focusPath) ? open.delete(focusPath) : open.add(focusPath) } else { current = focusPath; renderNote() }
+  if (el.hasAttribute('aria-expanded')) { open.has(focusPath) ? open.delete(focusPath) : open.add(focusPath) } else { current = focusPath; renderNote(); renderOutline() }
   renderTree(); document.querySelector('#tree [data-path="' + CSS.escape(focusPath) + '"]')?.focus()
 })
 // The outline's keys: one Tab stop; ↑↓ Home End move; Enter goes to the
@@ -104,8 +121,20 @@ document.getElementById('outline').addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowUp') { e.preventDefault(); go(items[at - 1]) }
   else if (e.key === 'Home') { e.preventDefault(); go(items[0]) }
   else if (e.key === 'End') { e.preventDefault(); go(items[items.length - 1]) }
-  else if (e.key === 'Enter') { e.preventDefault(); section = at; renderOutline(); renderNote(); document.querySelector('#outline [data-i="' + at + '"]').focus() }
+  else if (e.key === 'Enter') { e.preventDefault(); section = at; renderOutline(at); renderNote() }
   else if (e.key === 'Escape') { e.preventDefault(); document.getElementById('note').focus() }
 })
-document.getElementById('outline').addEventListener('click', (e) => { const r = e.target.closest('.row'); if (!r) return; section = +r.dataset.i; renderOutline(); renderNote() })
+document.getElementById('outline').addEventListener('click', (e) => { const r = e.target.closest('.row'); if (!r) return; section = +r.dataset.i; renderOutline(section); renderNote() })
+// Type-ahead in the tree: letters typed within half a second find the next
+// row whose name starts with them.
+let typed = '', typedAt = 0
+document.getElementById('tree').addEventListener('keydown', (e) => {
+  if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || e.key === ' ') return
+  const now = Date.now(); typed = (now - typedAt > 500 ? '' : typed) + e.key.toLowerCase(); typedAt = now
+  const items = [...document.querySelectorAll('#tree [role="treeitem"]')], at = items.indexOf(document.activeElement)
+  const from = at + (typed.length === 1 ? 1 : 0)
+  const order = [...items.slice(from), ...items.slice(0, from)]
+  const hit = order.find((x) => x.querySelector('.name').textContent.toLowerCase().startsWith(typed))
+  if (hit) { e.preventDefault(); focusPath = hit.dataset.path; items.forEach((i) => (i.tabIndex = -1)); hit.tabIndex = 0; hit.focus() }
+})
 </script></body></html>
