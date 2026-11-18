@@ -1189,3 +1189,44 @@ async fn a_socket_that_does_not_answer_is_an_outage_not_gone() {
         drop(listener);
     }
 }
+
+/// Critique A 10: "copy first, pin last", with the process dying between
+/// the two (the saved copy removed, the pin still there). The next start
+/// still reads as bound to the gone daemon and finishes the step down: one
+/// warning, a child, the pin forgotten; never a child beside a pin.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_step_down_cut_between_copy_and_pin_finishes_at_the_next_start() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+    let program = own_program(dir.path());
+    let (db, _db_dir) = create_db().await;
+    let (_id, identity) = bind_then_stop(&home, &root, &program, &db).await;
+    std::fs::remove_file(&program).expect("uninstalled");
+    // The first half of a step down, then the process is gone.
+    crate::plugins::mirror::forget_saved(&db)
+        .await
+        .expect("the copy removed");
+    assert_eq!(pin_of(&root, &home), Some(identity), "the pin survives the cut");
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at_with(&home, &db))
+        .await
+        .expect("witm starts")
+        .expect("not none");
+    let resolution = running.resolution.clone().expect("auto");
+    assert!(
+        matches!(resolution.to, Resolved::Child { bin: Some(_) }),
+        "{resolution:?}"
+    );
+    assert_eq!(
+        resolution
+            .warnings
+            .iter()
+            .filter(|w| w.contains("no longer installed"))
+            .count(),
+        1,
+        "{resolution:?}"
+    );
+    assert_eq!(pin_of(&root, &home), None, "the step down finished");
+    assert_eq!(saved_rows(&db).await, 0);
+    running.daemon.expect("a child").stop().await;
+}
