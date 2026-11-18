@@ -6,6 +6,7 @@
 #
 #   src/scripts/check-release.sh [--allow-dirty] [--no-smoke] [--only <app>]
 #                                [--bundles <list> | --no-bundle]
+#   src/scripts/check-release.sh --check-bundles <file>
 #
 # Builds, in release, what a maintainer ships from this repository, each by
 # the command the maintainer runs for it (so a step that only works after
@@ -42,6 +43,15 @@
 # updater artifacts (eznote's release overlay does, with the signing key
 # only CI has), so no key is needed here.
 #
+# Every bundle a `tauri build` reports ("Finished N bundles at:") is
+# recorded, and the whole list is checked again at the end, beside the
+# tree: each path must exist, be non-empty, and a deb, rpm or AppImage
+# must start with that format's magic bytes. A later step that removes an
+# earlier step's bundle (the AppImage step clears the shared
+# `bundle/appimage/`) fails the gate with the path named.
+# `--check-bundles <list>` runs that check alone on a file of paths, one
+# per line (src/scripts/test-check-release.sh tests it).
+#
 # The smoke step, per binary:
 #
 #   witm      `witm version`;  icanhaz  `icanhaz --help`
@@ -69,9 +79,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-usage() { sed -n '7,8p' "$0" | sed 's/^#   //'; }
+usage() { sed -n '7,9p' "$0" | sed 's/^#   //'; }
 
-allow_dirty=0 smoke=1 only=
+allow_dirty=0 smoke=1 only='' check_only=''
 bundle_args=()
 while [ $# -gt 0 ]; do
   case $1 in
@@ -85,11 +95,75 @@ while [ $# -gt 0 ]; do
     --only)
       case ${2:-} in tray | eznote | witm | icanhaz) only=$2 ;; *) usage >&2; exit 64 ;; esac
       shift ;;
+    --check-bundles)
+      [ $# -ge 2 ] || { usage >&2; exit 64; }
+      check_only=$2; shift ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; exit 64 ;;
   esac
   shift
 done
+
+# ------------------------------------------------------------------------------
+# The bundles, as each build reported them
+# ------------------------------------------------------------------------------
+
+# A file's bytes at an offset, as lower-case hex with no spaces.
+hex_at() { od -An -tx1 -j "$2" -N "$3" "$1" | tr -d ' \n'; }
+
+# What is wrong with one bundle, in a few words; nothing if it is fine. The
+# type is told by the magic bytes rather than `file`, which a minimal
+# builder may not have: a deb is an ar archive whose first member is
+# `debian-binary`; an rpm starts with the lead's ED AB EE DB; an AppImage
+# (type 2) is an ELF executable with `AI\x02` in the ELF header's padding.
+bundle_problem() {
+  local path=$1
+  [ -e "$path" ] || { echo "is missing"; return; }
+  [ -s "$path" ] || { echo "is empty"; return; }
+  case $path in
+    *.deb)
+      [ "$(hex_at "$path" 0 8)" = 213c617263683e0a ] && [ "$(hex_at "$path" 8 13)" = 64656269616e2d62696e617279 ] ||
+        echo "is not a Debian package" ;;
+    *.rpm)
+      [ "$(hex_at "$path" 0 4)" = edabeedb ] || echo "is not an RPM package" ;;
+    *.AppImage)
+      [ "$(hex_at "$path" 0 4)" = 7f454c46 ] && [ "$(hex_at "$path" 8 3)" = 414902 ] ||
+        echo "is not an AppImage" ;;
+  esac
+}
+
+# Checks every path in a list (one per line); says each problem with its
+# path and fails if there was one.
+check_bundles() {
+  local list=$1 path problem bad=0 count=0
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    count=$((count + 1))
+    problem=$(bundle_problem "$path")
+    if [ -n "$problem" ]; then
+      echo "check-release: a bundle a build reported $problem at the end: $path" >&2
+      bad=1
+    fi
+  done < "$list"
+  [ "$bad" = 0 ] && echo "check-release: the $count bundles the builds reported are all there"
+  return "$bad"
+}
+
+# The paths under a `tauri build`'s "Finished N bundles at:" (and "N updater
+# signatures at:"), one per line: the bundler prints each absolute path
+# indented on its own line, an updater artifact with " (updater)" after it,
+# and a blank line at the end. Colour codes, if any, are dropped first.
+reported_bundles() {
+  sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
+    /Finished [0-9]+ (bundles?|updater signatures?) at:/ { grab = 1; next }
+    grab && /^[[:space:]]+\// { sub(/^[[:space:]]+/, ""); sub(/ \(updater\)$/, ""); print; next }
+    { grab = 0 }'
+}
+
+if [ -n "$check_only" ]; then
+  check_bundles "$check_only"
+  exit
+fi
 
 # ------------------------------------------------------------------------------
 # The tree, before and after
@@ -105,10 +179,15 @@ if [ -n "$start_status" ] && [ "$allow_dirty" = 0 ]; then
 fi
 
 running=()   # the smoke step's processes, while they run
+bundle_list= # set once the scratch directory exists
 # The end check runs however the script ends: a build that failed halfway
 # can have dirtied the tree too, and that is worth seeing beside its error.
+# So can it have removed an earlier step's bundle.
 finish() {
   local code=$? end_status new
+  if [ -n "$bundle_list" ] && [ -s "$bundle_list" ]; then
+    check_bundles "$bundle_list" || code=1
+  fi
   # What the smoke step started, if it failed halfway.
   [ "${#running[@]}" = 0 ] || kill "${running[@]}" 2> /dev/null || true
   end_status=$(git status --porcelain)
@@ -123,7 +202,7 @@ finish() {
     git --no-pager diff --stat >&2 || true
     code=1
   elif [ "$code" = 0 ]; then
-    echo "check-release: all built; the tree is clean"
+    echo "check-release: all built, every bundle there; the tree is clean"
   fi
   exit "$code"
 }
@@ -142,6 +221,8 @@ case $target in /*) ;; *) target=$PWD/$target ;; esac
 scratch=$target/check-release
 rm -rf "$scratch"
 mkdir -p "$scratch"
+bundle_list=$scratch/bundles
+: > "$bundle_list"
 
 # Each step's wall time, for the summary at the end.
 times=()
@@ -168,9 +249,21 @@ if wants tray || wants eznote; then step "pnpm install" pnpm install --frozen-lo
 if wants icanhaz || wants tray; then step "wasm guests" src/apps/icanhaz/scripts/build-wasm.sh; fi
 if wants witm; then step "witm" cargo build --release --package witmproxy --bin witm; fi
 if wants icanhaz; then step "icanhazd, icanhaz" cargo build --release --package icanhaz-host --bin icanhazd --bin icanhaz; fi
-tauri_build() { (cd "$1" && pnpm tauri build "${bundle_args[@]}"); }
-if wants tray; then step "tray" tauri_build src/apps/icanhaz/app; fi
-if wants eznote; then step "eznote" tauri_build src/apps/eznote; fi
+# Each app's build, its output kept so the bundles it reports are recorded
+# as it reports them (not looked for afterwards, which would miss one that
+# was never made or was made somewhere else).
+tauri_build() {
+  local name=$1 log=$scratch/$1.tauri.log
+  (cd "$2" && pnpm tauri build "${bundle_args[@]}") 2>&1 | tee "$log"
+  reported_bundles "$log" > "$scratch/$name.bundles"
+  if [ ! -s "$scratch/$name.bundles" ] && [ "${bundle_args[*]}" != --no-bundle ]; then
+    echo "check-release: $name: tauri build reported no bundles (did its \"Finished\" line change?)" >&2
+    exit 1
+  fi
+  cat "$scratch/$name.bundles" >> "$bundle_list"
+}
+if wants tray; then step "tray" tauri_build tray src/apps/icanhaz/app; fi
+if wants eznote; then step "eznote" tauri_build eznote src/apps/eznote; fi
 
 # ------------------------------------------------------------------------------
 # The smoke step
