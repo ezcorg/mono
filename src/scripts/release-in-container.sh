@@ -36,6 +36,11 @@
 #     host's loopback services or its abstract sockets (an X server's
 #     among them). `--host-network` shares the host's instead, for a proxy
 #     that listens on the host's loopback only; then they do.
+#   - The two bind mounts (the stage, the output directory) carry `:Z`,
+#     so an SELinux host in enforcing mode (Fedora, RHEL) relabels them
+#     for this container; elsewhere the option does nothing. Both are the
+#     run's own directories (a temporary stage, an `--out` that was
+#     empty), so relabelling them takes nothing from anything else.
 #   - The smoke step runs too, on an Xvfb inside, under a D-Bus session of
 #     its own (eznote's single-instance lock is a D-Bus name).
 #
@@ -198,7 +203,7 @@ fi
 echo "== run: check-release.sh ${gate_args[*]} (bundles to $out)"
 "${engine_cmd[@]}" run --rm "${network[@]}" --init "${proxy_args[@]}" \
   "${owner_args[@]}" \
-  -v "$stage:/stage:ro" -v "$out:/out" \
+  -v "$stage:/stage:ro,Z" -v "$out:/out:Z" \
   -v mono-release-target:/build/target -v mono-release-cargo:/opt/cargo/registry \
   -v mono-release-cache:/root/.cache -v mono-release-pnpm:/root/.local/share/pnpm \
   --env npm_config_store_dir=/root/.local/share/pnpm/store \
