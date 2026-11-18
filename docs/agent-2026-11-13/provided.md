@@ -978,3 +978,82 @@ as `served_through_*` use.
 - **A function kind** resolves through its interface (critique A5 3), and
   the gate's equality is one function, `Served::admits_grant_of`
   (critique A5 1).
+
+### Mission 9: a world retires (U3, m95 H2)
+
+Status: design (2026-11-18), written before the code.
+
+Until now a world, once declared, stayed one of the application's for
+good: `prune` keeps each world's latest declaration, and the bound of
+eight counts every world with a declaration. An application that moves
+its names to new worlds over its life is refused at its ninth, though it
+never uses more than a few at once.
+
+**The rule.** A world of an application is **retired** when its latest
+declaration owns none of the names it names, and no live grant names any
+declaration of that world. One function decides it
+(`State::retired`), and two things read it: `prune`, which forgets a
+retired world's declarations (their rows and environments), and the
+bound at `declare`, which counts the worlds that are not retired.
+
+- **Owns no names.** A name (a kind, an opaque kind, a served interface)
+  belongs to one current declaration, `current_for`'s: of the current
+  declarations naming it, the one declared last. A world owns no names
+  when every name its latest declaration names belongs to a later
+  declaration of another world: the application declared another world
+  that took them all. A world that the application merely stopped
+  declaring keeps the names nobody took, stays live and stays counted
+  (it may come back; nothing says it will not). Withdrawing a name is
+  what it was: declare the world again without it.
+- **No live grant.** A grant names a declaration by its digest (its
+  environment's key). If any declaration of the world, its latest or an
+  older one kept for that grant, is named by a live grant, the world is
+  live. So a retired world has no live grant by construction, and none
+  can be made on it later: `request-for` and `broker.request` check a
+  new grant against `current_for`'s declaration, which a world that owns
+  nothing never is. Its names are granted against the bytes that took
+  them, never the retired bytes.
+- **When.** At every `declare`: the bound counts the worlds not retired
+  before the new one is recorded, and `prune` after it forgets what
+  retired (the declare that took a world's last name retires it at
+  once). At restore: `settle` prunes every application once grants are
+  restored, so a world whose last grant went while the daemon was down
+  retires then. A grant's release or revocation does not prune at once:
+  nothing reads the retired world in between (it owns no names, so no
+  lookup finds it), and the next declare's bound decides by the same
+  function, so a released grant frees its world's slot for that very
+  declare.
+- **Nothing a name resolves to changes.** Retiring removes only
+  declarations that own no name and that no grant names: `current_for`
+  answers the same for every name before and after, and the gate's
+  equality (`Served::admits_grant_of`) is untouched.
+- **The restore case next.md names.** A superseded mission-7 declaration
+  that a grant still holds, whose bytes encode another world than its
+  successor's, is the latest of its world at restore and so current;
+  it owns none of the names its successor took (the successor was
+  declared later), and its grant keeps it live. When that grant goes,
+  the world retires at the next prune. It counts toward the eight while
+  it is held, as it should: it is a declaration the daemon keeps.
+
+**Bounds.** At most eight worlds not retired per application, the ninth
+refused, as before; the bound on declarations per application stands. An
+application can now declare more than eight worlds over its life, never
+more than eight at once.
+
+**Hostile parties.** An application can retire only its own worlds, and
+only by declaring its own names elsewhere (which it could always do) or
+by losing its last grant. It gains nothing: a retired world's names
+resolve to the declaration that took them, a grant on them is checked
+against those bytes, and a grant on the retired bytes cannot exist.
+Churning worlds costs a declare each, as any declare did.
+
+**Tests.** The property test grows steps that stop declaring a world
+(its names taken by others) and revoke held grants, and checks after
+each: a name resolves to at most one current declaration, the one the
+model says; a live grant's declaration is never forgotten; a world is
+kept if and only if the model says it is live. An application that
+rotates through twenty world names, never more than three owning names
+at once, is never refused, with a held grant keeping one old world live
+until it is revoked. A retired world's names are granted against the
+bytes that took them. A hostile application still meets the ninth world
+refused when its worlds all own names.
