@@ -1,2 +1,5 @@
 # Derived by capture/crop.mjs from the committed shots.
 shots/crop-*.png
+# The mock-ups rendered: remade by capture/render.mjs from the committed
+# HTML (Chromium alone, no demo); kept out so the shots stay under 15 MB.
+shots/mock-*.png

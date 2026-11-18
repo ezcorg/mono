@@ -119,7 +119,7 @@ function keyboard() {
 // ------------------------------------------------------------------------------
 
 /** A pane's current shot beside its alternatives, row by condition. */
-function compare(scene, alts, { conds = ['light-wide', 'dark-wide', 'light-narrow'] } = {}) {
+function compare(scene, alts, { conds = ['light-wide', 'dark-wide', 'light-narrow', 'dark-narrow'] } = {}) {
     const label = { 'light-wide': 'light, 1440', 'dark-wide': 'dark, 1440', 'light-narrow': 'light, 700', 'dark-narrow': 'dark, 700' }
     return conds
         .map((cond) => {
