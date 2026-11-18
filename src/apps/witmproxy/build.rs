@@ -42,7 +42,7 @@ fn main() {
 /// `annotator-client` have none: icanhaz serves them and admits their calls
 /// in its own inference environment.
 fn ezcap_envs() {
-    let wit = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("wit");
+    let wit = manifest_dir().join("wit");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default())
         .join("ezcap-envs.json");
     ezcap::build::write_envs(
@@ -89,7 +89,7 @@ fn ezcap_envs() {
 /// daemon), and mission 7's one combined declaration (to test the switch
 /// from it).
 fn plugin_declaration() {
-    let wit = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("wit");
+    let wit = manifest_dir().join("wit");
     let host = wit.join("host");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default());
     let encode = |dirs: &[&std::path::Path], text: &str, file: &str| {
@@ -158,3 +158,15 @@ world declaration {
     export witmproxy:host/plugins@0.1.0;
 }
 "#;
+
+/// This package's directory, as cargo says it when it runs this script, not
+/// as it was when the script was compiled (`env!`): one target directory is
+/// shared by several checkouts here, and cargo reuses a compiled build
+/// script across them, so a path baked in at compile time named another
+/// checkout's tree (SESSION.md, mission 8).
+fn manifest_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR")
+            .unwrap_or_else(|| panic!("cargo sets CARGO_MANIFEST_DIR for a build script")),
+    )
+}

@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 
 fn main() {
-    let wit = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../wit");
+    let wit = manifest_dir().join("../wit");
     let out =
         PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("ezcap-envs.json");
     ezcap::build::write_envs(
@@ -31,4 +31,13 @@ fn main() {
             ("configuration", &["icanhaz:nocap/configuration-editor"]),
         ],
     );
+}
+
+/// This package's directory, as cargo says it when it runs this script, not
+/// as it was when the script was compiled (`env!`): one target directory is
+/// shared by several checkouts here, and cargo reuses a compiled build
+/// script across them, so a path baked in at compile time named another
+/// checkout's tree (SESSION.md, mission 8).
+fn manifest_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
 }
