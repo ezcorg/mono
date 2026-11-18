@@ -50,9 +50,10 @@ const toggle = `<div class="toggle" aria-label="Color theme"><span>☀</span><sp
 const panebar = `${head('Prototype: pane bar A', `
 .tabs { display: flex; align-items: flex-end; min-width: 0; height: 100%; }
 .strip { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; overflow: hidden; }
-.tab { flex: 0 1 auto; min-width: 62px; max-width: 200px; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; border: 1px solid transparent; border-bottom: 0; position: relative; cursor: default; }
-.tab .name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.tab .dir { color: var(--ezco-mde-ink-muted); flex: none; }
+.tab { flex: 0 1 auto; min-width: 92px; max-width: 200px; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; border: 1px solid transparent; border-bottom: 0; position: relative; cursor: default; }
+.tab .name { overflow: hidden; text-overflow: ellipsis; min-width: 4ch; flex: 0 1 auto; }
+/* A twin's folder gives way before its name does. */
+.tab .dir { color: var(--ezco-mde-ink-muted); flex: 0 100 auto; min-width: 3.5ch; overflow: hidden; text-overflow: ellipsis; }
 .tab .x { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; font: 400 12px/1 var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); visibility: hidden; }
 .tab:hover { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
 .tab:hover .x, .tab.is-shown .x, .tab:focus-visible .x { visibility: visible; }
@@ -87,7 +88,7 @@ if (empty) { PANES.length = 1; PANES[0].tabs = []; PANES[0].shown = -1 }
 const label = (pane, i) => {
   const [name, dir] = pane.tabs[i]
   const twin = pane.tabs.some(([n], j) => j !== i && n === name)
-  return twin && dir ? dir.split('/').pop() : null
+  return twin && dir ? dir.split('/')[0] : null
 }
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 const heads = document.getElementById('heads'), bodies = document.getElementById('bodies')
@@ -115,7 +116,8 @@ function render(keep) {
   fold()
   if (keep) keep()
 }
-// The narrow fallback: when the tabs at their floors do not fit, the other
+// The narrow fallback: when the tabs at their floors (about eight
+// characters: a name still read) do not fit, the other
 // tabs fold into the count (pane bar B's list), the shown one keeps its name.
 function fold() {
   for (const h of heads.children) {

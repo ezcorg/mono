@@ -40,6 +40,9 @@ export const REGIONS = {
     'doodle-': { x: 240, y: 0, width: 1200, height: 700 },
     'mock-doodle-': { x: 240, y: 0, width: 1200, height: 700 },
     'mock-states-': { x: 0, y: 0, width: 760, height: 320 },
+    'proto-panebar-': { x: 0, y: 0, width: 1440, height: 160 },
+    'proto-rail-': { x: 0, y: 0, width: 760, height: 900 },
+    'proto-history-': { x: 300, y: 0, width: 1140, height: 640 },
 }
 
 const regionOf = (file) => {

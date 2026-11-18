@@ -655,6 +655,47 @@ ${h.sysTable([['Outline', 'outline'], ['File tree', 'files'], ['Links', 'links']
 ${h.sysKeys()}`,
         },
         {
+            id: 'r2-protos',
+            title: '0.5 Three panes as working prototypes',
+            html: `<p>Each is one HTML file with a little script, on the app's tokens and the system (<code>prototypes/make.mjs</code> writes them; open <code>prototypes/panebar.html</code>, <code>rail.html</code>, <code>history.html</code> from the repository, with <code>?dark</code> or <code>?empty</code>). Hover and focus are real (<code>:hover</code>, <code>:focus-visible</code>), the keys are the proposal's, and <code>capture/proto.mjs</code> drives them as a person would and shoots each state; the tables below are its walks, read from the DOM after each key.</p>
+<p><b>Which three.</b> Pick 2 (pane bar A) and pick 3 (the rail: outline A over tree A), and <b>history A</b>: of the other panes its critique was the strongest, every point met on first use (five identical “You” cards, raw Markdown quoted, two time formats, no frame for the version shown, a false “Created the note” when empty), and its proposal is the one with a keyboard flow worth proving (list, show, act, back).</p>
+
+<h3>Pane bar A</h3>
+<div class="grid g2">${h.pic('proto-panebar-light-wide.png', 'two panes at 1440, light')}${h.pic('proto-panebar-dark-wide.png', 'dark')}</div>
+<div class="grid g4 small">${h.figure('proto-panebar-light-narrow.png', '700: folded, light')}${h.figure('proto-panebar-dark-narrow.png', '700, dark')}${h.figure('proto-panebar-hover.png', 'a tab hovered: its × appears')}${h.pic('proto-panebar-empty-light-wide.png', 'empty: no tab open')}</div>
+<h4>In motion: the window narrowed, the focus moved</h4>
+${h.frames(['proto-panebar-motion-1440.png', 'proto-panebar-motion-1200.png', 'proto-panebar-motion-1000.png', 'proto-panebar-motion-860.png'], ['1440', '1200: names shrink to their floor', '1000: the left pane folds', '860'])}
+${h.frames(['proto-panebar-motion-700.png', 'proto-panebar-motion-2-focus.png', 'proto-panebar-fold-2.png', 'proto-panebar-fold-5.png'], ['700: both folded', 'a press in the second pane: the focus line moves', 'its count opened by the keys', 'a tab chosen from it'])}
+<div class="cols" style="grid-template-columns:1fr 1fr"><div><h4>The keys, from the window's start</h4>${h.walkTable('panebar')}</div><div><h4>At 700: the count by the keys</h4>${h.walkTable('panebar-fold')}</div></div>
+<div class="why"><h4>What the prototype showed</h4><ul>
+<li>The fold must come before the names go: at a 62px floor (C6's four characters) a strip of six tabs read “I…”, “A…”; the floor is now about eight characters (92px), and below it the pane folds. That is the rule to build.</li>
+<li>Two notes of one name: the folder before the name must give way before the name, and keep its first letters (“jou… 2026-11-17”), or two tabs read alike.</li>
+<li>The strip as one Tab stop with ←/→, Enter, Delete and Escape back to the note works; the count is a second stop only while folded.</li>
+</ul></div>
+
+<h3>The rail: outline A over tree A, no switcher</h3>
+<div class="grid g2">${h.pic('proto-rail-light-wide.png', 'light, 1440: 42 files, a long name, two levels open')}${h.pic('proto-rail-dark-wide.png', 'dark')}</div>
+<div class="grid g4 small">${h.figure('proto-rail-light-narrow.png', '700: the tree alone (the outline goes under 720px)')}${h.figure('proto-rail-dark-narrow.png', '700, dark')}${h.figure('proto-rail-hover.png', 'a row hovered: the fill, under the current mark')}${h.pic('proto-rail-empty-light-wide.png', 'empty: an empty vault, a note with no headings')}</div>
+<h4>The keys</h4>${h.walkTable('rail')}
+<p class="status">${h.pw['rail-count'] ? `Rows drawn ${h.pw['rail-count'].tree} of ${h.pw['rail-count'].files} paths (folders closed hide the rest); a long name ends in an ellipsis: ${h.pw['rail-count'].long ? 'yes' : 'no'}.` : ''}</p>
+<div class="why"><h4>What the prototype showed</h4><ul>
+<li>Two lists in one rail need one Tab stop each and nothing more: Tab from the outline lands on the tree's open note, so the thirty stops of today's walk become two.</li>
+<li>← on a file goes to its folder, ← again closes it, → opens it: the tree pattern, which today's tree lacks (← did nothing).</li>
+<li>Enter in the outline makes that heading the section in view: the mark is the reader's place, so it must follow the scroll too (the code in 0.3).</li>
+</ul></div>
+
+<h3>History A</h3>
+<div class="grid g2">${h.pic('proto-history-light-wide.png', 'light, 1440')}${h.pic('proto-history-dark-wide.png', 'dark')}</div>
+<div class="grid g4 small">${h.figure('proto-history-light-narrow.png', '700, light')}${h.figure('proto-history-dark-narrow.png', '700, dark')}${h.figure('proto-history-hover.png', 'a row hovered')}${h.pic('proto-history-empty-light-wide.png', 'empty: no saved versions')}</div>
+<h4>The keys: the list, an entry shown, its acts, back</h4>${h.walkTable('history')}
+${h.frames(['proto-history-key-03.png', 'proto-history-key-04.png', 'proto-history-key-05.png', 'proto-history-key-07.png'], ['↓: the next entry', 'Enter: shown, the banner over the note', 'Tab: Undo this change', 'Escape: the note back'])}
+<div class="why"><h4>What the prototype showed</h4><ul>
+<li>The banner's acts are reached by Tab from the shown entry and Escape from them puts the entry away: one flow, no mouse.</li>
+<li>Two lines of the words are enough to tell entries apart; the clamp must cut at a word.</li>
+<li>Restore and Undo need a sentence after them in the list (“Restored the text of 14:35: a new version (Ctrl Z takes it back)”), as today's panel says.</li>
+</ul></div>`,
+        },
+        {
             id: 'r2-code',
             title: '0.3 What the override cannot do: the code it needs',
             html: `<table class="measure"><thead><tr><th>what</th><th>the code (file, what changes)</th></tr></thead><tbody>${NEEDS_CODE.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('')}</tbody></table>`,

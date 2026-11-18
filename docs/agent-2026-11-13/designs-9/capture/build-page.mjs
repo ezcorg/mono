@@ -194,7 +194,29 @@ function sysKeys() {
     return `<div class="cols"><div><h4>Tab ×20 from the note</h4>${list(k.tab)}</div><div><h4>The tree, then the arrows</h4>${list(k.tree)}</div><div><h4>The outline, then the arrows and Tab</h4>${list(k.outline)}</div></div>`
 }
 
-const helpers = { figure, fourShots, rowsTable, consistencyTable, keyboard, compare, tokenTable, sysCompare, sysTable, sysKeys, pic, esc, contrast, parseColor, exists, m, ms }
+const walksFile = path.join(shots, 'proto-walks.json')
+const pw = fs.existsSync(walksFile) ? JSON.parse(fs.readFileSync(walksFile, 'utf8')) : {}
+
+/** A prototype's keyboard walk: each key, what had the focus after it,
+ *  whether a ring was drawn, and the frame shot then. */
+function walkTable(name, shotPrefix = `${name}-key-`) {
+    const steps = pw[name]
+    if (!steps) return '<p>Not run.</p>'
+    const rows = steps
+        .map((st, i) => {
+            const f = name === 'panebar-fold' ? `proto-panebar-fold-${i + 1}.png` : `proto-${shotPrefix}${String(i + 1).padStart(2, '0')}.png`
+            return `<tr><td>${i + 1}</td><td><span class="kbd">${esc(st.key)}</span></td><td>${esc(st.what)}</td><td class="${st.ring || /div|body/.test(st.what) ? 'ok' : 'bad'}">${st.ring ? 'ring' : /div|body/.test(st.what) ? 'the note (its caret)' : 'none'}</td><td>${exists(f) ? `<a href="${img(f)}" target="_blank" rel="noopener">frame</a>` : ''}</td></tr>`
+        })
+        .join('')
+    return `<table class="measure small"><thead><tr><th></th><th>key</th><th>the focus after it</th><th>drawn</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+}
+
+/** Frames in a row, small, each linked. */
+function frames(files, captions) {
+    return `<div class="grid g${Math.min(files.length, 4)} small">${files.map((f, i) => figure(f, captions[i])).join('')}</div>`
+}
+
+const helpers = { figure, fourShots, rowsTable, consistencyTable, keyboard, compare, tokenTable, sysCompare, sysTable, sysKeys, walkTable, frames, pw, pic, esc, contrast, parseColor, exists, m, ms }
 const sections = content.sections(helpers)
 const nav = sections.map((s) => `<li><a href="#${s.id}">${esc(s.title)}</a>${s.children ? `<ol>${s.children.map((c) => `<li><a href="#${c.id}">${esc(c.title)}</a></li>`).join('')}</ol>` : ''}</li>`).join('')
 const html = `<!doctype html>

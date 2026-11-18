@@ -1,0 +1,190 @@
+{
+ "panebar": [
+  {
+   "key": "Tab",
+   "what": "tab \"Soil tests×\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowRight",
+   "what": "tab \"Apples×\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowRight",
+   "what": "tab \"Reading list×\"",
+   "ring": true
+  },
+  {
+   "key": "Enter",
+   "what": "tab \"Reading list×\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowRight",
+   "what": "tab \"A very long note about grafting heritage\"",
+   "ring": true
+  },
+  {
+   "key": "Delete",
+   "what": "tab \"Reading list×\"",
+   "ring": true
+  },
+  {
+   "key": "Escape",
+   "what": "div \"Reading listThe note shown in this pane.\"",
+   "ring": false
+  },
+  {
+   "key": "Tab",
+   "what": "div \"Notes from RuthIn writing. The note show\"",
+   "ring": false
+  },
+  {
+   "key": "Tab",
+   "what": "body",
+   "ring": false
+  }
+ ],
+ "panebar-fold": [
+  {
+   "key": "Shift+Tab",
+   "what": "button \"3 more ▾\"",
+   "ring": true
+  },
+  {
+   "key": "Enter",
+   "what": "menuitem \"Orchard mapgarden\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowDown",
+   "what": "menuitem \"Notes from Ruthwriting\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowDown",
+   "what": "menuitem \"2026-11-17journal/2026\"",
+   "ring": true
+  },
+  {
+   "key": "Enter",
+   "what": "tab \"journal /2026-11-17×\"",
+   "ring": true
+  }
+ ],
+ "rail-count": {
+  "tree": 29,
+  "files": 42,
+  "long": true
+ },
+ "rail": [
+  {
+   "key": "Tab",
+   "what": "treeitem \"The old Bramley\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowDown",
+   "what": "treeitem \"Leaders\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowDown",
+   "what": "treeitem \"·Tip-bearers\"",
+   "ring": true
+  },
+  {
+   "key": "Enter",
+   "what": "treeitem \"·Tip-bearers\"",
+   "ring": true
+  },
+  {
+   "key": "Tab",
+   "what": "treeitem \"Pruning plan\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowUp",
+   "what": "treeitem \"orchard-map.svgsvg\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowLeft",
+   "what": "treeitem \"garden\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowLeft",
+   "what": "treeitem \"garden\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowRight",
+   "what": "treeitem \"garden\"",
+   "ring": true
+  },
+  {
+   "key": "End",
+   "what": "treeitem \"Scratch\"",
+   "ring": true
+  },
+  {
+   "key": "Enter",
+   "what": "treeitem \"Scratch\"",
+   "ring": true
+  },
+  {
+   "key": "Escape",
+   "what": "div \"ScratchOpened from the tree.\"",
+   "ring": false
+  }
+ ],
+ "history": [
+  {
+   "key": "Tab",
+   "what": "div \"Open questionsIs it worth grafting a sec\"",
+   "ring": false
+  },
+  {
+   "key": "Tab",
+   "what": "option \"17:10Took out 3 wordsyesterday, Ruth doe\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowDown",
+   "what": "option \"14:35Added 26 words under “Open question\"",
+   "ring": true
+  },
+  {
+   "key": "Enter",
+   "what": "option \"14:35Added 26 words under “Open question\"",
+   "ring": true
+  },
+  {
+   "key": "Tab",
+   "what": "button \"Undo this change\"",
+   "ring": true
+  },
+  {
+   "key": "Tab",
+   "what": "button \"Restore this version\"",
+   "ring": true
+  },
+  {
+   "key": "Escape",
+   "what": "option \"14:35Added 26 words under “Open question\"",
+   "ring": true
+  },
+  {
+   "key": "ArrowDown",
+   "what": "option \"11:20Added “Tools and timing”Secateurs, \"",
+   "ring": true
+  },
+  {
+   "key": "Escape",
+   "what": "div \"Open questionsIs it worth grafting a sec\"",
+   "ring": false
+  }
+ ]
+}
