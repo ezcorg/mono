@@ -573,21 +573,21 @@ export const COSTS = [
     ['first', 'Tree A: the dense list, the vault\'s own folders hidden (2.2)', 2, 'hiding comments/ needs the vault to say which folders are its own (a setting to show them)'],
     ['then', 'Shipping Inter (1)', 0.5, 'none: a font file and an import'],
     ['then', 'The rail switcher (1)', 3, 'keys that today stack a panel now choose one; nav-layout and rail tests'],
-    ['then', 'Links A beside the note, with sentences (2.4)', 4, 'the sentence is read from each linking file, or kept in the link index'],
-    ['then', 'Comments A: quieter cards (2.5)', 3, 'the margin\'s layout tests (card heights, overlap) all move'],
+    ['other', 'Links A beside the note, with sentences (2.4)', 4, 'the sentence is read from each linking file, or kept in the link index'],
+    ['then', 'Comments A: quieter cards, the list\'s keys (2.5, 0.6)', 6.5, 'comment-margin.ts\'s layout (cards level with their words, an orphan last, under 600px in the flow) and its layout tests all move'],
     ['then', 'History A: rows, the banner (2.6)', 6, 'summaries without Markdown\'s syntax: the diff is of source text'],
     ['then', 'Settings A: a pane of its own (2.7)', 6, 'descriptions for each setting may not exist in the schema yet'],
     ['then', 'The overview A: a new tab shows the vault (2.8)', 4, 'recent notes need a modified time per note from the vault'],
     ['then', 'Doodle A (2.9)', 2.5, 'the fence\'s chrome is the code window\'s; a doodle must opt out of it without losing its file'],
-    ['then', 'Selection menu A: the bar (2.10)', 4, 'placement against long, multi-line and near-edge selections'],
-    ['then', 'Block menu A (2.10)', 2.5, 'submenus in the shared context menu'],
+    ['then', 'Selection menu A: the bar (2.10, 0.6)', 5, 'placement against long, multi-line and near-edge selections; the submenu beside the selection'],
+    ['then', 'Block menu A and the shared menu\'s hover and submenus (2.10, 0.6)', 3, 'ui/context-menu.ts is every menu\'s: the hover class and no focus on pointing change them all'],
     ['then', 'Palette A (2.11)', 4, 'codeblock\'s result rows are shared with code windows\' search'],
     ['then', 'Confirmation A (2.11)', 1.5, 'askInList is codeblock\'s; its order changes for code windows too'],
     ['then', 'Sharing A (2.11)', 2, 'not in eznote until sharing is'],
     ['other', 'Pane bar B (2.1)', 6, 'changes how the workspace is used (no visible tabs, no drag)'],
     ['other', 'Tree B (2.2)', 4, 'an excerpt and a time per note from the index'],
     ['other', 'Outline B (2.3)', 4, 'hover-revealed; touch'],
-    ['other', 'Links B (2.4)', 2.5, 'as links A, under the note'],
+    ['then', 'Links B: the summary as a control (2.4, 0.6)', 4.5, 'the sentence of each backlink from the link index; comment documents filtered'],
     ['other', 'Comments B (2.5)', 6, 'a second mode of the margin'],
     ['other', 'History B (2.6)', 6, 'crowding on a busy day'],
 ]
@@ -599,7 +599,7 @@ export const intro = () => {
     return `
 <h1>eznote's panes: what is wrong, and what to do instead</h1>
 <p class="lede">Mission 9, item P: proposals only; nothing here changes shipped code. <b>One question for you first:</b> your list names “the overview”, and no pane in the editor or eznote has that name. I read it as <i>the vault seen whole</i> (what a new tab, browsing at <code>/</code> and an empty vault show) and proposed for that in 2.8; if you meant something else, say what, and that section is redone.</p>
-<p class="lede"><b>Second round</b> (<a href="#round2">section 0</a>): pick 1 written as one style sheet and shot <b>in the real app</b> beside today's, and measured: rows 28px in the outline, the tree, the links and both menus (not yet in history, the palette or the tabs), every pane's text AA in both themes, a ring on every key of the walk; of the eight “done when” checks it passes three and part of two, and the rest need the code listed in 0.5; the system as a spec a builder can build from, with real renders of each state; and pane bar A, the rail and history A as <b>working prototypes</b>, walked by the keys. The first round follows below it.</p>
+<p class="lede"><b>Third round</b> (<a href="#r3-protos">0.6</a>): comments A, links B and the two menus as working prototypes, each walked by script with its log on the page; the menus show the pointer's row and the keyboard's told apart, with the code that needs. <b>Second round</b> (<a href="#round2">section 0</a>): pick 1 written as one style sheet and shot <b>in the real app</b> beside today's, and measured: rows 28px in the outline, the tree, the links and both menus (not yet in history, the palette or the tabs), every pane's text AA in both themes, a ring on every key of the walk; of the eight “done when” checks it passes three and part of two, and the rest need the code listed in 0.5; the system as a spec a builder can build from, with real renders of each state; and pane bar A, the rail and history A as <b>working prototypes</b>, walked by the keys. The first round follows below it.</p>
 <div class="answer"><h2 style="margin-top:0;border:0;padding:0">What I would build first</h2>
 <ol>
 <li><b>The system's colours and rows</b> (section 1), <b>${first[0][2]} h</b>. White on the accent fails AA (3.36:1 light, 2.87:1 dark), so do the accent as text (3.36:1) and the muted grey (3.95:1). One row height, one current mark, one focus ring for every pane, and every later proposal is cheaper on top of it.</li>
@@ -772,6 +772,53 @@ ${h.frames(['proto-history-key-03.png', 'proto-history-key-04.png', 'proto-histo
 <li>The second reader's breaks, fixed: with an entry shown, ↑/↓ show the next one, so the banner always names the row the ring is on; every banner names its day; under 600px the list stands under the note instead of over its text; the first entry is “First saved: 5 headings, 64 words”, not an invented “Created the note”.</li>
 <li><b>Is history among the first things to build?</b> No: it comes after the first three (section 4: 6 h, its risk the summaries without Markdown's syntax). It was prototyped third because its critique was the strongest of the rest, not because it comes third.</li>
 </ul></div>`,
+        },
+        {
+            id: 'r3-protos',
+            title: '0.6 Three more panes as working prototypes (the third round)',
+            html: `<p>To the second reader's standard: each walked by script before it was called done (<code>capture/proto2.mjs</code>), the walk's whole log below, the focus never left on the body; opened from the hand-off's file URL by <code>check-handoff.mjs</code> with no failed request. Light and <code>?dark</code>, 1440, 700 and 480, <code>?empty</code>; links also <code>?many</code>.</p>
+
+<h3>Comments A: quieter cards at their words</h3>
+<p><b>Open:</b> <a href="prototypes/comments.html" target="_blank" rel="noopener">light</a> · <a href="prototypes/comments.html?dark" target="_blank" rel="noopener">dark</a> · <a href="prototypes/comments.html?empty" target="_blank" rel="noopener">empty</a>. A rather than B: B (a list of threads) changes where comments live; A fixes what is wrong with the cards where they are.</p>
+<div class="grid g2">${h.pic('proto-comments-light-wide.png', 'light, 1440: five threads, one resolved, one whose words are gone (last)')}${h.pic('proto-comments-dark-wide.png', 'dark')}</div>
+<div class="grid g4 small">${h.figure('proto-comments-light-narrow.png', '700')}${h.figure('proto-comments-dark-phone.png', '480: each card under its paragraph')}${h.pic('proto-comments-hover.png', 'a card hovered')}${h.pic('proto-comments-empty-light-wide.png', 'empty')}</div>
+${h.frames(['proto-comments-key-04.png', 'proto-comments-key-08.png', 'proto-comments-key-17.png', 'proto-comments-key-26.png'], ['Enter: Marek\'s thread open', 'R: the reply field', 'the long thread, every reply shown', 'a click on a mark opens its thread'])}
+${h.walkLog('comments')}
+<div class="why"><h4>What it proves</h4><ul><li>One Tab stop for the comments; ↑/↓ between threads in the order they stand; Enter opens; R replies; Ctrl Enter sends; Tab goes through an open thread's controls (reactions, reply, Resolve); Escape goes out one level each time and ends in the note. A click on a mark in the note opens its thread and puts the keys there.</li>
+<li>A resolved thread is told apart at rest (its own surface, “resolved”, its mark dotted); a comment whose words were taken out of the note goes last, with its old passage and a line saying so; a long thread shows its last two replies and “Show 4 earlier replies”; the empty state is one line. Under 600px a card stands under its paragraph.</li></ul>
+<h4>What it does not</h4><ul><li>Writing a comment on a new selection (the composer), suggestions, the spotlight, live peers; a card's real height on a long body (here five short ones); a thread that has moved since its words were rewritten (only “gone”).</li></ul></div>
+<div class="cost"><h4>Cost, by file (about 6.5 h)</h4><ul>
+<li><code>extensions/comment-margin.ts</code>: the card's markup (byline, a fold button, reactions as buttons at rest, the quote only when the card has moved or its words are gone), the column's roving tabindex and keys, the orphan placed last, the cards in the flow under 600px: about 4 h.</li>
+<li><code>extensions/comment-render.ts</code>: replies with “Show earlier replies”: 0.5 h. <code>extensions/comments.ts</code>: R and Ctrl Enter (the reply key, the send key) as settings: 0.5 h. <code>styles.ts</code>: 0.5 h.</li>
+<li>Tests in <code>comment-margin.test.ts</code>: the walk above as a test (one stop, ↑/↓, Enter, R, Escape to the note), no overlap, the orphan last: 1 h.</li></ul></div>
+
+<h3>Links B: one line under the note, a control that opens</h3>
+<p><b>Open:</b> <a href="prototypes/links.html" target="_blank" rel="noopener">light</a> · <a href="prototypes/links.html?dark" target="_blank" rel="noopener">dark</a> · <a href="prototypes/links.html?empty" target="_blank" rel="noopener">none</a> · <a href="prototypes/links.html?many" target="_blank" rel="noopener">forty</a>. B rather than A here: pick 3 builds the rail without the switcher, so the links stay under the note, and B is how they are good there.</p>
+<div class="grid g2">${h.pic('proto-links-key-04.png', 'open: backlinks with their sentences, this note\'s link to itself, two not written')}${h.pic('proto-links-many-key-04.png', 'forty: the list scrolls (450px)')}</div>
+<div class="grid g4 small">${h.figure('proto-links-dark-narrow.png', '700, dark (closed)')}${h.figure('proto-links-light-phone.png', '480')}${h.pic('proto-links-hover.png', 'the summary hovered')}${h.pic('proto-links-empty-light-wide.png', 'none: one line, not a control')}</div>
+${h.walkLog('links')}
+${h.walkLog('links-many')}
+<div class="why"><h4>What it proves</h4><ul><li>The summary is a button that says what it opens (“Linked from 5 notes · 2 links lead nowhere yet”); Enter or Space opens it, ↓ goes in, ↑ on the first row comes back, Escape goes back a level and then to the note. One Tab stop, as check 4 asks.</li>
+<li>A link to a note not written is told apart from a link to a note that exists by a dashed ring, a dotted underline and “not written, Enter makes it”, in the link's colour (never faded like a disabled row); Enter makes the note and the row leaves the list. A note's link to itself is a row of its own, “this note, line 12”. Forty rows scroll in 450px; none is one sentence.</li></ul>
+<h4>What it does not</h4><ul><li>Following a link into another note, renames, a backlink whose sentence is long or holds several links; whether the reader wants the list beside the note instead (links A).</li></ul></div>
+<div class="cost"><h4>Cost, by file (about 4.5 h)</h4><ul>
+<li><code>extensions/links-panel.ts</code>: the summary as a button with <code>aria-expanded</code>, the list as a listbox with a roving tabindex, the self-link row, the not-written rows and their Enter: 2 h.</li>
+<li>The sentence of each backlink: <code>@joinezco/vault</code>'s link index keeps the line's text (or the panel reads it from the file): 1 h. Comment documents filtered by the vault's comments folder: 0.5 h. <code>styles.ts</code>: 0.5 h.</li>
+<li>Tests in <code>links-panel.test.ts</code>: the walk, the counts, no row from <code>comments/</code>, forty rows scroll: 0.5 h.</li></ul></div>
+
+<h3>The selection and block menus</h3>
+<p><b>Open:</b> <a href="prototypes/menus.html" target="_blank" rel="noopener">light</a> · <a href="prototypes/menus.html?dark" target="_blank" rel="noopener">dark</a>. (No empty state: a menu with nothing in it is not opened.) Press a paragraph's ¶, or put the caret in one and press Ctrl /; select words and press Shift+F10, or drag over them.</p>
+<div class="grid g2">${h.pic('proto-menus-key-03.png', 'opened by the pointer, nothing chosen; then ↓: the keyboard\'s row (strong) and the pointer\'s (faint) side by side')}${h.pic('proto-menus-key-27.png', 'Shift+F10 over the nested list, Nested list ▾: its submenu beside the selection')}</div>
+<div class="grid g4 small">${h.pic('proto-menus-key-11.png', 'Ctrl /: the first row chosen')}${h.pic('proto-menus-key-16.png', 'Enter on Fold: disabled, says why')}${h.figure('proto-menus-open-narrow.png', '700: a submenu by →')}${h.figure('proto-menus-open-phone.png', '480: the menu under the block')}</div>
+${h.walkLog('menus', true)}
+<div class="why"><h4>What it proves</h4><ul><li><b>The pointer's row and the keyboard's are told apart</b>, which today's CSS could not do (0.3): pointing marks a row with the faint fill and moves nothing; the keys move the strong mark, which is the row Enter acts on. Opened by the pointer, nothing is chosen until a key is pressed; opened by the keys, the first row is. The log shows both marks after every step.</li>
+<li>A submenu opens by →, Enter or a pointer's pause and goes back by ← or Escape to its row; the selection bar's submenu stands beside the selection, not over it; a disabled row (Fold, with nothing to fold) is faded and says why when pressed; Delete is last, in the danger colour, with its key; Escape or Tab closes and keeps the selection; the bar opened by a drag leaves the focus in the note, so typing goes on.</li></ul>
+<h4>What it does not</h4><ul><li>The real conversions (a heading, a nested list made bullets): here they say what they would do; touch; a menu near the window's bottom edge (it is kept inside the window, not flipped up); the slash menu and the palette, which share the context menu.</li></ul></div>
+<div class="cost"><h4>Cost, by file (about 8 h)</h4><ul>
+<li><code>ui/context-menu.ts</code> (every menu's): a hover class on pointing and no focus moved by the pointer; no row chosen when opened by the pointer, the first when by keys; submenus (→, ←, Escape, a pointer's pause); a disabled row's reason: 3 h. This is the code the system's CSS could not stand in for.</li>
+<li><code>extensions/selection-menu.ts</code>: the bar (a horizontal menubar on the same model, ←/→), placed above the selection, its submenu beside it, Shift+F10 as today: 2.5 h.</li>
+<li><code>extensions/block-actions.ts</code>: the entries regrouped (three “Turn into” with submenus), Delete last and red, placed beside the block or, under 600px, under it: 1 h. <code>styles.ts</code>: 0.5 h.</li>
+<li>Tests: the walk as tests in <code>block-actions.test.ts</code> and <code>selection-menu.test.ts</code> (both marks after each step; no rect of the bar or its submenu over the selection's): 1 h.</li></ul></div>`,
         },
         {
             id: 'r2-code',

@@ -216,9 +216,25 @@ function frames(files, captions) {
     return `<div class="grid g${Math.min(files.length, 4)} small">${files.map((f, i) => figure(f, captions[i])).join('')}</div>`
 }
 
+const walks2File = path.join(shots, 'proto2-walks.json')
+const pw2 = fs.existsSync(walks2File) ? JSON.parse(fs.readFileSync(walks2File, 'utf8')) : {}
+/** A third-round walk's whole log: each step, what had the focus after it,
+ *  a ring or not, what the prototype said; its frame linked. */
+function walkLog(name, open = false) {
+    const steps = pw2[name]
+    if (!steps) return '<p>Not run.</p>'
+    const lost = steps.filter((x) => x.what === 'body').length
+    const rows = steps
+        .map((st, i) => {
+            const f = `proto-${name}-key-${String(i + 1).padStart(2, '0')}.png`
+            return `<tr><td>${i + 1}</td><td><span class="kbd">${esc(st.key)}</span></td><td>${esc(st.what)}</td><td class="${st.ring ? 'ok' : ''}">${st.ring ? 'ring' : ''}</td><td>${esc(st.said)}</td><td>${exists(f) ? `<a href="${img(f)}" target="_blank" rel="noopener">frame</a>` : ''}</td></tr>`
+        })
+        .join('')
+    return `<details${open ? ' open' : ''}><summary>The walk's log: ${steps.length} steps, the focus on the body ${lost} times</summary><table class="measure small"><thead><tr><th></th><th>key or act</th><th>the focus after it</th><th>drawn</th><th>what it said (and a menu's two marks)</th><th></th></tr></thead><tbody>${rows}</tbody></table></details>`
+}
 const anatomyFile = path.join(shots, 'state-anatomy.json')
 const anatomy = fs.existsSync(anatomyFile) ? JSON.parse(fs.readFileSync(anatomyFile, 'utf8')) : null
-const helpers = { anatomy, figure, fourShots, rowsTable, consistencyTable, keyboard, compare, tokenTable, sysCompare, sysTable, sysKeys, walkTable, frames, pw, pic, esc, contrast, parseColor, exists, m, ms }
+const helpers = { walkLog, pw2, anatomy, figure, fourShots, rowsTable, consistencyTable, keyboard, compare, tokenTable, sysCompare, sysTable, sysKeys, walkTable, frames, pw, pic, esc, contrast, parseColor, exists, m, ms }
 const sections = content.sections(helpers)
 const nav = sections.map((s) => `<li><a href="#${s.id}">${esc(s.title)}</a>${s.children ? `<ol>${s.children.map((c) => `<li><a href="#${c.id}">${esc(c.title)}</a></li>`).join('')}</ol>` : ''}</li>`).join('')
 const html = `<!doctype html>

@@ -43,6 +43,9 @@ export const REGIONS = {
     'proto-panebar-': { x: 0, y: 0, width: 1440, height: 160 },
     'proto-rail-': { x: 0, y: 0, width: 760, height: 900 },
     'proto-history-': { x: 300, y: 0, width: 1140, height: 640 },
+    'proto-comments-': { x: 300, y: 0, width: 1140, height: 900 },
+    'proto-links-': { x: 300, y: 0, width: 900, height: 900 },
+    'proto-menus-': { x: 0, y: 0, width: 1440, height: 640 },
 }
 
 const regionOf = (file) => {
