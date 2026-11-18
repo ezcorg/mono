@@ -1035,8 +1035,26 @@ mod anthropic {
                     .map(|m| m.content.as_str()),
             )
             .collect();
+        // The system prompt as one text block marked for the provider's
+        // prompt cache (M4 B): annotate's is about 700 tokens and the same on
+        // every call, and a feed load is a batch call followed at once by
+        // its solo confirmations. The cache's order is tools, then system,
+        // then messages, so with tools the cached prefix is both; the
+        // messages differ every call and carry no marker. Five minutes, the
+        // default lifetime: an hour costs twice the input price to write.
+        //
+        // Always, not a request field: a field on `completion-request` is a
+        // new version of the inference WIT, which asks every held inference
+        // grant again. The price of always is a quarter more on the system
+        // prompt's tokens for a caller whose system prompt never repeats,
+        // and nothing below the model's minimum prefix (no entry is
+        // written). TODO: a request field, at the WIT's next version.
         if !system.is_empty() {
-            body["system"] = serde_json::json!(system.join("\n\n"));
+            body["system"] = serde_json::json!([{
+                "type": "text",
+                "text": system.join("\n\n"),
+                "cache_control": {"type": "ephemeral"},
+            }]);
         }
         // No `temperature`, whatever the caller asked: current Claude models
         // reject a non-default sampling parameter with a 400, so passing it
@@ -1338,7 +1356,11 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(body["max_tokens"], 1024);
-        assert_eq!(body["system"], "rules");
+        // The system prompt is one text block with a cache marker (M4 B).
+        assert_eq!(
+            body["system"],
+            serde_json::json!([{"type": "text", "text": "rules", "cache_control": {"type": "ephemeral"}}])
+        );
         assert_eq!(body["messages"].as_array().map(Vec::len), Some(1));
         assert!(
             body.get("temperature").is_none(),
@@ -1352,6 +1374,44 @@ mod tests {
             ..Default::default()
         });
         assert!(openai.get("temperature").is_some());
+    }
+
+    /// M4 B: the system prompt (the request's and its `system` messages,
+    /// joined) is one text block carrying the cache marker; nothing else
+    /// is marked, with tools or without; no system prompt, no block.
+    #[test]
+    fn anthropic_marks_the_system_prompt_for_the_cache_and_nothing_else() {
+        let body = anthropic::body(&Request {
+            model: "m".to_string(),
+            system: Some("You label feed items.".to_string()),
+            messages: vec![
+                Message::new("system", "Answer in JSON lines."),
+                Message::new("user", "items"),
+            ],
+            tools: vec![Tool {
+                name: "search".into(),
+                description: "find".into(),
+                parameters: r#"{"type":"object"}"#.into(),
+            }],
+            ..Default::default()
+        });
+        assert_eq!(
+            body["system"],
+            serde_json::json!([{
+                "type": "text",
+                "text": "You label feed items.\n\nAnswer in JSON lines.",
+                "cache_control": {"type": "ephemeral"},
+            }])
+        );
+        let marked = body.to_string().matches("cache_control").count();
+        assert_eq!(marked, 1, "{body}");
+        assert!(body.get("cache_control").is_none());
+        let bare = anthropic::body(&Request {
+            model: "m".to_string(),
+            messages: vec![Message::new("user", "hi")],
+            ..Default::default()
+        });
+        assert!(bare.get("system").is_none());
     }
 
     /// A thinking model's stream: the `thinking` block's deltas and

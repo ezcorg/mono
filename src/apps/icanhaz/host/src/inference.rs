@@ -1641,7 +1641,7 @@ mod tests {
                 m["role"].as_str().map_or(0, str::len) + m["content"].as_str().map_or(0, str::len)
             })
             .sum::<usize>()
-            + body["system"].as_str().map_or(0, str::len);
+            + body["system"][0]["text"].as_str().map_or(0, str::len);
         (text + 4 * messages.len() + 3) as u64
     }
 
