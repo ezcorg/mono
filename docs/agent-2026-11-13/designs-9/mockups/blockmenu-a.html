@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Block menu A: the system list, beside the block</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="frame.css"><link rel="stylesheet" href="system.css">
+<style>
+.tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; }
+.tab { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; min-width: 0; max-width: 200px; border: 1px solid transparent; border-bottom: 0; position: relative; }
+.tab .name { overflow: hidden; text-overflow: ellipsis; }
+.tab .x { font-family: var(--cm-icon-font-family); font-size: 11px; color: var(--ezco-mde-ink-muted); width: 14px; text-align: center; visibility: hidden; }
+.tab.is-hover { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
+.tab.is-hover .x, .tab.is-shown .x { visibility: visible; }
+.tab.is-shown { color: var(--ezco-mde-fg); background: var(--ezco-mde-bg); border-color: var(--ezco-mde-divider); margin-bottom: -1px; height: 29px; }
+.pane-head.is-focused .tab.is-shown::before { content: ''; position: absolute; left: -1px; right: -1px; top: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--ezco-mde-accent); }
+.tab .dir { color: var(--ezco-mde-ink-muted); }
+.tab-add { height: 28px; width: 28px; display: inline-flex; align-items: center; justify-content: center; font-family: var(--cm-icon-font-family); font-size: 12px; color: var(--ezco-mde-ink-muted); flex: none; }
+.menu { position: absolute; padding: 4px; background: var(--ezco-mde-context-menu-bg); border: 1px solid var(--ezco-mde-context-menu-border); border-radius: 8px; box-shadow: var(--ezco-mde-chrome-shadow); z-index: 5; font-family: var(--ezco-mde-chrome-font); }
+.menu .sep { height: 1px; background: var(--ezco-mde-divider); margin: 4px 6px; }
+.menu .row .kbd { margin-left: auto; }
+.bar { position: absolute; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--ezco-mde-context-menu-bg); border: 1px solid var(--ezco-mde-context-menu-border); border-radius: 8px; box-shadow: var(--ezco-mde-chrome-shadow); z-index: 5; }
+.bar .b { width: 30px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; font-family: var(--cm-icon-font-family); font-size: 14px; color: var(--ezco-mde-fg); }
+.bar .b.is-focus { box-shadow: var(--ezco-mde-focus-ring) inset; }
+.bar .b.on { background: var(--ezco-mde-context-menu-item-bg-hover); }
+.bar .t { font: 400 12px/16px var(--ezco-mde-chrome-font); padding: 0 8px; height: 28px; display: inline-flex; align-items: center; border-radius: 5px; color: var(--ezco-mde-fg); }
+.bar .sep { width: 1px; height: 18px; background: var(--ezco-mde-divider); margin: 0 4px; }
+.note .sel { background: color-mix(in srgb, var(--ezco-mde-accent) 28%, transparent); }
+.pane { overflow: visible; }</style></head>
+<body><div class="win"><div class="head"><div class="lights"><i></i><i></i><i></i></div><div class="panes-head"><div class="pane-head is-focused"><div class="tabs"><div class="tab is-shown"><span class="name">Pruning plan</span><span class="x"></span></div><div class="tab"><span class="name">Inbox</span><span class="x"></span></div><div class="tab"><span class="name">Soil tests</span><span class="x"></span></div><span class="tab-add"></span></div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="body"><div class="pane"><div class="rail "></div><div class="gutter"></div><div class="note"><h3 style="margin-top:8px">The old Bramley</h3>
+<p>The Bramley by the gate carries most of the crop and most of the trouble. Last year's water shoots shaded the centre and the fruit there stayed small.</p>
+<h4>Leaders</h4>
+<p><mark>Take each leader back by a third</mark>, to an outward-facing bud.</p>
+<h5>Tip-bearers</h5>
+<p>Leave the tip-bearing laterals alone: cutting them removes next year's fruit.</p>
+<h6>Spur thinning on the north side</h6>
+<p>Thin the oldest spur systems to two or three buds, starting from the trunk.</p>
+<h3>The hedge line</h3>
+<p>Cut the hawthorn back before the birds start nesting in March.</p>
+<h2>The young trees</h2>
+<p>Formative pruning only: an open centre, three or four main branches.</p></div><div class="balance"></div></div><div class="menu" style="left:24px;top:80px;width:250px">
+<div class="row is-active"><span class="glyph" aria-hidden="true"></span><span class="name">Turn into heading</span><span class="kbd">›</span></div>
+<div class="row"><span class="glyph" aria-hidden="true"></span><span class="name">Turn into list</span><span class="kbd">›</span></div>
+<div class="row"><span class="glyph" aria-hidden="true"></span><span class="name">Turn into quote or callout</span><span class="kbd">›</span></div>
+<div class="sep"></div>
+<div class="row"><span class="glyph" aria-hidden="true"></span><span class="name">Comment</span><span class="kbd">Ctrl Alt M</span></div>
+<div class="row"><span class="glyph" aria-hidden="true"></span><span class="name">Fold</span></div>
+<div class="row"><span class="glyph" aria-hidden="true"></span><span class="name">Copy link to block</span></div>
+<div class="sep"></div>
+<div class="row danger"><span class="glyph danger" aria-hidden="true"></span><span class="name">Delete block</span><span class="kbd">Ctrl Shift K</span></div></div></div></div></body></html>

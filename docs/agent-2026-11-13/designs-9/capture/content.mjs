@@ -3,7 +3,7 @@
 // proposals. build-page.mjs lays them out with the shots and the tables
 // made from the measurements. Plain HTML in template strings.
 
-export const STAGE = 'Stage 2 of 4: the critique of the first six panes, the shared system, and mock-ups for those six panes. The other panes\' critique and proposals follow.'
+export const STAGE = 'Stage 3 of 4: every pane critiqued and proposed for. Waiting on the fresh reader\'s criticism of the set (section 5).'
 
 export const intro = ({ esc }) => `
 <h1>eznote's panes: what is wrong, and what to do instead</h1>
@@ -26,6 +26,10 @@ export const consistency = [
     ['Links and backlinks', 'links', { header: 'none (C4); a hairline between the lists', icons: 'none', empty: '“No notes link here yet.”', error: 'not seen' }],
     ['Comments panel', 'comments', { header: 'none', icons: 'initials discs', empty: 'nothing: the panel does not open', error: 'not seen' }],
     ['History panel', 'history', { header: 'none', icons: 'initials discs', empty: 'one entry, “Created the note”', error: 'not seen' }],
+    ['Settings (the palette\'s mode)', 'settings', { header: 'the field says settings/', icons: 'mixed: ⭮ ≡ Aa # ✓', empty: '–', error: 'a repair notice in mono (shot)' }],
+    ['Palette', 'palette', { header: 'none', icons: 'Nerd Font per row', empty: 'a new tab: five commands', error: 'not seen' }],
+    ['Selection menu', 'selection-menu', { header: 'none', icons: 'letters (B, I, S) and glyphs', empty: '–', error: '–' }],
+    ['Block menu', 'block-menu', { header: 'none', icons: 'letters (H1) and glyphs', empty: '–', error: '–' }],
 ]
 
 // ------------------------------------------------------------------------------
@@ -126,6 +130,78 @@ ${h.rowsTable('comments')}`,
 <li><b>Empty is not empty</b>: a note with no saved history shows one entry, “Created the note”, stamped with the time it was opened.</li>
 </ul></div>
 ${h.rowsTable('history')}`,
+            },
+            {
+                id: 'c-settings',
+                title: '1.7 Settings',
+                html: `${h.fourShots('settings')}
+<h4>An error a person can meet: the settings file broken (a bracket left open), then the settings asked for</h4>
+<div class="grid g2">${h.figure('settings-broken-light-wide.png', 'light, 1440')}${h.figure('settings-broken-dark-wide.png', 'dark, 1440')}</div>
+<div class="wrong"><h4>What is wrong</h4><ul>
+<li><b>Settings are a mode of the search field</b>: the palette's dropdown, 218px tall, nine rows visible of more, over the note and the outline. There is no place to see all settings at once, or to read what one does.</li>
+<li><b>The rows are keys, not choices</b>: “The note › Font: default”, “Typing › Em dash: on”, in Menlo, the current value glued after a colon. Nothing says what “Measure: 38” means or what else it could be; a toggle is a row whose text says “on”.</li>
+<li><b>Mixed glyphs</b> in the icon column: ⭮, ≡, Aa, #, ✓ (text characters, not the Nerd Font set the rest uses).</li>
+<li><b>File paths as interface</b>: the second row is “Open the settings file (.settings/theo/devices/4cddeacb.yaml)”, a device id included, wrapping to two lines at 700.</li>
+<li><b>The scope is a row like the others</b> (“Change settings for: this device”), the first row, selected in the accent, though it is not a setting.</li>
+<li><b>The error is a file's, not the reader's.</b> With the file broken, asking for the settings shows only a notice, in mono: “Repaired .settings/theo/devices/4cddeacb.yaml: what did not parse was taken out; the file as it was is in ….yaml.bak”. Which setting changed (the measure went back to its default) is not said; the settings themselves are not shown; there is no act to open the old file.</li>
+</ul></div>
+${h.rowsTable('settings')}`,
+            },
+            {
+                id: 'c-overview',
+                title: '1.8 The overview',
+                html: `<div class="note"><p><b>No pane is called “the overview”</b> in the editor or in eznote (searched in the sources and every brief). Read here as the vault seen whole, which today is two things: the palette browsing at <code>/</code>, and what a new tab shows. If the maintainer meant something else, the page should be told and this section redone.</p></div>
+<h4>The vault browsed (Ctrl P, then /)</h4>${h.fourShots('overview')}
+<h4>A new tab (“+”)</h4><div class="grid g2">${h.figure('newtab-light-wide.png', 'light, 1440')}${h.figure('newtab-dark-wide.png', 'dark, 1440')}</div>
+<h4>An empty vault, the tree asked for</h4><div class="grid g2">${h.figure('emptyvault-light-wide.png', 'light, 1440')}${h.figure('emptyvault-dark-wide.png', 'dark, 1440')}</div>
+<div class="wrong"><h4>What is wrong</h4><ul>
+<li><b>There is no overview.</b> Browsing at <code>/</code> is the palette's 260px dropdown of folder names with slashes (<i>garden/</i>), in mono, <i>comments/</i> first, ten rows visible; it says nothing about what is in a folder or what was written lately.</li>
+<li><b>A new tab is a blank page with a menu</b>: the window is empty and the dropdown offers Create new file, Open file, Import file(s), Import folder, Settings. No recent notes, nothing of the vault.</li>
+<li><b>An empty vault is a blank window</b>: an empty tab, and (with the tree asked for) “No files yet.” beside a “+”, under a hairline that separates it from nothing. Nothing in the note's place says how to begin.</li>
+</ul></div>`,
+            },
+            {
+                id: 'c-doodle',
+                title: '1.9 The doodle surface',
+                html: `${h.fourShots('doodle')}
+<div class="wrong"><h4>What is wrong</h4><ul>
+<li><b>A doodle wears a code window's chrome</b>: a tab with the file's name and a × (closing what?), a “+” for another tab, the <code>&lt;/&gt;</code> mark in the gutter, and the code window's bar on the left. It is a drawing in a note, not a file being edited.</li>
+<li><b>The tools are good and slightly mixed</b>: five swatches (the picker's ring the fifth), three widths as bars, “Brush” as a word among icons, Undo. Sizes and spacing do not follow the menus'.</li>
+<li><b>The sheet does not say it can be drawn on</b> at rest: a blank rectangle with a hairline, no grid or hint. (Its ink follows the theme: strokes drawn in light show white in dark, as they should.)</li>
+<li><b>The note's column moves on this note</b>: its heading starts at 532px from the window's edge, against 352px on <i>Scratch.md</i> and 292px on the main note with its comments (read from the shots at 1440). m5's rule was that the column keeps its place across notes; a doodle note, or the comments' room, moves it.</li>
+<li><b>The outline's H1 fills with the accent here too</b>, a note with one heading: the block of colour for a one-row outline.</li>
+</ul></div>`,
+            },
+            {
+                id: 'c-menus',
+                title: '1.10 The selection and block menus',
+                html: `<h4>The selection menu: a selection over the nested list, Shift+F10</h4>${h.fourShots('selection-menu')}
+<h4>The block menu: a press on a paragraph's handle</h4>${h.fourShots('block-menu')}
+<div class="wrong"><h4>What is wrong</h4><ul>
+<li><b>The selection menu covers the selection</b>: opened by its key it stands over the selected lines; the words you are about to format are hidden behind the menu that formats them.</li>
+<li><b>One long list for two kinds of act</b>: thirteen rows mixing marks (Bold, Italic, Strike, Inline code, Link, Clear), structure (Indent, Outdent, the four “Nested list to …”) and Comment. The common acts (bold, a link, a comment) cost the same travel as the rare (nested list to letters).</li>
+<li><b>No keys shown</b>: Bold has Ctrl B, Link has a key, Comment has Ctrl Alt M; the menu teaches none of them.</li>
+<li><b>The glyph column is letters and pictures</b>: B, I, S, H1, H2, “1.”, “a.” beside Nerd Font glyphs and a ¶-like mark; different weights and baselines in one column.</li>
+<li><b>The block menu's Delete is a plain row</b> with an ×, no danger colour, two rows under Fold. The first row (Heading 1) is drawn chosen in the accent before anything is pressed.</li>
+<li><b>Rows are 31px</b>: the block menu is 421px tall for 13 rows.</li>
+</ul></div>
+${h.rowsTable('selection-menu')}`,
+            },
+            {
+                id: 'c-dialogs',
+                title: '1.11 Dialogs: the palette, a confirmation, sharing, AI',
+                html: `<h4>The palette with a query (Ctrl P, “prun”)</h4>${h.fourShots('palette')}
+<h4>A question in the list: Delete on a file's row</h4><div class="grid g2">${h.figure('confirm-light-wide.png', 'light, 1440')}${h.figure('confirm-dark-wide.png', 'dark, 1440')}</div>
+<h4>Share this note (the demo's <code>?ws</code>: sharing is off in eznote, which has no transport)</h4><div class="grid g2">${h.figure('share-light-wide.png', 'light, 1440 (no note open in this mode)')}${h.figure('share-dark-wide.png', 'dark, 1440')}</div>
+<div class="wrong"><h4>What is wrong</h4><ul>
+<li><b>The palette speaks in paths and Markdown</b>: “garden/Pruning plan.md” with “1: # Pruning plan, winter 2026” under it (a line number and a heading's hash), then a comment document's full path (<i>comments/garden/Pruning plan/marek 2026-11-17 14.05.md</i>) as a result. All in mono.</li>
+<li><b>Results and commands in one list</b> with a hairline between them, no word saying which is which; “Show 9 more results” is a row like a result.</li>
+<li><b>The list is 218px tall</b> whatever the window: three notes and the start of the commands.</li>
+<li><b>The chosen row is white on the accent</b> (3.36:1 light, 2.87:1 dark).</li>
+<li><b>The delete question pre-selects Delete</b>: the act is the selected row (Enter deletes), in the accent, not the danger colour; the field shows the file's path with a trash glyph in place of the tab's name; nothing says what links to the note.</li>
+<li><b>Sharing</b> keeps its title (C4 left dialogs' titles) and draws the chosen option twice (the accent fill and a ✓), so the keyboard's place and the choice look the same; “Enter makes the link · Esc closes” is the only button. Not in eznote today.</li>
+<li><b>AI</b> (prose actions) is off in eznote (no model host), and the demo has no model either: not shot. Its panel (<code>prose-ai.ts</code>: a title, a field, the answer, Discard / Try again / Replace) would take the system's rows and buttons as the share proposal does.</li>
+</ul></div>`,
             },
         ],
     },
@@ -391,11 +467,98 @@ ${h.compare('history', [['history-a', 'A'], ['history-b', 'B']], { conds: ['ligh
 <p><b>I would build A.</b></p>
 </div>`,
             },
+            {
+                id: 'p-settings',
+                title: '4.7 Settings',
+                html: `${h.compare('settings', [['settings-a', 'A: a pane of its own']])}
+<h4>The error, in the same pane</h4><div class="grid g2">${h.figure('settings-broken-light-wide.png', '<b>now</b>: the repair notice')}${h.figure('mock-settings-error-a-light-wide.png', '<b>A</b>: the error line over the settings')}</div>
+<div class="proposal">
+<div class="why"><ul>
+<li>Settings open as a pane on the end side (where the comments and the history are), the note still beside them. The scope is a segmented control at the top (This device, All my devices, Everyone in the vault), not a row. Groups as quiet labels; each setting a name, a line saying what it does, and its control (a switch, a choice). The file is named once, at the foot, with “Open the file”. At 700 the pane takes the window. Answers: settings as a search mode, keys not choices, mono, file paths, the scope as a row.</li>
+<li>The error: an error line at the pane's top in the reader's terms (“a line that could not be read … the measure is back to its default”), with Open the old file and Dismiss; the settings stay visible under it. Answers: the file's error.</li>
+<li>Kept: <code>settings/</code> in the palette still finds a setting by name (and opens this pane at it); the settings stay files.</li>
+<li>Gives up: changing a setting without leaving the keyboard's field (the pane is keyboard-reachable instead: Tab through, Space toggles).</li></ul></div>
+<div class="cost"><ul><li><b>Large, about 4–5 h.</b> A settings pane (new, beside <code>history-panel.ts</code>, the end side's second tenant), built from the settings schema the palette already reads (<code>settings.ts</code>: names, descriptions if the schema has them, kinds), the scope switch, the repair notice routed to the pane. Tests: every setting in the schema has a row; a switch writes the file in the chosen scope; the error line names the setting that fell back; keyboard order.</li></ul></div>
+<p>No second alternative: a better palette mode (the system's rows, a taller list) is the cheaper half of A and is in 4.11's palette.</p>
+</div>`,
+            },
+            {
+                id: 'p-overview',
+                title: '4.8 The overview',
+                html: `<div class="grid g3">${h.figure('newtab-light-wide.png', '<b>now</b>: a new tab')}${h.figure('mock-overview-a-light-wide.png', '<b>A</b>: a new tab shows the vault')}${h.figure('mock-overview-a-dark-wide.png', 'A, dark')}</div>
+<div class="grid g3">${h.figure('overview-light-narrow.png', '<b>now</b>: browsing at /, 700')}${h.figure('mock-overview-a-light-narrow.png', 'A, 700')}${h.figure('mock-overview-a-dark-narrow.png', 'A, dark, 700')}</div>
+<div class="proposal"><div class="why"><ul>
+<li>A new tab (and an empty window) shows the vault in the note's place: the find field, focused; the recent notes, each with its folder, when, and its first line in the note's face; the folders with their counts; three ways to start. An empty vault shows the field and “Start” alone. Answers: the blank tab, the blank empty vault, the folder list in mono.</li>
+<li>Gives up: nothing the menu offered (its five acts are here or in the palette).</li></ul></div>
+<div class="cost"><ul><li><b>Medium, about 3 h.</b> A new-tab view in <code>workspace/workspace.ts</code> for a tab with no file (today an empty editor and the dropdown), recent notes from the vault (versions or modified times), counts from the files index. Tests: a new tab shows it and takes the focus in the field; Enter on a recent row opens the note in that tab; the empty vault's version.</li></ul></div>
+<p>No second alternative: the other kind (a vault map, a graph) is a feature, not a redesign.</p></div>`,
+            },
+            {
+                id: 'p-doodle',
+                title: '4.9 The doodle surface',
+                html: `${h.compare('doodle', [['doodle-a', 'A: the sheet first, the tools in one row']], { conds: ['light-wide', 'dark-wide', 'light-narrow'] })}
+<div class="proposal"><div class="why"><ul>
+<li>A doodle is framed as a drawing, not a code window: no tab, no ×, no “+”, no <code>&lt;/&gt;</code>; the file's name moves to the tools' row as meta. A faint dot grid says the sheet is for drawing (exported without it). The tools: round swatches with the chosen one ringed, “+” for another colour, three widths as dots, the brush as a pencil glyph, Undo; one 36px row in the system's sizes. In dark the default ink is the theme's ink. Answers: the code window's chrome, the mixed tools, the blank sheet.</li>
+<li>Gives up: the code window's tab menu for a doodle (rename the file from the palette instead).</li></ul></div>
+<div class="cost"><ul><li><b>Small to medium, about 2 h.</b> <code>extensions/doodle.ts</code> (the fence's chrome off for <code>doodle</code>, the tools' markup), styles. Tests: no tab strip on a doodle fence; the grid not in the written SVG; the tools' row height; keyboard reach of every tool.</li></ul></div></div>`,
+            },
+            {
+                id: 'p-menus',
+                title: '4.10 The selection and block menus',
+                html: `${h.compare('selection-menu', [['selection-a', 'A: a bar above the selection']], { conds: ['light-wide', 'dark-wide', 'light-narrow'] })}
+${h.compare('block-menu', [['blockmenu-a', 'A: the system list beside the block']], { conds: ['light-wide', 'dark-wide'] })}
+<div class="proposal">
+<h4>The selection menu A: a bar above the selection</h4>
+<div class="why"><ul>
+<li>The common marks as a row of icon buttons above the selection (never over it): Bold, Italic, Strike, Code, Link, then “Nested list ▾” when the selection is in a list, then Comment, then ⋯ for the rest. Each button's tooltip names its key. Shift+F10 opens it with the focus on the first button (the ring), ←/→ move. The list kinds open as a short menu of the system's rows, keys as meta.</li>
+<li>Answers: covering the selection, one long list, no keys, the mixed glyph column.</li>
+<li>Gives up: labels at rest for the marks (icons need learning; the tooltips teach); a second press for the list kinds.</li></ul></div>
+<div class="cost"><ul><li><b>Medium, about 3 h.</b> <code>extensions/selection-menu.ts</code> (a bar mode on <code>ui/context-menu.ts</code>'s keyboard model, placed above the selection's rect, the list kinds as its submenu). Tests: the bar's rect does not intersect the selection's; ←/→ and Escape; every act reachable by key; C3/H1's nested-list conversions still offered.</li></ul></div>
+<h4>The block menu A: the system list, beside the block</h4>
+<div class="why"><ul>
+<li>Opened beside the handle, not over the block. Three “Turn into …” rows with submenus replace nine conversion rows; Comment with its key; Fold; Copy link to block; Delete block last, in the danger ink with its key. Nothing is chosen before a key is pressed (the focus ring marks the first row when opened by key). 28px rows: 9 rows, about 270px against 421.</li>
+<li>Gives up: one-press conversion to a list kind (two presses now).</li></ul></div>
+<div class="cost"><ul><li><b>Small to medium, about 2 h.</b> <code>extensions/block-actions.ts</code> (the entries regrouped, submenus from <code>ui/context-menu.ts</code>, Delete's class), styles. Tests: the menu's rect does not cover its block's text; Delete has the danger colour and is last; no row is active on a pointer open.</li></ul></div>
+</div>`,
+            },
+            {
+                id: 'p-dialogs',
+                title: '4.11 Dialogs: the palette, a confirmation, sharing',
+                html: `${h.compare('palette', [['palette-a', 'A: names and what they say']], { conds: ['light-wide', 'dark-wide', 'light-narrow'] })}
+<div class="grid g3">${h.figure('confirm-light-wide.png', '<b>now</b>: Delete chosen')}${h.figure('mock-confirm-a-light-wide.png', '<b>A</b>: the act in red, Keep first')}${h.figure('mock-confirm-a-dark-wide.png', 'A, dark')}</div>
+<div class="grid g3">${h.figure('share-light-wide.png', '<b>now</b>: sharing')}${h.figure('mock-share-a-light-wide.png', '<b>A</b>: the rows of the system, one button')}${h.figure('mock-share-a-dark-wide.png', 'A, dark')}</div>
+<div class="proposal">
+<h4>The palette A</h4>
+<div class="why"><ul>
+<li>Results are notes, by name: the name in 600, its folder as meta, and the line that matched in the note's face with the match in bold, Markdown's syntax left out. Comment documents are not results. A note that does not exist yet but is linked to is offered (“not written · Enter makes it”). “6 more notes mention …” as a quiet row. Commands under a quiet “Commands” label. The chosen row in the strong accent (5.16:1). The list as tall as it needs, up to 60% of the window.</li>
+<li>Answers: paths, Markdown, comment documents, mono, the short list, the failing contrast.</li>
+<li>Gives up: the path at a glance for files of the same name (the folder is meta).</li></ul></div>
+<div class="cost"><ul><li><b>Medium, about 3 h</b>, most of it in codeblock's toolbar (<code>ToolbarCore</code>'s result rows are shared with code windows' search: the editor's palette opts in to two-line rows), the match line rendered without syntax, comment documents filtered. Tests: no result under <code>comments/</code>; no <code>#</code> in a result's line; the list's height; the chosen row's contrast.</li></ul></div>
+<h4>A confirmation A</h4>
+<div class="why"><ul><li>Asked in the same list, as today (the README's design: no modal), but the question is a sentence naming the note and what links to it; “Keep it” first and focused (Esc); the act last, in the danger ink, by Ctrl Enter or its row. Gives up: deleting by a bare Enter. <b>Small, about 1 h</b> (<code>askInList</code>'s order and the danger class in codeblock, the sentence in the editor). Tests: Enter alone does not delete; the act's colour; the count of links.</li></ul></div>
+<h4>Sharing A</h4>
+<div class="why"><ul><li>The title names the note; the options are radio rows with a line saying what each covers (counts from the link graph); the keyboard's place is the ring, the choice the radio, never the same mark; one primary button, Make the link, and Cancel. Gives up: nothing. <b>Small to medium, about 1.5 h</b> (<code>live/share-dialog.ts</code> markup and styles). Tests: the radios' roles and arrow keys (as today), the ring and the choice drawn differently, the counts. Not in eznote until sharing is.</li></ul></div>
+</div>`,
+            },
         ],
     },
     {
         id: 'later',
-        title: 'Not reached yet',
-        html: `<p>Still to come on this page: the critique and proposals for settings, the overview, the doodle surface, the selection and block menus, and the dialogs (share, AI, confirm, the palette). Their shots are taken (<code>shots/</code>).</p>`,
+        title: '5. What to build first, and what is not here',
+        html: `<h3>The three I would build first</h3>
+<ol>
+<li><b>The system's colours and rows</b> (section 3): the eight tokens, the contrast fixes, one row height, one current mark, one focus ring. About 2 h. Every pane gets better at once, it fixes the AA failures (white on the accent, the accent as text, the muted grey), and every later proposal is cheaper on top of it.</li>
+<li><b>Pane bar A</b> (4.1): names, not paths. About 2–3 h. The tab strip is the first thing seen and the most broken by use: with a few tabs open its names are unreadable today.</li>
+<li><b>The outline A with its current-section fix, and the tree A</b> (4.3, 4.2): about 3 h and 1.5 h. The rail is beside every note; one face, one row, a mark that is right, and the internal folder gone.</li>
+</ol>
+<p>Then the rail switcher with links A, history A, comments A, the palette A and the confirmation; settings and the overview are the largest and the most new.</p>
+<h3>Not here</h3>
+<ul>
+<li>The AI panel: not in eznote and not in the demo without a model; described, not shot or drawn.</li>
+<li>WebKitGTK: every shot is Chromium's. eznote's engine draws fonts and focus rings a little differently; the measurements would move by a pixel or so.</li>
+<li>Touch and right-to-left layouts: not shot, not drawn.</li>
+<li>A failed note load: not provoked (a missing path through the workspace's API was ignored without a word, which is not a person's way there); the broken settings file is the error state shot.</li>
+<li>Second alternatives for settings, the overview, the doodle, the two menus and the dialogs: one each, with the reason in each section.</li>
+</ul>`,
     },
 ]

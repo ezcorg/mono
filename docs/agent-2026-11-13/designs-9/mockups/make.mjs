@@ -325,11 +325,12 @@ const ENTRIES = [
     ['09:50', 'Added “The young trees”; a third → a quarter', 'a <del>third</del> <ins>quarter</ins>'],
     ['08:05', 'Created the note', ''],
 ]
-const BANNER_CSS = `.banner { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--ezco-mde-row-current-bg); font: 400 13px/18px var(--ezco-mde-chrome-font); }
+const BANNER_CSS = `@media (max-width: 760px) { .banner .ro { display: none; } .banner .btn { padding: 4px 6px; white-space: nowrap; } .banner { gap: 6px; } }
+.banner { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--ezco-mde-row-current-bg); font: 400 13px/18px var(--ezco-mde-chrome-font); }
 .banner b { font-weight: 600; }
 .banner .spacer { flex: 1; }
 .note .changed { background: color-mix(in srgb, var(--ezco-mde-suggestion-color) 12%, transparent); box-shadow: -3px 0 0 var(--ezco-mde-suggestion-color); }`
-const shownNote = `<div class="banner">${glyph(NF.history)}<span><b>Yesterday, 14:35</b> · read only</span><span class="spacer"></span><button class="btn">Undo this change</button><button class="btn primary">Restore this version</button><span class="kbd">Esc</span></div>${NOTE.end.replace('<h2>Open questions</h2>', '<div class="changed"><h2 style="margin-top:24px">Open questions</h2>').replace('is less sure.</p>', 'is less sure.</p></div>')}`
+const shownNote = `<div class="banner">${glyph(NF.history)}<span><b>Yesterday, 14:35</b><span class="ro"> · read only</span></span><span class="spacer"></span><button class="btn">Undo this change</button><button class="btn primary">Restore this version</button><span class="kbd">Esc</span></div>${NOTE.end.replace('<h2>Open questions</h2>', '<div class="changed"><h2 style="margin-top:24px">Open questions</h2>').replace('is less sure.</p>', 'is less sure.</p></div>')}`
 mock(
     'history-a',
     'History A: a day of rows, the shown version framed over the note',
@@ -392,6 +393,218 @@ mock(
 .pane { justify-content: flex-start; }`,
     usualHead() +
         `<div class="body"><div class="icons"><span class="on">${NF.list}</span><span>${NF.sitemap}<span class="tip">Files  Ctrl Shift E</span></span><span>${NF.link}</span><span style="margin-top:auto;margin-bottom:10px">${NF.comment}</span></div>${pane({ rail: outlineRows, railClass: 'surface keep', note: NOTE.bramley })}</div>`,
+)
+
+// ------------------------------------------------------------------------------
+// 7. Settings
+// ------------------------------------------------------------------------------
+
+const SETTING_CSS = `.set-pane { position: relative; flex: none; width: 380px; border-left: 1px solid var(--ezco-mde-divider); background: var(--ezco-mde-bg); padding: 12px 16px; overflow: hidden; font-family: var(--ezco-mde-chrome-font); }
+.scope { display: flex; gap: 2px; margin-bottom: 14px; }
+.scope span { font: 400 12px/16px var(--ezco-mde-chrome-font); padding: 4px 9px; border-radius: 5px; color: var(--ezco-mde-ink-muted); }
+.scope span.on { color: var(--ezco-mde-fg); box-shadow: 0 0 0 1px var(--ezco-mde-divider); }
+.grp { font: 600 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); margin: 16px 0 4px; }
+.set { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; border-radius: var(--ezco-mde-row-radius); }
+.set.is-focus { box-shadow: var(--ezco-mde-focus-ring) inset; }
+.set .what { flex: 1; min-width: 0; }
+.set .what .n { font: 400 13px/18px var(--ezco-mde-chrome-font); }
+.set .what .d { font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); }
+.sw { width: 30px; height: 18px; border-radius: 9px; background: var(--ezco-mde-divider); position: relative; flex: none; }
+.sw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ezco-mde-bg); box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.sw.on { background: var(--ezco-mde-accent-strong); }
+.sw.on::after { left: 14px; }
+.sel { font: 400 12px/16px var(--ezco-mde-chrome-font); padding: 4px 8px; border: 1px solid var(--ezco-mde-divider); border-radius: 5px; color: var(--ezco-mde-fg); white-space: nowrap; }
+.foot { position: absolute; left: 16px; right: 16px; bottom: 12px; font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); border-top: 1px solid var(--ezco-mde-divider); padding-top: 8px; }
+.foot a { color: var(--ezco-mde-accent-ink); }
+@media (max-width: 760px) { .set-pane { width: 100%; border-left: 0; } }`
+const setRow = (n, d, ctl, focus = false) => `<div class="set${focus ? ' is-focus' : ''}"><div class="what"><div class="n">${n}</div>${d ? `<div class="d">${d}</div>` : ''}</div>${ctl}</div>`
+const sw = (on) => `<span class="sw${on ? ' on' : ''}"></span>`
+const settingsBody = (extra = '') => `<div class="set-pane">${extra}<div class="scope"><span class="on">This device</span><span>All my devices</span><span>Everyone in the vault</span></div>
+<div class="grp">The note</div>
+${setRow('Font', 'The face notes are set in', '<span class="sel">Source Serif 4 ▾</span>')}
+${setRow('Measure', 'Characters a line, about', '<span class="sel">38 ▾</span>')}
+${setRow('Style sheet', 'Your own CSS for notes', '<span class="sel">None ▾</span>')}
+<div class="grp">Typing</div>
+${setRow('Em dash', '-- becomes —', sw(true), true)}
+${setRow('Ellipsis', '... becomes …', sw(true))}
+${setRow('Curly quotes', '"a" becomes “a”', sw(true))}
+<div class="grp">Comments</div>
+${setRow('The comments panel', 'Beside the note when a note has comments', sw(true))}
+<div class="foot">Kept in .settings/theo/devices/4cddeacb.yaml · <a>Open the file</a></div></div>`
+mock('settings-a', 'Settings A: a pane of its own', SETTING_CSS, usualHead() + `<div class="body">${pane({ rail: '', note: NOTE.top })}${settingsBody()}</div>`)
+mock(
+    'settings-error-a',
+    'Settings A: the error line',
+    SETTING_CSS,
+    usualHead() + `<div class="body">${pane({ rail: '', note: NOTE.top })}${settingsBody(`<div class="error-line" style="margin-bottom:12px">The settings file had a line that could not be read (line 2, a bracket left open). It was set aside; the measure is back to its default.<div style="margin-top:6px;display:flex;gap:8px"><button class="btn">Open the old file</button><button class="btn quiet">Dismiss</button></div></div>`)}</div>`,
+)
+
+// ------------------------------------------------------------------------------
+// 8. The overview: a new tab shows the vault
+// ------------------------------------------------------------------------------
+
+mock(
+    'overview-a',
+    'The overview A: a new tab shows the vault',
+    `.ov { max-width: 760px; margin: 40px auto 0; font-family: var(--ezco-mde-chrome-font); width: 100%; padding: 0 24px; }
+.ov .find { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border: 1px solid var(--ezco-mde-divider); border-radius: 8px; font: 400 15px/20px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); box-shadow: var(--ezco-mde-focus-ring); }
+.ov .grp { font: 600 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); margin: 22px 0 6px; }
+.ov .two { height: auto; min-height: 44px; flex-direction: column; align-items: stretch; justify-content: center; gap: 0; white-space: normal; padding-top: 5px; padding-bottom: 5px; }
+.ov .two .top { display: flex; gap: 8px; align-items: baseline; }
+.ov .two .top b { font-weight: 600; }
+.ov .two .passage { font-size: 14px; line-height: 20px; color: var(--ezco-mde-ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov .folders { display: flex; flex-wrap: wrap; gap: 6px; }
+.ov .folders span { font: 400 13px/18px var(--ezco-mde-chrome-font); padding: 4px 10px; border-radius: 14px; box-shadow: 0 0 0 1px var(--ezco-mde-divider); }
+.ov .folders span i { font-style: normal; color: var(--ezco-mde-ink-muted); margin-left: 4px; }`,
+    titleRow([tabs([tab('Pruning plan'), tab('New tab', { shown: true })])]) +
+        `<div class="body"><div class="ov"><div class="find">${glyph(NF.search)} Find or make a note <span class="spacer"></span><span class="kbd">Ctrl P</span></div>
+<div class="grp">Recent</div>
+${[['Pruning plan', 'garden', 'yesterday', 'The orchard needs a proper winter prune this year.'], ['Notes from Ruth', 'writing', 'yesterday', 'She read the Pruning plan and wants the ladder section first.'], ['Tuesday 18 November', 'journal / 2026', 'today', 'Frost forecast for Thursday.'], ['Soil tests', 'garden', '3 days ago', 'pH 6.4 by the gate, 6.9 under the walnut.']]
+    .map(([n, d, t, line], i) => `<div class="row two${i === 0 ? ' is-hover' : ''}"><div class="top"><b>${esc(n)}</b><span class="meta">${esc(d)}</span><span class="spacer"></span><span class="meta">${esc(t)}</span></div><div class="passage">${esc(line)}</div></div>`)
+    .join('')}
+<div class="grp">Folders</div>
+<div class="folders">${[['garden', 13], ['journal', 8], ['writing', 9], ['people', 3], ['meetings', 2], ['recipes', 1], ['templates', 2]].map(([n, c]) => `<span>${n}<i>${c}</i></span>`).join('')}</div>
+<div class="grp">Start</div>
+<div class="row">${glyph(NF.plus)}<span class="name">New note</span><span class="spacer"></span><span class="kbd">Ctrl N</span></div>
+<div class="row">${glyph(NF.folder)}<span class="name">Import files or a folder</span></div>
+<div class="row">${glyph(NF.gear)}<span class="name">Settings</span></div>
+</div></div>`,
+)
+
+// ------------------------------------------------------------------------------
+// 9. The doodle surface
+// ------------------------------------------------------------------------------
+
+const DOODLE_SVG = `<svg viewBox="0 0 754 376" width="100%" height="376" style="display:block"><g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="150" cy="130" rx="45" ry="36"/><ellipse cx="338" cy="112" rx="52" ry="42"/><ellipse cx="540" cy="150" rx="38" ry="30"/><path d="M38 320 L226 282 L414 300 L602 262 L716 270"/></g></svg>`
+mock(
+    'doodle-a',
+    'Doodle A: the sheet first, the tools in one quiet row',
+    `.dd { margin-top: 18px; border: 1px solid var(--ezco-mde-divider); border-radius: 8px; overflow: hidden; color: var(--ezco-mde-fg); }
+.dd .sheet { background-image: radial-gradient(circle, color-mix(in srgb, var(--ezco-mde-fg) 14%, transparent) 1px, transparent 1.2px); background-size: 24px 24px; }
+.dd .tools { display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 8px; border-top: 1px solid var(--ezco-mde-divider); font-family: var(--ezco-mde-chrome-font); }
+.dd .sw { width: 16px; height: 16px; border-radius: 50%; margin: 0 3px; }
+.dd .sw.on { box-shadow: 0 0 0 2px var(--ezco-mde-bg), 0 0 0 4px var(--ezco-mde-accent); }
+.dd .wd { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; }
+.dd .wd i { display: block; border-radius: 50%; background: var(--ezco-mde-fg); }
+.dd .wd.on { background: var(--ezco-mde-context-menu-item-bg-hover); }
+.dd .sep { width: 1px; height: 18px; background: var(--ezco-mde-divider); margin: 0 6px; }
+.dd .ic { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; font-family: var(--cm-icon-font-family); font-size: 14px; color: var(--ezco-mde-ink-muted); }
+.dd .file { margin-left: auto; font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); }`,
+    titleRow([tabs([tab('Pruning plan'), tab('Orchard map', { shown: true })])]) +
+        `<div class="body">${pane({
+            rail: '',
+            note: `<h1>Orchard map</h1><p>Where each tree stands, drawn from the gate. The <a>Pruning plan</a> follows this order.</p>
+<div class="dd"><div class="sheet">${DOODLE_SVG}</div><div class="tools">${['var(--ezco-mde-fg)', '#2490e9', '#d33', '#ff9100', '#1f9d55'].map((c, i) => `<span class="sw${i === 0 ? ' on' : ''}" style="background:${c}"></span>`).join('')}<span class="ic" title="Another colour">${NF.plus}</span><span class="sep"></span>${[3, 5, 8].map((w, i) => `<span class="wd${i === 1 ? ' on' : ''}"><i style="width:${w}px;height:${w}px"></i></span>`).join('')}<span class="ic" title="Brush">${NF.pencil}</span><span class="sep"></span><span class="ic" title="Undo">${NF.undo}</span><span class="file">orchard-map.svg</span></div></div>`,
+        })}</div>`,
+)
+
+// ------------------------------------------------------------------------------
+// 10. The selection and block menus
+// ------------------------------------------------------------------------------
+
+const MENU_CSS = `.menu { position: absolute; padding: 4px; background: var(--ezco-mde-context-menu-bg); border: 1px solid var(--ezco-mde-context-menu-border); border-radius: 8px; box-shadow: var(--ezco-mde-chrome-shadow); z-index: 5; font-family: var(--ezco-mde-chrome-font); }
+.menu .sep { height: 1px; background: var(--ezco-mde-divider); margin: 4px 6px; }
+.menu .row .kbd { margin-left: auto; }
+.bar { position: absolute; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--ezco-mde-context-menu-bg); border: 1px solid var(--ezco-mde-context-menu-border); border-radius: 8px; box-shadow: var(--ezco-mde-chrome-shadow); z-index: 5; }
+.bar .b { width: 30px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; font-family: var(--cm-icon-font-family); font-size: 14px; color: var(--ezco-mde-fg); }
+.bar .b.is-focus { box-shadow: var(--ezco-mde-focus-ring) inset; }
+.bar .b.on { background: var(--ezco-mde-context-menu-item-bg-hover); }
+.bar .t { font: 400 12px/16px var(--ezco-mde-chrome-font); padding: 0 8px; height: 28px; display: inline-flex; align-items: center; border-radius: 5px; color: var(--ezco-mde-fg); }
+.bar .sep { width: 1px; height: 18px; background: var(--ezco-mde-divider); margin: 0 4px; }
+.note .sel { background: color-mix(in srgb, var(--ezco-mde-accent) 28%, transparent); }
+.pane { overflow: visible; }`
+const LIST_NOTE = NOTE.end.replace('<li>The long-handled loppers<ul><li>New blades ordered from <a>Hedgerow nursery</a></li></ul></li>', '<li>The <span class="sel">long-handled loppers</span><ul><li><span class="sel">New blades ordered from </span><a class="sel">Hedgerow nursery</a></li><li><span class="sel">Expected before the 30th</span></li></ul></li>')
+mock(
+    'selection-a',
+    'Selection menu A: a bar above the selection',
+    MENU_CSS,
+    usualHead() +
+        `<div class="body">${pane({ rail: '', note: LIST_NOTE })}<div class="bar" style="left:330px;top:150px"><span class="b is-focus" title="Bold Ctrl B">${NF.bold}</span><span class="b" title="Italic Ctrl I">${NF.italic}</span><span class="b" title="Strikethrough">${NF.strike}</span><span class="b" title="Code">${NF.code}</span><span class="b" title="Link Ctrl K">${NF.link}</span><span class="sep"></span><span class="t">Nested list ▾</span><span class="sep"></span><span class="b" title="Comment Ctrl Alt M">${NF.comment}</span><span class="b" title="More (Shift F10)">⋯</span></div>
+<div class="menu" style="left:470px;top:190px;width:230px">${['bullets', 'numbers', 'letters', 'tasks'].map((k, i) => `<div class="row${i === 0 ? ' is-active' : ''}">${glyph([NF.listul, NF.listol, NF.listol, NF.check][i])}<span class="name">Nested list to ${k}</span></div>`).join('')}<div class="sep"></div><div class="row">${glyph(NF.indent)}<span class="name">Indent</span><span class="kbd">Tab</span></div><div class="row">${glyph(NF.outdent)}<span class="name">Outdent</span><span class="kbd">Shift Tab</span></div></div></div>`,
+)
+mock(
+    'blockmenu-a',
+    'Block menu A: the system list, beside the block',
+    MENU_CSS,
+    usualHead() +
+        `<div class="body">${pane({ rail: '', note: NOTE.bramley })}<div class="menu" style="left:24px;top:80px;width:250px">
+<div class="row is-active">${glyph(NF.heading)}<span class="name">Turn into heading</span><span class="kbd">›</span></div>
+<div class="row">${glyph(NF.listul)}<span class="name">Turn into list</span><span class="kbd">›</span></div>
+<div class="row">${glyph(NF.quote)}<span class="name">Turn into quote or callout</span><span class="kbd">›</span></div>
+<div class="sep"></div>
+<div class="row">${glyph(NF.comment)}<span class="name">Comment</span><span class="kbd">Ctrl Alt M</span></div>
+<div class="row">${glyph(NF.fold)}<span class="name">Fold</span></div>
+<div class="row">${glyph(NF.copy)}<span class="name">Copy link to block</span></div>
+<div class="sep"></div>
+<div class="row danger">${glyph(NF.trash, 'danger')}<span class="name">Delete block</span><span class="kbd">Ctrl Shift K</span></div></div></div>`,
+)
+
+// ------------------------------------------------------------------------------
+// 11. Dialogs: the palette, a confirmation, sharing
+// ------------------------------------------------------------------------------
+
+const PAL_CSS = `.pal { position: absolute; left: 80px; top: 34px; width: 540px; padding: 4px; background: var(--ezco-mde-context-menu-bg); border: 1px solid var(--ezco-mde-context-menu-border); border-radius: 0 8px 8px 8px; box-shadow: var(--ezco-mde-chrome-shadow); z-index: 5; font-family: var(--ezco-mde-chrome-font); }
+.pal .two { height: auto; min-height: 44px; flex-direction: column; align-items: stretch; justify-content: center; gap: 0; white-space: normal; padding-top: 5px; padding-bottom: 5px; }
+.pal .two .top { display: flex; gap: 8px; align-items: baseline; }
+.pal .two .passage { font-size: 14px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ezco-mde-ink-muted); }
+.pal .two.is-active .passage { color: rgba(255,255,255,.85); }
+.pal .two .passage b { color: var(--ezco-mde-fg); }
+.pal .two.is-active .passage b { color: #fff; }
+.pal .sep { height: 1px; background: var(--ezco-mde-divider); margin: 4px 6px; }
+.pal .cap { font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); padding: 6px 8px 2px; }
+.pal .row .kbd { margin-left: auto; }
+.pane { overflow: visible; }
+@media (max-width: 760px) { .pal { width: calc(100vw - 100px); } }`
+mock(
+    'palette-a',
+    'The palette A: names and what they say',
+    PAL_CSS,
+    titleRow([tabs([`<div class="tab is-shown" style="min-width:200px">${glyph(NF.search)}<span class="name">prun</span></div>`, tab('Inbox')])]) +
+        `<div class="pal">
+<div class="row two is-active"><div class="top"><b>Pruning plan</b><span class="meta">garden</span><span class="spacer"></span><span class="meta">open</span></div><div class="passage"><b>Prun</b>ing plan, winter 2026</div></div>
+<div class="row two"><div class="top"><b>Pruning tools</b><span class="meta">not written</span><span class="spacer"></span><span class="meta">Enter makes it</span></div><div class="passage">Linked from <b>Prun</b>ing plan</div></div>
+<div class="row two"><div class="top"><b>Inbox</b><span class="spacer"></span></div><div class="passage">Finish the <b>Prun</b>ing plan before the frost</div></div>
+<div class="row muted"><span class="name">6 more notes mention “prun”</span><span class="kbd">↓</span></div>
+<div class="sep"></div>
+<div class="cap">Commands</div>
+<div class="row">${glyph(NF.plus)}<span class="name">New note “prun”</span><span class="kbd">Ctrl Enter</span></div>
+<div class="row">${glyph(NF.pencil)}<span class="name">Rename this note to “prun”</span></div>
+</div><div class="body">${pane({ rail: '', note: NOTE.top })}</div>`,
+)
+mock(
+    'confirm-a',
+    'A confirmation A: the act named in red, No first',
+    PAL_CSS + `.ask { padding: 8px 8px 6px; font: 400 13px/18px var(--ezco-mde-chrome-font); } .ask b { font-weight: 600; }`,
+    titleRow([tabs([`<div class="tab is-shown" style="min-width:200px">${glyph(NF.trash)}<span class="name">Delete?</span></div>`, tab('Inbox')])]) +
+        `<div class="pal" style="width:400px"><div class="ask">Delete <b>Soil tests</b> (garden)? Two notes link to it; the links will lead nowhere.</div>
+<div class="row is-focus"><span class="name">Keep it</span><span class="kbd">Esc</span></div>
+<div class="row danger">${glyph(NF.trash, 'danger')}<span class="name">Delete “Soil tests”</span><span class="kbd">Ctrl Enter</span></div></div>
+<div class="body">${pane({ rail: '', note: NOTE.top })}</div>`,
+)
+mock(
+    'share-a',
+    "Sharing A: choices as the system's rows",
+    `.dlg { position: absolute; left: 50%; top: 60px; transform: translateX(-50%); width: 360px; padding: 6px; background: var(--ezco-mde-context-menu-bg); border: 1px solid var(--ezco-mde-context-menu-border); border-radius: 10px; box-shadow: var(--ezco-mde-chrome-shadow); font-family: var(--ezco-mde-chrome-font); z-index: 5; }
+.dlg .t { font: 600 13px/18px var(--ezco-mde-chrome-font); padding: 8px 8px 2px; }
+.dlg .cap { font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); padding: 8px 8px 2px; }
+.dlg .radio { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--ezco-mde-ink-muted); flex: none; box-sizing: border-box; }
+.dlg .radio.on { border: 4.5px solid var(--ezco-mde-accent-strong); }
+.dlg .row { height: auto; min-height: 28px; align-items: flex-start; padding-top: 5px; padding-bottom: 5px; white-space: normal; }
+.dlg .row .radio { margin-top: 2px; }
+.dlg .row .d { display: block; font: 400 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); }
+.dlg .acts { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 8px 6px; border-top: 1px solid var(--ezco-mde-divider); margin-top: 6px; }`,
+    usualHead() +
+        `<div class="dlg"><div class="t">Share “Pruning plan”</div>
+<div class="cap">What</div>
+<div class="row is-focus"><span class="radio on"></span><span>This note<span class="d">Only this note and its comments</span></span></div>
+<div class="row"><span class="radio"></span><span>With the notes it links to<span class="d">6 notes</span></span></div>
+<div class="row"><span class="radio"></span><span>The whole vault<span class="d">40 notes</span></span></div>
+<div class="cap">Who may</div>
+<div class="row"><span class="radio on"></span><span>Read</span></div>
+<div class="row"><span class="radio"></span><span>Comment and suggest</span></div>
+<div class="row"><span class="radio"></span><span>Edit</span></div>
+<div class="acts"><button class="btn quiet">Cancel</button><button class="btn primary">Make the link</button></div></div>
+<div class="body">${pane({ rail: '', note: NOTE.top })}</div>`,
 )
 
 for (const [name, html] of Object.entries(MOCKS)) fs.writeFileSync(path.join(here, `${name}.html`), html)

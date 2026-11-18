@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>The overview A: a new tab shows the vault</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="frame.css"><link rel="stylesheet" href="system.css">
+<style>
+.tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; }
+.tab { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px 6px 0 0; font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); white-space: nowrap; min-width: 0; max-width: 200px; border: 1px solid transparent; border-bottom: 0; position: relative; }
+.tab .name { overflow: hidden; text-overflow: ellipsis; }
+.tab .x { font-family: var(--cm-icon-font-family); font-size: 11px; color: var(--ezco-mde-ink-muted); width: 14px; text-align: center; visibility: hidden; }
+.tab.is-hover { background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg); }
+.tab.is-hover .x, .tab.is-shown .x { visibility: visible; }
+.tab.is-shown { color: var(--ezco-mde-fg); background: var(--ezco-mde-bg); border-color: var(--ezco-mde-divider); margin-bottom: -1px; height: 29px; }
+.pane-head.is-focused .tab.is-shown::before { content: ''; position: absolute; left: -1px; right: -1px; top: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--ezco-mde-accent); }
+.tab .dir { color: var(--ezco-mde-ink-muted); }
+.tab-add { height: 28px; width: 28px; display: inline-flex; align-items: center; justify-content: center; font-family: var(--cm-icon-font-family); font-size: 12px; color: var(--ezco-mde-ink-muted); flex: none; }
+.ov { max-width: 760px; margin: 40px auto 0; font-family: var(--ezco-mde-chrome-font); width: 100%; padding: 0 24px; }
+.ov .find { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border: 1px solid var(--ezco-mde-divider); border-radius: 8px; font: 400 15px/20px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); box-shadow: var(--ezco-mde-focus-ring); }
+.ov .grp { font: 600 12px/16px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); margin: 22px 0 6px; }
+.ov .two { height: auto; min-height: 44px; flex-direction: column; align-items: stretch; justify-content: center; gap: 0; white-space: normal; padding-top: 5px; padding-bottom: 5px; }
+.ov .two .top { display: flex; gap: 8px; align-items: baseline; }
+.ov .two .top b { font-weight: 600; }
+.ov .two .passage { font-size: 14px; line-height: 20px; color: var(--ezco-mde-ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov .folders { display: flex; flex-wrap: wrap; gap: 6px; }
+.ov .folders span { font: 400 13px/18px var(--ezco-mde-chrome-font); padding: 4px 10px; border-radius: 14px; box-shadow: 0 0 0 1px var(--ezco-mde-divider); }
+.ov .folders span i { font-style: normal; color: var(--ezco-mde-ink-muted); margin-left: 4px; }</style></head>
+<body><div class="win"><div class="head"><div class="lights"><i></i><i></i><i></i></div><div class="panes-head"><div class="pane-head is-focused"><div class="tabs"><div class="tab"><span class="name">Pruning plan</span><span class="x"></span></div><div class="tab is-shown"><span class="name">New tab</span><span class="x"></span></div><span class="tab-add"></span></div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div><div class="body"><div class="ov"><div class="find"><span class="glyph" aria-hidden="true"></span> Find or make a note <span class="spacer"></span><span class="kbd">Ctrl P</span></div>
+<div class="grp">Recent</div>
+<div class="row two is-hover"><div class="top"><b>Pruning plan</b><span class="meta">garden</span><span class="spacer"></span><span class="meta">yesterday</span></div><div class="passage">The orchard needs a proper winter prune this year.</div></div><div class="row two"><div class="top"><b>Notes from Ruth</b><span class="meta">writing</span><span class="spacer"></span><span class="meta">yesterday</span></div><div class="passage">She read the Pruning plan and wants the ladder section first.</div></div><div class="row two"><div class="top"><b>Tuesday 18 November</b><span class="meta">journal / 2026</span><span class="spacer"></span><span class="meta">today</span></div><div class="passage">Frost forecast for Thursday.</div></div><div class="row two"><div class="top"><b>Soil tests</b><span class="meta">garden</span><span class="spacer"></span><span class="meta">3 days ago</span></div><div class="passage">pH 6.4 by the gate, 6.9 under the walnut.</div></div>
+<div class="grp">Folders</div>
+<div class="folders"><span>garden<i>13</i></span><span>journal<i>8</i></span><span>writing<i>9</i></span><span>people<i>3</i></span><span>meetings<i>2</i></span><span>recipes<i>1</i></span><span>templates<i>2</i></span></div>
+<div class="grp">Start</div>
+<div class="row"><span class="glyph" aria-hidden="true"></span><span class="name">New note</span><span class="spacer"></span><span class="kbd">Ctrl N</span></div>
+<div class="row"><span class="glyph" aria-hidden="true"></span><span class="name">Import files or a folder</span></div>
+<div class="row"><span class="glyph" aria-hidden="true"></span><span class="name">Settings</span></div>
+</div></div></div></body></html>
