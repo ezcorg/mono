@@ -135,6 +135,9 @@ pub struct ModelResolution {
     pub model: String,
     /// Whether that is from the stored rubric (else the default).
     pub configured: bool,
+    /// The stored rubric does not parse (`model` is then the default,
+    /// whatever `model` holds): the tray says so.
+    pub unparsed: bool,
     /// The configured inference backend serving it, and its kind
     /// (`anthropic`): `None` when no backend lists the model, in which case
     /// every annotate call fails at inference.
@@ -161,10 +164,15 @@ pub async fn resolve_model(
             }
         }
     }
-    let configured = settings.iter().any(|(n, v)| {
-        n == "model" && matches!(v, rubric::Setting::Text(t) if !t.trim().is_empty())
-    });
-    let model = rubric::Rubric::from_settings(&settings)
+    let parsed = rubric::Rubric::from_settings(&settings);
+    // A rubric stored but not parsing leaves the annotator with none: what
+    // is shown is the default, not the stored `model` (host B 5).
+    let unparsed = !settings.is_empty() && parsed.is_err();
+    let configured = parsed.is_ok()
+        && settings.iter().any(|(n, v)| {
+            n == "model" && matches!(v, rubric::Setting::Text(t) if !t.trim().is_empty())
+        });
+    let model = parsed
         .map(|r| r.model)
         .unwrap_or_else(|_| rubric::DEFAULT_MODEL.to_string());
     ModelResolution {
@@ -174,6 +182,7 @@ pub async fn resolve_model(
         offered: providers.models(),
         model,
         configured,
+        unparsed,
     }
 }
 
@@ -731,5 +740,36 @@ mod model_tests {
             got.provider,
             Some(("local".to_string(), "echo".to_string()))
         );
+    }
+
+    /// Host B 5: a stored rubric that does not parse leaves the default
+    /// model in force; it is not "its `model` setting".
+    #[tokio::test]
+    async fn an_unparsable_rubric_is_not_its_model_setting() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = ezdb::KeySource::File(dir.path().join("k"));
+        let store = crate::store::Store::open_with(dir.path().join("icanhaz.db"), &source)
+            .await
+            .expect("a store");
+        let text = |name: &str, v: &str| crate::configuration::UserInput {
+            name: name.into(),
+            value: Value::Str(v.into()),
+        };
+        declared()
+            .set(
+                &store,
+                crate::configuration::SINGLE,
+                &[
+                    text("model", "echo-large"),
+                    text("labels", "no colon on this line\n"),
+                ],
+            )
+            .await
+            .expect("saved");
+        let providers = Providers::new(vec![backend("local", &["echo-large"])], None);
+        let got = resolve_model(Some(&store), &providers).await;
+        assert_eq!(got.model, rubric::DEFAULT_MODEL);
+        assert!(!got.configured);
+        assert!(got.unparsed);
     }
 }

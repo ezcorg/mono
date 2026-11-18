@@ -115,7 +115,16 @@ export type ConfigurationView = {
 };
 type SiteView = { origin: string; kinds: string[] };
 /** Mirrors `icanhaz_host::annotate::ModelResolution`: the model annotate asks and who serves it. */
-type ModelResolution = { model: string; configured: boolean; provider: [string, string] | null; offered: [string, string][] };
+type ModelResolution = {
+  model: string;
+  configured: boolean;
+  /** The stored rubric does not parse: the model shown is the default. */
+  unparsed: boolean;
+  provider: [string, string] | null;
+  offered: [string, string][];
+};
+/** "an annotate", "a filesystem": the article by the word's first sound (its first letter, here). */
+const article = (word: string) => `${/^[aeiou]/i.test(word) ? "an" : "a"} ${word}`;
 
 type Provenance = { source: string; revision: string | null; build: string | null; builder: string | null };
 type ComponentInfo = {
@@ -451,7 +460,7 @@ export function App() {
                       <For each={c().relies_on}>
                         {(r) => <button class="link" onClick={() => setPage({ view: "capability", id: r })}>{capIcon(r)} {r}</button>}
                       </For>
-                      <span class="dim"> · asks its questions through it, under its own grant of it</span>
+                      <span class="dim"> · asks its questions through it</span>
                     </div>
                   </Show>
                   <Show when={c().used_by.length > 0}>
@@ -467,12 +476,21 @@ export function App() {
                       <>
                         <div>
                           <span class="dim">model</span> <code>{m().model}</code>{" "}
-                          <span class="dim">({m().configured ? "its `model` setting" : "the default; not set up yet"})</span>
+                          <span class="dim">
+                            (
+                            {m().configured
+                              ? "its `model` setting"
+                              : m().unparsed
+                                ? "the default: the stored rubric does not parse"
+                                : "the default; not set up yet"}
+                            )
+                          </span>
                         </div>
                         <Show
                           when={m().provider}
                           fallback={
                             <div class="warn">
+                              warning:{" "}
                               {m().offered.length === 0
                                 ? "inference has no backend configured: every call this makes will fail until one is added."
                                 : `no inference backend serves ${m().model}: every call this makes will fail. Set \`model\` below to one inference offers (${[...new Set(m().offered.map(([, model]) => model))].join(", ")}), or add a backend that serves it.`}
@@ -481,7 +499,11 @@ export function App() {
                         >
                           {(p) => (
                             <div>
-                              <span class="dim">served by</span> inference's backend <b>{p()[0]}</b> <span class="dim">({p()[1]})</span>
+                              <span class="dim">served by</span>{" "}
+                              <button class="link" onClick={() => setPage({ view: "capability", id: "inference" })}>
+                                inference's backend <b>{p()[0]}</b>
+                              </button>{" "}
+                              <span class="dim">({p()[1]})</span>
                             </div>
                           )}
                         </Show>
@@ -491,7 +513,7 @@ export function App() {
                 </div>
               </Show>
               <div class="section-label">interfaces</div>
-              <p class="dim small">// what a page or component talks to when it holds a {c().granted_as ?? c().id} grant</p>
+              <p class="dim small">// what a page or component talks to when it holds {article(c().granted_as ?? c().id)} grant</p>
               <For each={c().interfaces} fallback={<p class="empty small">No component in the store serves this kind yet.</p>}>
                 {(i) => <div class="row sub"><code class="grow">{i}</code></div>}
               </For>
@@ -515,7 +537,6 @@ export function App() {
                 {(cfg) => (
                   <>
                     <div class="section-label">settings</div>
-                    <Show when={cfg().description}>{(d) => <p class="dim small">// {d()}</p>}</Show>
                     <ConfigurationPanel cfg={cfg()} onChanged={refresh} />
                   </>
                 )}
@@ -752,7 +773,7 @@ function ProviderLine(props: { c: CapabilityView }) {
   return (
     <Show
       when={first()}
-      fallback={<div class="provider warn">no provider installed: a grant of it could not be served</div>}
+      fallback={<div class="provider warn">warning: no provider installed: a grant of it could not be served</div>}
     >
       {(p) => (
         <div class="provider dim">
@@ -1554,7 +1575,10 @@ const CSS = `
   --bg: Canvas;
   --accent: #3fb950;
   --danger: #f85149;
-  --warn: #d29922;
+  /* Amber that reads on its background: 5.9:1 on white, 5.3:1 on a row's
+     panel in light mode (host B 5; #d29922 was 2.5:1); the lighter one on
+     dark, 6.6:1. */
+  --warn: light-dark(#8a5a00, #d29922);
   --border: color-mix(in srgb, CanvasText 22%, transparent);
   --panel: color-mix(in srgb, CanvasText 5%, Canvas);
   --inset: color-mix(in srgb, CanvasText 9%, transparent);
