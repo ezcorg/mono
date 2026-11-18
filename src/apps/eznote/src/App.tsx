@@ -164,7 +164,20 @@ function App() {
     // The row moves the window where no control is (window-chrome.tsx).
     const win = getCurrentWindow();
     // `plain`: the panes' scrollers clear of the window's resize edge.
-    if (DECORATIONS?.mode === "plain") stopEdge = resizeEdge(app);
+    if (DECORATIONS?.mode === "plain") {
+      stopEdge = resizeEdge(app);
+      // Maximized or fullscreen, the resize zone is off (Tauri's handler
+      // and tao's skip a maximized window; a fullscreen one has no edge):
+      // `is-filled` gives the panes' scrollers the edge back (m104 H7).
+      const win = getCurrentWindow();
+      const filled = () =>
+        void Promise.all([win.isMaximized(), win.isFullscreen()]).then(
+          ([maximized, fullscreen]) => app.classList.toggle("is-filled", maximized || fullscreen),
+          () => {},
+        );
+      filled();
+      unlistenWindow.push(await win.onResized(filled));
+    }
     // A press still asks to move the window in a tiling session (a
     // floating window moves; the compositor ignores it for a tiled one),
     // but a double press maximizes nothing there.

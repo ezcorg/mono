@@ -558,4 +558,29 @@ describe("eznote's title row", () => {
     }
     expect(found).toEqual([]);
   });
+
+  // m104 H7: maximized or fullscreen, Tauri's resize zone is off, so the
+  // panes' scrollers stand at the window's edge again (the app marks the
+  // window `is-filled` then): no margin left at the screen's edge.
+  it("leaves the edge panes' scrollers at the edge when the window is maximized or fullscreen", async () => {
+    const note = Array.from({ length: 80 }, (_, i) => `A line of the note, the ${i + 1}th.`).join("\n\n");
+    document.documentElement.classList.add("is-linux-plain");
+    const { app } = await windowWith(900, [["a.md"]], false, { mode: "plain", layout: UBUNTU }, note);
+    const stop = resizeEdge(app);
+    try {
+      const body = () => app.querySelector<HTMLElement>('.ezco-mde-pane[data-edges~="end"] > .ezco-mde-pane-body')!.getBoundingClientRect();
+      const win = app.getBoundingClientRect();
+      expect(win.right - body().right).toBeCloseTo(5, 1);
+      app.classList.add("is-filled");
+      await still(app);
+      expect(body().right).toBeCloseTo(win.right, 1);
+      expect(body().bottom).toBeCloseTo(win.bottom, 1);
+      app.classList.remove("is-filled");
+      await still(app);
+      expect(win.right - body().right).toBeCloseTo(5, 1);
+    } finally {
+      stop();
+      document.documentElement.classList.remove("is-linux-plain");
+    }
+  });
 });

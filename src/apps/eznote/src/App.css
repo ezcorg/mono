@@ -300,11 +300,13 @@ body {
    `resizeEdge`). The panes on the window's end and bottom edges keep their
    scrollers out of that strip, so a press on a scrollbar scrolls; the
    strip itself still resizes. The heads stay full width (nothing in them
-   takes a press at the very edge but the row's empty part). */
-:root.is-linux-plain .ezco-mde-workspace .ezco-mde-pane[data-edges~="end"] > .ezco-mde-pane-body {
+   takes a press at the very edge but the row's empty part). Maximized or
+   fullscreen (`.app.is-filled`, kept by App.tsx), Tauri's resize zone is
+   off, and the scrollers stand at the edge again (m104 H7). */
+:root.is-linux-plain .app:not(.is-filled) .ezco-mde-workspace .ezco-mde-pane[data-edges~="end"] > .ezco-mde-pane-body {
   margin-right: var(--eznote-resize-edge, 5px);
 }
-:root.is-linux-plain .ezco-mde-workspace .ezco-mde-pane[data-edges~="bottom"] > .ezco-mde-pane-body {
+:root.is-linux-plain .app:not(.is-filled) .ezco-mde-workspace .ezco-mde-pane[data-edges~="bottom"] > .ezco-mde-pane-body {
   margin-bottom: var(--eznote-resize-edge, 5px);
 }
 
