@@ -336,7 +336,16 @@ with no provider key in their environment: `check-icanhaz.sh` 524
 passed, `check-witmproxy.sh` 1166 (with its packaged check),
 `check-ytfilter.sh` 78: in the A5 builder's worktree on that code
 (icanhaz's and ytfilter's one commit before the last, which touched
-witmproxy alone). LAST_GATES_PLACEHOLDER
+witmproxy alone). In the main checkout on the same
+code: `check-noshorts.sh` (45 passed) and `check-tray.sh` (12 crate
+tests, 3 DOM tests). And once more from a clean clone at another path,
+with a target directory of its own: `check-release.sh --bundles
+deb,rpm` passed in 30.5 minutes (the wasm guests 133 s, `witm` 510 s,
+`icanhazd` and `icanhaz` 341 s, the tray 646 s, eznote 183 s; each
+binary started; both windows up) and left `git status --porcelain`
+empty. The editor's and eznote's suites last ran on their own fix
+round's code (unchanged since): `pane-bar` 16, file tree 17, the
+selection menu 25, eznote `test:all` 3 and 11, and by the final pass.
 
 ## Mission 7 (2026-11-16): the follow-up
 
