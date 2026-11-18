@@ -304,8 +304,14 @@ suites last ran on their own last change (eznote `test:all` 3 and 21
 after m104 H7; the `tabs-2` scenarios in both engines; the editor's
 typecheck). The release gate: from a clean clone at `8234f51c` by the
 final pass (above), `--only eznote` and `--only tray` on the builders'
-last commits, and once more from a clean clone of the final tip
-(the line below).
+last commits, and **once more from a clean clone of the final code**
+(`25e4c7cf`, the wRPC submodule by the corrected recipe, `pnpm install
+--frozen-lockfile`, a target directory of its own, 11:14Z to 11:46Z):
+`check-release.sh --bundles deb,rpm` passed: "the 4 bundles the builds
+reported are all there", "all built, every bundle there; the tree is
+clean", and the new line for this host: "on NixOS, 5 of these binaries
+link the Nix store: their bundles are for this machine only; the ones
+to ship come from the container route".
 
 ### An offer beside the branch: `agent/panes-2026-11-18` (not part of it)
 
