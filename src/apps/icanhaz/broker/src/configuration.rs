@@ -356,6 +356,20 @@ impl Declared {
                     field.name
                 );
             }
+            // Any other control character in a single-line text or secret
+            // (an escape sequence, a tab, a NUL) is refused too (host B 2):
+            // it would reach a terminal, a header or a log as it is.
+            if !field.multiline
+                && input
+                    .value
+                    .text()
+                    .is_some_and(|t| t.chars().any(char::is_control))
+            {
+                bail!(
+                    "`{}` is one line of text, and the value given holds a control character",
+                    field.name
+                );
+            }
             if field.multiline && input.value.text().is_some_and(|t| t.len() > MAX_MULTILINE) {
                 bail!(
                     "`{}` is longer than {} KiB",
@@ -850,6 +864,14 @@ mod tests {
             err.to_string().contains("`key` is one line") && !err.to_string().contains("sk-secret"),
             "{err}"
         );
+        // Host B 2: any control character, not only a line break.
+        for bad in ["http://x\u{1b}[31m", "http://x\ty", "http://x\u{0}"] {
+            let err = schema
+                .set(&store, "a", &[input("url", Value::Str(bad.into()))])
+                .await
+                .expect_err("a control character");
+            assert!(err.to_string().contains("control character"), "{err}");
+        }
         schema
             .set(
                 &store,
