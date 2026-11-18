@@ -443,6 +443,15 @@ the fix round: **a tap on a pane tab's × did not close it** (finding
 8's guard counted only a pointer's move; a touch has none), `d7bf8561`,
 with a touch-press test.
 
+**Comments A's reader** (a third fresh reader, from the shots and a
+walk of the demo, 13:58Z: "I'd take Comments A after two fixes"; the
+keys work as built) found: under 600px a thread stood fully open as
+separate boxes under its paragraph; React at rest read as a stray dot;
+the first Tab did not scroll the card into view; the card's accessible
+name still said "@"; Tab past the last card left the page; the keys'
+"after" shots predated the cards' commit. Its round is the branch's
+last work: `built.md` there says where each went.
+
 **Gates there.** After Comments A (`4133bd05`): the comments', the
 shortcuts' and the settings' suites and `visible.test.ts`, 114 passed
 and 1 expected fail; typecheck clean. After the leftovers' round
