@@ -130,7 +130,65 @@ pub async fn resolve(search: &Search<'_>) -> Result<Resolution> {
     // symlink to the home finds what the plain spelling recorded.
     let url = format!("unix:{}", socket.display());
     let pins = PinFile::new(search.instance_root, &url).context("open witmproxy's pins")?;
-    if let Some(identity) = pins.recorded().context("read the recorded pin")? {
+    // A home (or an ancestor of it, as spelled) that is a symlink whose
+    // target is missing (an unmounted volume) changes the canonical
+    // spelling the pin is keyed by (critique A 3): the pin is looked up
+    // under the spelling it was recorded with (the links followed by
+    // reading them), and the dangling link is a doubt, an outage, never a
+    // reason to start a child.
+    let dangling = dangling_link(search.home);
+    let recorded = match pins.recorded().context("read the recorded pin")? {
+        Some(identity) => Some(identity),
+        None if dangling.is_some() => {
+            let spelled = icanhaz_client::home::socket_in(&followed(search.home));
+            PinFile::new(search.instance_root, &format!("unix:{}", spelled.display()))
+                .context("open witmproxy's pins under the followed spelling")?
+                .recorded()
+                .context("read the pin under the followed spelling")?
+        }
+        None => None,
+    };
+    if let (Some(link), Some(identity)) = (&dangling, recorded) {
+        return Ok(Resolution {
+            to: Resolved::UserDaemon {
+                socket: socket.clone(),
+                recorded: true,
+            },
+            reason: format!(
+                "this data directory bound to the user's daemon at {} before (its pin {} is \
+                 recorded in {PINS_FILE}); its home cannot be reached now",
+                socket.display(),
+                icanhaz_client::session::fingerprint(&identity)
+            ),
+            warnings: vec![format!(
+                "icanhaz: the user's daemon's home {} goes through {}, a symlink that does not \
+                 resolve (an unmounted volume?): an outage, as when the daemon is not running; \
+                 whether it is still installed is not asked",
+                search.home.display(),
+                link.display()
+            )],
+            // The pin found under the followed spelling is what the session
+            // will trust when the home is back.
+            identity: Some(identity),
+            gone: None,
+        });
+    }
+    if let Some(link) = &dangling {
+        // Nothing recorded under any spelling: no binding to keep; said.
+        let warnings = vec![format!(
+            "icanhaz: the icanhaz home {} goes through {}, a symlink that does not resolve: not \
+             trusted. witmproxy goes on as if there were no user's daemon",
+            search.home.display(),
+            link.display()
+        )];
+        return without_user_daemon(
+            search,
+            "the icanhaz home goes through a dangling symlink".to_string(),
+            warnings,
+        )
+        .context("resolve the rest of the table");
+    }
+    if let Some(identity) = recorded {
         // Bound before: that daemon, running or not (an outage), unless it
         // is no longer installed. Asked only when its socket does not
         // answer (no socket, or a stale one), and decided by the home
@@ -374,6 +432,55 @@ async fn probe(home: &Path, socket: &Path) -> Probe {
         )),
         Err(err) => Probe::Untrusted(format!("its peer cannot be identified ({err})")),
     }
+}
+
+/// The first of `path` and its ancestors (as spelled) that is a symlink
+/// whose target does not exist, if any.
+fn dangling_link(path: &Path) -> Option<PathBuf> {
+    path.ancestors()
+        .filter(|p| !p.as_os_str().is_empty())
+        .find(|p| {
+            std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+                && std::fs::metadata(p).is_err()
+        })
+        .map(Path::to_path_buf)
+}
+
+/// `path` with its symlinks followed by reading them (not by resolving the
+/// target, which may be missing), `..` taken lexically: the spelling
+/// `canonicalize` gave while the target was there, for a target that has
+/// no links of its own. At most 40 links.
+fn followed(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    let mut pending: Vec<std::ffi::OsString> = path
+        .components()
+        .rev()
+        .map(|c| c.as_os_str().to_owned())
+        .collect();
+    let mut links = 0;
+    while let Some(part) = pending.pop() {
+        match Path::new(&part).components().next() {
+            Some(std::path::Component::RootDir) => out = PathBuf::from("/"),
+            Some(std::path::Component::ParentDir) => {
+                out.pop();
+            }
+            Some(std::path::Component::CurDir) | None => {}
+            Some(_) => {
+                let next = out.join(&part);
+                match std::fs::read_link(&next) {
+                    Ok(target) if links < 40 => {
+                        links += 1;
+                        if target.is_absolute() {
+                            out = PathBuf::from("/");
+                        }
+                        pending.extend(target.components().rev().map(|c| c.as_os_str().to_owned()));
+                    }
+                    _ => out = next,
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Whether something accepts a connection on `socket` within

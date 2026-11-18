@@ -1090,3 +1090,45 @@ async fn a_command_does_not_step_down() {
     assert_eq!(pin_of(&root, &home), Some(identity));
     assert_eq!(saved_rows(&db).await, saved);
 }
+
+/// Critique A 3: a home that is a symlink whose target is missing (an
+/// unmounted volume) changes the spelling the pin is keyed by. It used to
+/// find no pin, probe "absent" and start a child with no word (whose
+/// mirror then discards the saved grants as another daemon's). Now the
+/// pin is looked up under the spelling it was recorded with too, and the
+/// dangling link is a doubt: an outage, said, no child.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_home_behind_a_dangling_symlink_is_an_outage_not_a_child() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    let volume = dir.path().join("volume");
+    std::fs::create_dir_all(volume.join("home")).expect("the volume's home");
+    let link = dir.path().join("home");
+    std::os::unix::fs::symlink(volume.join("home"), &link).expect("a symlink");
+    std::fs::create_dir_all(&root).expect("root");
+    let identity = ezcap::Keypair::generate().expect("a key").public();
+    let url = format!("unix:{}", icanhaz_client::home::socket_in(&link).display());
+    icanhaz::PinFile::new(&root, &url)
+        .expect("pins")
+        .set(&identity)
+        .expect("pinned while mounted");
+    std::fs::remove_dir_all(&volume).expect("unmounted");
+    let running = icanhaz::start_with(&auto(Some(icanhazd())), &root, &at(&link))
+        .await
+        .expect("an outage is not a failed start")
+        .expect("not none");
+    let resolution = running.resolution.clone().expect("auto");
+    assert!(
+        matches!(resolution.to, Resolved::UserDaemon { recorded: true, .. }),
+        "{resolution:?}"
+    );
+    assert!(running.daemon.is_none(), "no child");
+    assert!(
+        resolution
+            .warnings
+            .iter()
+            .any(|w| w.contains("does not resolve")),
+        "said: {resolution:?}"
+    );
+}
