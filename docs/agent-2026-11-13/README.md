@@ -351,6 +351,12 @@ read by a fresh reader from its shots.
   the outline one Tab stop with arrows, its current row following each
   pane's own scroll (it had marked the window's last heading); the two
   lists scroll apart; a narrow layout.
+- **The strip's keys** (2.3): one Tab stop, arrows from the field's
+  ends, Home and End, Delete with the focus kept, Escape to the note;
+  Tab out closes the field's list; the strip keeps still when the field
+  takes the focus and after a close by the pointer; a tap on a tab's ×
+  closes it; the focus order across two panes, by Tab and by the
+  pointer, is held by a test (it passed as written).
 - Comment documents no longer appear among the backlinks or in the
   palette.
 - **Comments A** (the build brief's first "then, shorter" pick; a
@@ -389,12 +395,6 @@ read by a fresh reader from its shots.
   word, the tab's glyph, then "+" (the count is then named "N more
   tabs, new tab"); at 480 in a split the panes read "Soil te…" and
   "Note…". [The floor is a token still at four characters.]
-- **The strip's keys** (2.3): one Tab stop, arrows from the field's
-  ends, Home and End, Delete with the focus kept, Escape to the note;
-  Tab out closes the field's list; the strip keeps still when the field
-  takes the focus and after a close by the pointer; the focus order
-  across two panes, by Tab and by the pointer, is held by a test (it
-  passed as written: nothing to fix). **Finished** since the leftovers.
 - **Links B** (a third, fresh builder; `94f8bf47`, `fae054ad`,
   `33046042`): the links panel opens closed as one summary row ("5
   notes link here · 2 not written", a button with `aria-expanded`, the
