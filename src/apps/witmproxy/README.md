@@ -470,10 +470,10 @@ storage-holding plugin's storage; witmproxy answers at most 64 of its
 calls at once and refuses parameters past 4 MiB. From the command line:
 
 ```sh
-witm icanhaz witmproxy plugins                                       # the same, against this instance's daemon
-icanhaz witmproxy plugins --daemon unix:<dir>/icanhazd.sock          # one JSON line each, with its `subject`
-icanhaz witmproxy storage keys --plugin <subject> seen/ --daemon …   # one key a line, as a JSON string
-icanhaz witmproxy storage get  --plugin <subject> seen/a --daemon …  # the value's bytes
+witm host plugins                                                    # the same, against this instance's daemon
+witm host plugins --daemon unix:<dir>/icanhazd.sock                  # one JSON line each, with its `subject`
+witm host storage keys --plugin <subject> seen/ --daemon …           # one key a line, as a JSON string
+witm host storage get  --plugin <subject> seen/a --daemon …          # the value's bytes
 ```
 
 witmproxy saves its copy in its database: a start with the daemon away

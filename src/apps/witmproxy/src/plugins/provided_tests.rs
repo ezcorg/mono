@@ -609,17 +609,13 @@ async fn a_one_off_command_leaves_the_route_with_the_proxy() {
     daemon.stop().await;
 }
 
-/// The second client as a person uses it: the `icanhaz` command line,
-/// against a daemon somebody else runs (here with consent `auto`, the
-/// human saying yes), reading what the plugin wrote.
+/// The second client as a person uses it: `witm host` (it was `icanhaz
+/// witmproxy` before mission 8), against a daemon somebody else runs (here
+/// with consent `auto`, the human saying yes), reading what the plugin
+/// wrote. In process: the command's own `call`.
 #[tokio::test]
 async fn the_command_line_reads_a_plugins_storage_through_the_daemon() {
-    let icanhaz_bin = super::modes_tests::icanhazd().with_file_name("icanhaz");
-    assert!(
-        icanhaz_bin.is_file(),
-        "{} is missing: `cargo build -p icanhaz-host --bin icanhaz`",
-        icanhaz_bin.display()
-    );
+    use crate::cli::host::{Call, call};
     let _ = rustls::crypto::ring::default_provider().install_default();
     let under = under_remote().await;
     let (ca, config) = create_ca_and_config().await;
@@ -643,22 +639,20 @@ async fn the_command_line_reads_a_plugins_storage_through_the_daemon() {
     let ws = format!("ws://{}", under.ws.expect("a WebSocket"));
     // Awaited, never waited on: witmproxy answers on this runtime, so a
     // blocking wait here would stall the very call it waits for.
-    let run = async |args: &[&str]| {
-        let out = tokio::process::Command::new(&icanhaz_bin)
-            .args(["witmproxy"])
-            .args(args)
-            .args(["--daemon", &ws])
-            .env("HOME", "/nonexistent")
-            .output()
-            .await
-            .expect("run icanhaz");
+    let run = async |c: Call, allow: &str| {
+        let mut out = Vec::new();
+        let res = call(&ws, &c, allow, &mut out).await;
         (
-            out.status.success(),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
+            res.is_ok(),
+            String::from_utf8_lossy(&out).into_owned(),
+            res.err().map(|e| format!("{e:#}")).unwrap_or_default(),
         )
     };
-    let (ok, out, err) = run(&["storage", "get", "--plugin", &subject, "seen/cli"]).await;
+    let get = |key: &str| Call::Get {
+        plugin: subject.clone(),
+        key: key.to_string(),
+    };
+    let (ok, out, err) = run(get("seen/cli"), "true").await;
     assert!(ok, "{err}");
     assert_eq!(out, "1");
     // A key the plugin wrote with a newline and a terminal escape in it is
@@ -670,23 +664,21 @@ async fn the_command_line_reads_a_plugins_storage_through_the_daemon() {
             .set("seen/\n\u{1b}[31mred".into(), vec![])
             .await
     );
-    let (ok, out, err) = run(&["storage", "keys", "--plugin", &subject, "seen/"]).await;
+    let (ok, out, err) = run(
+        Call::Keys {
+            plugin: subject.clone(),
+            prefix: "seen/".into(),
+        },
+        "true",
+    )
+    .await;
     assert!(ok, "{err}");
     assert_eq!(out, "\"seen/\\n\\u001b[31mred\"\n\"seen/cli\"\n");
-    let (ok, out, err) = run(&["plugins"]).await;
+    let (ok, out, err) = run(Call::Plugins, "true").await;
     assert!(ok, "{err}");
     assert!(out.contains(&format!("\"subject\":\"{subject}\"")), "{out}");
     // Outside the clause the command asks for: refused, and said so.
-    let (ok, _, err) = run(&[
-        "storage",
-        "get",
-        "--plugin",
-        &subject,
-        "seen/cli",
-        "--allow",
-        r#"call.args.key.startsWith("other/")"#,
-    ])
-    .await;
+    let (ok, _, err) = run(get("seen/cli"), r#"call.args.key.startsWith("other/")"#).await;
     assert!(!ok);
     assert!(err.contains("did not forward"), "{err}");
     feed.abort();
@@ -802,15 +794,18 @@ async fn the_default_consent_refuses_other_programs_and_the_cli_says_why() {
         let refused = grant(&stranger, kind, pinned, "true").await;
         assert_eq!(refused, Err("Denied::NotAuthorized".to_string()), "{kind}");
     }
-    let out = tokio::process::Command::new(icanhaz_cli())
-        .args(["witmproxy", "storage", "get", "--plugin", &subject, "k"])
-        .args(["--daemon", &unix])
-        .env("HOME", "/nonexistent")
-        .output()
-        .await
-        .expect("run icanhaz");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success());
+    let mut out = Vec::new();
+    let refused = crate::cli::host::call(
+        &unix,
+        &crate::cli::host::Call::Get {
+            plugin: subject.clone(),
+            key: "k".into(),
+        },
+        "true",
+        &mut out,
+    )
+    .await;
+    let err = format!("{:#}", refused.expect_err("refused"));
     assert!(
         err.contains("asks no human") && err.contains("--plugins-icanhaz-consent surface"),
         "{err}"
@@ -846,17 +841,6 @@ async fn a_huge_manifest_string_does_not_make_the_plugin_list_unreachable() {
     feed.abort();
     proxy.shutdown().await;
     (under.stop)().await;
-}
-
-/// The `icanhaz` binary beside `icanhazd`.
-fn icanhaz_cli() -> std::path::PathBuf {
-    let bin = super::modes_tests::icanhazd().with_file_name("icanhaz");
-    assert!(
-        bin.is_file(),
-        "{} is missing: `cargo build -p icanhaz-host --bin icanhaz`",
-        bin.display()
-    );
-    bin
 }
 
 /// Over iroh the daemon forwards nothing on a remote application's

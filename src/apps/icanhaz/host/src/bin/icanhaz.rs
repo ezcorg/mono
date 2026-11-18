@@ -12,9 +12,6 @@
 //!   icanhaz annotate --items items.jsonl [--stored] | --rubric
 //!                                                label content under the rubric
 //!   icanhaz identity [--dir <data dir>]          the daemon's public key, to pin
-//!   icanhaz witmproxy storage get|set|delete|keys --plugin <subject> …
-//!   icanhaz witmproxy plugins                    what witmproxy serves through
-//!                                                the daemon (`witmproxy:host`)
 //!   icanhaz grants list [--holder N] [--subject S] [--json]
 //!   icanhaz grants show|revoke <grant>           the daemon's live grants, by
 //!   icanhaz grants narrow <grant> '<clause>' [--check]   handle (never the token)
@@ -56,13 +53,6 @@ enum Cmd {
     /// asks the daemon for an inference grant and an annotate grant lent
     /// it, annotates, prints one JSON line per outcome, revokes both.
     Annotate(AnnotateArgs),
-    /// Use what witmproxy serves through the daemon (`witmproxy:host`): one
-    /// installed plugin's storage, and the list of installed plugins. Each
-    /// command asks the daemon for a grant of that one function (consent at
-    /// the daemon shows the application, the kind and, for storage, the
-    /// plugin), makes the call through the daemon, prints the result and
-    /// gives the grant back.
-    Witmproxy(WitmproxyArgs),
     /// The daemon's live grants, as the tray's Grants tab shows them: list
     /// them with what they have spent, narrow one, revoke one. The
     /// operator's only: over the daemon's Unix socket, as this user.
@@ -188,250 +178,6 @@ struct AnnotateArgs {
     /// directory.
     #[arg(long, env = "ICANHAZ_WS")]
     daemon: Option<String>,
-}
-
-#[derive(clap::Args)]
-struct WitmproxyArgs {
-    #[command(subcommand)]
-    cmd: WitmproxyCmd,
-    /// The `allow` clause to ask for on the grant, e.g.
-    /// `call.args.key.startsWith("seen/")`.
-    #[arg(long, default_value = "true", global = true)]
-    allow: String,
-    /// The daemon's address; by default its Unix socket in the data
-    /// directory.
-    #[arg(long, env = "ICANHAZ_WS", global = true)]
-    daemon: Option<String>,
-}
-
-#[derive(Subcommand)]
-enum WitmproxyCmd {
-    /// One installed plugin's storage (`witmproxy:host/plugin-storage`).
-    Storage {
-        #[command(subcommand)]
-        op: StorageOp,
-    },
-    /// The installed plugins, one JSON line each (`witmproxy:host/plugins`).
-    Plugins,
-}
-
-#[derive(Subcommand)]
-enum StorageOp {
-    /// Print the value at `key` (its bytes as stored); none is an error.
-    Get {
-        /// The plugin, as its subject `<namespace>/<name>@<publisher>`
-        /// (`icanhaz witmproxy plugins` lists them): the grant's pin.
-        #[arg(long)]
-        plugin: String,
-        key: String,
-    },
-    /// Write `value` at `key`.
-    Set {
-        #[arg(long)]
-        plugin: String,
-        key: String,
-        value: String,
-    },
-    /// Remove `key`; prints whether it was there.
-    Delete {
-        #[arg(long)]
-        plugin: String,
-        key: String,
-    },
-    /// Print every key under `prefix`, one JSON string a line (a key may hold newlines or escapes).
-    Keys {
-        #[arg(long)]
-        plugin: String,
-        #[arg(default_value = "")]
-        prefix: String,
-    },
-}
-
-/// The caller's stubs for what witmproxy serves, from witmproxy's own WIT
-/// (`src/apps/witmproxy/wit/host`), so the two cannot disagree.
-///
-/// Specific commands rather than a generic `provided call <interface>
-/// <function> [json…]`: a generic caller needs the served interface's WIT
-/// at the client (the daemon does not hand an application's declaration to
-/// a caller) and a JSON-to-WIT encoder; these two interfaces are what there
-/// is to call today.
-mod witmproxy_host {
-    wit_bindgen_wrpc::generate!({ world: "caller", path: "../../witmproxy/wit/host" });
-}
-
-/// How long one forwarded call may take here: past the daemon's own
-/// deadline (10 s), so its failure is what a stalled witmproxy produces.
-const WITMPROXY_CALL: std::time::Duration = std::time::Duration::from_secs(15);
-
-async fn witmproxy(args: WitmproxyArgs) -> anyhow::Result<()> {
-    use std::io::Write as _;
-    use witmproxy_host::witmproxy::host::{plugin_storage, plugins};
-    const STORAGE: &str = "witmproxy:host/plugin-storage@0.1.0";
-    const PLUGINS: &str = "witmproxy:host/plugins@0.1.0";
-    // The narrowest grant for the call: the one function, pinned to the
-    // plugin for storage.
-    let (kind, pinned, reason) = match &args.cmd {
-        WitmproxyCmd::Storage { op } => {
-            let (function, plugin) = match op {
-                StorageOp::Get { plugin, .. } => ("get", plugin),
-                StorageOp::Set { plugin, .. } => ("set", plugin),
-                StorageOp::Delete { plugin, .. } => ("delete", plugin),
-                StorageOp::Keys { plugin, .. } => ("keys", plugin),
-            };
-            (
-                format!("{STORAGE}.{function}"),
-                Some(plugin.clone()),
-                format!("icanhaz witmproxy storage {function}"),
-            )
-        }
-        WitmproxyCmd::Plugins => (
-            format!("{PLUGINS}.installed"),
-            None,
-            "icanhaz witmproxy plugins".to_string(),
-        ),
-    };
-    let client = ws(args.daemon.as_deref())
-        .await
-        .context("reach the daemon")?;
-    let grant = provided_grant(&client, &kind, pinned, &args.allow, &reason)
-        .await
-        .with_context(|| format!("obtain a grant of {kind}"))?;
-    let outcome: anyhow::Result<()> = async {
-        let mut out = std::io::stdout().lock();
-        match &args.cmd {
-            WitmproxyCmd::Storage { op } => match op {
-                StorageOp::Get { key, .. } => {
-                    match forwarded("get", plugin_storage::get(&client, (), &grant, key))
-                        .await
-                        .context("read the value")?
-                    {
-                        Some(value) => out.write_all(&value).context("write the value")?,
-                        None => bail!("no value at `{key}`"),
-                    }
-                }
-                StorageOp::Set { key, value, .. } => {
-                    let value = bytes::Bytes::from(value.clone().into_bytes());
-                    forwarded("set", plugin_storage::set(&client, (), &grant, key, &value))
-                        .await
-                        .context("write the value")?;
-                }
-                StorageOp::Delete { key, .. } => {
-                    let was = forwarded("delete", plugin_storage::delete(&client, (), &grant, key))
-                        .await
-                        .context("delete the key")?;
-                    writeln!(out, "{was}").context("write the answer")?;
-                }
-                StorageOp::Keys { prefix, .. } => {
-                    let keys = forwarded("keys", plugin_storage::keys(&client, (), &grant, prefix))
-                        .await
-                        .context("list the keys")?;
-                    // A key is whatever the plugin wrote: newlines, terminal
-                    // escapes. One JSON string a line, so none reaches the
-                    // terminal raw or splits a line.
-                    for key in keys {
-                        let line = serde_json::to_string(&key).context("encode a key")?;
-                        writeln!(out, "{line}").context("write a key")?;
-                    }
-                }
-            },
-            WitmproxyCmd::Plugins => {
-                let installed = forwarded("installed", plugins::installed(&client, (), &grant))
-                    .await
-                    .context("list the plugins")?;
-                for p in installed {
-                    let line = serde_json::json!({
-                        "id": p.id,
-                        "publisher": p.publisher,
-                        "subject": format!("{}@{}", p.id, p.publisher),
-                        "version": p.version,
-                        "enabled": p.enabled,
-                        "capabilities": p.capabilities,
-                    });
-                    writeln!(out, "{line}").context("write a plugin")?;
-                }
-            }
-        }
-        out.flush().context("flush the output")?;
-        Ok(())
-    }
-    .await;
-    release(&client, &grant).await;
-    outcome
-}
-
-/// One call forwarded to witmproxy, bounded by [`WITMPROXY_CALL`]: its
-/// answer, or why there is none. A refusal at the daemon's gate and a
-/// witmproxy that is not connected look the same to a caller today (the
-/// call ends with no reply); the daemon's log says which.
-async fn forwarded<T>(
-    function: &str,
-    call: impl std::future::Future<Output = anyhow::Result<Result<T, String>>>,
-) -> anyhow::Result<T> {
-    let reply = tokio::time::timeout(WITMPROXY_CALL, call)
-        .await
-        .map_err(|_| anyhow::anyhow!("no answer within {WITMPROXY_CALL:?}"))
-        .with_context(|| format!("wait for witmproxy's `{function}`"))?;
-    let answer = reply.context(
-        "the daemon did not forward the call (refused at its gate, or witmproxy is not \
-         connected: its log says which)",
-    )?;
-    answer
-        .map_err(|why| anyhow::anyhow!("{why}"))
-        .with_context(|| format!("witmproxy answered `{function}` with an error"))
-}
-
-/// How long consent may take: past the broker's own two minutes for a human
-/// at the approval surface, so its refusal is what a human who walked away
-/// produces.
-const CONSENT_CALL: std::time::Duration = std::time::Duration::from_secs(130);
-
-/// How long giving a grant back may take.
-const RELEASE_CALL: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// Ask the daemon for a `provided` grant of `kind` (an interface or one of
-/// its functions) at witmproxy, pinned to `pinned`, under `allow`: consent
-/// at the daemon decides, showing the application, the kind and the pin.
-async fn provided_grant(
-    client: &icanhaz_host::ws_client::MuxClient,
-    kind: &str,
-    pinned: Option<String>,
-    allow: &str,
-    reason: &str,
-) -> anyhow::Result<String> {
-    use icanhaz_host::broker::bindings::ezco::ezcap::types::Scope;
-    use icanhaz_host::broker::{client as broker_client, CapabilityKind, ProvidedRequest};
-    let want = CapabilityKind::Provided(ProvidedRequest {
-        kind: kind.to_string(),
-        app: "witmproxy".to_string(),
-        pinned,
-        declaration: None,
-    });
-    let scope = Scope {
-        when: "true".to_string(),
-        allow: allow.to_string(),
-    };
-    let asked = tokio::time::timeout(
-        CONSENT_CALL,
-        broker_client::request_scoped(client, (), &want, &scope, reason, None),
-    )
-    .await
-    .map_err(|_| anyhow::anyhow!("no answer within {CONSENT_CALL:?}"))
-    .context("wait for the daemon's consent")?;
-    match asked.context("ask the daemon for the grant")? {
-        Ok(grant) => Ok(grant.token),
-        // The consent of a daemon witmproxy owns, by default, approves
-        // witmproxy's own plugins only and asks nobody about the rest.
-        Err(icanhaz_host::broker::bindings::icanhaz::nocap::types::Denied::NotAuthorized) => bail!(
-            "the daemon did not grant {kind}: it asks no human about other programs' requests \
-             (witmproxy's default consent, `auto`, approves its own plugins only). Run \
-             witmproxy with `--plugins-icanhaz-consent surface` so a human is asked, or reach \
-             a daemon whose consent asks (the tray's)"
-        ),
-        Err(denied) => bail!(
-            "the daemon did not grant {kind}: {}",
-            icanhaz_host::broker::denied_text(&denied)
-        ),
-    }
 }
 
 async fn annotate(args: AnnotateArgs) -> anyhow::Result<()> {
@@ -929,6 +675,9 @@ async fn set_visibility_always(
 /// command killed before it gets here leaves it too: the request path
 /// takes no lifetime, so it lives for the broker's default (ten minutes)
 /// or what the human chose at consent, and the tray can revoke it.
+/// How long giving a grant back may take.
+const RELEASE_CALL: std::time::Duration = std::time::Duration::from_secs(10);
+
 async fn release(client: &icanhaz_host::ws_client::MuxClient, grant: &str) {
     match tokio::time::timeout(
         RELEASE_CALL,
@@ -1364,7 +1113,6 @@ async fn main() -> anyhow::Result<()> {
     let cmd = match cli.cmd {
         Cmd::Capability { cmd } => cmd,
         Cmd::Annotate(args) => return annotate(args).await,
-        Cmd::Witmproxy(args) => return witmproxy(args).await,
         Cmd::Grants { cmd, daemon } => return grants(cmd, daemon.as_deref()).await,
         Cmd::Applications { cmd, daemon } => return applications(cmd, daemon.as_deref()).await,
         Cmd::Identity { dir } => {

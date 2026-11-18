@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The decoder against the `wit-bindgen-wrpc` stubs a provider actually runs
-//! (the daemon side's review, open item): witmproxy's two served interfaces
-//! (`src/apps/witmproxy/wit/host`) give real stubs, generated here as the
-//! caller and as the provider.
+//! (the daemon side's review, open item): a real application's two served
+//! interfaces (`fixtures/provided-host`, a plugin host's storage and plugin
+//! list) give real stubs, generated here as the caller and as the provider.
 //!
 //! The daemon's route meets those stubs' bytes twice: it decodes a caller's
 //! parameters (encoded by the caller's stubs) to admit the call and
@@ -33,16 +33,16 @@ use wrpc_transport::Invoke as _;
 use crate::wit_value::{self, FuncSig, Ty, Value};
 
 mod provider {
-    wit_bindgen_wrpc::generate!({ world: "provider", path: "../../witmproxy/wit/host" });
+    wit_bindgen_wrpc::generate!({ world: "provider", path: "fixtures/provided-host" });
 }
 mod caller {
-    wit_bindgen_wrpc::generate!({ world: "caller", path: "../../witmproxy/wit/host" });
+    wit_bindgen_wrpc::generate!({ world: "caller", path: "fixtures/provided-host" });
 }
-use caller::witmproxy::host::{plugin_storage as call_storage, plugins as call_plugins};
-use provider::exports::witmproxy::host::{plugin_storage, plugins};
+use caller::proxy::host::{plugin_storage as call_storage, plugins as call_plugins};
+use provider::exports::proxy::host::{plugin_storage, plugins};
 
-const STORAGE: &str = "witmproxy:host/plugin-storage@0.1.0";
-const PLUGINS: &str = "witmproxy:host/plugins@0.1.0";
+const STORAGE: &str = "proxy:host/plugin-storage@0.1.0";
+const PLUGINS: &str = "proxy:host/plugins@0.1.0";
 
 // ==============================================================================
 // Inputs, and what the provider answers for them
@@ -238,9 +238,11 @@ impl Capture {
 
 /// The signature of `func` in `iface`, from the WIT the stubs come from.
 fn sigs() -> Vec<(String, FuncSig)> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../witmproxy/wit/host");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/provided-host");
     let mut resolve = wit_parser::Resolve::default();
-    let (pkg, _) = resolve.push_dir(&dir).expect("witmproxy's host WIT");
+    let (pkg, _) = resolve
+        .push_dir(&dir)
+        .expect("the provided-host fixture's WIT");
     let mut out = Vec::new();
     for (name, iface) in &resolve.packages[pkg].interfaces {
         for func in resolve.interfaces[*iface].functions.values() {

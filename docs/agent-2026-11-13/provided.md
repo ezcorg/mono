@@ -620,8 +620,8 @@ The tests use the test-only `test-yes`.
 
 ### The second client
 
-`icanhaz witmproxy storage get|set|delete|keys --plugin <subject> …` and
-`icanhaz witmproxy plugins`, from stubs generated from witmproxy's own WIT.
+`witm host storage get|set|delete|keys --plugin <subject> …` and
+`witm host plugins` (until mission 8 `icanhaz witmproxy …`), from stubs generated from witmproxy's own WIT.
 Each asks for a grant of the one function (`…plugin-storage@0.1.0.get`,
 pinned to the plugin; `--allow` adds a clause), calls through the daemon,
 prints the result (a value's bytes as stored; keys one JSON string a line; plugins one
@@ -895,7 +895,7 @@ worlds current. A property test: for any sequence of declares by one
 application (worlds, bytes, serve lists drawn at random), a grant's call
 is forwarded if and only if its digest is that of the latest declare of
 the world that last named its interface and that declare serves it.
-Through witmproxy: `icanhaz witmproxy storage get` holds a grant, the
+Through witmproxy: `witm host storage get` holds a grant, the
 proxy restarts declaring a plugin world with other bytes (a test build
 of the declaration), the grant still reads; and the one-time stop at
 the switch from the combined declaration.

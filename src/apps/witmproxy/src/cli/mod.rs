@@ -37,6 +37,7 @@ pub mod api_client;
 pub mod auth;
 pub mod db;
 pub mod group;
+pub mod host;
 mod icanhaz;
 pub(crate) mod plugin;
 pub mod plugin_dir;
@@ -212,6 +213,9 @@ enum Command {
     /// The database's key: where it is and moving it (`witm db key show`,
     /// `witm db key move --to file|keychain`)
     Db(db::DbArgs),
+    /// What this witmproxy serves other programs through its icanhaz
+    /// daemon: `witm host plugins`, `witm host storage get --plugin <subject> <key>`
+    Host(host::HostArgs),
 }
 
 /// `witm icanhaz <args>`: the instance's icanhaz settings to find its
@@ -467,6 +471,11 @@ impl Command {
                 a.command.scope().1.verbose,
             ),
             Command::Icanhaz(a) => (Default::default(), Default::default(), a.globals.verbose),
+            Command::Host(a) => (
+                Default::default(),
+                Default::default(),
+                a.command.target().globals.verbose,
+            ),
             Command::Db(a) => {
                 let db::DbCommands::Key(key) = &a.command;
                 (
@@ -945,6 +954,7 @@ impl Cli {
                 let db::DbCommands::Key(key) = &args.command;
                 db::run(&key.command).await
             }
+            Command::Host(args) => host::run(&args.command).await,
             Command::Ca(args) => {
                 let (scoped, globals) = args.command.scope();
                 let config = scoped.clone().with_resolved_paths(&globals.instance())?;

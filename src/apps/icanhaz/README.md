@@ -621,22 +621,10 @@ ICANHAZ_REAL_MODEL_TESTS=1 cargo test -p icanhaz-host -p icanhaz-broker -p ezcap
 
 An application can serve interfaces of its own through the daemon
 (`applications.declare` with `serve`; `docs/agent-2026-11-13/provided.md`).
-witmproxy serves one plugin's storage and its plugin list; the command line
-uses them, each command asking for a grant of the one function (consent
-shows the application, the kind and the plugin), calling through the daemon,
-printing the answer and giving the grant back:
-
-```sh
-icanhaz witmproxy plugins                                  # installed plugins, one JSON line each (`subject` to pin)
-icanhaz witmproxy storage get    --plugin <subject> <key>  # the value's bytes; none is an error
-icanhaz witmproxy storage set    --plugin <subject> <key> <value>
-icanhaz witmproxy storage delete --plugin <subject> <key>  # whether it was there
-icanhaz witmproxy storage keys   --plugin <subject> [prefix]
-icanhaz witmproxy storage get --plugin <subject> seen/a --allow 'call.args.key.startsWith("seen/")'
-```
-
-A refusal at the daemon's gate and witmproxy not being connected read the
-same here ("did not forward the call"); the daemon's log says which.
+Another program calls them with a `provided` grant of the one function
+(consent shows the application, the kind and what it is pinned to),
+through the daemon. The application brings its own command line for
+that; icanhaz does not know any one application's interfaces.
 
 ## The tray
 

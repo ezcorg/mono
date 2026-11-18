@@ -130,7 +130,7 @@ repository root), not here.
   from "unreachable".
 - **What applications serve, beyond what witmproxy serves now.** witmproxy
   serves `witmproxy:host` (one plugin's storage, the plugin list) through
-  the route, and `icanhaz witmproxy …` uses it. Next: serving over iroh
+  the route, and `witm host …` (witmproxy's own command line) uses it. Next: serving over iroh
   (the daemon forwards nothing on a remote application's connection, so
   witmproxy declares without `serve` there); a generic `icanhaz provided
   call <interface> <function> [json…]` (it needs the served WIT at the
