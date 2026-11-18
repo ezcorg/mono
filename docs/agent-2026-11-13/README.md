@@ -237,6 +237,15 @@ out of the container and the CA a build secret.
 | code 8, 9 | the container built with the host's network, as root; a relative `--out` did not land on the host | fix round U8 | in the fix round |
 | code 10, 11 | old bundles stayed in `dist/release/`; the smoke step's Mesa workaround fired on Ubuntu with Nix installed | fix round U8 | in the fix round |
 | code 12 | the longest retry wait is 9 s, not 7; an arm that decides nothing; an unbounded error body; `Hold` has no `Drop` (older) | fix round M4 | in the fix round |
+| host m102 H1 (= code 1) | a request the caller breaks costs nothing, so it repeats without limit | fix round M4 | **in the fix round** (the host's list: refund only 429, 529, 5xx, 401, 403; a loop of 400s must run the budget out) |
+| H2 | the bulk was in git: 92.6 MB raw in `2a57494d` (the calls ungzipped, 25 MB of rebuildable summaries) | `83f85ab0` (the calls gzipped: 10 MB; `results/judge/` rebuilt by `regen.sh`, out of the tree) | landed; `2a57494d`'s blobs stay in history until the branch is squashed |
+| H3 | cache-token counts could go down (a `message_delta` overwrote them) | fix round M4 | in the fix round: the maximum seen per field |
+| H4 | a retry could still be sent after the relay had refunded, when the caller left as the wait ended; "about 7 s" is 9 s | fix round M4 | in the fix round |
+| H5 | account identifiers in the stored calls (the provider's request ids in six error rows; the rate-limit headers on 8,733 rows) | `83f85ab0` (both stripped; the harness writes neither) | landed |
+| H6, H7, H8 | "at twenty the first load is the settled result" holds per call of at most twenty items; eight still written in four places; prose figures off by a rounding (97.0% and 34 for 96.9% and 35; 52% and 43% for 51.4% and 42.4%) | `83f85ab0` (annotate.md, youtube.md, the harness); the code's comments in the fix round | landed in the notes; the comments in the fix round |
+| H9 (= code 3) | a line cut right after a `"}` inside the reason is accepted | fix round M4 | in the fix round |
+| H10 | icanhaz's files named the other application in two places | `83f85ab0` (the eval README); the comment in the fix round | landed, and in the fix round |
+| the soak's budget | "propose a default that lasts a day of ordinary use, with the dollars it means per model, or say why not" | annotate.md, "What it costs"; question 27 | proposed (2,000,000 tokens: at most 0.53 dollars a day on Haiku 5.5, 9 on Sonnet 5.5, 18 on Opus 5.5), **not changed** |
 
 ## Mission 8 (2026-11-17): the maintainer used the release builds
 
