@@ -1,0 +1,147 @@
+{
+ "name": "shipped",
+ "browsing": {
+  "from": "2026-11-18T07:52:01.522Z",
+  "to": "2026-11-18T08:51:46.316Z",
+  "pages": 118,
+  "by_kind": {
+   "search": 75,
+   "channel": 29,
+   "watch": 14
+  }
+ },
+ "failures": {
+  "pages_not_ok": 3,
+  "what": {
+   "status 502, 0 videos": 1,
+   "status 200, 0 videos": 2
+  },
+  "pages_with_failed_requests": 117,
+  "the_same_without_the_proxy": 30,
+  "scrolls_with_no_more_in_20s": 3
+ },
+ "notices": {
+  "ytfilter: videos here have not been checked yet (answers are slow).": {
+   "pages": 15,
+   "first": "2026-11-18T07:52:01.522Z",
+   "first_page": 0
+  },
+  "ytfilter: some videos here were not checked (its budget at icanhaz is spent).": {
+   "pages": 15,
+   "first": "2026-11-18T08:02:27.845Z",
+   "first_page": 23
+  },
+  "ytfilter is off: its budget at icanhaz is spent.": {
+   "pages": 55,
+   "first": "2026-11-18T08:05:32.848Z",
+   "first_page": 30
+  }
+ },
+ "pages_with_no_notice": 37,
+ "latency_ms": {
+  "pairs": 30,
+  "document_through_the_proxy": {
+   "n": 30,
+   "p50": 3356,
+   "p90": 6279,
+   "max": 7158
+  },
+  "document_direct": {
+   "n": 30,
+   "p50": 1469,
+   "p90": 4240,
+   "max": 4923
+  },
+  "document_added": {
+   "n": 30,
+   "p50": 1826,
+   "p90": 3535,
+   "max": 4247
+  },
+  "first_video_through_the_proxy": {
+   "n": 30,
+   "p50": 4198,
+   "p90": 8343,
+   "max": 8964
+  },
+  "first_video_direct": {
+   "n": 30,
+   "p50": 2252,
+   "p90": 6254,
+   "max": 7492
+  },
+  "first_video_added": {
+   "n": 30,
+   "p50": 1922,
+   "p90": 3338,
+   "max": 3825
+  },
+  "more_on_scroll_through_the_proxy": {
+   "n": 60,
+   "p50": 2839,
+   "p90": 3704,
+   "max": 4065
+  },
+  "more_on_scroll_direct": {
+   "n": 60,
+   "p50": 1271,
+   "p90": 2072,
+   "max": 2886
+  }
+ },
+ "model": {
+  "calls_answered": 203,
+  "calls_refused": {
+   "429": 44
+  },
+  "models": {
+   "claude-haiku-5-5": 203
+  },
+  "system_prompt_marked_for_the_cache": 203,
+  "calls_that_read_the_cache": 203,
+  "tokens": {
+   "fresh_input": 145218,
+   "cache_written": 0,
+   "cache_read": 140882,
+   "output": 209897
+  },
+  "tokens_total": 495997,
+  "usd": 0.1209,
+  "minutes_of_model_use": 11.4,
+  "tokens_an_hour_while_asking": 2606091,
+  "usd_an_hour_while_asking": 0.635,
+  "call_ms": {
+   "n": 203,
+   "p50": 2119,
+   "p90": 11890,
+   "max": 14820
+  }
+ },
+ "accounting": {
+  "the_grant_says": {
+   "tokens": 495997,
+   "day_tokens": 495997,
+   "calls": 207
+  },
+  "the_provider_says": 495997,
+  "difference": 0,
+  "scope": "state.day_tokens < 500000"
+ },
+ "log": {
+  "lines": 1392,
+  "panics": 0,
+  "errors": 5,
+  "warnings": {
+   "plugins::guest: [ytfilter] budget: inference denied: out of scope: budget spent: day tokens so far is below #": 196,
+   "witmproxy::proxy: Transparent forwarding error for upstream rr#---sn-#hneknee.googlevideo.com:#: IO error: rr#": 72,
+   "witmproxy::proxy: Transparent forwarding error for upstream rr#---sn-q#fl#nsd.googlevideo.com:#: IO error: rr#": 48,
+   "witmproxy::proxy: Transparent forwarding error for upstream rr#---sn-q#fl#nde.googlevideo.com:#: IO error: rr#": 48,
+   "run_tls_mitm{authority=www.youtube.com:# tenant=None}: witmproxy::proxy: TLS connection error: connection erro": 27,
+   "witmproxy::proxy: Transparent forwarding error for upstream rr#---sn-hgn#rnll.googlevideo.com:#: IO error: rr#": 24,
+   "witmproxy::proxy: Transparent forwarding error for upstream rr#---sn-#hneknek.googlevideo.com:#: IO error: rr#": 24,
+   "witmproxy::proxy: Transparent forwarding error for upstream rr#---sn-ab#sznzd.googlevideo.com:#: IO error: rr#": 24
+  },
+  "refused_and_charged_nothing": 4,
+  "calls_settled_on_the_providers_usage": 203
+ }
+}

@@ -1,0 +1,106 @@
+{
+ "name": "control-noop",
+ "browsing": {
+  "from": "2026-11-18T08:33:56.854Z",
+  "to": "2026-11-18T08:39:37.982Z",
+  "pages": 12,
+  "by_kind": {
+   "search": 8,
+   "channel": 3,
+   "watch": 1
+  }
+ },
+ "failures": {
+  "pages_not_ok": 0,
+  "what": {},
+  "pages_with_failed_requests": 0,
+  "the_same_without_the_proxy": 12,
+  "scrolls_with_no_more_in_20s": 0
+ },
+ "notices": {},
+ "pages_with_no_notice": 12,
+ "latency_ms": {
+  "pairs": 12,
+  "document_through_the_proxy": {
+   "n": 12,
+   "p50": 2299,
+   "p90": 4273,
+   "max": 5471
+  },
+  "document_direct": {
+   "n": 12,
+   "p50": 2126,
+   "p90": 5055,
+   "max": 5612
+  },
+  "document_added": {
+   "n": 12,
+   "p50": -14,
+   "p90": 788,
+   "max": 1335
+  },
+  "first_video_through_the_proxy": {
+   "n": 12,
+   "p50": 4458,
+   "p90": 6213,
+   "max": 11339
+  },
+  "first_video_direct": {
+   "n": 12,
+   "p50": 4413,
+   "p90": 7830,
+   "max": 9615
+  },
+  "first_video_added": {
+   "n": 12,
+   "p50": -91,
+   "p90": 886,
+   "max": 1724
+  },
+  "more_on_scroll_through_the_proxy": {
+   "n": 20,
+   "p50": 1415,
+   "p90": 2221,
+   "max": 2749
+  },
+  "more_on_scroll_direct": {
+   "n": 20,
+   "p50": 1425,
+   "p90": 2428,
+   "max": 3099
+  }
+ },
+ "model": {
+  "calls_answered": 0,
+  "calls_refused": {},
+  "models": {},
+  "system_prompt_marked_for_the_cache": 0,
+  "calls_that_read_the_cache": 0,
+  "tokens": {},
+  "tokens_total": 0,
+  "usd": 0.0,
+  "minutes_of_model_use": 0,
+  "tokens_an_hour_while_asking": null,
+  "usd_an_hour_while_asking": null,
+  "call_ms": {
+   "n": 0,
+   "p50": null,
+   "p90": null,
+   "max": null
+  }
+ },
+ "log": {
+  "lines": 5963,
+  "panics": 0,
+  "errors": 8,
+  "warnings": {
+   "run_tls_mitm{authority=mtalk.google.com:# tenant=None}: witmproxy::proxy: TLS connection error: invalid HTTP m": 4,
+   "run_tls_mitm{authority=www.youtube.com:# tenant=None}: witmproxy::proxy: TLS connection error: connection erro": 2,
+   "salvo_core::routing::filters::path: you should not add '/' as path filter": 1,
+   "witmproxy::proxy: tls mitm error for upstream ad.doubleclick.net:#: IO error: tls handshake eof": 1,
+   "witmproxy::proxy: tls mitm error for upstream rr#---sn-q#flrnl#.googlevideo.com:#: IO error: tls handshake eof": 1
+  },
+  "refused_and_charged_nothing": 0,
+  "calls_settled_on_the_providers_usage": 0
+ }
+}

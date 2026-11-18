@@ -1568,58 +1568,83 @@ provider's own `usage`:
 - **sonnet**: the plugin as shipped, annotate asking Sonnet 5.5, the
   grant narrowed to 200,000 tokens a day, 60 minutes.
 
-**Interim, at 08:40Z (48 minutes in; the final figures replace this
-table when the soak ends at 10:22Z):**
+**Final** (the three instances' files, with the two controls, are in
+`docs/agent-2026-11-13/live/soak-9/`; `live/soak-report.py` makes each
+`report.json` from them):
 
-| | shipped | haiku | sonnet |
+| | shipped (60 min) | haiku (150 min) | sonnet (60 min) |
 |---|---|---|---|
-| pages loaded through the proxy | 96 | 95 | 98 |
-| pages that failed | 2 | 1 | 1 |
-| model calls answered / refused (429) | 203 / 44 | 622 / 44 | 83 / 28 |
-| tokens by the provider's count | 495,997 | 1,495,423 | 196,253 |
-| **what the grant's counter says** | **495,997** | **1,495,423** | **196,253** |
-| dollars | 0.12 | 0.36 | 0.82 |
-| while asking: tokens and dollars an hour | 2.6 M, 0.64 | 1.9 M, 0.45 | 1.5 M, 6.34 |
-| calls that read the system prompt from the cache | 203 of 203 | 622 of 622 | 83 of 83 |
-| the budget lasted | 11 minutes | (raised) | 8 minutes |
-| document: through the proxy against direct, median added | 1.9 s | 1.8 s | 1.7 s |
+| pages loaded through the proxy | 118 | 310 | 120 |
+| pages that failed | 3 | 4 | 3 |
+| model calls answered / refused (429) | 203 / 44 | 1,594 / 44 | 83 / 28 |
+| tokens by the provider's count | 495,997 | 3,595,425 | 196,253 |
+| **what the grant's counter says** | **495,997** | **3,595,425** | **196,253** |
+| of them: fresh input, read from the cache, output | 145,218; 140,882; 209,897 | 1,021,803; 1,106,236; 1,467,386 | 71,732; 57,602; 66,919 |
+| dollars | 0.12 | 0.85 | 0.82 |
+| while asking: tokens and dollars an hour | 2.6 M, 0.64 | 1.5 M, 0.36 | 1.5 M, 6.34 |
+| calls that read the system prompt from the cache | 203 of 203 | 1,594 of 1,594 | 83 of 83 |
+| the budget lasted | 11 minutes (500,000) | 138 minutes (3,600,000) | 8 minutes (200,000) |
+| document: through the proxy / direct / added, median (pairs) | 3.4 / 1.5 / 1.8 s (30) | 3.1 / 1.4 / 1.7 s (77) | 3.1 / 1.6 / 1.7 s (30) |
+| more on a scroll: through the proxy / direct, median | 2.8 / 1.3 s | 2.7 / 1.2 s | 2.7 / 1.3 s |
+| panics; the proxy's error lines; the daemon's | 0; 1; 4 | 0; 2; 9 | 0; 2; 10 |
 
-- **The accounting holds to the token** on all three: what the grant
-  says was spent is exactly the sum of the provider's `usage` for the
-  calls it answered (fresh input, cache reads, output with thinking),
-  with 28 to 44 refused calls charged nothing. About 29% of the tokens
-  were the system prompt read from the cache.
+- **The accounting holds to the token** on all three, over 1,880
+  answered calls and 3.6 hours of instance time: what each grant says
+  was spent is exactly the sum of the provider's `usage` for the calls
+  it answered (fresh input, cache reads, output with thinking), with
+  116 refused calls charged nothing. About 30% of all tokens were the
+  system prompt read from the cache; every call read it.
 - **The shipped day budget is eleven minutes of this browsing** on the
-  default model (203 calls, twelve cents). The page then said, in
+  default model (203 calls, twelve cents), and 200,000 tokens of Sonnet
+  5.5 is eight minutes and 82 cents. When it ran out the page said, in
   order: "ytfilter: some videos here were not checked (its budget at
-  icanhaz is spent)." on the pages where it ran out, and "ytfilter is
-  off: its budget at icanhaz is spent." after.
-- **What the notice said otherwise**: "videos here have not been
-  checked yet (answers are slow)" on 15 to 20 pages an instance (a
-  first load: the batch takes about twelve seconds and the page is not
-  held for it); "some new videos here were not checked (too many this
-  minute)" one to three times (the cap of 256 new items a minute);
-  "some videos here were not checked (the model's replies could not be
-  used)" twice; "ytfilter is off: icanhaz is not reachable" once (the
-  daemon busy past the plugin's two-second lookup). A third to three
-  quarters of the pages showed no notice.
-- **Failures**: no panic, no crash, no page lost to the plugin. Four
-  pages of 289 failed: two were one address (`/shorts/<id>`) that
-  YouTube answered with a redirect to its unusual-traffic page, which
-  **the proxy turned into a 502** (a finding: SESSION.md); two loaded
-  with no video in 45 seconds. The provider refused 28 to 44 calls an
-  instance with 429 while the harness was using the organisation's
-  concurrency; the daemon's new wait got past most, and the rest cost
-  nothing.
-- **Latency**: a feed document took 1.7 to 1.9 seconds longer through
-  the proxy with ytfilter than directly (median of 24 pairs an
-  instance; 3.1 s against 1.4 s), and more on a scroll about 1.5 s
-  longer. A control with the same browsing through the proxy with no
-  plugin, and with a plugin that passes bodies through, added nothing
-  measurable (eight and six pairs, on a busy machine). So it is the
-  plugin's: its default wait for answers is 1.5 s (`deadline-ms`), and
-  on a first load the answer is twelve seconds away. It adds as much
-  with the budget spent, when it asks nothing, which is not explained.
+  icanhaz is spent)." on the pages where it ran out, then "ytfilter is
+  off: its budget at icanhaz is spent." Over a long run the rate
+  falls (1.5 M tokens an hour against 2.6 M in the first eleven
+  minutes): searches repeat videos, and a stored answer costs nothing.
+- **What the notice said otherwise**, over 548 pages: "videos here have
+  not been checked yet (answers are slow)" on 65 (a first load: the
+  batch takes about twelve seconds and the page is not held for it);
+  "some new videos here were not checked (too many this minute)" on 10
+  (the cap of 256 new items a minute; Sonnet's instance most, while
+  its answers were slow); "some videos here were not checked (the
+  model's replies could not be used)" on 8 pages of the long instance;
+  "ytfilter is off: icanhaz is not reachable" on 3 (the daemon busy
+  past the plugin's two-second lookup). 307 pages showed no notice.
+- **Failures**: no panic, no crash, no page lost to the plugin or the
+  daemon. Ten pages of 548 failed: five were `/shorts/<id>` addresses
+  that YouTube answered with a redirect to its unusual-traffic page,
+  which **the proxy turned into a 502** (a finding: SESSION.md; and the
+  sign that three scripted browsers from one address were noticed);
+  five loaded with no video in 45 seconds. The proxy's own error lines
+  are those redirects; the daemon's are a caller's stream reset at its
+  deadline (`wrpc_transport … ConnectionReset`), logged as errors and
+  not errors. The provider refused 116 calls with 429 while the harness
+  was using the organisation's concurrency (all in the first quarter
+  hour); the daemon's wait got past most and the rest cost nothing.
+- **Latency: a feed document takes 1.7 to 1.8 seconds longer through
+  the proxy with ytfilter than directly** (the median of 137 pairs: 3.1
+  to 3.4 s against 1.4 to 1.6 s), and more on a scroll 1.5 s longer.
+  Two controls with the same browsing say it is the plugin's, not the
+  proxy's: with no plugin the proxy added 0.25 s to a document and
+  nothing to a scroll, and with a plugin that passes bodies through,
+  nothing measurable (twelve pairs each, on a busy machine). And an
+  experiment on the Sonnet instance after its budget was spent says
+  what it is: with the plugin's `deadline-ms` set to 0, more on a
+  scroll fell from 2.7 s to 1.35 s (the direct figure) and a search
+  document from 3.6 s to 2.4 s (fourteen pages against twelve on the
+  instance beside it). **The plugin's default wait for answers, 1.5
+  seconds, is what a page pays, on every feed response, whether or not
+  an answer can come**: on a first load the batch is twelve seconds
+  away, and with the budget spent nothing is asked at all. The other
+  0.6 s on a document is the plugin reading and rewriting it. Not
+  changed here (the wait is the maintainer's setting, question 31);
+  what would change it without a setting: wait only when a stored
+  answer is missing for few enough items that a call could land in
+  time.
+- **Not in the soak**: the cap of twenty confirmations (the binaries
+  were built before it landed), a logged-in feed, more than one
+  address, a person's pace.
 
 ### How far to trust these numbers
 

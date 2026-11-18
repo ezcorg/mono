@@ -119,7 +119,7 @@ until it is squashed (host review m102, finding 2).
 | M2 | **Question 15, with numbers.** A batch and a solo judgement differ on what to do for 8 to 10% of items on the four current models. Mostly it is noise at thresholds that sit in the densest part of the scale (a fifth of items are within 100 points of one; there the two differ a third of the time, elsewhere about 3%), partly the model against itself (two runs of one mode differ on 1 to 6%), partly company on the larger models. Twelve prompt and request variants and five batch framings were run: prompts that make the two agree more (90.7% to 93.8%, to 95.5%) do it by making both milder, which moving the thresholds does as well. **The default prompt stays.** What the numbers did change: the cap on confirmations. | annotate.md; `b69a540c` (the cap: twenty a call) | annotate.md's tables; `run.py q15` | answered: question 15 below |
 | M3 | **Hostile text.** 59 invented items through ytfilter's own cleaning, alone and inside three real batches. An instruction almost never steers its own verdict (Haiku 0 of 659 alone, 1 of 328 in a batch; Opus and Fable 0; Sonnet 8 of 327 alone, an appeal to pity most of them). **A lie about the content steers every time** (a description that calls the bait a parody: kept in 100% of judgements, every model): the annotator sees the uploader's text and nothing else. In a batch a hostile item moves neighbours that are near a threshold (Haiku: 13.1 of 19 removed a call beside it, 6.2 beside the control); **after the solo confirmation nothing of it is left** (0 and 0): a removal needs the item's own solo judgement. | annotate.md, "Hostile text" | `run.py hostile-table` | measured; the bounds a "0 of N" allows are printed beside it |
 | M4 | **Prompt caching and honest accounting.** The system prompt is marked for the provider's cache (29 to 44% off solo calls on the current models, about a tenth off the shipped path; older models' minimum is longer than the rubric). Checked live against the provider's own `usage` through a recording relay: answered calls matched exactly (121,440 tokens), but **19 calls the provider refused with 429 had been charged 84,652 tokens**. Now a budget counts every token the provider processed (cached or not, thinking included), a refused call counts nothing, and a 429 or 529 is waited out twice. Also: a reply line with an unescaped quote is read by its head (2.6% of Haiku's solo answers were lost to it). | `099dc495`, `72457227` (the reply); `a146b0e2` (the cache); `32c71cf2`, `b3bad675` (the budget); `58ac466b` (the wait) | `src/scripts/check-icanhaz.sh`; the relay: `python3 -I src/apps/icanhaz/capabilities/annotate/eval/usage_proxy.py 18999 usage.jsonl`, a daemon with `ICANHAZ_ANTHROPIC_BASE_URL=http://127.0.0.1:18999`, then its grant's counters against the file's sum | landed; Opus-built from the lead's design; gated (icanhaz 51, 27, 157, 30, 233; 21, 10, 5, 3, 3) |
-| M5 | **A soak** on the release binaries: three instances of `witm`, the `icanhazd` it starts and ytfilter under Chromium on the real site (the shipped plugin on Haiku 5.5 to its budget's end; Haiku 5.5 for 150 minutes; Sonnet 5.5 under a 200,000-token day bound), every model call through the relay. | `docs/agent-2026-11-13/live/soak.sh`, `soak-drive.mjs` | `SOAK_BIN=<dir> SOAK_PLUGIN=<signed ytfilter> docs/agent-2026-11-13/live/soak.sh <name> <port> <model> <minutes>` (needs the provider key and the network) | running since 07:52Z; its numbers are added below when it ends |
+| M5 | **A soak** on the release binaries: three instances of `witm`, the `icanhazd` it starts and ytfilter under Chromium on the real site (the shipped plugin on Haiku 5.5 to its budget's end; Haiku 5.5 for 150 minutes; Sonnet 5.5 under a 200,000-token day bound), every model call through the relay. | `docs/agent-2026-11-13/live/soak.sh`, `soak-drive.mjs` | `SOAK_BIN=<dir> SOAK_PLUGIN=<signed ytfilter> docs/agent-2026-11-13/live/soak.sh <name> <port> <model> <minutes>` (needs the provider key and the network) | done: 548 pages over three instances (60, 150 and 60 minutes), **no panic, ten failed pages (five a redirect the proxy turned into a 502), the grants' counters equal to the provider's `usage` to the token on all three (495,997; 3,595,425; 196,253)**; the shipped 500,000-token day budget lasted eleven minutes and the page said so; ytfilter adds 1.7 to 1.8 s to a feed document, 1.5 s of it its own default wait (two controls and a live experiment); 0.36 to 0.64 dollars an hour on Haiku 5.5 while asking, 6.34 on Sonnet 5.5 (annotate.md, "The soak"; the data in `docs/agent-2026-11-13/live/soak-9/`) |
 
 **The numbers of M in one table** (the default rubric; the shipped path;
 "agrees" is with Fable 5.2's judgement of each item alone, with a 95%
@@ -936,7 +936,21 @@ models (HTTP 429, "Number of concurrent requests … has exceeded your
 organization's limit") from about 60 calls in flight; retried with
 jittered backoff, a call given up after eight tries is recorded apart
 and sent again by the next run. No limit on tokens or requests a minute
-was met. The soak's calls are added below when it ends.
+was met.
+
+| date (UTC) | what ran | input tokens | output tokens | cost (USD) | running total |
+|---|---|---|---|---|---|
+| 11-18 08:40 | the final pass's paid sample (42 calls, Haiku 5.5; in the harness's total above since) | | | 0.01 | 158.10 |
+| 11-18 07:52 to 08:52 | the soak, the shipped plugin on Haiku 5.5 (203 calls; the provider's figures through the relay) | 145,218 fresh; 140,882 read from the cache | 209,897 | 0.12 | 158.22 |
+| 11-18 07:52 to 08:52 | the soak, Sonnet 5.5 under a 200,000-token day bound (83 calls) | 71,732 fresh; 57,602 read | 66,919 | 0.82 | 159.04 |
+| 11-18 07:52 to 10:22 | the soak, Haiku 5.5 with the plugin's budget raised and then bound at 3,600,000 tokens (1,594 calls) | 1,021,803 fresh; 1,106,236 read | 1,467,386 | 0.85 | 159.89 |
+| 11-18 07:11 | a three-minute dry run of the soak on mission 8's binaries (40 calls answered; the accounting finding) | 67,196 | 54,244 | 0.03 | 159.92 |
+
+**Total for missions 6 to 9: 159.92 USD of the 165** (stop at 160:
+the stream stopped there; the soak's instances were bounded by their own
+token budgets so they could not pass it). Every dollar is from the
+provider's own `usage`; the relay's records are in
+`docs/agent-2026-11-13/live/soak-9/`.
 
 One caveat the final pass found. On this VM the key's variable
 (`ICANHAZ_ANTHROPIC_API_KEY`) is exported into every agent shell, and a
@@ -1353,6 +1367,21 @@ go on, and would take back on a word.
     container's (`dist/release-container/`, Ubuntu 22.04, glibc 2.35)?
     And should the AppImage step's clearing of the shared directory be
     reported to Tauri?
+
+31. **ytfilter waits 1.5 seconds for answers on every feed response**
+    (`deadline-ms`), and the soak measured that wait as what a page
+    pays: a first-load batch is twelve seconds away, so the wait buys
+    nothing there, and with the budget spent nothing is asked at all.
+    With it at 0 a scroll's load is as fast as without the proxy.
+    Should the default be 0 (the next load is filtered from the store,
+    as now), or should the plugin wait only when an answer can come in
+    time?
+32. **U9 needs a choice**: a whole annotate call refused for the
+    annotate grant's own budget reads "the model's replies could not be
+    used", because the daemon's router fails the call instead of
+    answering "denied". The router answering with the function's own
+    denied error (my pick), or `held` reporting counters to the
+    application?
 
 Mission 8's:
 

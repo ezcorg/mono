@@ -1,0 +1,105 @@
+{
+ "name": "control-bare",
+ "browsing": {
+  "from": "2026-11-18T08:27:23.612Z",
+  "to": "2026-11-18T08:33:22.037Z",
+  "pages": 12,
+  "by_kind": {
+   "search": 8,
+   "channel": 3,
+   "watch": 1
+  }
+ },
+ "failures": {
+  "pages_not_ok": 0,
+  "what": {},
+  "pages_with_failed_requests": 12,
+  "the_same_without_the_proxy": 12,
+  "scrolls_with_no_more_in_20s": 0
+ },
+ "notices": {},
+ "pages_with_no_notice": 12,
+ "latency_ms": {
+  "pairs": 12,
+  "document_through_the_proxy": {
+   "n": 12,
+   "p50": 2983,
+   "p90": 5201,
+   "max": 5353
+  },
+  "document_direct": {
+   "n": 12,
+   "p50": 2952,
+   "p90": 4852,
+   "max": 4954
+  },
+  "document_added": {
+   "n": 12,
+   "p50": 253,
+   "p90": 1276,
+   "max": 2319
+  },
+  "first_video_through_the_proxy": {
+   "n": 12,
+   "p50": 4541,
+   "p90": 7752,
+   "max": 7913
+  },
+  "first_video_direct": {
+   "n": 12,
+   "p50": 4881,
+   "p90": 7366,
+   "max": 8098
+  },
+  "first_video_added": {
+   "n": 12,
+   "p50": 386,
+   "p90": 2309,
+   "max": 3720
+  },
+  "more_on_scroll_through_the_proxy": {
+   "n": 20,
+   "p50": 1447,
+   "p90": 2813,
+   "max": 3314
+  },
+  "more_on_scroll_direct": {
+   "n": 20,
+   "p50": 1552,
+   "p90": 2760,
+   "max": 2836
+  }
+ },
+ "model": {
+  "calls_answered": 0,
+  "calls_refused": {},
+  "models": {},
+  "system_prompt_marked_for_the_cache": 0,
+  "calls_that_read_the_cache": 0,
+  "tokens": {},
+  "tokens_total": 0,
+  "usd": 0.0,
+  "minutes_of_model_use": 0,
+  "tokens_an_hour_while_asking": null,
+  "usd_an_hour_while_asking": null,
+  "call_ms": {
+   "n": 0,
+   "p50": null,
+   "p90": null,
+   "max": null
+  }
+ },
+ "log": {
+  "lines": 88,
+  "panics": 0,
+  "errors": 0,
+  "warnings": {
+   "witmproxy::proxy: Transparent forwarding error for upstream rr#---sn-ab#sznzd.googlevideo.com:#: IO error: rr#": 12,
+   "witmproxy::proxy: Transparent forwarding error for upstream rr#---sn-hgn#rnll.googlevideo.com:#: IO error: rr#": 12,
+   "witmproxy::proxy: Transparent forwarding error for upstream rr#---sn-q#fl#nde.googlevideo.com:#: IO error: rr#": 12,
+   "salvo_core::routing::filters::path: you should not add '/' as path filter": 1
+  },
+  "refused_and_charged_nothing": 0,
+  "calls_settled_on_the_providers_usage": 0
+ }
+}
