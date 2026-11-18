@@ -886,6 +886,70 @@ async fn a_reconnected_provider_is_served_again_without_declaring_by_hand() {
     d.stop().await;
 }
 
+/// W2 (provided.md, "Mission 8"): an application with two worlds, as
+/// witmproxy has (its plugin world and the world it serves), declared on
+/// every socket in that order. A grant on the served world's interface is
+/// forwarded before and after the other world is declared with other bytes
+/// (a plugin WIT bump): before W2, the second declare made its digest the
+/// application's one current declaration, and the gate refused the grant.
+#[tokio::test]
+async fn a_held_grant_is_forwarded_across_a_change_of_another_world() {
+    let plugin_world = |extra: &str| {
+        let text = format!(
+            "package kvapp:declaration@0.1.0;\n\
+             interface capabilities {{\n  resource kv-client {{\n    \
+             get: func(key: string) -> option<string>;\n    {extra}\n  }}\n}}\n\
+             world declaration {{\n  import capabilities;\n}}\n"
+        );
+        let mut resolve = wit_parser::Resolve::default();
+        let pkg = resolve.push_str("plugin.wit", &text).expect("parses");
+        apps_client::Declaration {
+            wit: bytes::Bytes::from(wit_component::encode(&resolve, pkg).expect("encodes")),
+            kinds: vec!["kvapp:declaration/capabilities.kv-client".to_string()],
+            opaque: vec![],
+            serve: vec![],
+        }
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = ezcap::Keypair::generate().expect("key");
+    let d = start(dir.path(), &key, "embedded").await;
+    let (srv, _task) = kv_server(Kv::default()).await;
+    let provider = MuxClient::authenticated(
+        &d.ws_url(),
+        Session::new("kvapp", key.clone(), FixedPin(d.ready.identity)),
+    )
+    .expect("url")
+    .serving(srv)
+    .declaring(plugin_world(""))
+    .declaring(kv_declaration());
+    provider
+        .establish()
+        .await
+        .expect("a session, both declared");
+    let caller = Client::mux(&d.ws_url()).expect("url");
+    let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
+    Client::call(CALL, kv::set(&caller, (), &token, "k", "v"))
+        .await
+        .expect("forwarded")
+        .expect("set");
+
+    // The plugin world moves (other bytes, the same world): the grant on
+    // the served world reads on.
+    let moved = apps_client::declare(&provider, (), &plugin_world("set: func(key: string);"))
+        .await
+        .expect("invoke declare")
+        .expect("declared");
+    let got = Client::call(CALL, kv::get(&caller, (), &token, "k"))
+        .await
+        .expect("still forwarded after the other world moved")
+        .expect("get");
+    assert_eq!(got.as_deref(), Some("v"));
+    // What serves it is the served world's declaration, not the one moved.
+    let apps = d.apps.get().expect("the daemon runs");
+    assert!(apps.provider(KV).is_some_and(|s| s.digest != moved));
+    d.stop().await;
+}
+
 /// Host review of provided, item 4: a map (`list<tuple<string, T>>`) took
 /// the last of duplicate keys when bound for the clause, while the provider
 /// is handed every entry: `[host=evil, host=api.example.com]` passed

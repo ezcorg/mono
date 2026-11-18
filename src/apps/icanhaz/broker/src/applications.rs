@@ -23,14 +23,22 @@
 //! - **Declarations are immutable by digest.** A grant names the digest its
 //!   scope was checked against; changed WIT is a new declaration beside the
 //!   old one, which is forgotten once no grant names it.
+//! - **One current declaration per world** (provided.md, "Mission 8: several
+//!   current declarations per application (W2)"). The world is the one the
+//!   declared bytes encode ([`world_of`]); declaring a world again replaces
+//!   that world's current declaration and no other's, so a grant checked
+//!   against one world is not stopped by a change of another. A kind or a
+//!   served interface belongs to the current declaration that names it, the
+//!   latest declared if two do ([`State::current_for`], what every lookup
+//!   below asks); at most [`MAX_CURRENT_WORLDS`] worlds per application.
 //! - **An application serves only its own namespace, values only**
 //!   (provided.md): an interface in `serve` is `<app>:pkg/iface@x.y.z`, in
 //!   the declared WIT, every function flat, `grant: string` first and a
 //!   `result` last, nothing but values anywhere in it, never opaque. It and
 //!   each of its functions become typed kinds of the declaration, which
 //!   anyone may then ask a grant of (`broker.request`), and the daemon routes
-//!   its calls to the application's last session to declare it
-//!   ([`Applications::provider`]).
+//!   its calls to the last session to declare it in the current declaration
+//!   it belongs to ([`Applications::provider`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -87,6 +95,12 @@ pub const MAX_DECLARED_KINDS: usize = 64;
 /// The most interfaces one declaration may serve. Each brings its own kinds
 /// (the interface and every function), on top of [`MAX_DECLARED_KINDS`].
 pub const MAX_SERVED: usize = 8;
+/// The most worlds one application may have a current declaration of: a
+/// declaration of a ninth is refused. A world, once declared, stays one of
+/// the application's until it is removed (withdrawing is declaring the
+/// world again without the kind), so this bounds what one application's
+/// declarations can make every lookup walk.
+pub const MAX_CURRENT_WORLDS: usize = 8;
 /// The most functions a served interface may have: each is a kind with an
 /// environment of its own.
 pub const MAX_SERVED_FUNCTIONS: usize = 32;
@@ -264,13 +278,19 @@ struct Declared {
     digest: String,
     kinds: Vec<String>,
     opaque: Vec<String>,
-    /// Order of declaration: the highest is the application's current one.
+    /// Order of declaration: the highest of a world is that world's current
+    /// declaration.
     seq: u64,
     /// The WIT package, base64: environments are rebuilt from it at restore.
     wit: String,
     /// The interfaces it serves. Absent from rows written before serving.
     #[serde(default)]
     serve: Vec<ServedRow>,
+    /// The world its bytes encode ([`world_of`]). Never written: it is read
+    /// from `wit` at restore, so a row from before worlds (mission 7) lands
+    /// in its world, and a row cannot say a world its bytes do not.
+    #[serde(skip)]
+    world: String,
 }
 
 /// One served interface of a declaration, as it persists.
@@ -313,6 +333,14 @@ impl Declared {
         let mut all = self.typed();
         all.extend(self.opaque.iter().cloned());
         all
+    }
+
+    /// Whether it names `name`: a kind it declared (typed or opaque), a
+    /// served interface, or one of its functions.
+    fn names(&self, name: &str) -> bool {
+        self.kinds.iter().any(|k| k == name)
+            || self.opaque.iter().any(|k| k == name)
+            || self.serve.iter().any(|s| s.kinds().any(|k| k == name))
     }
 }
 
@@ -363,10 +391,14 @@ struct State {
     /// gives now: what the old registration held is revoked once grants are
     /// restored ([`Applications::settle`]).
     superseded: HashSet<String>,
-    /// Served interfaces, by `ns:pkg/iface@x.y.z`: the last session to
-    /// declare each. In memory only: a provider is a live session, so after
-    /// a restart nobody serves until the application declares again.
-    routes: HashMap<String, Route>,
+    /// Served interfaces, by `ns:pkg/iface@x.y.z` and then by world: the
+    /// last session to declare each in that world. Kept per world because
+    /// an interface may move between two of an application's worlds, and
+    /// the one it belongs to ([`State::current_for`]) must find its own
+    /// route, not the other world's. In memory only: a provider is a live
+    /// session, so after a restart nobody serves until the application
+    /// declares again.
+    routes: HashMap<String, HashMap<String, Route>>,
 }
 
 /// Who serves an interface: a session of a registration, and what it
@@ -435,10 +467,44 @@ pub type ServedHook =
     Arc<dyn Fn(Served) -> futures::future::BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
 impl State {
-    fn current(&self, app: &str) -> Option<&Declared> {
-        self.declarations
+    /// `app`'s current declarations: the latest declared of each of its
+    /// worlds.
+    fn current_worlds(&self, app: &str) -> Vec<&Declared> {
+        let mut latest: HashMap<&str, &Declared> = HashMap::new();
+        for d in self
+            .declarations
             .get(app)
-            .and_then(|by_digest| by_digest.values().max_by_key(|d| d.seq))
+            .into_iter()
+            .flat_map(|m| m.values())
+        {
+            let slot = latest.entry(d.world.as_str()).or_insert(d);
+            if d.seq > slot.seq {
+                *slot = d;
+            }
+        }
+        latest.into_values().collect()
+    }
+
+    /// The current declaration of `app` that `name` (a kind, a served
+    /// interface or one of its functions) belongs to: of the current
+    /// declarations naming it, the latest declared. The one rule
+    /// `request-for`, `broker.request` ([`Applications::serving`]) and the
+    /// route ([`Applications::provider`], which the daemon's forwarding
+    /// asks) share, so no two of them can disagree on which digest a name
+    /// is checked against now.
+    fn current_for(&self, app: &str, name: &str) -> Option<&Declared> {
+        self.current_worlds(app)
+            .into_iter()
+            .filter(|d| d.names(name))
+            .max_by_key(|d| d.seq)
+    }
+
+    /// Keep only the routes `keep` says yes to.
+    fn retain_routes(&mut self, mut keep: impl FnMut(&Route) -> bool) {
+        self.routes.retain(|_, by_world| {
+            by_world.retain(|_, r| keep(r));
+            !by_world.is_empty()
+        });
     }
 
     fn drop_pending(&mut self, conn: u64) {
@@ -537,6 +603,9 @@ pub(crate) struct TestHooks {
     pub waiting: Mutex<Option<tokio::sync::watch::Sender<usize>>>,
     /// Run with the token `request-for` issued, before it replies.
     pub after_issue: Mutex<Option<Box<dyn Fn(&str) + Send + Sync>>>,
+    /// The names each `declare` said, at warn, it took from another
+    /// current world of its application.
+    pub shared: Mutex<Vec<Vec<String>>>,
 }
 
 impl Applications {
@@ -712,9 +781,7 @@ impl Applications {
                     state.bound.remove(conn);
                     state.over_iroh.remove(conn);
                 }
-                state
-                    .routes
-                    .retain(|_, r| r.conn.is_none_or(|c| !cut.contains(&c)));
+                state.retain_routes(|r| r.conn.is_none_or(|c| !cut.contains(&c)));
                 cut
             };
             for conn in cut {
@@ -829,6 +896,8 @@ impl Applications {
                     }
                 };
                 let mut decl = decl;
+                // Its world, from its own bytes: rows carry none.
+                decl.world = world_of(&wit);
                 // A served interface is checked again as `declare` checks it
                 // (its functions come from the WIT, not the row): the rules
                 // may have tightened since it was written.
@@ -979,21 +1048,26 @@ impl Applications {
         Ok(())
     }
 
-    /// Forget declarations of `app` other than its current one that no live
-    /// grant names any more: nothing ever replaces a membrane under a live
-    /// grant, so an old one goes only once it is unused. The daemon calls
-    /// this after restoring grants; `declare` after each new declaration.
+    /// Forget declarations of `app` other than its current ones (one per
+    /// world) that no live grant names any more: nothing ever replaces a
+    /// membrane under a live grant, so an old one goes only once it is
+    /// unused. The daemon calls this after restoring grants; `declare` after
+    /// each new declaration.
     pub async fn prune(&self, app: &str) {
         let removed: Vec<String> = {
             let mut state = self.state();
-            let current = state.current(app).map(|d| d.digest.clone());
+            let current: HashSet<String> = state
+                .current_worlds(app)
+                .into_iter()
+                .map(|d| d.digest.clone())
+                .collect();
             let Some(by_digest) = state.declarations.get_mut(app) else {
                 return;
             };
             let mut grants = self.store();
             let unused: Vec<String> = by_digest
                 .values()
-                .filter(|d| Some(&d.digest) != current.as_ref())
+                .filter(|d| !current.contains(&d.digest))
                 .filter(|d| {
                     !d.every_kind()
                         .iter()
@@ -1010,10 +1084,8 @@ impl Applications {
             }
             drop(grants);
             // A route to a forgotten declaration answers nothing already
-            // (`provider` wants the current one); this frees its WIT.
-            state
-                .routes
-                .retain(|_, r| r.app != app || !unused.contains(&r.digest));
+            // (`provider` wants a current one); this frees its WIT.
+            state.retain_routes(|r| r.app != app || !unused.contains(&r.digest));
             unused
         };
         if let Some(db) = self.db() {
@@ -1064,18 +1136,28 @@ impl Applications {
     }
 
     /// The current provider of `interface` (`ns:pkg/iface@x.y.z` exactly):
-    /// the last session of its application to declare it, if that
-    /// registration still stands and that declaration is the application's
-    /// current one. A provider whose socket has since closed is still
-    /// returned: a call to it fails, a route does not go missing.
+    /// the last session of its application to declare it in the world it
+    /// belongs to now, if that registration still stands and that session
+    /// declared the very declaration it belongs to ([`State::current_for`]).
+    /// A provider whose socket has since closed is still returned: a call to
+    /// it fails, a route does not go missing.
     pub fn provider(&self, interface: &str) -> Option<Served> {
         let state = self.state();
-        let route = state.routes.get(interface)?;
-        if self.registry().generation(&route.app) != Some(route.generation) {
-            return None;
-        }
-        let current = state.current(&route.app)?;
-        (current.digest == route.digest).then(|| route.served())
+        let registry = self.registry();
+        // Every route of one interface is one application's (an application
+        // serves only its own namespace), one per world it was served in; at
+        // most one of them is the current declaration's.
+        state
+            .routes
+            .get(interface)?
+            .values()
+            .find(|route| {
+                registry.generation(&route.app) == Some(route.generation)
+                    && state
+                        .current_for(&route.app, interface)
+                        .is_some_and(|current| current.digest == route.digest)
+            })
+            .map(Route::served)
     }
 
     /// The declaration that serves `interface` for `app` now, for the
@@ -1095,8 +1177,8 @@ impl Applications {
             state
                 .routes
                 .iter()
-                .filter(|(name, route)| {
-                    route.app == app
+                .filter(|(name, by_world)| {
+                    by_world.values().any(|route| route.app == app)
                         && (name.as_str() == interface
                             || (!interface.contains('@')
                                 && name
@@ -1130,9 +1212,10 @@ impl Applications {
     }
 
     /// Whether `p.app` serves `p.kind` (the interface or one of its
-    /// functions) in its current declaration, for `broker.request`: the
-    /// digest the grant is then checked against, or the refusal. An
-    /// interface declared `pin-required` is granted only pinned.
+    /// functions) in the current declaration it belongs to, for
+    /// `broker.request`: the digest the grant is then checked against, or
+    /// the refusal. An interface declared `pin-required` is granted only
+    /// pinned.
     fn serving(&self, p: &ProvidedRequest) -> Result<String, Denied> {
         // One answer for "not registered", "declared nothing" and "does not
         // serve that": whoever asks learns no more than that.
@@ -1142,7 +1225,7 @@ impl Applications {
         if self.registry().generation(&p.app).is_none() {
             return Err(not_served());
         }
-        let current = state.current(&p.app).ok_or_else(not_served)?;
+        let current = state.current_for(&p.app, &p.kind).ok_or_else(not_served)?;
         let served = current
             .serve
             .iter()
@@ -1223,7 +1306,7 @@ impl Applications {
                 .filter(|c| bound.contains_key(c))
                 .collect();
             state.over_iroh = over_iroh;
-            state.routes.retain(|_, r| r.app != name);
+            state.retain_routes(|r| r.app != name);
             state.declarations.remove(name).unwrap_or_default()
         };
         let flush = {
@@ -1388,8 +1471,40 @@ fn valid_pin(pin: &str) -> Result<(), String> {
 }
 
 fn resolve_wit(wit: &[u8]) -> Result<wit_parser::Resolve, Denied> {
-    ezcap::env::resolve_package(wit)
-        .map_err(|e| Denied::Unsupported(format!("not a binary WIT package: {e}")))
+    decode_wit(wit).map(|(resolve, _)| resolve)
+}
+
+/// `wit` resolved, and the world it encodes ([`world_of`]).
+fn decode_wit(wit: &[u8]) -> Result<(wit_parser::Resolve, String), Denied> {
+    let not_wit = |e: String| Denied::Unsupported(format!("not a binary WIT package: {e}"));
+    match wit_parser::decoding::decode(wit).map_err(|e| not_wit(format!("{e:#}")))? {
+        wit_parser::decoding::DecodedWasm::WitPackage(resolve, package) => {
+            let world = world_in(&resolve, package);
+            Ok((resolve, world))
+        }
+        wit_parser::decoding::DecodedWasm::Component(..) => {
+            Err(not_wit("a component, not a WIT package".to_string()))
+        }
+    }
+}
+
+/// The world a declaration's bytes encode: `ns:pkg/world`, the version left
+/// out, so a declaration of the same world in a later version of its
+/// package replaces the earlier one. Bytes whose package has no world, or
+/// more than one, are their package's (`ns:pkg`): a slot of their own.
+/// Bytes that are no WIT package at all (allowed for opaque kinds alone,
+/// which the daemon never resolves) share one slot, the empty name.
+pub(crate) fn world_of(wit: &[u8]) -> String {
+    decode_wit(wit).map(|(_, world)| world).unwrap_or_default()
+}
+
+fn world_in(resolve: &wit_parser::Resolve, package: wit_parser::PackageId) -> String {
+    let package = &resolve.packages[package];
+    let name = format!("{}:{}", package.name.namespace, package.name.name);
+    match package.worlds.keys().collect::<Vec<_>>()[..] {
+        [world] => format!("{name}/{world}"),
+        _ => name,
+    }
 }
 
 // ==============================================================================
@@ -1945,12 +2060,14 @@ impl<C: AsOrigin + Send + Sync + 'static>
         let digest = format!("sha256:{:x}", Sha256::digest(&wit));
 
         // Resolved once, outside the lock, for the served interfaces' checks
-        // and every environment.
-        let resolve = if kinds.is_empty() && serve.is_empty() {
-            None
+        // and every environment, and for the world the bytes encode. Opaque
+        // kinds alone need no WIT (the daemon admits nothing on them), so
+        // their bytes may be anything: they are read for a world only.
+        let (resolve, world) = if kinds.is_empty() && serve.is_empty() {
+            (None, world_of(&wit))
         } else {
-            match resolve_wit(&wit) {
-                Ok(resolve) => Some(Arc::new(resolve)),
+            match decode_wit(&wit) {
+                Ok((resolve, world)) => (Some(Arc::new(resolve)), world),
                 Err(denied) => return Ok(Err(denied)),
             }
         };
@@ -1978,8 +2095,9 @@ impl<C: AsOrigin + Send + Sync + 'static>
         // other's first grant is minted under).
         let decl = {
             let mut state = self.state();
-            // The same bytes declared again: nothing new (it becomes the
-            // current declaration again if a later one had replaced it), or
+            // The same bytes declared again: nothing new (it becomes its
+            // world's latest declaration again if a later one had replaced
+            // it, or another world's had taken one of its names), or
             // (with kinds or interfaces the first did not name) an addition
             // beside the existing environments. A kind cannot move between
             // typed and opaque under one digest, and a served interface's pin
@@ -2049,16 +2167,43 @@ impl<C: AsOrigin + Send + Sync + 'static>
                     }
                     (nk, no, ns)
                 }
-                None => (
-                    kinds.clone(),
-                    opaque.clone(),
-                    served.iter().map(|(row, _)| row.clone()).collect(),
-                ),
+                None => {
+                    // New bytes. Of a world the application has, they replace
+                    // that world's current declaration; of a new world they
+                    // stand beside the others, up to the bound.
+                    let worlds: HashSet<&str> = state
+                        .declarations
+                        .get(&app)
+                        .into_iter()
+                        .flat_map(HashMap::values)
+                        .map(|d| d.world.as_str())
+                        .collect();
+                    if !worlds.contains(world.as_str()) && worlds.len() >= MAX_CURRENT_WORLDS {
+                        return Ok(Err(Denied::Unsupported(format!(
+                            "an application declares at most {MAX_CURRENT_WORLDS} worlds"
+                        ))));
+                    }
+                    (
+                        kinds.clone(),
+                        opaque.clone(),
+                        served.iter().map(|(row, _)| row.clone()).collect(),
+                    )
+                }
             };
-            let is_current =
-                existing.is_some() && state.current(&app).map(|c| &c.digest) == Some(&digest);
+            // Nothing to record when these very bytes come again, unchanged,
+            // and every name they name belongs to them already (a reconnect).
+            // That they own every name implies they are their world's
+            // current declaration: a declaration names at least one kind or
+            // interface, and only current ones own any.
+            let owns_all = existing.as_ref().is_some_and(|d| {
+                d.every_kind().iter().all(|k| {
+                    state
+                        .current_for(&app, k)
+                        .is_some_and(|c| c.digest == digest)
+                })
+            });
             let unchanged = new_kinds.is_empty() && new_opaque.is_empty() && new_serve.is_empty();
-            if existing.is_some() && unchanged && is_current {
+            if unchanged && owns_all {
                 None
             } else {
                 // Typed kinds to install: the new declared ones and the new
@@ -2082,7 +2227,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 let seq = state.next_seq;
                 state.next_seq += 1;
                 let by_digest = state.declarations.entry(app.clone()).or_default();
-                Some(match by_digest.get_mut(&digest) {
+                let recorded = match by_digest.get_mut(&digest) {
                     Some(d) => {
                         d.kinds.extend(new_kinds);
                         d.opaque.extend(new_opaque);
@@ -2098,11 +2243,42 @@ impl<C: AsOrigin + Send + Sync + 'static>
                             seq,
                             wit: base64::engine::general_purpose::STANDARD.encode(&wit),
                             serve: new_serve,
+                            world: world.clone(),
                         };
                         by_digest.insert(digest.clone(), d.clone());
                         d
                     }
-                })
+                };
+                // A name another current world names too is now this
+                // declaration's (the latest declared): said once, here, as
+                // it moves. Nothing is refused for it: an application
+                // reorganising its worlds may declare them in either order.
+                let others: Vec<&Declared> = state
+                    .current_worlds(&app)
+                    .into_iter()
+                    .filter(|c| c.world != recorded.world)
+                    .collect();
+                let shared: Vec<String> = recorded
+                    .every_kind()
+                    .into_iter()
+                    .filter(|k| others.iter().any(|c| c.names(k)))
+                    .collect();
+                if !shared.is_empty() {
+                    tracing::warn!(
+                        %app,
+                        world = %recorded.world,
+                        names = ?shared,
+                        "names in two of its current worlds belong to the one declared last: this one"
+                    );
+                    #[cfg(test)]
+                    self.inner
+                        .hooks
+                        .shared
+                        .lock()
+                        .expect(HOOK_LOCK)
+                        .push(shared);
+                }
+                Some(recorded)
             }
         };
         if let (Some(decl), Some(db)) = (&decl, self.db()) {
@@ -2142,7 +2318,11 @@ impl<C: AsOrigin + Send + Sync + 'static>
                                 iface: *iface,
                             };
                             let served = route.served();
-                            state.routes.insert(row.interface.clone(), route);
+                            state
+                                .routes
+                                .entry(row.interface.clone())
+                                .or_default()
+                                .insert(world.clone(), route);
                             served
                         })
                         .collect()
@@ -2164,12 +2344,13 @@ impl<C: AsOrigin + Send + Sync + 'static>
                         // Not served after all: the route goes (if it is
                         // still this session's), and the declare fails.
                         let mut state = self.state();
-                        if state
-                            .routes
-                            .get(&served.interface)
-                            .is_some_and(|r| r.served().conn == served.conn)
-                        {
-                            state.routes.remove(&served.interface);
+                        if let Some(by_world) = state.routes.get_mut(&served.interface) {
+                            if by_world.get(&world).is_some_and(|r| r.conn == served.conn) {
+                                by_world.remove(&world);
+                            }
+                            if by_world.is_empty() {
+                                state.routes.remove(&served.interface);
+                            }
                         }
                         return Ok(Err(Denied::Unsupported(format!(
                             "`{}` cannot be served: {why}",
@@ -2206,17 +2387,17 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 return Ok(Err(Denied::NotAuthorized));
             }
             let state = self.state();
-            let Some(current) = state.current(&app) else {
+            if state.declarations.get(&app).is_none_or(HashMap::is_empty) {
                 return Ok(Err(Denied::Unsupported(
                     "this application has declared nothing".to_string(),
                 )));
-            };
-            if !current.typed().contains(&p.kind) && !current.opaque.contains(&p.kind) {
+            }
+            let Some(current) = state.current_for(&app, &p.kind) else {
                 return Ok(Err(Denied::Unsupported(format!(
                     "`{}` is not a kind this application declared",
                     p.kind
                 ))));
-            }
+            };
             p.declaration = Some(current.digest.clone());
         }
         // Consent may take minutes; the registration that asked must still

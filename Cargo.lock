@@ -4257,6 +4257,7 @@ dependencies = [
  "futures",
  "getrandom 0.2.16",
  "icanhaz-client",
+ "quickcheck",
  "serde",
  "serde_json",
  "sha2 0.10.9",

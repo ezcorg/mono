@@ -87,8 +87,8 @@ struct Inner {
     /// application serves anything.
     provided: Option<Arc<ProvidedServer>>,
     /// Declared on every socket once its session is established, before it
-    /// is handed out ([`MuxClient::declaring`]).
-    declaration: Option<crate::applications::Declaration>,
+    /// is handed out, in this order ([`MuxClient::declaring`]).
+    declarations: Vec<crate::applications::Declaration>,
     /// Set by [`MuxClient::close`]: every call fails, nothing redials.
     closed: AtomicBool,
     /// [`KEEPALIVE`] unless changed, in milliseconds.
@@ -315,7 +315,7 @@ impl MuxClient {
                 any_owner: false,
                 conn: tokio::sync::Mutex::new(None),
                 provided: None,
-                declaration: None,
+                declarations: Vec::new(),
                 closed: AtomicBool::new(false),
                 keepalive_ms: AtomicU64::new(KEEPALIVE.as_millis() as u64),
                 opened: AtomicU64::new(0),
@@ -345,11 +345,14 @@ impl MuxClient {
     /// other call goes out on it. The daemon forwards an application's
     /// served interfaces to the last session that declared them, so this is
     /// what keeps a [`MuxClient::serving`] application reachable across
-    /// reconnects. Needs a session ([`MuxClient::authenticated`]); call
-    /// before the client is cloned.
+    /// reconnects. Called again, it adds another (an application keeps one
+    /// current declaration per world at the daemon): every socket declares
+    /// them all, in the order they were added, and fails if one is refused.
+    /// Needs a session ([`MuxClient::authenticated`]); call before the
+    /// client is cloned.
     pub fn declaring(mut self, declaration: crate::applications::Declaration) -> Self {
         if let Some(inner) = Arc::get_mut(&mut self.inner) {
-            inner.declaration = Some(declaration);
+            inner.declarations.push(declaration);
         }
         self
     }
@@ -504,7 +507,7 @@ impl MuxClient {
             // The daemon forwards an application's calls to the last
             // session that declared its interfaces: every socket declares
             // again, so a reconnect moves the route with it.
-            if let Some(declaration) = &self.inner.declaration {
+            for declaration in &self.inner.declarations {
                 let declared: Pin<
                     Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + '_>,
                 > = Box::pin(async {

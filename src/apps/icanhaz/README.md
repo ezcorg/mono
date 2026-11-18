@@ -97,7 +97,10 @@ browser / editor / agent ──wRPC──▶ router ──▶ [wrapper …] ─�
   key's fingerprint), then on each connection answers a signed challenge and
   checks the daemon's signature against the key it pinned. That binds the
   connection: it declares the kinds it provides as WIT (each gets an
-  admission environment, or is *opaque* and admitted only by the program),
+  admission environment, or is *opaque* and admitted only by the program;
+  the daemon keeps one current declaration per WIT world the bytes encode,
+  up to 8 worlds, so an application with two worlds moves one without
+  stopping the grants checked against the other),
   asks for grants on behalf of subjects (its plugins), and follows a change
   feed (`changes`, a long-poll) to mirror them. The grants live here: the
   tray lists, narrows in place and revokes them, and they survive a restart.

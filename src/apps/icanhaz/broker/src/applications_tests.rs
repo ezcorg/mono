@@ -3567,3 +3567,7 @@ async fn an_owned_daemon_lets_its_operator_configure_and_nobody_else() {
     .unwrap();
     assert!(refused.is_err(), "the owner's request-for: {refused:?}");
 }
+
+// Several current declarations per application (W2).
+#[path = "applications_worlds_tests.rs"]
+mod worlds;
