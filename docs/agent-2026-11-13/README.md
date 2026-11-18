@@ -77,6 +77,14 @@ browser), the Tauri crate's 40 tests, fmt and clippy,
 `check-release.sh --only eznote --bundles deb,rpm` (both bundles, the
 smoke run, the tree clean after).
 
+### U. The unfinished list
+
+One commit an item, the test first. Rows are added as items land.
+
+| # | what | commit | how to try it | state |
+|---|---|---|---|---|
+| U8 | **The release gate on a host that is not Nix.** (1) `check-release.sh` records every bundle `tauri build` reports and checks the whole list again at the end, beside the tree check: each must exist, be non-empty and carry its type's magic bytes. (2) **The lost AppImage**: tauri-bundler's AppImage step (`bundle/linux/appimage/linuxdeploy.rs`, 2.9.4 in the CLI the lockfile pins, the same lines in 2.10.5) removes `target/release/bundle/appimage` whole before it builds, and both apps share that directory, so the second app's build deletes the first's AppImage; deb and rpm remove only their own work directories. A Tauri upgrade does not fix it and `tauri build` cannot bundle elsewhere, so a new `src/scripts/release-tauri.sh tray\|eznote` runs `pnpm tauri build` and copies the reported bundles to `dist/release/<app>/` at once; the gate and both READMEs' release lines use it. (3) On a Linux that is not NixOS, inside the Nix shell, the gate refuses before building with one sentence (the binaries would link the Nix store's WebKitGTK and run only on that machine; `--allow-nix-linkage` goes on anyway), and after building it reads each binary's interpreter and RUNPATH; `--where` checks without building. (4) **A container route**: `src/scripts/release-in-container.sh` with `release.Containerfile` (Ubuntu 22.04: glibc 2.35 is the floor, 20.04 has no WebKitGTK 4.1; Rust pinned to 1.98.1 so the committed fixtures are rebuilt byte for byte; the commit goes in as read-only bundles and is cloned inside; only proxy variables enter, a CA as a build secret) runs the same gate inside and writes the bundles to `dist/release-container/`. (5) **Tauri 2.12 does not fit**: it moves tao 0.34 to 0.37 and wry 0.54 to 0.57, and `memchr` and `serde_spanned`, which other crates share and which cannot be held back; reverted, the reason in SESSION.md. | `2a8033bd` (the end check), `d55b1c39` (the copy-out), `ade6f2f9` (where it runs), `aa5339ba`, `3845174b`, `a3bb15cc` (the container) | `src/scripts/test-check-release.sh` (the list check and the six "where" cases); `src/scripts/check-release.sh --bundles deb,rpm` from a clean clone; `src/scripts/release-in-container.sh` (podman or docker; behind a TLS-inspecting proxy `--extra-ca <pem>`); `src/scripts/check-release.sh --where target/release/eznote` | landed; Opus-built; the gate passed from a clean clone here in 33 min (4 bundles, the tree clean); a deleted rpm fails it by name; **the whole gate ran in the container here** (podman 5.8.6, rootful, 28 min: deb, rpm and AppImage for both apps, no binary links `/nix/store`, and the volume's `bundle/appimage/` held only eznote's at the end while the tray's copy survived, which is the loss and the fix seen). **Not run**: docker, rootless podman, the image without `--extra-ca`, another host, the AppImages themselves started |
+
 ### P. Redesign proposals for eznote's panes (nothing shipped changes)
 
 `/work/handoff/designs-9/index.html` (self-contained; 244 PNGs beside
@@ -105,6 +113,24 @@ leaves the tab's field; the note's column starts at three different
 places on different notes; the chrome font names Inter, which is not
 shipped. **Limits**: the current shots are the demo in Chromium, not
 eznote in WebKitGTK; the mock-ups are pictures; the hours are judgement.
+
+**A second round** (the page's section 0, at the operator's word):
+the first pick, the system, written as one stylesheet
+(`designs-9/system/override.css`) and injected into the running demo by
+the capture script, so the outline, the tree, links, comments, history,
+the menus and the palette are shot *in the real app* beside today's, and
+measured there (every row 28px in both themes where today's are 26.2,
+27.6 and 30.9; the worst row of every pane passing AA where today's
+selected rows are 3.36:1 and 2.87:1); a list of what CSS cannot do, with
+the file each needs; the system as a spec (the token table for both
+themes, a row's anatomy, six states rendered from the real demo, eight
+"done when" checks); and three panes as working HTML prototypes with the
+keyboard walked by script (`designs-9/prototypes/`: the pane bar with
+the 700px fold, the rail with the outline over the tree in two Tab
+stops where today's walk takes thirty, history). Two rules changed by
+building them: a tab's floor is about eight characters (at mission 8's
+four, names read "I…"), and of two tabs with one name the folder gives
+way first.
 
 ## Mission 8 (2026-11-17): the maintainer used the release builds
 
