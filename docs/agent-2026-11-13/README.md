@@ -701,12 +701,64 @@ daemon should is not something this branch changed or examined.
 
 ## Unfinished
 
-Known, and not fixed on this branch, as of the end of mission 7. Each is
-in the stream's note or SESSION.md with more detail. What mission 7
-closed is struck from this list, not kept: the grants command line, the
-fresh install, the components in the binary, the unexplained unusable
-reply (a one-item call's output bound: L1), the embedded daemon's rubric
-(there is no embedded daemon).
+Known, and not fixed on this branch, as of the end of mission 8. Each is
+in the stream's note or SESSION.md with more detail. What a mission
+closed is struck from this list, not kept (mission 8: the tray compiled
+and gated, the four plugin-pages tests, the release builds).
+
+From mission 8:
+
+- **Not seen on a real desktop.** This VM has no GPU, no compositor, no
+  mutter, no Wayland session, no Secret Service and no route to a
+  provider's models endpoint. So, for the maintainer to try: eznote's
+  `client` mode under GNOME (the shadow, resizing by the edge, a double
+  click on the row maximizing, the layout following GNOME Tweaks) and a
+  Wayland session; the real keychain (install.md's three commands) and
+  the macOS Keychain; `icanhaz capability models <backend>` with a real
+  key (discovery sends `x-api-key` and the `2023-06-01` version, as the
+  messages call does); the AppImage bundles (they fail on NixOS: deb and
+  rpm were built here).
+- **Why eznote's wheel scrolling is laggier is not explained** (D3): the
+  page's own work a frame is small here, one listener of ours that
+  could matter on a GPU was removed, and
+  `src/apps/eznote/scripts/measure-scroll.sh $(which eznote) --compare`
+  is the instrument for his machine.
+- **A click on a shrunk tab at the strip's very end still moves the
+  strip under the pointer** (host review m92, H9): room at the end did
+  not stop it; the scroll has to be held across the switch. The scenario
+  that covers it clicks 120px before the end.
+- **The discover button follows the unsaved draft** while discovery asks
+  the saved backend (m93, H10): no "save first", and a missing backend
+  or a 401 with no key read as the wrong sentence.
+- **A plugin all of whose grants were revoked at a daemon is asked for
+  again at a changed binding** (a step up or down): the daemon keeps no
+  record of a revocation, and "holds nothing" is what triggers the
+  asking. Narrowed or partly revoked grants stand.
+- **A daemon started only by a path an upgrade removes** (a unit naming
+  a Nix store path, the program on no `PATH`), stopped and collected
+  before it next starts, reads as gone unless its unit sets
+  `ICANHAZ_INSTALLED_AT`.
+- **In eznote's `plain` mode the window's resize edge overlaps the right
+  pane's scrollbar** by its outer pixels. eznote leaves sharing and live
+  mode off (no transport in the Tauri shell) and prose actions off (no
+  model host).
+- **Saving annotate's settings does not check the rubric parses**: three
+  labels stored with the default policy (which names a label they lack)
+  leave the annotator with no rubric; the page now says so, after the
+  fact. A backend's `max_output` shows blank in the tray though stored.
+- **Tests**: one mutation of `auto` still survives (a Unix `connect`
+  never waits on Linux, so the "timeout means absent" branch cannot be
+  produced); the tray's DOM test was not seen to fail on the old markup;
+  two `codeblock-shadow` stand-in tests fail on mission 7's tip too.
+- **Not moved**: both Tauri apps stay on 2.10 (2.12 resolves now, and
+  would rewrite the lockfile they share); ezfilter has the version
+  mismatch the tray had; `check-icanhaz.sh` does not run `build-wasm.sh
+  --check` (it would fail whenever CI's floating `stable` gets ahead of
+  the dev shell: the fixtures are reproducible per compiler, not across
+  compilers).
+- **`/dev/null` was once a regular file on this VM** (found by B's
+  builder; it explained four "rustc could not be executed" failures).
+  Recreated; what replaced it is not known (SESSION.md).
 
 From mission 7:
 
@@ -730,12 +782,8 @@ From mission 7:
   `--proxy-bind-addr` given once is every later run's). Refused values
   are no longer saved (the final pass's bug); the saving itself is older
   than this mission and wider than it should be.
-- **Four tests the plugin-pages critique asked for are not written** (a
-  non-reserved SNI in the transparent test, a table test of the
-  content-type allowlist, a `true`-scoped plugin beside another's page,
-  `..` and `%2f` in a page path), and the transparent proxy does not
-  carry a CONNECT scope error into the connection as the explicit proxy
-  does (recovery.md, "Open").
+- **The transparent proxy does not carry a CONNECT scope error into the
+  connection** as the explicit proxy does (recovery.md, "Open").
 - **noshorts still answers on YouTube's origin** (its in-page agent);
   since this mission only to requests the browser marks `same-origin`.
 - **One proxy per instance is not enforced**: a second `witm run` on the
@@ -748,9 +796,7 @@ From mission 7:
   prompt's inflation is now visible and the rubric's wording may want a
   look.
 - **`icanhaz capability new` still reads the WIT from the source tree**;
-  the shipped components do not. **The tray was changed and not
-  compiled** (no gate builds it): `capabilities_dir`, and it ignores
-  `$ICANHAZ_DATA_DIR` where the daemon, the CLI and `auto` honour it.
+  the shipped components do not.
 - **The grid notice uses another renderer** (`backgroundPromoRenderer`
   in a full-width row: the only shape that drew on channel grids, desktop
   and mobile); the logged-in home feed was not seen (no login here).
@@ -820,26 +866,57 @@ After mission 7 (its items 1 to 3 and 7 were this list's 1, 2, 3 and 7).
 
 ## Questions for the maintainer
 
-Mission 7's, first; each is a decision the lead took so the work could
+Mission 8's, first; each is a decision the lead took so the work could
 go on, and would take back on a word.
 
-10. **A new database's key goes in the key file, never the keychain**
-    (`0600`, in the `0700` instance root), from `witm run` and the CLI
-    alike; an existing database follows its recorded source. Once `witm
-    run` and `witm plugin add` shared one key source (item 1), "keychain
-    when reachable" would have meant a service started at boot cannot
-    open its own database. Is the file what you want on a desktop too?
+16. **`budget` and `unreachable` travel from the daemon as two fixed
+    prefixes of the annotate interface's `detail`**, not as new cases of
+    `icanhaz:annotate`'s own status: a new case there is a new version,
+    and a new version asks every held annotator grant again, at every
+    tray. The plugin WIT has the two cases, as you asked. Should the
+    daemon's interface have them too, at the price of one consent round
+    a holder? (annotate.md, "Mission 8")
+17. **eznote off GNOME is `plain`**: no frame, the app's own controls,
+    Tauri's edge resizing (the host review's reading of "the title
+    goes"; my first design kept the compositor's frame there, which is
+    now the opt-out `EZNOTE_DECORATIONS=system`). On a tiling compositor
+    the three controls are drawn and do little. Right, or should a
+    tiling session get none?
+18. **Smooth scrolling stays on in eznote** until you have run
+    `measure-scroll.sh --compare` on your desktop; `EZNOTE_WEBKIT_SMOOTH_SCROLLING=0`
+    turns it off. Should off be the default if it feels better there?
+19. **The share and AI dialogs keep their titles** (C4 removed every
+    *panel's*): they are dialogs. Should they go too?
+20. **The pane heads are 35px** in the demo and eznote (C2): the tabs
+    are centred in their own bar, so the bar took the tabs' height; the
+    other way was to move the lights and the toggle 5px down. And the
+    Files panel's rows are the menus' 31px.
+21. **A start whose binding changed asks again only for plugins the
+    daemon holds nothing for** (A3): what a daemon holds stands as it
+    holds it, a daemon that returns included. A plugin whose every grant
+    you revoked there is therefore asked for again at the next changed
+    binding. Should the daemon remember a revocation?
+22. **`service install` puts a new database's key in the file** even on
+    a desktop with a keychain (the service must read it at boot);
+    `--db-key-source keychain` overrides. Right?
+
+Mission 7's; each is a decision the lead took so the work could go on.
+
+10. *Answered 2026-11-17 (mission 8's brief, A2): the keychain where
+    one is reachable, a choice, a record. Built.* The mission-7 text:
+    a new database's key went in the key file, never the keychain
+    (`0600`, in the `0700` instance root), because a service started at
+    boot could not otherwise open its own database.
 11. **"Disabled" is per tenant (or client), plugin and host**, not per
     plugin: a tripped breaker stops a plugin for the host whose traffic
     failed it, so one site cannot switch a plugin off for the others.
     `witm plugin list` shows what is tripped. Is a plugin-wide switch
     still wanted beside it (the existing `enabled` flag is the manual
     one)?
-12. **`auto` steps up by itself and never down**: a data directory that
-    ran a child binds to your own daemon at the first start that finds
-    one (the plugins' grants are asked again there, of you), and from
-    then on treats its absence as an outage. Going back to a child is
-    `--plugins-icanhaz child`. Right?
+12. *Answered 2026-11-17 (mission 8's brief, A3): installed but not
+    running is an outage; no longer installed is gone, and the proxy
+    goes back to a child. Built.* The mission-7 text: `auto` stepped up
+    by itself and never down.
 13. **A returned error from a plugin is a failure under the policy**
     (it failed closed whatever the policy before). A plugin that blocks
     by returning an error stops blocking once its operator sets it
