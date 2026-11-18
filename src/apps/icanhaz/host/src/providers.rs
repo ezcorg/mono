@@ -333,11 +333,12 @@ fn retry_wait(attempt: u32, retry_after: Option<&str>, jitter: f64) -> std::time
 
 /// Send `request`, and on a 429 (rate limited) or 529 (overloaded), which
 /// come before any output and mean "again in a moment", wait and send it
-/// again, at most [`RETRIES`] times (about 7 s of waits at most). No retry
-/// for any other status, nor once a stream has started (the caller reads
-/// the response; this returns before a byte of it is read). The caller
-/// gone (the sink closed) ends the wait. Any status but success in the end
-/// is [`refused`]: the call costs nothing (M4 D), retried or not.
+/// again, at most [`RETRIES`] times: at most 9 s of waits (each at most the
+/// 3 s cap, plus up to half again of jitter, twice). No retry for any
+/// other status, nor once a stream has started (the caller reads the
+/// response; this returns before a byte of it is read), nor once the
+/// caller has gone. Any status but success in the end is [`refused`],
+/// charged as [`refusal_is_free`] says.
 pub async fn send(
     name: &str,
     request: reqwest::RequestBuilder,
@@ -349,6 +350,14 @@ pub async fn send(
     loop {
         // A request about to be sent may be billed: not refused (yet).
         progress.refused.store(0, Relaxed);
+        // The caller gone while this waited (m102 H4): its relay may have
+        // settled already on the refusal before, as nothing charged, so
+        // nothing more is sent. Checked after the flag is cleared: a relay
+        // that settles after this check reads it cleared and charges the
+        // estimate for the request sent below.
+        if tx.is_closed() {
+            return Err(format!("{name}: the caller went away"));
+        }
         let this = request
             .try_clone()
             .ok_or_else(|| format!("{name}: the request cannot be sent again"))?;
@@ -377,10 +386,9 @@ pub async fn send(
             "provider busy: asking again"
         );
         drop(response);
-        tokio::select! {
-            () = tokio::time::sleep(wait) => {}
-            () = tx.closed() => return Err(format!("{name}: HTTP {status}, and the caller went away")),
-        }
+        // The caller leaving during the wait needs no arm here:
+        // `Providers::complete` drops this future when the sink closes.
+        tokio::time::sleep(wait).await;
         attempt += 1;
     }
 }

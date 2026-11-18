@@ -171,11 +171,14 @@ limited) or 529 (overloaded) before any output means "again in a
 moment", so both backends (`providers::send`) send the same request
 again, at most twice: after the `retry-after` header's seconds when it
 is a number, at most 3 s, else 0.5 s then 1.5 s, each with up to half
-again of jitter (about 7 s of waits at most; the annotate component and
-ytfilter have their own deadlines above it). No retry for any other
-status, none once a byte of the stream was read, and none for a caller
-that has gone (the wait ends with it). A call refused in the end is
-charged nothing, as above; one that answers is charged its usage, once.
+again of jitter (at most 9 s of waits: 3 s and half again, twice; the
+annotate component and ytfilter have their own deadlines above it). No
+retry for any other status, none once a byte of the stream was read,
+and none for a caller that has gone: the wait ends with it, and the
+flag that says "refused so far" is cleared before the caller is looked
+at again, so a relay that settles after that charges the estimate for
+the request sent. A call refused in the end is charged as the table
+above says; one that answers is charged its usage, once.
 
 ### The HTTP client's trust
 
