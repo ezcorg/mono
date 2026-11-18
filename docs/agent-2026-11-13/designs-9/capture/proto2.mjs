@@ -75,6 +75,29 @@ try {
         ], { x: 300, y: 0, width: 1140, height: 900 })
         await page.close()
     }
+    if (run('links')) {
+        await rest('links')
+        await rest('links', 'empty')
+        await rest('links', 'many')
+        const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+        await page.goto(url('links'))
+        await page.locator('#sum').hover()
+        await shot(page, 'links-hover', { x: 300, y: 0, width: 900, height: 900 })
+        await page.mouse.move(1400, 880)
+        // From the note: Tab reaches the summary (a link in the note is not a stop here).
+        await page.locator('#note').focus()
+        await walk(page, 'links', [
+            'Tab', 'Enter', 'ArrowDown', 'ArrowDown', 'End', 'ArrowUp', 'Enter', 'ArrowUp', 'Enter', 'ArrowUp', 'Enter', 'Home', 'ArrowUp', 'Escape', 'Escape',
+            ['click the summary', (p) => p.locator('#sum').click()], 'ArrowDown', 'Escape', 'Space', 'Escape',
+        ], { x: 300, y: 0, width: 900, height: 900 })
+        await page.close()
+        const many = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+        await many.goto(url('links', 'many'))
+        await many.locator('#note').focus()
+        await walk(many, 'links-many', ['Tab', 'Enter', 'ArrowDown', 'End', 'Home'], { x: 300, y: 0, width: 900, height: 900 })
+        walks['links-many-size'] = await many.evaluate(() => { const l = document.getElementById('list'); return [{ key: 'measure', what: `${l.querySelectorAll('.lk').length} rows, the list ${Math.round(l.getBoundingClientRect().height)}px, scrolls: ${l.scrollHeight > l.clientHeight}`, ring: false, said: '' }] })
+        await many.close()
+    }
 } finally {
     await browser.close()
 }

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Prototype: links B</title>
+<link rel="stylesheet" href="../mockups/tokens.css"><link rel="stylesheet" href="../mockups/frame.css"><link rel="stylesheet" href="../mockups/system.css">
+<style>
+body { overflow: hidden; }
+:focus { outline: none; }
+.notebody { outline: none; }
+.btn:focus-visible { box-shadow: var(--ezco-mde-focus-ring); outline: none; }
+
+.pane .note { bottom: 0; overflow-y: auto; padding-bottom: 40px; }
+.foot { margin-top: 36px; border-top: 1px solid var(--ezco-mde-divider); padding-top: 8px; font-family: var(--ezco-mde-chrome-font); }
+.sum { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 5px 8px; margin-left: -8px; border-radius: var(--ezco-mde-row-radius); font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); cursor: default; }
+.sum b { color: var(--ezco-mde-fg); font-weight: 600; }
+.sum:hover { background: var(--ezco-mde-context-menu-item-bg-hover); }
+.sum:focus-visible { box-shadow: var(--ezco-mde-focus-ring); outline: none; }
+.sum .chev svg { transition: transform var(--ezco-mde-motion); }
+.sum[aria-expanded="true"] .chev svg { transform: rotate(90deg); }
+.list { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 16px; margin-top: 6px; max-height: 50vh; overflow-y: auto; padding: 2px; }
+.list[hidden] { display: none; }
+.lk { padding: 5px 8px; border-radius: var(--ezco-mde-row-radius); cursor: default; outline: none; min-width: 0; }
+.lk:hover { background: var(--ezco-mde-context-menu-item-bg-hover); }
+.lk:focus-visible { box-shadow: var(--ezco-mde-focus-ring) inset; }
+.lk .top { display: flex; align-items: baseline; gap: 6px; font: 400 13px/18px var(--ezco-mde-chrome-font); min-width: 0; }
+.lk .name { color: var(--ezco-mde-accent-ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lk .meta { white-space: nowrap; }
+.lk .passage { font-size: 14px; line-height: 20px; color: var(--ezco-mde-ink-muted); }
+.lk .passage b { color: var(--ezco-mde-fg); font-weight: 600; }
+/* A link to a note not written: the link's colour, dotted, behind a dashed
+   ring; never faded (it is a thing to do, not a thing switched off). */
+.lk.is-new .name { text-decoration: underline dotted; text-underline-offset: 3px; font-weight: 400; }
+.ring { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 1.5px dashed var(--ezco-mde-accent-ink); flex: none; align-self: center; }
+.lk.is-self .meta.here { color: var(--ezco-mde-fg); }
+.none { font: 400 13px/18px var(--ezco-mde-chrome-font); color: var(--ezco-mde-ink-muted); padding: 5px 0; }
+@media (max-width: 760px) { .list { grid-template-columns: 1fr; } }
+
+</style>
+<script>
+  if (new URLSearchParams(location.search).has('dark')) document.documentElement.dataset.theme = 'dark'
+</script></head>
+<body><div class="win"><div class="head"><div class="panes-head"><div class="pane-head is-focused"><div style="height:28px;display:flex;align-items:center;padding:0 10px;border:1px solid var(--ezco-mde-divider);border-bottom:0;border-radius:6px 6px 0 0;margin-bottom:-1px;background:var(--ezco-mde-bg);font:400 13px/18px var(--ezco-mde-chrome-font)">Pruning plan</div></div></div><div class="toggle"><span>☀</span><span>◐</span><b>☾</b></div></div>
+<div class="body"><div class="pane"><div class="gutter"></div><div class="note"><div class="notebody" tabindex="0" id="note">
+<h2 data-g="H2" style="margin-top:8px">Tools and timing</h2>
+<ul data-g="–"><li>Secateurs, cleaned and sharpened</li><li>The long-handled loppers, new blades from <a>Hedgerow nursery</a></li><li>A pruning saw for anything over 2 cm, as in <a class="new">Pruning tools</a></li></ul>
+<h2 data-g="H2">Open questions</h2>
+<p data-g="¶">Is it worth grafting a second variety onto the Bramley? Marek thinks so; the research in <a>Grafting methods</a> is less sure. See <a>the ladder section</a> above, and <a class="new">Ladder safety</a>.</p>
+</div><div class="foot" id="foot"></div></div></div></div></div><div id="said" role="status" style="position:fixed;left:12px;bottom:8px;font:400 12px/16px var(--ezco-mde-chrome-font);color:var(--ezco-mde-ink-muted)"></div>
+<script>
+const q = new URLSearchParams(location.search)
+const empty = q.has('empty'), many = q.has('many')
+let BACK = [["Inbox","","Finish the <b>Pruning plan</b> before the frost"],["Orchard map","garden","The <b>Pruning plan</b> follows this order."],["Monday 17 November","journal/2026","Started the <b>Pruning plan</b>; the Bramley first."],["Planting day, 17 November","meetings","Agreed to follow the <b>Pruning plan</b> for the shared trees."],["Notes from Ruth","writing","She read the <b>Pruning plan</b> and wants the ladder section first."]]
+if (many) BACK = Array.from({ length: 40 }, (_, i) => ['Journal, ' + (i + 1) + ' October', 'journal/2026/october', 'Worked on the <b>Pruning plan</b>, day ' + (i + 1) + '.'])
+// Links out of this note to notes that do not exist; and the note's own
+// link to itself (a heading in it).
+let NEW = [['Pruning tools', 'garden'], ['Ladder safety', 'garden']]
+const SELF = ['Pruning plan', 'this note, line 12', 'See <b>the ladder section</b> above']
+if (empty) { BACK = []; NEW = [] }
+let open = false, at = 0
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+const said = (t) => (document.getElementById('said').textContent = t)
+const foot = document.getElementById('foot')
+const rows = () => [...BACK.map(([n, d, x]) => ({ kind: 'note', n, d, x })), ...(empty ? [] : [{ kind: 'self', n: SELF[0], d: SELF[1], x: SELF[2] }]), ...NEW.map(([n, d]) => ({ kind: 'new', n, d }))]
+function render(focus) {
+  const r = rows()
+  if (!r.length) { foot.innerHTML = '<div class="none">No note links here yet. <b>[[Pruning plan]]</b> in another note makes one.</div>'; return }
+  const text = '<b>Linked from ' + BACK.length + ' note' + (BACK.length === 1 ? '' : 's') + '</b>' + (NEW.length ? '<span>·</span><span>' + NEW.length + ' link' + (NEW.length === 1 ? '' : 's') + ' lead nowhere yet</span>' : '')
+  foot.innerHTML = '<button class="sum" id="sum" aria-expanded="' + open + '" aria-controls="list"><span class="chev"><svg viewBox="0 0 16 16" width="12" height="12"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>' + text + '</button>'
+    + '<div class="list" id="list" role="listbox" aria-label="Links to and from this note"' + (open ? '' : ' hidden') + '>' + r.map((x, i) => '<div class="lk is-' + x.kind + '" role="option" tabindex="' + (i === at ? 0 : -1) + '" data-i="' + i + '" aria-label="' + esc(x.n) + (x.kind === 'new' ? ', not written' : x.kind === 'self' ? ', this note' : '') + '">'
+      + '<div class="top">' + (x.kind === 'new' ? '<span class="ring"></span>' : '') + '<span class="name">' + esc(x.n) + '</span><span class="meta' + (x.kind === 'self' ? ' here' : '') + '">' + esc(x.d) + '</span>' + (x.kind === 'new' ? '<span class="meta">· not written, Enter makes it</span>' : '') + '</div>'
+      + (x.x ? '<div class="passage">' + x.x + '</div>' : '') + '</div>').join('') + '</div>'
+  if (focus === 'sum') document.getElementById('sum').focus()
+  if (focus === 'row') document.querySelector('.lk[data-i="' + at + '"]')?.focus()
+}
+render()
+function act(i) {
+  const x = rows()[i]
+  if (x.kind === 'new') { NEW = NEW.filter(([n]) => n !== x.n); BACK = BACK; at = Math.min(i, rows().length - 1); render('row'); said('Made ' + x.d + '/' + x.n + '.md (empty), and opened it') }
+  else if (x.kind === 'self') said('Went to line 12 of this note')
+  else said('Opened ' + x.n)
+}
+// The keys: the summary is one Tab stop and a control: Enter or Space opens
+// and closes the list, ↓ goes into it. In the list ↑/↓ Home End move (↑ on
+// the first row goes back to the summary), Enter follows or makes a link,
+// Escape goes back to the summary; Escape on the summary closes the list, and
+// again goes to the note.
+foot.addEventListener('keydown', (e) => {
+  const r = rows()
+  if (e.target.id === 'sum') {
+    if (e.key === 'ArrowDown' && open) { e.preventDefault(); render('row') }
+    else if (e.key === 'Escape') { e.preventDefault(); if (open) { open = false; render('sum') } else { document.getElementById('note').focus(); said('Back in the note') } }
+    return
+  }
+  const row = e.target.closest('.lk'); if (!row) return
+  const i = +row.dataset.i
+  if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(i + 1, r.length - 1); render('row') }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); if (i === 0) render('sum'); else { at = i - 1; render('row') } }
+  else if (e.key === 'Home') { e.preventDefault(); at = 0; render('row') }
+  else if (e.key === 'End') { e.preventDefault(); at = r.length - 1; render('row') }
+  else if (e.key === 'Enter') { e.preventDefault(); at = i; act(i) }
+  else if (e.key === 'Escape') { e.preventDefault(); at = i; render('sum') }
+})
+foot.addEventListener('click', (e) => {
+  if (e.target.closest('#sum')) { open = !open; render('sum'); said(open ? 'Opened the list' : 'Closed the list'); return }
+  const row = e.target.closest('.lk'); if (row) { at = +row.dataset.i; render('row'); act(at) }
+})
+</script></body></html>
