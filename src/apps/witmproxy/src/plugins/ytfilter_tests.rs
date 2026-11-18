@@ -256,11 +256,21 @@ async fn stand_in_youtube(ca: &crate::CertificateAuthority) -> crate::test_utils
 /// The operator configures `echo` as an inference backend and the annotate
 /// rubric: [`RULES`], `policy`, the model `echo`.
 async fn configure_rubric(configure: &Configure, policy: &str) {
+    configure_rubric_on(configure, policy, None).await;
+}
+
+/// [`configure_rubric`], the rubric's model `down` at an Anthropic-shaped
+/// backend at `down` (a URL) when one is given.
+async fn configure_rubric_on(configure: &Configure, policy: &str, down: Option<&str>) {
     let text = |name: &str, v: &str| UserInput {
         name: name.to_string(),
         value: ActualInput::Str(v.to_string()),
     };
-    let wanted: Vec<(&str, &str, Vec<UserInput>)> = vec![
+    let select = |name: &str, v: &str| UserInput {
+        name: name.to_string(),
+        value: ActualInput::Select(v.to_string()),
+    };
+    let mut wanted: Vec<(&str, &str, Vec<UserInput>)> = vec![
         (
             "inference",
             "echo",
@@ -278,10 +288,28 @@ async fn configure_rubric(configure: &Configure, policy: &str) {
             vec![
                 text("rules", RULES),
                 text("policy", policy),
-                text("model", "echo"),
+                text("model", if down.is_some() { "down" } else { "echo" }),
             ],
         ),
     ];
+    if let Some(url) = down {
+        wanted.insert(
+            1,
+            (
+                "inference",
+                "down",
+                vec![
+                    select("kind", "anthropic"),
+                    text("base_url", url),
+                    UserInput {
+                        name: "api_key".to_string(),
+                        value: ActualInput::Secret("not a key".to_string()),
+                    },
+                    text("models", "down"),
+                ],
+            ),
+        );
+    }
     match configure {
         Configure::Wire(operator) => {
             for (capability, instance, inputs) in wanted {
@@ -582,6 +610,9 @@ fn assert_filtered(name: &str, body: &[u8], expected: &[&str]) {
 // here rather than taken from `filter::Off`, so the test checks the table.
 const UNREACHABLE: &str = "ytfilter is off: icanhaz is not reachable.";
 const REFUSED: &str = "ytfilter is off: its grant at icanhaz was refused or revoked.";
+// Plugin WIT 0.0.10 (mission 8).
+const BUDGET: &str = "ytfilter is off: today's budget is spent.";
+const MODEL_UNREACHABLE: &str = "ytfilter is off: the model cannot be reached.";
 const ASKS_CAP: &str = "ytfilter: some new videos here were not checked (too many this minute).";
 
 /// The entry the plugin puts at the head of a list, and the comma after
@@ -1105,9 +1136,10 @@ async fn a_revoked_annotator_stops_the_filter(under: Under, mode: &str) {
 /// (as the lead's live run did with `icanhaz grants narrow`; an install
 /// with that budget was refused from its first call, since admission
 /// charges the reservation before it reads the clause, and the test then
-/// passed with nothing ever annotated: code critique 5). Inference says
-/// `denied` with its sentence, as it does for any refusal: the WIT does not
-/// say "budget", so the plugin says `Refused` (`filter::Off`).
+/// passed with nothing ever annotated: code critique 5). Since mission 8
+/// the gate tells a spent budget from any other refusal (its clause admits
+/// with nothing spent), the host maps the tag to `budget` (plugin WIT
+/// 0.0.10), and the plugin says so (`filter::Off::Budget`).
 async fn a_spent_budget_says_so(under: Under, mode: &str) {
     let t = set_up(&under, None, false).await;
     // The warm-up was let in and annotated: its seen mark is kept under
@@ -1132,22 +1164,22 @@ async fn a_spent_budget_says_so(under: Under, mode: &str) {
         .await;
     // The load that asks; its denial may come within the wait or after it
     // (a loaded daemon): the background work waited on, the next load
-    // says `Refused` either way, from the call or from the host's record
+    // says `Budget` either way, from the call or from the host's record
     // of how the task ended (H6-3).
     let calls = t.served.annotate_calls();
     let first = fetch(&t.client, t.port, DESKTOP_JSON).await;
     assert!(
-        first == fixture(DESKTOP_JSON) || count(&first, REFUSED) == 1,
-        "{mode}: refused, or still pending and untouched"
+        first == fixture(DESKTOP_JSON) || count(&first, BUDGET) == 1,
+        "{mode}: the budget, or still pending and untouched"
     );
     within(t.served.idle(), "the denied annotation").await;
     let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
-    assert_noticed(DESKTOP_JSON, &body, REFUSED);
+    assert_noticed(DESKTOP_JSON, &body, BUDGET);
     assert!(
         t.served.annotate_calls() > calls,
         "{mode}: the denied load was asked about"
     );
-    println!("{mode}: the budget spent, the page says {REFUSED:?}");
+    println!("{mode}: the budget spent, the page says {BUDGET:?}");
 
     // The reload, with no wait at all (H6-3): a denial is not stored at
     // icanhaz, so the stored lookup alone says `pending`; the host
@@ -1156,7 +1188,51 @@ async fn a_spent_budget_says_so(under: Under, mode: &str) {
     set_plugin(&under, &t.registry, &t.subject, "remove", 0.0).await;
     within(t.served.idle(), "the background annotation").await;
     let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
-    assert_noticed(DESKTOP_JSON, &body, REFUSED);
+    assert_noticed(DESKTOP_JSON, &body, BUDGET);
+    (under.stop)().await;
+    t.youtube.shutdown().await;
+}
+
+/// Mission 8: the provider answers every request with HTTP 500. The
+/// annotator's call ends in an error frame, tagged as the provider's; the
+/// host says `unreachable` (plugin WIT 0.0.10), and the plugin says the
+/// model cannot be reached (`filter::Off::ModelUnreachable`), the feed
+/// otherwise the upstream's bytes. Before, it read as "the model's replies
+/// could not be used".
+async fn a_provider_answering_500_says_the_model_cannot_be_reached(under: Under, mode: &str) {
+    let t = set_up(&under, None, false).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("addr"));
+    let down = tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 65536];
+                let _ = socket.read(&mut buf).await;
+                let body = r#"{"type":"error","error":{"type":"api_error","message":"Internal server error"}}"#;
+                let answer = format!(
+                    "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json\r\n\
+                     content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(answer.as_bytes()).await;
+            });
+        }
+    });
+    configure_rubric_on(&under.configure, POLICY, Some(&url)).await;
+    let first = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    assert!(
+        first == fixture(DESKTOP_JSON) || count(&first, MODEL_UNREACHABLE) == 1,
+        "{mode}: unreachable, or still pending and untouched: {}",
+        String::from_utf8_lossy(&first)
+    );
+    within(t.served.idle(), "the failed annotation").await;
+    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
+    assert_noticed(DESKTOP_JSON, &body, MODEL_UNREACHABLE);
+    println!("{mode}: the provider answers 500, the page says {MODEL_UNREACHABLE:?}");
+    down.abort();
     (under.stop)().await;
     t.youtube.shutdown().await;
 }
@@ -1422,6 +1498,11 @@ async fn a_revoked_annotator_stops_the_filter_under_a_child_daemon() {
 #[tokio::test]
 async fn a_spent_budget_says_so_under_a_child_daemon() {
     a_spent_budget_says_so(under_child().await, "child").await;
+}
+
+#[tokio::test]
+async fn a_provider_answering_500_says_the_model_cannot_be_reached_under_a_child_daemon() {
+    a_provider_answering_500_says_the_model_cannot_be_reached(under_child().await, "child").await;
 }
 
 #[tokio::test]

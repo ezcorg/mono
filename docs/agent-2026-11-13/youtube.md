@@ -624,8 +624,9 @@ maintainer's answer to question 7 of mission 6.
 |---|---|---|
 | `Unreachable` | the annotate call could not reach icanhaz | `ytfilter is off: icanhaz is not reachable.` |
 | `Refused` | no annotator or no local storage was handed out (without storage nothing new is asked), or the call or an item was denied or revoked | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
-| `Budget` | denied for the budget, where the outcome says so (else it reads as `Refused`) | `ytfilter is off: today's budget is spent.` |
-| `Unusable` | the provider failed or its replies could not be used (`failed`) | `ytfilter is off: the model's replies could not be used.` |
+| `Budget` | an item `budget` (plugin WIT 0.0.10, mission 8): the grant's budget is spent | `ytfilter is off: today's budget is spent.` |
+| `ModelUnreachable` | an item `unreachable` (0.0.10, mission 8): the provider answered an error or none, or the host lost icanhaz mid-task | `ytfilter is off: the model cannot be reached.` |
+| `Unusable` | the model's replies could not be used (`failed`) | `ytfilter is off: the model's replies could not be used.` |
 | `AsksCap` | fresh items were left unasked by `fresh-asks-per-minute` | `ytfilter: some new videos here were not checked (too many this minute).` |
 
   Precedence in that order when several hold. **Not a reason:** `pending`
@@ -744,13 +745,15 @@ screenshot of each in `shots/`.
 | `service-error.failed` | `Unusable` |
 | outcomes not matching the items asked (`match_answers`) | `Unusable` |
 | an item `denied` or `unavailable`, no item decided | `Refused` |
+| an item `budget`, no item decided (0.0.10) | `Budget` |
+| an item `unreachable`, no item decided (0.0.10) | `ModelUnreachable` |
 | an item `failed`, or `annotated` without an annotation, no item decided | `Unusable` |
-| the same beside a decided item (fix round B) | `PartlyRefused`, `PartlyUnusable` |
+| the same beside a decided item (fix round B; mission 8 for the middle two) | `PartlyRefused`, `PartlyBudget`, `PartlyModelUnreachable`, `PartlyUnusable` |
 | every asked item `pending`, the third response in a row or later, `deadline-ms` above 0 (fix round B) | `Slow` |
 | an item `pending` (but see `Slow`), or every item decided | none |
 | a fresh item left unasked by the cap (also when no call was made) | `AsksCap` |
 
-- **What could not be told apart: `Budget` from `Refused`.** A spent
+- **What could not be told apart (until mission 8): `Budget` from `Refused`.** A spent
   budget arrives as `denied` with the gate's sentence (per item, in the
   end-to-end test), the same as a revoked inference grant or a model the
   grant does not allow; the sentence is daemon text, which the plugin
@@ -1152,3 +1155,35 @@ no login.
   ([the page](shots/notice-final-unreachable.jpg)).
 
 Cost: 13 calls, 19,556 tokens, at most 0.01 USD.
+
+### Mission 8: `budget` and `unreachable` (A5)
+
+Plugin WIT `witmproxy:plugin@0.0.10` (annotate.md, "Mission 8"). The
+plugin's reasons are now eleven, in this precedence (`Off`'s `Ord`):
+
+| reason (`filter::Off`) | when | the sentence |
+|---|---|---|
+| `Unreachable` | the annotate call could not reach icanhaz | `ytfilter is off: icanhaz is not reachable.` |
+| `Refused` | no annotator or storage, the call refused, or an item `denied` / `unavailable` | `ytfilter is off: its grant at icanhaz was refused or revoked.` |
+| `Budget` | an item `budget` | `ytfilter is off: today's budget is spent.` |
+| `ModelUnreachable` | an item `unreachable` | `ytfilter is off: the model cannot be reached.` |
+| `Unusable` | an item `failed`, the call failed, or outcomes not about the items | `ytfilter is off: the model's replies could not be used.` |
+| `Slow` | every asked item `pending`, the third response in a row | `ytfilter: videos here have not been checked yet (answers are slow).` |
+| `PartlyRefused` | `Refused`'s items beside a decided one | `ytfilter: some videos here were not checked (its grant at icanhaz was refused or revoked).` |
+| `PartlyBudget` | `budget` items beside a decided one | `ytfilter: some videos here were not checked (today's budget is spent).` |
+| `PartlyModelUnreachable` | `unreachable` items beside a decided one | `ytfilter: some videos here were not checked (the model cannot be reached).` |
+| `PartlyUnusable` | `failed` items beside a decided one | `ytfilter: some videos here were not checked (the model's replies could not be used).` |
+| `AsksCap` | fresh items left unasked by the cap | `ytfilter: some new videos here were not checked (too many this minute).` |
+
+The order keeps the table's rule: every whole reason before every
+partial one, and within each, a refusal, then the budget, then the
+model, then its replies. A whole call refused for its budget (not per
+item) still says `Refused`: the call's error is the gate's sentence,
+which the plugin does not parse. Tests: `filter.rs`
+`the_sentences_are_the_designs_table`,
+`the_reason_from_every_combination_of_outcomes` (the two new kinds,
+whole and partial, and their precedence); `plugins/ytfilter_tests.rs`
+`a_spent_budget_says_so_under_a_child_daemon` (the budget sentence) and
+`a_provider_answering_500_says_the_model_cannot_be_reached_under_a_child_daemon`,
+each with the feed otherwise YouTube's bytes. The live check on the
+real site is the lead's.

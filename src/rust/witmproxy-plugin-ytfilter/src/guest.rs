@@ -737,6 +737,8 @@ fn answer_of(outcome: AnnotationOutcome) -> Answer {
         AnnotationStatus::Denied => Some(Kept::Denied),
         AnnotationStatus::Failed => Some(Kept::Failed),
         AnnotationStatus::Unavailable => Some(Kept::Unavailable),
+        AnnotationStatus::Budget => Some(Kept::Budget),
+        AnnotationStatus::Unreachable => Some(Kept::Unreachable),
     };
     let outcome_of = match (status, outcome.annotation) {
         (Some(status), _) => Outcome::Kept(status, outcome.detail),

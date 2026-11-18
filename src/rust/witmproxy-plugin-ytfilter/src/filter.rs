@@ -488,14 +488,19 @@ pub enum Outcome {
 /// `annotation-status` cases other than `annotated` and `pending`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kept {
-    /// Inference refused the item's batch: a budget, a model, a grant the
-    /// gate no longer lets through.
+    /// Inference refused the item's batch: a model, a clause over the
+    /// request, a grant the gate no longer lets through.
     Denied,
-    /// The provider failed, or its reply could not be used (also an
-    /// `annotated` outcome that carries no annotation).
+    /// The reply could not be used (also an `annotated` outcome that
+    /// carries no annotation).
     Failed,
     /// The annotator grant is gone.
     Unavailable,
+    /// The grant's budget is spent (`budget`, plugin WIT 0.0.10).
+    Budget,
+    /// No answer could be had from the model: the provider answered an
+    /// error or none, or the host lost icanhaz (`unreachable`, 0.0.10).
+    Unreachable,
 }
 
 impl Kept {
@@ -505,6 +510,8 @@ impl Kept {
             Kept::Denied => "denied",
             Kept::Failed => "failed",
             Kept::Unavailable => "unavailable",
+            Kept::Budget => "budget",
+            Kept::Unreachable => "unreachable",
         }
     }
 }
@@ -566,17 +573,17 @@ pub enum Off {
     /// No annotator or no local storage was handed out, or the call or an
     /// item was denied or revoked.
     Refused,
-    /// Denied for the budget, where the outcome says so. The plugin WIT
-    /// (`witmproxy:plugin@0.0.9`) does not: a spent budget is `denied` (of
-    /// the call, or per item) with the gate's sentence, exactly as any other
-    /// refusal, and that sentence is daemon text the plugin does not parse.
-    /// So [`off`] never returns this, and a spent budget reads as
-    /// [`Off::Refused`].
-    ///
-    /// TODO: a `budget` case in the WIT's `annotation-status` (or a
-    /// structured denial) would let the plugin say it.
+    /// An item was `budget` (plugin WIT 0.0.10): the grant's budget is
+    /// spent, and nothing was decided. A whole call refused for its budget
+    /// still reads as [`Off::Refused`]: the call's error is the gate's
+    /// sentence, daemon text the plugin does not parse.
     Budget,
-    /// The provider failed, or its replies could not be used.
+    /// An item was `unreachable` (0.0.10): no answer could be had from the
+    /// model (the provider answered an error or none), and nothing was
+    /// decided.
+    ModelUnreachable,
+    /// The model's replies could not be used (`failed`, or a call that
+    /// failed, or outcomes that are not about the items asked).
     Unusable,
     /// Every asked item `pending`, on the third response in a row or later
     /// ([`pending_streak`]): answers are coming slower than the wait, or
@@ -586,6 +593,10 @@ pub enum Off {
     /// Some asked items were decided, and others `denied` or
     /// `unavailable`: the filter was in force for part of the response.
     PartlyRefused,
+    /// Some asked items were decided, and others `budget`.
+    PartlyBudget,
+    /// Some asked items were decided, and others `unreachable`.
+    PartlyModelUnreachable,
     /// Some asked items were decided, and others `failed`. An uploader
     /// whose title makes the model skip its line can cause this one, for
     /// as long as icanhaz keeps the item's failure (code critique 1), and
@@ -596,13 +607,16 @@ pub enum Off {
 }
 
 impl Off {
-    pub const ALL: [Off; 8] = [
+    pub const ALL: [Off; 11] = [
         Off::Unreachable,
         Off::Refused,
         Off::Budget,
+        Off::ModelUnreachable,
         Off::Unusable,
         Off::Slow,
         Off::PartlyRefused,
+        Off::PartlyBudget,
+        Off::PartlyModelUnreachable,
         Off::PartlyUnusable,
         Off::AsksCap,
     ];
@@ -614,10 +628,17 @@ impl Off {
             Off::Unreachable => "ytfilter is off: icanhaz is not reachable.",
             Off::Refused => "ytfilter is off: its grant at icanhaz was refused or revoked.",
             Off::Budget => "ytfilter is off: today's budget is spent.",
+            Off::ModelUnreachable => "ytfilter is off: the model cannot be reached.",
             Off::Unusable => "ytfilter is off: the model's replies could not be used.",
             Off::Slow => "ytfilter: videos here have not been checked yet (answers are slow).",
             Off::PartlyRefused => {
                 "ytfilter: some videos here were not checked (its grant at icanhaz was refused or revoked)."
+            }
+            Off::PartlyBudget => {
+                "ytfilter: some videos here were not checked (today's budget is spent)."
+            }
+            Off::PartlyModelUnreachable => {
+                "ytfilter: some videos here were not checked (the model cannot be reached)."
             }
             Off::PartlyUnusable => {
                 "ytfilter: some videos here were not checked (the model's replies could not be used)."
@@ -690,29 +711,28 @@ pub fn off<'a>(
         Call::NotMade => {}
         Call::Answered => {
             let mut decided = false;
-            let (mut refused, mut unusable) = (false, false);
+            let mut kept: Vec<Kept> = Vec::new();
             let mut all_pending = true;
             for outcome in outcomes {
                 all_pending &= *outcome == Outcome::Pending;
                 match outcome {
                     Outcome::Decided { .. } => decided = true,
                     Outcome::Pending => {}
-                    Outcome::Kept(Kept::Denied | Kept::Unavailable, _) => refused = true,
-                    Outcome::Kept(Kept::Failed, _) => unusable = true,
+                    Outcome::Kept(why, _) => kept.push(*why),
                 }
             }
-            if refused {
-                reasons.push(if decided {
-                    Off::PartlyRefused
-                } else {
-                    Off::Refused
-                });
-            }
-            if unusable {
-                reasons.push(if decided {
-                    Off::PartlyUnusable
-                } else {
-                    Off::Unusable
+            // Each kind of kept item, whole or partial: the response's own
+            // reason when nothing was decided, "some videos" beside one.
+            for why in kept {
+                reasons.push(match (why, decided) {
+                    (Kept::Denied | Kept::Unavailable, false) => Off::Refused,
+                    (Kept::Denied | Kept::Unavailable, true) => Off::PartlyRefused,
+                    (Kept::Budget, false) => Off::Budget,
+                    (Kept::Budget, true) => Off::PartlyBudget,
+                    (Kept::Unreachable, false) => Off::ModelUnreachable,
+                    (Kept::Unreachable, true) => Off::PartlyModelUnreachable,
+                    (Kept::Failed, false) => Off::Unusable,
+                    (Kept::Failed, true) => Off::PartlyUnusable,
                 });
             }
             if all_pending && slow {
@@ -1378,6 +1398,10 @@ mod tests {
             ),
             (Off::Budget, "ytfilter is off: today's budget is spent."),
             (
+                Off::ModelUnreachable,
+                "ytfilter is off: the model cannot be reached.",
+            ),
+            (
                 Off::Unusable,
                 "ytfilter is off: the model's replies could not be used.",
             ),
@@ -1388,6 +1412,14 @@ mod tests {
             (
                 Off::PartlyRefused,
                 "ytfilter: some videos here were not checked (its grant at icanhaz was refused or revoked).",
+            ),
+            (
+                Off::PartlyBudget,
+                "ytfilter: some videos here were not checked (today's budget is spent).",
+            ),
+            (
+                Off::PartlyModelUnreachable,
+                "ytfilter: some videos here were not checked (the model cannot be reached).",
             ),
             (
                 Off::PartlyUnusable,
@@ -1521,24 +1553,31 @@ mod tests {
                 "{call:?} {outcomes:?} capped={capped}"
             );
         }
-        // `Off::Budget` is never chosen: the WIT does not tell it from a refusal.
-        for call in [
-            Call::NoAnnotator,
-            Call::NotMade,
-            Call::Unreachable,
-            Call::Refused,
-            Call::Failed,
-            Call::Unmatched,
-            Call::Answered,
+        // Plugin WIT 0.0.10: `budget` and `unreachable` items, whole and
+        // partial, in the table's precedence.
+        let budget = Outcome::Kept(Kept::Budget, None);
+        let unreachable = Outcome::Kept(Kept::Unreachable, None);
+        for (outcomes, want) in [
+            (vec![&budget], Off::Budget),
+            (vec![&budget, &pending], Off::Budget),
+            (vec![&decided, &budget], Off::PartlyBudget),
+            (vec![&unreachable], Off::ModelUnreachable),
+            (vec![&decided, &unreachable], Off::PartlyModelUnreachable),
+            // Refused over a budget over the model over the replies.
+            (vec![&denied, &budget], Off::Refused),
+            (vec![&budget, &unreachable, &failed], Off::Budget),
+            (vec![&unreachable, &failed], Off::ModelUnreachable),
+            (
+                vec![&decided, &unreachable, &failed],
+                Off::PartlyModelUnreachable,
+            ),
+            (vec![&decided, &budget, &failed], Off::PartlyBudget),
         ] {
-            for outcomes in [vec![], vec![&denied], vec![&failed, &unavailable]] {
-                for capped in [false, true] {
-                    assert_ne!(
-                        off(call, outcomes.iter().copied(), capped, true),
-                        Some(Off::Budget)
-                    );
-                }
-            }
+            assert_eq!(
+                off(Call::Answered, outcomes.iter().copied(), false, false),
+                Some(want),
+                "{outcomes:?}"
+            );
         }
     }
 
