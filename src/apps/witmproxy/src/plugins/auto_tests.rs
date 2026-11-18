@@ -1132,3 +1132,60 @@ async fn a_home_behind_a_dangling_symlink_is_an_outage_not_a_child() {
         "said: {resolution:?}"
     );
 }
+
+/// Critique A 8: a socket that is there and does not answer is something
+/// there: an outage, never "gone", however its home reads. A listener that
+/// never accepts and one that accepts and never speaks, each with a home
+/// whose record names only a deleted program, which with no socket would
+/// be a step down. (The 2 s timeout itself is not produced here: on Linux
+/// a Unix `connect` completes into the backlog or fails at once.)
+#[cfg(unix)]
+#[tokio::test]
+async fn a_socket_that_does_not_answer_is_an_outage_not_gone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for case in ["never accepts", "accepts and never speaks"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (home, root) = (dir.path().join("home"), dir.path().join("witmproxy"));
+        std::fs::create_dir_all(&home).expect("home");
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        let identity = ezcap::Keypair::generate().expect("a key").public();
+        let file = home.join(icanhaz_client::session::IDENTITY_FILE);
+        std::fs::write(&file, identity.to_string()).expect("identity");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+        let record = icanhaz_client::home::InstallRecord {
+            version: icanhaz_client::home::INSTALL_RECORD_VERSION,
+            programs: vec![dir.path().join("removed-icanhazd")],
+            kind: "icanhazd".to_string(),
+            started: 0,
+        };
+        let path = home.join(icanhaz_client::home::INSTALL_RECORD);
+        std::fs::write(&path, serde_json::to_vec(&record).expect("encodes")).expect("record");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+        std::fs::create_dir_all(&root).expect("root");
+        let socket = icanhaz_client::home::socket_in(&home);
+        icanhaz::PinFile::new(&root, &format!("unix:{}", socket.display()))
+            .expect("pins")
+            .set(&identity)
+            .expect("pinned");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("a socket");
+        if case == "accepts and never speaks" {
+            listener.set_nonblocking(true).expect("nonblocking");
+            let tokio_listener =
+                tokio::net::UnixListener::from_std(listener.try_clone().expect("a clone"))
+                    .expect("tokio listener");
+            tokio::spawn(async move {
+                let mut kept = Vec::new();
+                while let Ok((stream, _)) = tokio_listener.accept().await {
+                    kept.push(stream);
+                }
+            });
+        }
+        let resolution = resolve(&home, &root, Some(&icanhazd())).await;
+        assert!(
+            matches!(resolution.to, Resolved::UserDaemon { recorded: true, .. }),
+            "{case}: {resolution:?}"
+        );
+        assert!(resolution.gone.is_none(), "{case}: not gone");
+        drop(listener);
+    }
+}
