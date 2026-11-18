@@ -152,8 +152,8 @@ One commit an item, the test first. Rows are added as items land.
 
 ### P. Redesign proposals for eznote's panes (nothing shipped changes)
 
-`/work/handoff/designs-9/index.html` (self-contained; 244 PNGs beside
-it; the sources, the capture and render scripts and the current shots
+`/work/handoff/designs-9/index.html` (self-contained; its PNGs beside
+it, about four hundred after three rounds; the sources, the capture and render scripts and the current shots
 under `docs/agent-2026-11-13/designs-9/`; the mock-ups' renders are
 remade by `capture/render.mjs`, not committed). An Opus designer; one
 fresh Opus reader criticised the set as a user would (13 findings: the
@@ -211,6 +211,18 @@ two in part, three need code); each prototype lost the keyboard's
 place somewhere (fixed); and **the costs were optimistic: the system is
 8 h, not 3, and the first three picks 18 h, not 13**, counted from
 what the override could not do.
+
+**A third round**: comments, links and the two menus as working
+prototypes too (`prototypes/comments.html`, `links.html`, `menus.html`;
+each walked by script before it was called done, the walks' logs on the
+page; six prototypes in all, each opened from the hand-off's file URL
+in light, dark and empty by `capture/check-handoff.mjs`). The menus'
+prototype shows the pointer and the keys told apart (pointing gives a
+faint fill and moves nothing; the keys move the mark Enter acts on),
+which today's CSS cannot do. Counted the second reader's way: comments
+6.5 h, links 4.5 h, the menus 8 h. And a build brief
+(`designs-9/build-brief.md`): the picks as items a builder could take,
+with files, rules a test can measure and what must not regress.
 
 ### Mission 9's reviews, and where each finding went
 
