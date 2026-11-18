@@ -304,3 +304,45 @@ export function WindowControls(props: { controls: WindowControl[]; maximized: bo
     </div>
   );
 }
+
+// ==============================================================================
+// The row as the app draws it (m100 H1: the app and its tests one markup)
+// ==============================================================================
+
+/**
+ * eznote's title row: [`WindowChrome`] with what stands over each inset.
+ * At the start the macOS lights' room (`mac`), else the window controls
+ * where the mode draws them ([`drawsControls`]); at the end the theme
+ * toggle, then the controls. `App.tsx` and the browser suite both render
+ * this, so the suite tests what the app draws.
+ */
+export function TitleRow(props: {
+  root: () => HTMLElement | undefined;
+  mac: boolean;
+  decorations?: Decorations;
+  layout: Decorations["layout"];
+  maximized: boolean;
+  actions: WindowActions;
+  theme: ThemeMode;
+  onTheme: (mode: ThemeMode) => void;
+}) {
+  const controls = () => !props.mac && drawsControls(props.decorations?.mode);
+  return (
+    <WindowChrome
+      root={props.root}
+      start={
+        props.mac ? (
+          <span class="window-chrome-lights" aria-hidden="true" />
+        ) : controls() ? (
+          <WindowControls controls={props.layout.start} maximized={props.maximized} actions={props.actions} />
+        ) : undefined
+      }
+      end={
+        <>
+          <ThemeToggle mode={props.theme} onChange={props.onTheme} />
+          {controls() && <WindowControls controls={props.layout.end} maximized={props.maximized} actions={props.actions} />}
+        </>
+      }
+    />
+  );
+}

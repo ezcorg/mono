@@ -15,9 +15,7 @@ import { tauriTerminal } from "./lib/terminal";
 import { type VfsInterface } from "@joinezco/storage";
 import { Vault, newNoteId } from "@joinezco/vault";
 import {
-  ThemeToggle,
-  WindowChrome,
-  WindowControls,
+  TitleRow,
   doublePressMaximizes,
   drawsControls,
   isMac,
@@ -318,21 +316,15 @@ function App() {
     <div class="app" ref={app} classList={{ "is-mac": isMac() }}>
       {/* The title row: the top panes' heads (the workspace's), with the
           lights' room and the theme toggle laid over their insets. */}
-      <WindowChrome
+      <TitleRow
         root={() => app}
-        start={
-          isMac() ? (
-            <span class="window-chrome-lights" aria-hidden="true" />
-          ) : client ? (
-            <WindowControls controls={layout().start} maximized={maximized()} actions={actions} />
-          ) : undefined
-        }
-        end={
-          <>
-            <ThemeToggle mode={themeMode()} onChange={changeTheme} />
-            {client && <WindowControls controls={layout().end} maximized={maximized()} actions={actions} />}
-          </>
-        }
+        mac={isMac()}
+        decorations={DECORATIONS}
+        layout={layout()}
+        maximized={maximized()}
+        actions={actions}
+        theme={themeMode()}
+        onTheme={changeTheme}
       />
       {/* The panes take the whole window; each scrolls on its own, under
           its head of tabs. */}

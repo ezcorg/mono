@@ -14,10 +14,8 @@ import { Vault } from "@joinezco/vault";
 import { createWorkspace, type Workspace } from "@joinezco/markdown-editor";
 import { cdp as session } from "vitest/browser";
 import {
-  ThemeToggle,
-  WindowChrome,
+  TitleRow,
   WindowControls,
-  drawsControls,
   resizeEdge,
   windowHandles,
   type DecorationMode,
@@ -41,7 +39,6 @@ afterEach(() => {
  *  GTK's layout, the controls drawn only where App.tsx draws them), a
  *  workspace with `tabs` open in one pane, or two side by side. */
 async function windowWith(width: number, panes: string[][], mac: boolean, decorations?: Decorations, text?: string) {
-  const controls = decorations && drawsControls(decorations.mode) ? decorations.layout : undefined;
   const files: Record<string, string> = {};
   for (const set of panes) for (const name of set) files[name] = `# ${name}\n${text ?? ""}`;
   const vault = await Vault.open(memoryVfs(files), { watch: false });
@@ -51,21 +48,15 @@ async function windowWith(width: number, panes: string[][], mac: boolean, decora
   document.body.appendChild(app);
   const dispose = render(
     () => (
-      <WindowChrome
+      <TitleRow
         root={() => app}
-        start={
-          mac ? (
-            <span class="window-chrome-lights" aria-hidden="true" />
-          ) : controls ? (
-            <WindowControls controls={controls.start} maximized={false} actions={NO_ACTIONS} />
-          ) : undefined
-        }
-        end={
-          <>
-            <ThemeToggle mode="system" onChange={() => {}} />
-            {controls && <WindowControls controls={controls.end} maximized={false} actions={NO_ACTIONS} />}
-          </>
-        }
+        mac={mac}
+        decorations={decorations}
+        layout={decorations?.layout ?? { start: [], end: [] }}
+        maximized={false}
+        actions={NO_ACTIONS}
+        theme="system"
+        onTheme={() => {}}
       />
     ),
     app,
