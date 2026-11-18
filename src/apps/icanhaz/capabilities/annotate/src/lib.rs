@@ -50,7 +50,7 @@ use annotate_core::record::{
     failed_key, pending_key, version_prefixes,
 };
 use annotate_core::refusal::{is_refusal, PROVIDER};
-use annotate_core::reply::{Answer, parse_reply};
+use annotate_core::reply::{Answer, parse_reply_cut};
 use annotate_core::rubric::{Rubric, Setting, Verdict};
 use annotate_core::{Prepared, check_limits, prepare};
 
@@ -383,6 +383,7 @@ async fn ask(
         temperature: None,
         system: Some(system_prompt(rubric)),
     };
+    let bound = request.max_tokens;
     let reader = session.complete(request).await.map_err(BatchError::of)?;
     let reply = read_frames(&reader.collect().await);
     // An error frame is the provider's (an HTTP status, an overload, no
@@ -392,7 +393,17 @@ async fn ask(
     if let Some(e) = reply.error {
         return Err(BatchError::Failed(format!("{PROVIDER}{e}")));
     }
-    Ok(parse_reply(&reply.text, lines.len(), &rubric.label_names()))
+    // Stopped at the bound (the output reached `max_tokens`): the reply's
+    // last line is not recovered (m102 H9, `reply::parse_reply_cut`).
+    let cut = reply
+        .usage
+        .is_some_and(|(_, output)| output >= u64::from(bound));
+    Ok(parse_reply_cut(
+        &reply.text,
+        lines.len(),
+        &rubric.label_names(),
+        cut,
+    ))
 }
 
 // ==============================================================================

@@ -28,7 +28,11 @@
 //!
 //! A line cut short (a model that spent its output bound inside `reason`)
 //! answers nothing, recovered or not: a verdict that acts must not stand
-//! on a reply the provider stopped (L1, mission 7).
+//! on a reply the provider stopped (L1, mission 7). The closing check alone
+//! cannot see every cut (a quoted title's own `"}` can fall just before
+//! the bound), so when the caller knows the provider stopped at the bound
+//! ([`parse_reply_cut`]), the reply's last line is not recovered at all
+//! (m102 H9).
 //!
 //! Only that order. What follows the first broken string is the item's
 //! text, as the model copied it, and an item's text may hold
@@ -78,16 +82,44 @@ struct Line {
 /// Parse `reply` for a call of `items` items under a rubric declaring
 /// `labels`: one slot per item, `None` where no line answered it.
 pub fn parse_reply(reply: &str, items: usize, labels: &[String]) -> Vec<Option<Answer>> {
+    parse_reply_cut(reply, items, labels, false)
+}
+
+/// [`parse_reply`] for a reply that may have been cut: `cut` when the
+/// provider stopped at the call's output bound (the usage frame's output at
+/// `max_tokens` or more). Then the reply's last line is not recovered
+/// (m102 H9): a broken line cut just after a quoted title's own `"}` looks
+/// closed (`…"reason":"The title "Ranked: {"best"}`), and its labels would
+/// stand on a reply the provider stopped. The last line still answers when
+/// it is well-formed JSON with each key once: cutting a JSON line leaves
+/// JSON only at its full length, so such a line was written whole (the
+/// bound fell after its brace), and dropping it would lose a real answer
+/// whenever a batch's reply ends right at the bound.
+pub fn parse_reply_cut(
+    reply: &str,
+    items: usize,
+    labels: &[String],
+    cut: bool,
+) -> Vec<Option<Answer>> {
     let mut out: Vec<Option<Answer>> = vec![None; items];
-    for line in reply.lines() {
+    let last = reply
+        .lines()
+        .map(str::trim)
+        .enumerate()
+        .filter(|(_, line)| line.starts_with('{'))
+        .map(|(n, _)| n)
+        .last();
+    for (n, line) in reply.lines().enumerate() {
         let line = line.trim();
         if !line.starts_with('{') {
             continue;
         }
+        let recoverable = !(cut && Some(n) == last);
         let read = match serde_json::from_str::<Value>(line) {
             Ok(Value::Object(obj)) if keys_unique(line) => strict(obj),
             // An array or a scalar after `{` cannot be; JSON that is not
             // an object answers nothing, as before.
+            Ok(Value::Object(_)) | Err(_) if !recoverable => continue,
             Ok(Value::Object(_)) | Err(_) => match head(line) {
                 Some(read) => read,
                 None => continue,
@@ -603,6 +635,41 @@ mod tests {
         QuickCheck::new()
             .tests(300)
             .quickcheck(prop as fn((u16, u16, u16, u16), String, bool) -> bool);
+    }
+
+    /// m102 H9: a reply cut at the bound whose last line looks closed (a
+    /// quoted title's own `"}` just before the bound) gives that line no
+    /// answer; a well-formed last line still answers, and so does every
+    /// line before it.
+    #[test]
+    fn a_cut_replys_last_line_is_not_recovered() {
+        let looks_closed =
+            r#"{"i":0,"labels":{"clickbait":1000},"reason":"The title "Ranked: {"best"}"#;
+        // Not known to be cut: recovered, as any broken line.
+        assert_eq!(
+            parse_reply(looks_closed, 1, &labels())[0]
+                .as_ref()
+                .map(|a| a.labels.clone()),
+            Some(vec![label("clickbait", 1000)])
+        );
+        assert_eq!(
+            parse_reply_cut(looks_closed, 1, &labels(), true),
+            vec![None]
+        );
+        // Before it, a broken line and a strict one answer; a strict last
+        // line answers.
+        let reply = format!(
+            "{}\n{}\n{looks_closed}",
+            UNESCAPED.replace("\"i\":0", "\"i\":1"),
+            r#"{"i":2,"labels":{"nourishing":900},"reason":"ok"}"#
+        );
+        let out = parse_reply_cut(&reply, 3, &labels(), true);
+        assert!(
+            out[0].is_none() && out[1].is_some() && out[2].is_some(),
+            "{out:?}"
+        );
+        let whole = r#"{"i":0,"labels":{"nourishing":900},"reason":"ok"}"#;
+        assert!(parse_reply_cut(whole, 1, &labels(), true)[0].is_some());
     }
 
     #[test]

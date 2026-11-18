@@ -2986,6 +2986,48 @@ async fn an_unusable_reply_is_logged_bounded_at_debug() {
     );
 }
 
+/// m102 H9: as L1, but the cut line looks closed: the quoted title's own
+/// `"}` falls just before the bound (`…"reason":"The title "Ranked:
+/// {"best"}`). The provider stopped at the bound, so the reply's last line
+/// is not recovered: nothing acts, the items are `failed`.
+#[tokio::test]
+async fn a_solo_reply_cut_just_after_a_quoted_brace_removes_nothing() {
+    let cut_at = |bound: u32| {
+        // One piece of output per space-separated word (`echo`): `bound`
+        // words spend the bound, and the line ends with the title's `"}`.
+        let words = "superlative ".repeat(usize::try_from(bound).unwrap());
+        format!(
+            r#"{{"i":0,"labels":{{"clickbait":1000}},"reason":"The title {words}"Ranked: {{"best"}}"#
+        )
+    };
+    let wrap = move |inner: crate::raw::NativeComplete| -> crate::raw::NativeComplete {
+        Arc::new(move |grant, mut request: crate::raw::ClientRequest| {
+            let items = request
+                .messages
+                .last()
+                .map_or(0, |m| m.content.lines().count());
+            if let Some(m) = request.messages.last_mut() {
+                m.content = if items == 1 {
+                    cut_at(request.max_tokens)
+                } else {
+                    injected(&m.content).expect("the drafts are JSON")
+                };
+            }
+            inner(grant, request)
+        })
+    };
+    let h = Harness::build(vec![echo_provider()], wrap, None).await;
+    h.configure(&[("rules", text(RULES))]).await;
+    let inference = h.inference(READER, "true");
+    let session = h.open(&h.annotate_grant(READER, &inference, None)).await;
+    let items = page("llllllm1", 2, &[]);
+    let out = h.annotate(&session, &items, Mode::Complete).await.unwrap();
+    for o in &out {
+        assert_eq!(o.status, Status::Failed, "{o:?}");
+        assert!(o.annotation.is_none() && o.verdict.is_none(), "{o:?}");
+    }
+}
+
 /// L1 (found by the mission 7 live run): a thinking model spent a solo
 /// call's whole output bound and its one line was cut inside `reason`. The
 /// strict parser does not guess at an unclosed line, so the item gets no
