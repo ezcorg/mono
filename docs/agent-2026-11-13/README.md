@@ -54,6 +54,58 @@ finding went, then "Unfinished" and questions 16 to 22. Screenshots:
 | `youtube`: the plugin | landed: the plugin, its critique's fixes, the last host review's (m73), the live run in Chromium on the real site with the real model, in the default mode | [youtube.md](youtube.md) |
 | `provided`: capabilities an application registers | landed: the daemon and client side (reviewed), witmproxy's two interfaces, the second client, the critique's fixes, the last host review's (m73) | [provided.md](provided.md) |
 
+## Mission 9 (2026-11-18): measure the model, close the list, sketch the panes
+
+Four streams, in the brief's order: **E**, what the maintainer saw of
+eznote on his Hyprland desktop; **M**, the real model measured (how well
+annotate judges, what it costs, how it stands up to hostile text), and
+what was changed because of the numbers; **U**, the unfinished list;
+**P**, redesign proposals for eznote's panes (proposals only). Builders'
+commits carry the trailer of the model that wrote them (Opus 5.5); the
+lead's carry Fable 5.2. Screenshots are in `/work/handoff/shots-9/`,
+named by item; the proposals are `/work/handoff/designs-9/index.html`.
+
+### E. eznote on a tiling desktop
+
+| # | what | commit | how to try it | state |
+|---|---|---|---|---|
+| E1 | **No window controls on a tiling compositor** (question 17, answered: a tiling session gets none). A fourth decoration mode, `bare`: no frame, no controls drawn by the page, the title row as everywhere (tabs, the theme toggle); Tauri's edge-resize handlers are disconnected (the compositor sizes the window), a press on the row's empty part still asks the compositor to move the window (a floating one moves, a tiled one ignores it), a double press does nothing. Chosen when `XDG_CURRENT_DESKTOP` (a list, compared without case) names Hyprland, sway, river, niri, dwl, i3, bspwm, dwm, awesome, xmonad, qtile or herbstluftwm, or, with that variable empty, when `HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK`, `I3SOCK` or `NIRI_SOCKET` is set; labwc and wayfire stack windows and stay `plain`. Override both ways: `eznote --decorations <mode>` beats `EZNOTE_DECORATIONS=<mode>` beats the guess; a bad value of the variable is said once and ignored, a bad flag is a usage error. No in-app setting: the mode is needed before any vault is open. **Why only the X was drawn on his desktop**: on Wayland GTK 3 takes the button layout from GNOME's `org.gnome.desktop.wm.preferences button-layout` whatever the desktop is, and that key's own default is `appmenu:close`; Ubuntu's three buttons are a schema override that applies only when `XDG_CURRENT_DESKTOP` names `ubuntu`. Under Hyprland GTK therefore reported "close only", and mission 8's `plain` drew what GTK reported. Reproduced with GNOME's schema and a stand-in for Ubuntu's override (`ubuntu:GNOME`: three buttons; `Hyprland`: the close alone); Ubuntu's real override file was not seen. `plain` now draws GTK's own default (minimize, maximize, close) on Wayland when nobody has set that key. | `36671317` | `eznote` under Hyprland or sway (it logs `Bare`); `EZNOTE_DECORATIONS=plain eznote`, `eznote --decorations client`; `cd src/apps/eznote/src-tauri && cargo test`; the README's table of what each mode draws. `E1-hyprland-before.png` (the base binary, the lone X), `E1-hyprland-after.png` (light and dark), `E1-{client,plain,bare,system}-after.png` | landed; Opus-built; **seen under headless sway 1.12 on Wayland** (pixman, WebKitGTK drawing; every case's log line checked: `Hyprland`, `Hyprland:wlroots`, `sway`, the session hints, each override). **Not seen**: Hyprland itself, a GPU, any click (no pointer input reached the app under headless sway: moving, the double press and the toggle were not pressed there) |
+| E2 | **A gap under the theme toggle.** It was not his font or scale: the toggle was 28px tall, centred on the tab names' line 20px down a 35px row, so it ran from 6px to 34px and ended exactly on the row's bottom border, in every mode, theme, font and scale (mission 8's own shots show it). It is now sized from the row, not from its content: 20px tall, 4px under it. | `adb83866` | `cd src/apps/eznote && CHROMIUM_BIN=/work/bin/pw-chromium pnpm test:all` (the gap test: the toggle's box against the row's, every decoration mode, both themes, 900, 700 and 480px, a taller font, 125%, 150% and 200%; it failed on the old CSS in every condition, 0px under the toggle); `E2-toggle-{before,after}.png` | landed; the gaps are 10px above and 4px below, not equal: the toggle stays on the tab names' line (mission 8's C2); equal gaps on that line need a 30px row, which the 31px shown tab does not fit (question 23) |
+
+Gates on E's last commit: eznote's typecheck, `test:all` (3 unit, 18
+browser), the Tauri crate's 40 tests, fmt and clippy,
+`check-release.sh --only eznote --bundles deb,rpm` (both bundles, the
+smoke run, the tree clean after).
+
+### P. Redesign proposals for eznote's panes (nothing shipped changes)
+
+`/work/handoff/designs-9/index.html` (self-contained; 244 PNGs beside
+it; the sources, the capture and render scripts and the current shots
+under `docs/agent-2026-11-13/designs-9/`; the mock-ups' renders are
+remade by `capture/render.mjs`, not committed). An Opus designer; one
+fresh Opus reader criticised the set as a user would (13 findings: the
+first mock-ups had quietly removed the note's gutter and comment cards,
+moved the note's column, drawn macOS window controls he does not have,
+and put the answer 54,000px down); every finding is answered on the
+page (section 5) and the mock-ups were redrawn. On the page: a question
+first ("the overview" names no pane in the code: it was read as the
+vault seen whole; say if you meant something else); the three things to
+build first with hours (the system's colours and rows, 3 h: white on the
+accent is 3.36:1 in light and 2.87:1 in dark today; pane bar A "names,
+not paths", 4 h; the rail with outline A over tree A, 6 h); one shared
+system (tokens, row height, the current mark, focus, empty states, how a
+pane is told from its neighbour without a heading); then each of the
+eleven panes as it is (light and dark, 1440 and 700, measured from the
+DOM, the keyboard walked) beside one or two alternatives with what each
+answers, gives up and costs; a cost table (13 h for the first three,
+56 h for everything proposed). Found on the way and written in
+SESSION.md: the outline's current-section mark does not follow the
+scroll in the workspace layout; the palette's list stays drawn after Tab
+leaves the tab's field; the note's column starts at three different
+places on different notes; the chrome font names Inter, which is not
+shipped. **Limits**: the current shots are the demo in Chromium, not
+eznote in WebKitGTK; the mock-ups are pictures; the hours are judgement.
+
 ## Mission 8 (2026-11-17): the maintainer used the release builds
 
 The maintainer built release binaries of `witm`, icanhaz (daemon, CLI,
