@@ -1470,13 +1470,24 @@ writes down the `usage` of every call the daemon makes:
 Now: **a budget counts every token the provider processed for a call**
 (the prompt whether fresh, written to the cache or read from it; the
 output, thinking included), one token one token whatever it cost; **a
-call the provider refused with an HTTP status counts nothing**; a
-stream cut after it began is still charged its estimate; and a 429 or
+call the provider refused for a reason that is the provider's or the
+operator's counts nothing** (429, 529, any 5xx, 401, 403, a redirect
+that was not followed), while **a request the provider calls bad (any
+other 4xx) is charged its estimate as before**: the first version made
+every refusal free, and both the code critique and the host's review
+(m102) saw that a caller can produce a 400 at will and loop for
+nothing; a
+stream cut after it began is still charged its estimate, and the
+prompt's figures never go down within a call; and a 429 or
 529 is waited out twice (half a second, then a second and a half, or
 the provider's `retry-after` up to three) before the page is told the
 model cannot be reached. The usage frame carries the two cache figures
 so dollars can be told from tokens afterwards. (inference.md, "What a
-budget counts"; the soak below is the same check over hours.)
+budget counts"; the soak below is the same check over hours.) What a
+token budget does not bound: calls the provider refuses for rate are
+free in tokens, so a flood of them is bounded only by `state.calls`
+(which counts them) if a clause names it; ytfilter's grant names
+tokens alone.
 
 ### What it costs
 
@@ -1646,7 +1657,7 @@ a logged-in feed; more than one hour and one address; thumbnails.
 |---|---|---|
 | A reply line whose `reason` breaks the JSON is read by its head | 2.6% of Haiku's solo answers were lost | `annotate-core/src/reply.rs`: only `{"i", "labels"` in that order, read strictly; a line that does not close is still no answer |
 | The system prompt is marked for the provider's cache | 29 to 44% off the solo calls | `host/src/providers.rs` |
-| A budget counts the cached prompt; a refused call counts nothing; a 429 is waited out | the live check above | `host/src/inference.rs`, `providers.rs`; inference.md |
+| A budget counts the cached prompt; a call refused for rate, an outage or a key counts nothing (a bad request is still charged); a 429 is waited out | the live check above; the reviews' "a caller can make a 400" | `host/src/inference.rs`, `providers.rs`; inference.md |
 | At most twenty confirmations a call, not eight | first-load misses 51% against 42% (Haiku), 60% against 46% (Sonnet); 12% and 32% more solo calls over the corpus | `annotate-core/src/confirm.rs` |
 | ytfilter's cleaning removes Unicode tag characters and the other invisible ones | an instruction in them reached the model | `witmproxy-plugin-ytfilter/src/text.rs` |
 | Left alone: the prompt, the thresholds, the batch of twenty | no variant was better on the corpus without being milder | above |
