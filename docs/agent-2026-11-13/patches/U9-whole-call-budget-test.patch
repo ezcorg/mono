@@ -1,0 +1,55 @@
+diff --git a/src/apps/witmproxy/src/plugins/ytfilter_tests.rs b/src/apps/witmproxy/src/plugins/ytfilter_tests.rs
+index b144615c..3213670d 100644
+--- a/src/apps/witmproxy/src/plugins/ytfilter_tests.rs
++++ b/src/apps/witmproxy/src/plugins/ytfilter_tests.rs
+@@ -1193,6 +1193,38 @@ async fn a_spent_budget_says_so(under: Under, mode: &str) {
+     t.youtube.shutdown().await;
+ }
+ 
++/// U9: the annotate grant's *own* budget spent (`state.calls < 1` on the
++/// annotator grant, narrowed after the warm-up), so the gate refuses the
++/// whole annotate call rather than an item: the page says the budget is
++/// spent, as it does for an item's (`filter::Off::Budget`), not that the
++/// grant was refused, and the feed is the upstream's bytes but the notice.
++async fn a_spent_annotate_budget_says_so(under: Under, mode: &str) {
++    let t = set_up(&under, None, false).await;
++    let mirror = t.registry.mirror().expect("a mirror");
++    let token = mirror
++        .served_token(&t.subject, &CapabilityKind::Annotator)
++        .expect("the annotator held");
++    under
++        .grants
++        .narrow(&token, ezcap::Narrowing::allow("state.calls < 1"))
++        .await;
++    // The first load after it may still be told a pending answer; the
++    // settled one says why.
++    let _ = fetch(&t.client, t.port, DESKTOP_JSON).await;
++    within(t.served.idle(), "the refused annotation").await;
++    let body = fetch(&t.client, t.port, DESKTOP_JSON).await;
++    let said: Vec<&str> = witmproxy_plugin_ytfilter::filter::Off::ALL
++        .iter()
++        .map(|off| off.sentence())
++        .filter(|sentence| count(&body, sentence) > 0)
++        .collect();
++    assert_eq!(said, vec![BUDGET], "{mode}: what the page says");
++    assert_noticed(DESKTOP_JSON, &body, BUDGET);
++    println!("{mode}: the annotate grant's budget spent, the page says {BUDGET:?}");
++    (under.stop)().await;
++    t.youtube.shutdown().await;
++}
++
+ /// Mission 8: the provider answers every request with HTTP 500. The
+ /// annotator's call ends in an error frame, tagged as the provider's; the
+ /// host says `unreachable` (plugin WIT 0.0.10), and the plugin says the
+@@ -1495,6 +1527,11 @@ async fn a_revoked_annotator_stops_the_filter_under_a_child_daemon() {
+     a_revoked_annotator_stops_the_filter(under_child().await, "child").await;
+ }
+ 
++#[tokio::test]
++async fn a_spent_annotate_budget_says_so_under_a_child_daemon() {
++    a_spent_annotate_budget_says_so(under_child().await, "child").await;
++}
++
+ #[tokio::test]
+ async fn a_spent_budget_says_so_under_a_child_daemon() {
+     a_spent_budget_says_so(under_child().await, "child").await;
