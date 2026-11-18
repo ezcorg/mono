@@ -77,7 +77,9 @@ pub enum KeyError {
     /// The marker names a source this application does not resolve from.
     #[error(
         "key-source marker {path} says the database key is held by `{recorded}`, \
-         which is not one of this application's key sources"
+         which is not one of this application's key sources (it may hold `keychain` or \
+         `file`). Nothing was created. Put back what it recorded: the key itself is in the \
+         keychain or in the key file beside the database"
     )]
     UnknownRecordedSource { path: PathBuf, recorded: String },
     /// The marker names a source that no longer holds the key. A fresh key
@@ -329,7 +331,7 @@ fn resolve_recorded(
         {
             std::fs::create_dir_all(parent).map_err(marker_io)?;
         }
-        std::fs::write(marker, format!("{}\n", source.label())).map_err(marker_io)?;
+        write_marker(marker, source.label()).map_err(marker_io)?;
         Ok(key)
     };
     for source in sources {
@@ -792,7 +794,7 @@ pub fn resolve_or_create(
     {
         std::fs::create_dir_all(parent).map_err(marker_io)?;
     }
-    std::fs::write(marker, format!("{}\n", source.label())).map_err(marker_io)?;
+    write_marker(marker, source.label()).map_err(marker_io)?;
     drop(lock);
     Ok(Resolution {
         key,

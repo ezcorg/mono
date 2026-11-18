@@ -823,6 +823,12 @@ pub(crate) fn resolve_key(
         // Rule 4: the key is in a keychain this process cannot reach (a
         // service started at boot, a shell with no session): one error, no
         // second key, nothing touched.
+        // A marker that is empty or names no source: it says so, and what
+        // it may hold; never advises a password, which would be a new key
+        // for a database already encrypted with one (critique A 11).
+        Err(e @ ezdb::KeyError::UnknownRecordedSource { .. }) => {
+            anyhow::bail!("the database's key cannot be found: {e}")
+        }
         Err(e) if recorded == "keychain" => {
             let why = ezdb::probe_keychain(app).err();
             match why {

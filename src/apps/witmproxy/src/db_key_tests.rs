@@ -252,3 +252,23 @@ fn a_service_install_creates_the_key_in_the_file() {
     assert!(!crate::cli::service::for_a_service(&mut config));
     assert_eq!(config.db.db_key_source.as_deref(), Some("keychain"));
 }
+
+/// Critique A 11: an empty or unknown marker is an error that says what a
+/// marker may hold, never advises a password, and makes no key.
+#[test]
+fn an_empty_or_unknown_marker_says_what_it_may_hold() {
+    for (n, content) in ["", "vault\n"].into_iter().enumerate() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (instance, app) = instance_of(&format!("dbkey-marker-{n}"), false);
+        std::fs::write(dir.path().join("witmproxy.db"), b"the database").expect("a db");
+        std::fs::write(key_marker(dir.path(), &app), content).expect("a marker");
+        let err = db(dir.path(), None)
+            .resolve_password(&instance)
+            .expect_err("refused");
+        let err = format!("{err:#}");
+        assert!(err.contains("`keychain` or `file`"), "{content:?}: {err}");
+        assert!(!err.contains("DB_PASSWORD"), "{content:?}: no password advice: {err}");
+        assert!(!dir.path().join(format!("{app}.key")).exists(), "no key made");
+    }
+}
+
