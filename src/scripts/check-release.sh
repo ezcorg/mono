@@ -5,8 +5,9 @@
 # ==============================================================================
 #
 #   src/scripts/check-release.sh [--allow-dirty] [--no-smoke] [--only <app>]
-#                                [--bundles <list> | --no-bundle]
+#                                [--bundles <list> | --no-bundle] [--allow-nix-linkage]
 #   src/scripts/check-release.sh --check-bundles <file>
+#   src/scripts/check-release.sh [--allow-nix-linkage] --where [<binary>...]
 #
 # Builds, in release, what a maintainer ships from this repository, each by
 # the command the maintainer runs for it (so a step that only works after
@@ -59,6 +60,19 @@
 # `--check-bundles <list>` runs that check alone on a file of paths, one
 # per line (src/scripts/test-check-release.sh tests it).
 #
+# Where it runs. A binary built in the Nix dev shell (`nix develop`, `dev`)
+# is linked by the store's toolchain: its ELF interpreter is the store's
+# glibc loader and its RUNPATH the store's WebKitGTK and GTK. On NixOS
+# those are the system's own, and nothing is checked (it says so). On any
+# other Linux they exist only on the machine that built them, so there the
+# gate refuses to start inside the shell (IN_NIX_SHELL set, or `cc` or
+# `pkg-config` from /nix/store), and after the builds checks each binary's
+# interpreter and RUNPATH/RPATH (`readelf`) for /nix/store. Build outside
+# the shell with the distribution's packages, or in the container
+# (src/scripts/release-in-container.sh). `--allow-nix-linkage` goes on
+# anyway, saying so. `--where` says where it is being run and checks the
+# binaries named, without building.
+#
 # The smoke step, per binary:
 #
 #   witm      `witm version`;  icanhaz  `icanhaz --help`
@@ -77,19 +91,21 @@
 # No provider key reaches a smoke process (ICANHAZ_*_API_KEY are unset):
 # nothing here calls a model.
 #
-# Needs the dev shell (`dev`, or `nix develop`) or the same tools: cargo with
-# wasm32-wasip2 and wasm32-unknown-unknown, pnpm, clang for
-# wasm32-unknown-unknown, wasm-bindgen-cli at Cargo.lock's version, Tauri's
-# system libraries; for the smoke on a headless host, Xvfb and xdotool. And
-# every submodule checked out (`git submodule update --init`).
+# Needs, on NixOS, the dev shell (`dev`, or `nix develop`); elsewhere the
+# same tools from the distribution and rustup (src/scripts/release.Containerfile
+# installs them on Ubuntu 22.04): cargo with wasm32-wasip2 and
+# wasm32-unknown-unknown, pnpm, clang for wasm32-unknown-unknown,
+# wasm-bindgen-cli at Cargo.lock's version, Tauri's system libraries,
+# readelf; for the smoke on a headless host, Xvfb and xdotool. And every
+# submodule checked out (`git submodule update --init`).
 # Scratch files go under the cargo target directory (`check-release/`).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-usage() { sed -n '7,9p' "$0" | sed 's/^#   //'; }
+usage() { sed -n '7,10p' "$0" | sed 's/^#   //'; }
 
-allow_dirty=0 smoke=1 only='' check_only=''
-bundle_args=()
+allow_dirty=0 smoke=1 only='' check_only='' allow_nix=0 where_only=0
+bundle_args=() where_bins=()
 while [ $# -gt 0 ]; do
   case $1 in
     --allow-dirty) allow_dirty=1 ;;
@@ -105,6 +121,8 @@ while [ $# -gt 0 ]; do
     --check-bundles)
       [ $# -ge 2 ] || { usage >&2; exit 64; }
       check_only=$2; shift ;;
+    --allow-nix-linkage) allow_nix=1 ;;
+    --where) where_only=1; shift; where_bins=("$@"); break ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; exit 64 ;;
   esac
@@ -160,6 +178,94 @@ if [ -n "$check_only" ]; then
   check_bundles "$check_only"
   exit
 fi
+
+# ------------------------------------------------------------------------------
+# Where the gate runs
+# ------------------------------------------------------------------------------
+
+# Which distribution, from os-release (the variable is a test's stand-in).
+os_release=${CHECK_RELEASE_OS_RELEASE:-/etc/os-release}
+os_field() { [ ! -r "$os_release" ] || sed -n "s/^$1=//p" "$os_release" | tr -d '"' | head -n1; }
+os_id=$(os_field ID)
+os_name=$(os_field PRETTY_NAME)
+[ -n "$os_name" ] || os_name=${os_id:-this host}
+# Only on Linux, and not on NixOS, does a store path in a binary mean it
+# runs only here (macOS has no os-release and links no store WebKitGTK).
+linkage_matters=0
+if [ "$(uname -s)" = Linux ] && [ "$os_id" != nixos ]; then linkage_matters=1; fi
+
+# Why this looks like the Nix shell, or nothing: the variable `nix develop`
+# and `nix-shell` set, else a C compiler or pkg-config from the store (a
+# shell entered another way, e.g. direnv's, may leave the variable unset).
+# Those two decide the linkage: cargo links through `cc`, and the -sys
+# crates find WebKitGTK through pkg-config; a store `cargo` alone does not.
+nix_shell_sign() {
+  local tool path
+  if [ -n "${IN_NIX_SHELL:-}" ]; then echo "IN_NIX_SHELL=$IN_NIX_SHELL"; return; fi
+  for tool in cc pkg-config; do
+    path=$(command -v "$tool" 2> /dev/null) || continue
+    path=$(readlink -f "$path")
+    case $path in /nix/store/*) echo "$tool is $path"; return ;; esac
+  done
+}
+
+# A binary's links into the store, one per line: its ELF interpreter and
+# its RUNPATH/RPATH (its NEEDED entries are bare names, found through
+# those).
+nix_linkage() {
+  {
+    readelf -lW "$1" 2> /dev/null | sed -n 's/.*Requesting program interpreter: \(.*\)]$/interpreter \1/p'
+    readelf -dW "$1" 2> /dev/null | sed -n 's/.*(\(RUNPATH\|RPATH\)).*: \[\(.*\)\]$/\1 \2/p'
+  } | grep /nix/store || true
+}
+
+# Each binary named: fails (or, with --allow-nix-linkage, warns) for each
+# that links the store, naming it and the first link.
+check_linkage() {
+  local bin found bad=0
+  command -v readelf > /dev/null || { echo "check-release: no readelf (binutils) to check the binaries' linkage" >&2; return 1; }
+  for bin in "$@"; do
+    found=$(nix_linkage "$bin")
+    if [ -n "$found" ]; then
+      echo "check-release: $bin links the Nix store, and runs only where these paths exist: $(echo "$found" | head -n1 | cut -c1-160)" >&2
+      bad=1
+    fi
+  done
+  if [ "$bad" = 0 ]; then
+    echo "check-release: on $os_name: $# binaries link no /nix/store path"
+  elif [ "$allow_nix" = 1 ]; then
+    echo "check-release: going on (--allow-nix-linkage): ship none of these off this machine" >&2
+    bad=0
+  fi
+  return "$bad"
+}
+
+# Before building: one sentence, and a refusal where the shell's linkage
+# would make the bundles unshippable.
+where_ok=1
+if [ "$linkage_matters" = 0 ]; then
+  if [ "$os_id" = nixos ]; then
+    echo "check-release: on NixOS: the Nix store's libraries are the system's, so the binaries' linkage is not checked"
+  fi
+else
+  sign=$(nix_shell_sign)
+  if [ -z "$sign" ]; then
+    echo "check-release: on $os_name, outside the Nix shell: each binary's linkage is checked after the build"
+  elif [ "$allow_nix" = 1 ]; then
+    echo "check-release: built in the Nix shell on $os_name ($sign); going on (--allow-nix-linkage): the binaries will link the Nix store's WebKitGTK and run only on this machine" >&2
+  else
+    echo "check-release: built in the Nix shell on $os_name ($sign): the binaries would link the Nix store's WebKitGTK and run only on this machine; run it outside the shell, or use the container route (src/scripts/release-in-container.sh); --allow-nix-linkage goes on anyway" >&2
+    where_ok=0
+  fi
+fi
+if [ "$where_only" = 1 ]; then
+  if [ "$linkage_matters" = 1 ] && [ "${#where_bins[@]}" -gt 0 ]; then
+    check_linkage "${where_bins[@]}" || where_ok=0
+  fi
+  [ "$where_ok" = 1 ]
+  exit
+fi
+[ "$where_ok" = 1 ] || exit 1
 
 # ------------------------------------------------------------------------------
 # The tree, before and after
@@ -253,11 +359,20 @@ tauri_build() { src/scripts/release-tauri.sh --list "$bundle_list" "$1" "${bundl
 if wants tray; then step "tray" tauri_build tray; fi
 if wants eznote; then step "eznote" tauri_build eznote; fi
 
+# The binaries just built, checked for store paths where that matters (the
+# bundles carry these same files).
+bin=$target/release
+built=()
+if wants witm; then built+=("$bin/witm"); fi
+if wants icanhaz; then built+=("$bin/icanhazd" "$bin/icanhaz"); fi
+if wants tray; then built+=("$bin/icanhaz-app"); fi
+if wants eznote; then built+=("$bin/eznote"); fi
+if [ "$linkage_matters" = 1 ]; then step "linkage" check_linkage "${built[@]}"; fi
+
 # ------------------------------------------------------------------------------
 # The smoke step
 # ------------------------------------------------------------------------------
 
-bin=$target/release
 fail() { echo "check-release: smoke: $*" >&2; exit 1; }
 
 # A smoke process's environment: no provider key, whatever the caller had.

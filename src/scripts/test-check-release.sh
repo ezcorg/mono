@@ -10,8 +10,17 @@
 # list with good bundles of each type, then with a missing one, an empty
 # one and ones whose bytes are not their name's type. Each bad path must be
 # named, the good ones must not be, and the check must fail; the good list
-# alone must pass. Seconds, no build. Scratch files under the cargo target
-# directory, as the gate's.
+# alone must pass.
+#
+# Then where it runs (`check-release.sh --where`), with os-release stood in
+# for: on Ubuntu inside the Nix shell (IN_NIX_SHELL, or only a store `cc`)
+# it refuses with its sentence, and goes on with --allow-nix-linkage;
+# outside it, it does not refuse, and a store-linked binary is named; on
+# NixOS nothing is refused or checked. Needs readelf (the dev shell has
+# it) and a store-linked binary (this shell's bash on NixOS).
+#
+# Seconds, no build. Scratch files under the cargo target directory, as
+# the gate's.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -57,8 +66,72 @@ grep -q "is empty at the end: $dir/eznote_0.1.0_amd64.deb" "$dir/mixed.out" || e
 grep -q "is not an RPM package" "$dir/mixed.out" || expect "the deb named .rpm was not caught"
 grep -q "is not an AppImage" "$dir/mixed.out" || expect "the plain ELF named .AppImage was not caught"
 
+# ------------------------------------------------------------------------------
+# Where it runs
+# ------------------------------------------------------------------------------
+
+printf 'NAME="Ubuntu"\nID=ubuntu\nPRETTY_NAME="Ubuntu 22.04.5 LTS"\n' > "$dir/ubuntu"
+printf 'NAME=NixOS\nID=nixos\nPRETTY_NAME="NixOS 26.05 (Yarara)"\n' > "$dir/nixos"
+store_bin=$(readlink -f "$(command -v bash)")
+case $store_bin in /nix/store/*) ;; *) store_bin='' ;; esac
+# A PATH with the tools the script uses and no `cc` or `pkg-config`: "outside
+# the shell" on a host whose every tool is in the store.
+mkdir -p "$dir/bin"
+for tool in bash env sed tr head grep readelf cut uname readlink od awk cat dirname sort comm; do
+  path=$(command -v "$tool") && ln -sf "$path" "$dir/bin/$tool"
+done
+# where <os-release> <env arguments> -- <check-release.sh arguments>
+where() {
+  local os=$1 envs=()
+  shift
+  while [ "$1" != -- ]; do envs+=("$1"); shift; done
+  shift
+  env "${envs[@]}" CHECK_RELEASE_OS_RELEASE="$dir/$os" src/scripts/check-release.sh "$@"
+}
+refusal="built in the Nix shell on Ubuntu 22.04.5 LTS"
+cases=0
+
+cases=$((cases + 1))
+if where ubuntu IN_NIX_SHELL=impure -- --where > "$dir/w1.out" 2>&1; then expect "Ubuntu in the Nix shell was not refused"; fi
+grep -q "$refusal (IN_NIX_SHELL=impure): the binaries would link the Nix store's WebKitGTK and run only on this machine; run it outside the shell, or use the container route" "$dir/w1.out" ||
+  expect "the refusal's sentence: $(cat "$dir/w1.out")"
+
+cases=$((cases + 1))
+case $(readlink -f "$(command -v cc 2> /dev/null || echo none)") in
+  /nix/store/*)
+    if where ubuntu -u IN_NIX_SHELL -- --where > "$dir/w2.out" 2>&1; then expect "Ubuntu with a store cc was not refused"; fi
+    grep -q "$refusal (cc is /nix/store/" "$dir/w2.out" || expect "the store cc was not the reason: $(cat "$dir/w2.out")" ;;
+  *) echo "test-check-release: no store cc here; the cc case is not run" ;;
+esac
+
+cases=$((cases + 1))
+where ubuntu IN_NIX_SHELL=impure -- --allow-nix-linkage --where > "$dir/w3.out" 2>&1 ||
+  expect "--allow-nix-linkage did not go on: $(cat "$dir/w3.out")"
+grep -q "going on (--allow-nix-linkage)" "$dir/w3.out" || expect "--allow-nix-linkage did not say it went on"
+
+cases=$((cases + 1))
+where ubuntu -u IN_NIX_SHELL PATH="$dir/bin" -- --where > "$dir/w4.out" 2>&1 ||
+  expect "Ubuntu outside the shell was refused: $(cat "$dir/w4.out")"
+grep -q "on Ubuntu 22.04.5 LTS, outside the Nix shell" "$dir/w4.out" || expect "outside the shell was not said"
+
+if [ -n "$store_bin" ] && command -v readelf > /dev/null; then
+  cases=$((cases + 1))
+  if where ubuntu -u IN_NIX_SHELL PATH="$dir/bin" -- --where "$store_bin" > "$dir/w5.out" 2>&1; then
+    expect "a store-linked binary passed on Ubuntu"
+  fi
+  grep -q "check-release: $store_bin links the Nix store, and runs only where these paths exist: interpreter /nix/store/" "$dir/w5.out" ||
+    expect "the store-linked binary was not named: $(cat "$dir/w5.out")"
+  cases=$((cases + 1))
+  where nixos IN_NIX_SHELL=impure -- --where "$store_bin" > "$dir/w6.out" 2>&1 ||
+    expect "NixOS in the shell was refused: $(cat "$dir/w6.out")"
+  grep -q "on NixOS: the Nix store's libraries are the system's" "$dir/w6.out" || expect "NixOS was not said"
+  ! grep -q "links the Nix store" "$dir/w6.out" || expect "a binary was checked on NixOS"
+else
+  echo "test-check-release: no store-linked binary or no readelf here; the linkage cases are not run"
+fi
+
 if [ "$failures" = 0 ]; then
-  echo "test-check-release: 2 lists, $((${#good[@]} + ${#bad[@]})) bundles: ok"
+  echo "test-check-release: 2 lists, $((${#good[@]} + ${#bad[@]})) bundles; $cases places: ok"
   rm -rf "$dir"
 else
   echo "--- the mixed list's output:" >&2
