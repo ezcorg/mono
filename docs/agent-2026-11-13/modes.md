@@ -1236,3 +1236,26 @@ home is writable by others, that is a doubt (an outage), never a step
 down; tested (`a home writable by others`). The same uid is inside the
 boundary, as the design says.
 
+### After the critique (mission 8, fix round A)
+
+- **An upgrade must not look like an uninstall** (the lead's amendment
+  of "The install record"). `programs` is now, newest first, each once,
+  at most 16: (a) the running executable; (b) the path it was invoked
+  by, if absolute; (c) every `PATH` entry's spelling of this program
+  (`<dir>/<file name>` that exists and canonicalises to the running
+  executable: a profile's `~/.nix-profile/bin/icanhazd`,
+  `/run/current-system/sw/bin/…`, `/usr/local/bin/…`, which outlive a
+  store path or a versioned directory); (d) `$APPIMAGE`; (e)
+  `ICANHAZ_INSTALLED_AT` (colon-separated absolute paths a unit names);
+  (f) the programs of the record being replaced that still exist (the
+  tray and `icanhazd` share one home: the record says what can start *a*
+  daemon here). The limit that remains: a daemon started only by a path
+  an upgrade removes (a unit naming a Nix store path, the program on no
+  `PATH`), stopped and garbage-collected before it next starts, reads as
+  gone, unless its unit sets `ICANHAZ_INSTALLED_AT`.
+- **A home behind a dangling symlink** (critique A 3) is a doubt: the pin
+  is also looked up under the spelling it was recorded with, and the
+  binding stands as an outage.
+- **A missing home** (critique A 4) is gone only under a parent that
+  exists, is a directory, is this uid's and writable by no one else.
+

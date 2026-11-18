@@ -238,7 +238,13 @@ The user's daemon (the tray, or an `icanhazd` not started with
 `ICANHAZ_EXIT_WITH_PARENT`) also writes `daemon.json` beside its socket
 each time it starts serving (`0600`, kept after it exits): the absolute
 paths of the programs that start it again (its executable, the path it was
-invoked by, `$APPIMAGE`). An application that bound to the user's daemon
+invoked by, every `PATH` entry's spelling of it, `$APPIMAGE`, the paths in
+`ICANHAZ_INSTALLED_AT`, and those of the record it replaces that still
+exist; at most 16). A unit that starts the daemon by a path an upgrade
+removes (a Nix store path, with the program on no `PATH`) should set
+`ICANHAZ_INSTALLED_AT` to colon-separated stable absolute paths that
+start it: otherwise, stopped and garbage-collected before it next starts,
+the daemon reads as no longer installed. An application that bound to the user's daemon
 and finds it not answering reads it (`icanhaz_client::home::installed`)
 to tell "installed, not running" (an outage) from "no longer installed".
 A child (an `icanhazd` an application starts for itself, in the

@@ -32,12 +32,20 @@ pub const TRAY: &str = "tray";
 pub fn write(home: &Path, kind: &str) -> anyhow::Result<InstallRecord> {
     let record = InstallRecord {
         version: INSTALL_RECORD_VERSION,
-        programs: programs(
-            std::env::current_exe().ok(),
-            std::env::args_os().next().map(PathBuf::from),
-            std::env::var_os("PATH").as_deref(),
-            std::env::var_os("APPIMAGE").map(PathBuf::from),
-        ),
+        programs: programs(&Starts {
+            exe: std::env::current_exe().ok(),
+            argv0: std::env::args_os().next().map(PathBuf::from),
+            path: std::env::var_os("PATH"),
+            appimage: std::env::var_os("APPIMAGE").map(PathBuf::from),
+            installed_at: std::env::var_os(INSTALLED_AT),
+            // The tray and `icanhazd` share one home: the record says what
+            // can start *a* daemon here, not only the last starter.
+            previous: icanhaz_client::home::read_install_record(home)
+                .ok()
+                .flatten()
+                .map(|record| record.programs)
+                .unwrap_or_default(),
+        }),
         kind: kind.to_string(),
         started: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -77,37 +85,77 @@ pub fn write(home: &Path, kind: &str) -> anyhow::Result<InstallRecord> {
     Ok(record)
 }
 
-/// The programs any one of which starts this daemon again, absolute and
-/// each once: the running executable (`exe`); the path it was invoked by
-/// (`argv0`), when that is absolute, or a bare name found on `path` (not
-/// resolved further: a profile's symlink outlives the store path it points
-/// at, and is what starts the daemon after an upgrade); `appimage` (the
-/// mounted executable vanishes at exit, the image does not). A relative
-/// `argv0` with a slash depends on the directory it was started in: left
-/// out.
-fn programs(
+/// The variable a unit or launcher sets to name stable paths that start
+/// this daemon (colon-separated, absolute; others are ignored), for a
+/// daemon started only by a path an upgrade removes: a unit naming a Nix
+/// store path, with the program on no `PATH`.
+pub const INSTALLED_AT: &str = "ICANHAZ_INSTALLED_AT";
+
+/// The most programs a record names.
+pub const MAX_PROGRAMS: usize = 16;
+
+/// What [`programs`] is computed from (the process's, or a test's).
+struct Starts {
     exe: Option<PathBuf>,
     argv0: Option<PathBuf>,
-    path: Option<&std::ffi::OsStr>,
+    path: Option<std::ffi::OsString>,
     appimage: Option<PathBuf>,
-) -> Vec<PathBuf> {
-    let invoked = argv0.and_then(|argv0| {
-        if argv0.is_absolute() {
-            return Some(argv0);
-        }
-        if argv0.components().count() != 1 {
-            return None;
-        }
-        std::env::split_paths(path?)
-            .filter(|dir| dir.is_absolute())
-            .map(|dir| dir.join(&argv0))
-            .find(|candidate| candidate.is_file())
-    });
+    installed_at: Option<std::ffi::OsString>,
+    previous: Vec<PathBuf>,
+}
+
+/// The programs any one of which starts a daemon in this home again
+/// (`modes.md`, "Mission 8", "After the critique"), absolute, each once,
+/// newest first, at most [`MAX_PROGRAMS`]: (a) the running executable;
+/// (b) the path it was invoked by, if absolute; (c) every `PATH` entry's
+/// spelling of this program, `<dir>/<its file name>` when that exists and
+/// canonicalises to the running executable (a profile's
+/// `~/.nix-profile/bin/icanhazd`, `/run/current-system/sw/bin/…`: these
+/// outlive a store path or a versioned directory, so an upgrade does not
+/// read as an uninstall); (d) `$APPIMAGE` (the mounted executable vanishes
+/// at exit, the image does not); (e) `$ICANHAZ_INSTALLED_AT`; (f) the
+/// programs of the record being replaced that still exist. A relative
+/// path depends on the directory it is read in: left out.
+fn programs(starts: &Starts) -> Vec<PathBuf> {
+    let canonical_exe = starts
+        .exe
+        .as_ref()
+        .and_then(|exe| std::fs::canonicalize(exe).ok());
+    let on_path: Vec<PathBuf> = match (&starts.exe, &canonical_exe, &starts.path) {
+        (Some(exe), Some(canonical), Some(path)) => exe
+            .file_name()
+            .map(|name| {
+                std::env::split_paths(path)
+                    .filter(|dir| dir.is_absolute())
+                    .map(|dir| dir.join(name))
+                    .filter(|candidate| {
+                        std::fs::canonicalize(candidate).is_ok_and(|c| c == *canonical)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let installed_at: Vec<PathBuf> = starts
+        .installed_at
+        .as_deref()
+        .map(|v| std::env::split_paths(v).collect())
+        .unwrap_or_default();
+    let previous = starts.previous.iter().filter(|p| p.exists()).cloned();
     let mut programs: Vec<PathBuf> = Vec::new();
-    for program in [exe, invoked, appimage.filter(|p| p.is_absolute())]
-        .into_iter()
-        .flatten()
-    {
+    let candidates = starts
+        .exe
+        .iter()
+        .cloned()
+        .chain(starts.argv0.iter().cloned())
+        .chain(on_path)
+        .chain(starts.appimage.iter().cloned())
+        .chain(installed_at)
+        .chain(previous);
+    for program in candidates {
+        if programs.len() == MAX_PROGRAMS {
+            break;
+        }
         if program.is_absolute() && !programs.contains(&program) {
             programs.push(program);
         }
@@ -119,61 +167,77 @@ fn programs(
 mod tests {
     use super::*;
 
+    /// A stand-in executable in `dir`, and `links` to it (a profile's
+    /// symlinks on `PATH`).
+    #[cfg(unix)]
+    fn program_in(dir: &Path) -> PathBuf {
+        let store = dir.join("store/abc-icanhaz/bin");
+        std::fs::create_dir_all(&store).expect("store");
+        let exe = store.join("icanhazd");
+        std::fs::write(&exe, b"").expect("a program");
+        exe
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn the_programs_are_absolute_and_each_once() {
+    fn the_programs_are_the_union_newest_first() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let on_path = dir.path().join("icanhazd");
-        std::fs::write(&on_path, b"").expect("a program");
-        let exe = PathBuf::from("/nix/store/abc-icanhaz/bin/icanhazd");
-        let path = std::env::join_paths([Path::new("relative"), dir.path()]).expect("a PATH");
-        // A bare name found on `PATH` (its relative entry skipped).
+        let exe = program_in(dir.path());
+        // On `PATH`: a profile's link to this executable (kept), one to
+        // another program of the same name (not this one: left out), and a
+        // relative entry (left out).
+        let profile = dir.path().join("profile/bin");
+        std::fs::create_dir_all(&profile).expect("profile");
+        std::os::unix::fs::symlink(&exe, profile.join("icanhazd")).expect("link");
+        let other = dir.path().join("other/bin");
+        std::fs::create_dir_all(&other).expect("other");
+        std::fs::write(other.join("icanhazd"), b"another").expect("another");
+        let path = std::env::join_paths([Path::new("relative"), &other, &profile]).expect("PATH");
+        let stable = dir.path().join("opt/icanhazd");
+        let installed_at = std::env::join_paths([stable.as_path(), Path::new("not-absolute")])
+            .expect("a list");
+        let tray = dir.path().join("Applications/icanhaz");
+        std::fs::create_dir_all(&tray).expect("the tray's");
+        let previous = vec![
+            tray.clone(),
+            dir.path().join("removed-icanhazd"),
+            exe.clone(),
+        ];
+        let got = programs(&Starts {
+            exe: Some(exe.clone()),
+            argv0: Some("/home/ada/.local/bin/icanhazd".into()),
+            path: Some(path),
+            appimage: Some("/home/ada/Downloads/icanhaz.AppImage".into()),
+            installed_at: Some(installed_at),
+            previous,
+        });
         assert_eq!(
-            programs(
-                Some(exe.clone()),
-                Some("icanhazd".into()),
-                Some(&path),
-                None
-            ),
-            vec![exe.clone(), on_path.clone()]
-        );
-        // An absolute invocation, kept as written; `$APPIMAGE`.
-        assert_eq!(
-            programs(
-                Some(exe.clone()),
-                Some("/home/ada/.nix-profile/bin/icanhazd".into()),
-                None,
-                Some("/home/ada/Downloads/icanhaz.AppImage".into()),
-            ),
+            got,
             vec![
                 exe.clone(),
-                PathBuf::from("/home/ada/.nix-profile/bin/icanhazd"),
+                PathBuf::from("/home/ada/.local/bin/icanhazd"),
+                profile.join("icanhazd"),
                 PathBuf::from("/home/ada/Downloads/icanhaz.AppImage"),
-            ]
+                stable,
+                tray,
+            ],
+            "the removed program is not carried over; each once"
         );
-        // The same path twice is once; a relative path with a slash, a
-        // name not on `PATH` and a relative `$APPIMAGE` are left out.
-        assert_eq!(
-            programs(Some(exe.clone()), Some(exe.clone()), None, None),
-            vec![exe.clone()]
-        );
-        assert_eq!(
-            programs(
-                Some(exe.clone()),
-                Some("./target/debug/icanhazd".into()),
-                Some(&path),
-                Some("icanhaz.AppImage".into()),
-            ),
-            vec![exe.clone()]
-        );
-        assert_eq!(
-            programs(
-                Some(exe.clone()),
-                Some("not-there".into()),
-                Some(&path),
-                None
-            ),
-            vec![exe]
-        );
+        // A relative invocation and `$APPIMAGE` are left out; at most 16.
+        let many: Vec<PathBuf> = (0..40).map(|n| dir.path().join(format!("p{n}"))).collect();
+        for p in &many {
+            std::fs::write(p, b"").expect("a program");
+        }
+        let got = programs(&Starts {
+            exe: Some(exe.clone()),
+            argv0: Some("./target/debug/icanhazd".into()),
+            path: None,
+            appimage: Some("icanhaz.AppImage".into()),
+            installed_at: None,
+            previous: many,
+        });
+        assert_eq!(got.len(), MAX_PROGRAMS);
+        assert_eq!(got.first(), Some(&exe));
     }
 
     #[cfg(unix)]
