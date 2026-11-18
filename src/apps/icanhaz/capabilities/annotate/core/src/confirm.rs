@@ -20,19 +20,24 @@ use crate::rubric::{Rubric, Verdict};
 /// At most this many confirmations in one `annotate` call; past it, an item
 /// that would act is `pending` (kept) and a later call confirms it.
 ///
-/// Twenty, one batch's worth (`rubric::DEFAULT_BATCH`), measured (m9, the
-/// lead's harness in `capabilities/annotate/eval`: 1,136 real feed items in
-/// 60 calls of at most twenty, three runs). At eight the batch wanted more
-/// than eight confirmations in 6 of 180 calls on Haiku 5.5 and 19 of 180 on
-/// Sonnet 5.5 (pages of bait, where the filter matters most), and the first
-/// load missed 52% of what the reference removes on Haiku (60% on Sonnet)
-/// against 43% (46%) once a later call had confirmed the pending items. At
-/// twenty the first load is the settled result, for 12% more solo calls on
-/// Haiku and 32% on Sonnet over the whole corpus.
+/// Twenty, one batch's worth (`rubric::DEFAULT_BATCH`), measured per call
+/// of at most twenty items (m9, the lead's harness in
+/// `capabilities/annotate/eval`: 1,136 real feed items in 60 calls of at
+/// most twenty, three runs). At eight, the batch wanted more than eight
+/// confirmations in 6 of 180 calls on Haiku 5.5 and 19 of 180 on Sonnet 5.5
+/// (pages of bait, where the filter matters most), and a call's first
+/// answer missed 51.4% of what the reference removes on Haiku (59.9% on
+/// Sonnet) against 42.4% (46.4%) once a later call had confirmed the pending
+/// items. At twenty a call of at most twenty items is settled by its first
+/// answer, for 12% more solo calls on Haiku and 32% on Sonnet over the
+/// whole corpus. A call of more items (ytfilter sends up to 64, and up to
+/// four calls at once) can still leave items pending past twenty.
 ///
-/// What bounds a hostile title's spend is then twenty single-item calls an
-/// `annotate` call (each the cached system prompt and one line), whatever it
-/// makes the batch say, and, as before, the lent grant's budget.
+/// What bounds a hostile title's spend: twenty single-item calls an
+/// `annotate` call, whatever it makes the batch say, each the cached system
+/// prompt and one line, about 21,000 tokens a call; a load spends that
+/// times the `annotate` calls it makes; and, as before, the lent grant's
+/// budget bounds it all.
 pub const MAX_CONFIRMATIONS: usize = 20;
 
 /// Whether the verdict `rubric` gives `labels` acts on the item: removes it.

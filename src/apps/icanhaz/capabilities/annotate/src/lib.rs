@@ -23,7 +23,8 @@
 //! outright, claim the remainder (so a concurrent call does not pay for it
 //! too), ask the model in batches, parse, store what the batches decided,
 //! ask again alone about every answer from a batch whose verdict would act
-//! (and every stored one; at most eight a call, together), store those, and
+//! (and every stored one; at most twenty a call, together:
+//! `confirm::MAX_CONFIRMATIONS`), store those, and
 //! release the claims. A verdict
 //! that removes an item is never one another item's text can have steered
 //! (annotate.md, "A title cannot steer its neighbours").

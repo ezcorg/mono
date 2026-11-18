@@ -586,7 +586,8 @@ Items are asked `batch` (default 20) to a model call. An answer from a call
 of more than one item whose verdict would remove the item is not used: the
 item is asked again alone and that answer stands, so one item's text cannot
 get its neighbours removed. That is one more call (a single-item one) per
-removal, at most eight a call, all at once; past eight, or when the second
+removal, at most twenty a call (`MAX_CONFIRMATIONS`), all at once; past
+twenty, or when the second
 call fails, the item is `pending` and kept. Each stored annotation says how it
 was judged (the `batch` extension: items in its model call, 0 for the rules).
 
