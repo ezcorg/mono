@@ -18,8 +18,11 @@
 #   witm             cargo build --release --package witmproxy --bin witm
 #   icanhazd, icanhaz
 #                    cargo build --release --package icanhaz-host --bin icanhazd --bin icanhaz
-#   the tray         pnpm tauri build   (in src/apps/icanhaz/app)
-#   eznote           pnpm tauri build   (in src/apps/eznote)
+#   the tray         src/scripts/release-tauri.sh tray
+#   eznote           src/scripts/release-tauri.sh eznote
+#                    (`pnpm tauri build` in src/apps/icanhaz/app and
+#                    src/apps/eznote, each app's bundles then copied to
+#                    `dist/release/<app>/`, or `$RELEASE_DIR/<app>/`)
 #
 # after `pnpm install --frozen-lockfile`. Then (`--smoke`, the default)
 # starts each binary once, and last checks the tree: `git status
@@ -43,12 +46,16 @@
 # updater artifacts (eznote's release overlay does, with the signing key
 # only CI has), so no key is needed here.
 #
-# Every bundle a `tauri build` reports ("Finished N bundles at:") is
-# recorded, and the whole list is checked again at the end, beside the
-# tree: each path must exist, be non-empty, and a deb, rpm or AppImage
-# must start with that format's magic bytes. A later step that removes an
-# earlier step's bundle (the AppImage step clears the shared
-# `bundle/appimage/`) fails the gate with the path named.
+# The bundles to ship are the copies in `dist/release/<app>/`, not the
+# ones under `target/release/bundle/`: both apps bundle into that one
+# directory (one cargo workspace), and the AppImage step of either clears
+# `bundle/appimage/`, the other's AppImage with it (release-tauri.sh's
+# header quotes the bundler). Every bundle release-tauri.sh copies, as the
+# build reported it ("Finished N bundles at:"), is recorded, and the whole
+# list is checked again at the end, beside the tree: each path must exist,
+# be non-empty, and a deb, rpm or AppImage must start with that format's
+# magic bytes. A later step that removes an earlier step's bundle fails the
+# gate with the path named.
 # `--check-bundles <list>` runs that check alone on a file of paths, one
 # per line (src/scripts/test-check-release.sh tests it).
 #
@@ -149,17 +156,6 @@ check_bundles() {
   return "$bad"
 }
 
-# The paths under a `tauri build`'s "Finished N bundles at:" (and "N updater
-# signatures at:"), one per line: the bundler prints each absolute path
-# indented on its own line, an updater artifact with " (updater)" after it,
-# and a blank line at the end. Colour codes, if any, are dropped first.
-reported_bundles() {
-  sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
-    /Finished [0-9]+ (bundles?|updater signatures?) at:/ { grab = 1; next }
-    grab && /^[[:space:]]+\// { sub(/^[[:space:]]+/, ""); sub(/ \(updater\)$/, ""); print; next }
-    { grab = 0 }'
-}
-
 if [ -n "$check_only" ]; then
   check_bundles "$check_only"
   exit
@@ -249,21 +245,13 @@ if wants tray || wants eznote; then step "pnpm install" pnpm install --frozen-lo
 if wants icanhaz || wants tray; then step "wasm guests" src/apps/icanhaz/scripts/build-wasm.sh; fi
 if wants witm; then step "witm" cargo build --release --package witmproxy --bin witm; fi
 if wants icanhaz; then step "icanhazd, icanhaz" cargo build --release --package icanhaz-host --bin icanhazd --bin icanhaz; fi
-# Each app's build, its output kept so the bundles it reports are recorded
-# as it reports them (not looked for afterwards, which would miss one that
-# was never made or was made somewhere else).
-tauri_build() {
-  local name=$1 log=$scratch/$1.tauri.log
-  (cd "$2" && pnpm tauri build "${bundle_args[@]}") 2>&1 | tee "$log"
-  reported_bundles "$log" > "$scratch/$name.bundles"
-  if [ ! -s "$scratch/$name.bundles" ] && [ "${bundle_args[*]}" != --no-bundle ]; then
-    echo "check-release: $name: tauri build reported no bundles (did its \"Finished\" line change?)" >&2
-    exit 1
-  fi
-  cat "$scratch/$name.bundles" >> "$bundle_list"
-}
-if wants tray; then step "tray" tauri_build tray src/apps/icanhaz/app; fi
-if wants eznote; then step "eznote" tauri_build eznote src/apps/eznote; fi
+# Each app by the script a maintainer runs for it: the build, then its
+# bundles copied out of the shared bundle directory, the copies' paths
+# appended to the list the end checks (taken from what the build reported,
+# not looked for afterwards, which would miss one never made).
+tauri_build() { src/scripts/release-tauri.sh --list "$bundle_list" "$1" "${bundle_args[@]}"; }
+if wants tray; then step "tray" tauri_build tray; fi
+if wants eznote; then step "eznote" tauri_build eznote; fi
 
 # ------------------------------------------------------------------------------
 # The smoke step

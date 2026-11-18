@@ -307,8 +307,14 @@ unchanged), so a release from a fresh clone is one command after
 `pnpm install`:
 
 ```sh
-cd src/apps/eznote && pnpm tauri build   # target/release/eznote, and the bundles
+src/scripts/release-tauri.sh eznote   # target/release/eznote; the bundles in dist/release/eznote/
 ```
+
+That is `pnpm tauri build` here (arguments after `eznote` go to it),
+then the bundles it made copied to `dist/release/eznote/`. Ship those
+copies, not `target/release/bundle/`: eznote and the icanhaz tray share
+that directory (one cargo workspace), and either app's AppImage step
+clears `bundle/appimage/`, the other's AppImage with it.
 
 The frontend-only `pnpm --filter eznote dev` does not: it serves what the
 packages last built. Rebuild them first when they changed:

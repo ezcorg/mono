@@ -662,12 +662,19 @@ stays strict). A release build, after `build-wasm.sh` (the tray embeds
 the shipped components as `icanhazd` does):
 
 ```sh
-cd src/apps/icanhaz/app && pnpm tauri build   # target/release/icanhaz-app, and the bundles
+src/scripts/release-tauri.sh tray   # target/release/icanhaz-app; the bundles in dist/release/tray/
 ```
+
+That is `pnpm tauri build` in `src/apps/icanhaz/app` (arguments after
+`tray` go to it, e.g. `--bundles deb,rpm`), then the bundles it made
+copied to `dist/release/tray/`. Ship those copies, not
+`target/release/bundle/`: the tray and eznote share that directory (one
+cargo workspace), and either app's AppImage step clears
+`bundle/appimage/`, the other's AppImage with it.
 
 `src/scripts/check-release.sh` builds it with `witm`, `icanhazd`,
 `icanhaz` and eznote from a clean tree, starts each once, and fails if
-the tree is dirty after.
+the tree is dirty after or a bundle a build reported is gone.
 
 Capabilities are a list; opening one shows the interfaces a grant of that
 kind is used through (derived from the store), the components that can
