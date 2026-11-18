@@ -24,6 +24,13 @@
 //! under its `/v1` base (`{"object": "list", "data": [{"id": …}]}`, one
 //! list, `Authorization: Bearer`). The parsing is tolerant: unknown
 //! fields are ignored and a missing `has_more` means one page.
+//!
+//! Called against the real Anthropic endpoint on 2026-11-18 (U2): each
+//! model object also carries `display_name` and `"lifecycle": "active" |
+//! "deprecated"`. A model keeps its lifecycle ([`Model::lifecycle`]);
+//! a deprecated one is listed like any other, and the tray and `--long`
+//! say so beside its id. `display_name` is not kept: the id is what a
+//! backend's `models` names.
 
 use std::time::Duration;
 
@@ -57,8 +64,13 @@ const PAGE_LIMIT: usize = 100;
 pub enum DiscoverError {
     /// The backend's kind has no models listing (the `echo` loopback).
     NoListing,
-    /// The key was refused (401, 403).
-    Unauthorized,
+    /// No backend of that name is configured (one being added, unsaved).
+    NoBackend(String),
+    /// Refused (401, 403), and the backend has no key stored: what to do
+    /// is to give it one, not to check the key.
+    NoKey,
+    /// Refused (401, 403) with the backend's key.
+    KeyRefused,
     /// The endpoint does not exist there (404).
     NotFound,
     /// Not done within [`DEADLINE`].
@@ -96,7 +108,13 @@ impl DiscoverError {
         let f = &mut out;
         let _ = match self {
             Self::NoListing => f.write_str("this kind of backend has no models listing"),
-            Self::Unauthorized => f.write_str("the backend refused its key"),
+            Self::NoBackend(name) => write!(
+                f,
+                "there is no inference backend `{}`: save the backend first",
+                name.escape_debug()
+            ),
+            Self::NoKey => f.write_str("this backend has no API key"),
+            Self::KeyRefused => f.write_str("the provider refused the key"),
             Self::NotFound => f.write_str("this provider has no models listing"),
             Self::Timeout => write!(f, "no answer within {} s", DEADLINE.as_secs()),
             Self::Malformed(why) => write!(f, "the answer was not a models list ({why})"),
@@ -140,16 +158,49 @@ struct Page {
 #[derive(Deserialize)]
 struct Entry {
     id: String,
+    /// Any JSON: a value that is not a string is dropped, not a failed page.
+    #[serde(default)]
+    lifecycle: Option<serde_json::Value>,
+}
+
+/// One model a backend lists.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Model {
+    /// What a backend's `models` names it by ([`valid_model_id`]).
+    pub id: String,
+    /// Where the provider says the model is in its life (Anthropic's
+    /// `active`, `deprecated`), as given; none when it says nothing, or
+    /// something that is not a string or would not pass as an id (the same
+    /// characters and length: it is shown beside the id, in a terminal and
+    /// a page alike). Kept, not interpreted, so a value the provider adds
+    /// later shows as it is.
+    pub lifecycle: Option<String>,
+}
+
+impl Model {
+    /// Whether the provider marks it deprecated (to be retired): the tray
+    /// leaves it unticked and says so; it is still listed and tickable.
+    pub fn deprecated(&self) -> bool {
+        self.lifecycle.as_deref() == Some("deprecated")
+    }
+}
+
+/// What is said beside a model's id about its lifecycle (the tray's list,
+/// `icanhaz capability models --long`): the value as given, except
+/// `active`, the norm, which says nothing. One rule for both.
+pub fn lifecycle_note(lifecycle: Option<&str>) -> Option<&str> {
+    lifecycle.filter(|l| *l != "active")
 }
 
 /// The models `backend`'s account can use, as its provider lists them:
-/// valid ids only, each once, at most [`MAX_IDS`], within [`DEADLINE`].
+/// valid ids only, each once, at most [`MAX_IDS`], within [`DEADLINE`],
+/// each with its lifecycle when the provider gives one.
 /// `http` is the daemon's client (the proxy and CA handling every
 /// inference call has).
 pub async fn discover_models(
     http: &reqwest::Client,
     backend: &ProviderConfig,
-) -> Result<Vec<String>, DiscoverError> {
+) -> Result<Vec<Model>, DiscoverError> {
     if matches!(backend.kind, ProviderKind::Echo) {
         return Err(DiscoverError::NoListing);
     }
@@ -161,9 +212,9 @@ pub async fn discover_models(
 async fn list(
     http: &reqwest::Client,
     backend: &ProviderConfig,
-) -> Result<Vec<String>, DiscoverError> {
+) -> Result<Vec<Model>, DiscoverError> {
     let base = backend.base_url.trim_end_matches('/');
-    let mut ids: Vec<String> = Vec::new();
+    let mut ids: Vec<Model> = Vec::new();
     let mut after: Option<String> = None;
     for _ in 0..MAX_PAGES {
         // The same base URL and headers as the backend's own calls:
@@ -196,7 +247,10 @@ async fn list(
             .map_err(|e| DiscoverError::Unreachable(e.without_url().to_string()))?;
         match response.status().as_u16() {
             200..=299 => {}
-            401 | 403 => return Err(DiscoverError::Unauthorized),
+            // Which of the two is the daemon's to say, not the tray's to
+            // guess: only here is it known that the backend sent no key.
+            401 | 403 if backend.api_key.is_empty() => return Err(DiscoverError::NoKey),
+            401 | 403 => return Err(DiscoverError::KeyRefused),
             404 => return Err(DiscoverError::NotFound),
             // Not followed (the daemon's client never does): the key would go
             // along to wherever it points.
@@ -246,8 +300,17 @@ async fn list(
             if ids.len() >= MAX_IDS {
                 return Ok(ids);
             }
-            if valid_model_id(&entry.id) && !ids.contains(&entry.id) {
-                ids.push(entry.id);
+            if valid_model_id(&entry.id) && !ids.iter().any(|m| m.id == entry.id) {
+                let lifecycle = entry
+                    .lifecycle
+                    .as_ref()
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|l| valid_model_id(l))
+                    .map(str::to_string);
+                ids.push(Model {
+                    id: entry.id,
+                    lifecycle,
+                });
             }
         }
         // OpenAI's list is one page; Anthropic's says whether another
@@ -333,6 +396,11 @@ mod tests {
         }
     }
 
+    /// The ids of a discovery's answer, in its order.
+    fn ids_of(got: &[Model]) -> Vec<&str> {
+        got.iter().map(|m| m.id.as_str()).collect()
+    }
+
     fn ids(ids: &[&str]) -> String {
         let data: Vec<String> = ids
             .iter()
@@ -369,7 +437,7 @@ mod tests {
         )
         .await
         .expect("two pages");
-        assert_eq!(got, ["a", "b", "c"]);
+        assert_eq!(ids_of(&got), ["a", "b", "c"]);
         let seen = seen.lock().expect("not poisoned");
         assert_eq!(seen.len(), 2);
         assert!(
@@ -399,7 +467,7 @@ mod tests {
         )
         .await
         .expect("one list");
-        assert_eq!(got, ["gpt-x", "o9"]);
+        assert_eq!(ids_of(&got), ["gpt-x", "o9"]);
         let seen = seen.lock().expect("not poisoned");
         assert_eq!(seen.len(), 1, "an OpenAI list is one page whatever it says");
         assert!(seen[0].starts_with("get /v1/models "));
@@ -409,8 +477,8 @@ mod tests {
     #[tokio::test]
     async fn refusals_and_absences_are_one_line_each() {
         for (status, want) in [
-            (401, DiscoverError::Unauthorized),
-            (403, DiscoverError::Unauthorized),
+            (401, DiscoverError::KeyRefused),
+            (403, DiscoverError::KeyRefused),
             (404, DiscoverError::NotFound),
             (500, DiscoverError::Status(500)),
         ] {
@@ -501,7 +569,7 @@ mod tests {
         .await
         .expect("a list");
         assert_eq!(got.len(), MAX_IDS);
-        assert_eq!(got[0], "m-0");
+        assert_eq!(got[0].id, "m-0");
 
         // Hostile ids: control characters, markup, spaces, too long, and a
         // repeat; only the plain ones are shown.
@@ -516,7 +584,7 @@ mod tests {
         )
         .await
         .expect("a list");
-        assert_eq!(got, ["ok-1", "claude-x@2026"]);
+        assert_eq!(ids_of(&got), ["ok-1", "claude-x@2026"]);
 
         // A backend that always has more: at most MAX_PAGES requests.
         let (base, seen) = fake(|_| {
@@ -532,7 +600,7 @@ mod tests {
         )
         .await
         .expect("bounded pages");
-        assert_eq!(got, ["p"]);
+        assert_eq!(ids_of(&got), ["p"]);
         assert_eq!(seen.lock().expect("not poisoned").len(), MAX_PAGES);
     }
 
@@ -600,6 +668,87 @@ mod tests {
             line.chars().count() <= MAX_LINE,
             "{} characters",
             line.chars().count()
+        );
+    }
+
+    /// U2: a page in the shape Anthropic's `GET /v1/models` answers with on
+    /// 2026-11-18 (ids as the real list had them; `display_name`,
+    /// `created_at` and `lifecycle` on every object, one of the fifteen
+    /// deprecated). Each model keeps the lifecycle its provider gave,
+    /// listed like any other; an unknown value is kept as given when it
+    /// passes the id check, and dropped (none) when it does not, or is not
+    /// a string; a model without one has none.
+    #[tokio::test]
+    async fn each_model_keeps_the_lifecycle_its_provider_gives() {
+        let page = r#"{"data":[
+            {"type":"model","id":"claude-opus-4-6","display_name":"Claude Opus 4.6","created_at":"2026-02-05T00:00:00Z","lifecycle":"active"},
+            {"type":"model","id":"claude-sonnet-4-5-20250929","display_name":"Claude Sonnet 4.5","created_at":"2025-09-29T00:00:00Z","lifecycle":"deprecated"},
+            {"type":"model","id":"claude-next","display_name":"Claude Next","created_at":"2026-11-01T00:00:00Z","lifecycle":"preview"},
+            {"type":"model","id":"claude-odd","lifecycle":"<b>gone</b>"},
+            {"type":"model","id":"claude-number","lifecycle":3},
+            {"type":"model","id":"claude-plain"}
+        ],"has_more":false,"first_id":"claude-opus-4-6","last_id":"claude-plain"}"#;
+        let (base, _) = fake(move |_| Reply::Json(200, page.into())).await;
+        let got = discover_models(
+            &reqwest::Client::new(),
+            &backend(ProviderKind::Anthropic, &base),
+        )
+        .await
+        .expect("one page");
+        let lifecycle: Vec<(&str, Option<&str>)> = got
+            .iter()
+            .map(|m| (m.id.as_str(), m.lifecycle.as_deref()))
+            .collect();
+        assert_eq!(
+            lifecycle,
+            [
+                ("claude-opus-4-6", Some("active")),
+                ("claude-sonnet-4-5-20250929", Some("deprecated")),
+                ("claude-next", Some("preview")),
+                ("claude-odd", None),
+                ("claude-number", None),
+                ("claude-plain", None),
+            ]
+        );
+        assert!(got[1].deprecated());
+        assert!(!got[0].deprecated() && !got[2].deprecated());
+        let notes: Vec<Option<&str>> = got
+            .iter()
+            .map(|m| lifecycle_note(m.lifecycle.as_deref()))
+            .collect();
+        assert_eq!(
+            notes,
+            [None, Some("deprecated"), Some("preview"), None, None, None]
+        );
+    }
+
+    /// U2 (m93 H10): a 401 or 403 reads by whether the backend has a key
+    /// stored: none is "this backend has no API key", one the provider
+    /// refused is "the provider refused the key" (both providers).
+    #[tokio::test]
+    async fn a_refusal_says_whether_a_key_was_stored() {
+        for kind in [ProviderKind::Anthropic, ProviderKind::OpenAi] {
+            for status in [401, 403] {
+                let (base, _) = fake(move |_| Reply::Json(status, "{}".into())).await;
+                let mut keyless = backend(kind, &base);
+                keyless.api_key = String::new();
+                let got = discover_models(&reqwest::Client::new(), &keyless).await;
+                assert_eq!(got, Err(DiscoverError::NoKey), "{kind:?} {status}");
+                let got = discover_models(&reqwest::Client::new(), &backend(kind, &base)).await;
+                assert_eq!(got, Err(DiscoverError::KeyRefused), "{kind:?} {status}");
+            }
+        }
+        assert_eq!(
+            DiscoverError::NoKey.to_string(),
+            "this backend has no API key"
+        );
+        assert_eq!(
+            DiscoverError::KeyRefused.to_string(),
+            "the provider refused the key"
+        );
+        assert_eq!(
+            DiscoverError::NoBackend("work".into()).to_string(),
+            "there is no inference backend `work`: save the backend first"
         );
     }
 }

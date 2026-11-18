@@ -301,14 +301,19 @@ enum Capability {
         #[arg(long, env = "ICANHAZ_WS")]
         daemon: Option<String>,
     },
-    /// The models an inference backend lists, one per line, asked with its
-    /// stored key (Anthropic's and OpenAI-compatible backends have a
+    /// The models an inference backend lists, one id per line, asked with
+    /// its stored key (Anthropic's and OpenAI-compatible backends have a
     /// listing): `icanhaz capability models work`. Stores nothing; add
     /// what you want to the backend's `models`. The operator's only: over
     /// the daemon's Unix socket, as this user.
     Models {
         /// The backend's name (the instance of `inference`).
         backend: String,
+        /// After a model's id, a tab and the lifecycle its provider gives
+        /// it when that is not `active` (`deprecated`: to be retired). Plain
+        /// lines stay ids alone, for scripts.
+        #[arg(long, short)]
+        long: bool,
         /// The daemon's address; by default its Unix socket in the data
         /// directory, the operator's connection (anything else is refused).
         #[arg(long, env = "ICANHAZ_WS")]
@@ -1347,15 +1352,24 @@ async fn main() -> anyhow::Result<()> {
                 Err(e) => bail!("{e}"),
             }
         }
-        Capability::Models { backend, daemon } => {
+        Capability::Models {
+            backend,
+            long,
+            daemon,
+        } => {
             let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
-            let ids = answered(
+            let models = answered(
                 "discover-models",
                 operator_client::discover_models(&client, (), &backend).await,
             )
             .with_context(|| format!("discover the models of backend `{backend}`"))?;
-            for id in ids {
-                println!("{id}");
+            for model in models {
+                // The daemon checked both against the id characters
+                // (`discover::valid_model_id`): nothing here a terminal reads.
+                match icanhaz_host::discover::lifecycle_note(model.lifecycle.as_deref()) {
+                    Some(note) if long => println!("{}\t{note}", model.id),
+                    _ => println!("{}", model.id),
+                }
             }
         }
         Capability::Settings {

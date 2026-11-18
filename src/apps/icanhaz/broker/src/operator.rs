@@ -41,7 +41,7 @@ pub use bindings::icanhaz::nocap::operator as client;
 
 use crate::broker::bindings::ezco::ezcap::types::Scope as ScopeWire;
 use bindings::exports::icanhaz::nocap::operator::{
-    ApplicationEntry, Counter, GrantEntry, ScopeView, ServingDeclaration,
+    ApplicationEntry, Counter, DiscoveredModel, GrantEntry, ScopeView, ServingDeclaration,
 };
 
 /// The shortest handle prefix a function accepts: shorter ones would match
@@ -320,14 +320,19 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::ope
         &self,
         cx: C,
         backend: String,
-    ) -> anyhow::Result<Result<Vec<String>, String>> {
+    ) -> anyhow::Result<Result<Vec<DiscoveredModel>, String>> {
         // The backend's key is used and what its account can see is told:
         // the operator's only, like everything here.
         if let Err(e) = operator_only(&cx, "discovering a backend's models") {
             return Ok(Err(e));
         }
         Ok(match self.apps.discovery() {
-            Some(discover) => discover(backend).await,
+            Some(discover) => discover(backend).await.map(|models| {
+                models
+                    .into_iter()
+                    .map(|(id, lifecycle)| DiscoveredModel { id, lifecycle })
+                    .collect()
+            }),
             None => Err("this daemon has no inference backends to ask".to_string()),
         })
     }
@@ -390,7 +395,12 @@ mod discovery_tests {
         let count = asked.clone();
         op.apps.set_discovery(Arc::new(move |backend: String| {
             *count.lock().expect("not poisoned") += 1;
-            Box::pin(async move { Ok(vec![format!("{backend}-model")]) })
+            Box::pin(async move {
+                Ok(vec![(
+                    format!("{backend}-model"),
+                    Some("deprecated".to_string()),
+                )])
+            })
         }));
         let peer = ezcap::Keypair::generate().expect("randomness").public();
         let refused = [
@@ -429,6 +439,9 @@ mod discovery_tests {
             .discover_models(operator, "work".into())
             .await
             .expect("answered");
-        assert_eq!(answer, Ok(vec!["work-model".to_string()]));
+        let models = answer.expect("listed");
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "work-model");
+        assert_eq!(models[0].lifecycle.as_deref(), Some("deprecated"));
     }
 }

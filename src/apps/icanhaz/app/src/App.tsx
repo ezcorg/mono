@@ -835,17 +835,30 @@ export function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: (
   // provider can list values for.
   const discoverable = (f: Field) => props.cfg.capability === "inference" && f.name === "models";
   const [asking, setAsking] = createSignal<number | null>(null);
-  const [found, setFound] = createSignal<string[] | null>(null);
+  /** A listed model, and what the daemon says beside its id (its
+   * lifecycle when not `active`: `deprecated`), if anything. */
+  type Listed = { id: string; note: string | null };
+  const [found, setFound] = createSignal<Listed[] | null>(null);
   const [picked, setPicked] = createSignal<Set<string>>(new Set());
   const [findErr, setFindErr] = createSignal<string | null>(null);
   const [filter, setFilter] = createSignal("");
-  /** Why discovery cannot run for the backend being edited, if it cannot. */
+  /** Why discovery cannot run for the backend being edited, if it cannot.
+   *
+   * The daemon asks the *saved* backend, so a draft that changes what the
+   * answer depends on (the kind, the base URL, the key) would list the
+   * saved one's models under the new settings (m93 H10): the button waits
+   * for the save. Why a saved backend is refused (no key stored, the key
+   * refused) is the daemon's to say, after asking: not guessed here. */
   const whyNot = (): string | null => {
     const inst = props.cfg.instances.find((i) => i.name === editing());
     if (!inst) return "save the backend first: discovery asks it with its stored key";
-    const kind = String(draft()["kind"] ?? "");
-    if (kind === "echo") return "the echo loopback has no models listing";
-    if (kind === "anthropic" && !secretSet("api_key")) return "no key configured yet";
+    const saved = (field: string) => text(inst.values.find((v) => v.name === field)?.value ?? null);
+    const unsaved =
+      String(draft()["kind"] ?? "") !== saved("kind") ||
+      String(draft()["base_url"] ?? "").trim() !== saved("base_url") ||
+      String(draft()["api_key"] ?? "").trim() !== "";
+    if (unsaved) return "save first: discovery asks the saved backend, not these changes";
+    if (String(draft()["kind"] ?? "") === "echo") return "the echo loopback has no models listing";
     return null;
   };
   const listed = (raw: unknown) =>
@@ -859,9 +872,9 @@ export function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: (
     setFound(null);
     setFindErr(null);
     try {
-      const ids = await invoke<string[]>("discover_models", { instance: editing() });
+      const models = await invoke<Listed[]>("discover_models", { instance: editing() });
       if (asking() !== ticket) return; // cancelled, or asked again
-      setFound(ids);
+      setFound(models);
       setPicked(new Set<string>());
     } catch (e) {
       if (asking() === ticket) setFindErr(String(e));
@@ -1022,10 +1035,19 @@ export function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: (
                 <Show when={f.description}>{(d) => <span class="field-desc dim">{d()}</span>}</Show>
                 <Show when={discoverable(f)}>
                   <div class="field-desc discover">
-                    <button type="button" class="mini" disabled={asking() !== null || whyNot() !== null} title={whyNot() ?? ""} onClick={discover}>
+                    <button
+                      type="button"
+                      class="mini"
+                      disabled={asking() !== null || whyNot() !== null}
+                      aria-describedby={whyNot() ? `discover-why-${props.cfg.capability}` : undefined}
+                      onClick={discover}
+                    >
                       discover
                     </button>
-                    <Show when={whyNot()}>{(w) => <span class="dim"> {w()}</span>}</Show>
+                    {/* Words beside the button, not a tooltip: read with it. */}
+                    <Show when={whyNot()}>
+                      {(w) => <span class="dim why-not" id={`discover-why-${props.cfg.capability}`}> {w()}</span>}
+                    </Show>
                     <span aria-live="polite">
                       <Show when={asking() !== null}>
                         <span class="dim"> asking {String(draft()["kind"] ?? "the backend")}… </span>
@@ -1049,21 +1071,24 @@ export function ConfigurationPanel(props: { cfg: ConfigurationView; onChanged: (
                           </Show>
                           <Show when={ids().length > 0} fallback={<div class="dim">the provider listed no models</div>}>
                             <div class="found-list">
-                              <For each={ids().filter((m) => m.includes(filter()))}>
+                              <For each={ids().filter((m) => m.id.includes(filter()))}>
                                 {(m) => (
                                   <label class="found-item">
                                     <input
                                       type="checkbox"
-                                      checked={picked().has(m) || listed(draft()["models"]).includes(m)}
-                                      disabled={listed(draft()["models"]).includes(m)}
+                                      checked={picked().has(m.id) || listed(draft()["models"]).includes(m.id)}
+                                      disabled={listed(draft()["models"]).includes(m.id)}
                                       onChange={(e) => {
                                         const next = new Set(picked());
-                                        if (e.currentTarget.checked) next.add(m);
-                                        else next.delete(m);
+                                        if (e.currentTarget.checked) next.add(m.id);
+                                        else next.delete(m.id);
                                         setPicked(next);
                                       }}
                                     />{" "}
-                                    {m}
+                                    {m.id}
+                                    {/* The word, not a colour alone; unticked like any
+                                        other (nothing is ticked for the operator). */}
+                                    <Show when={m.note}>{(note) => <span class="note"> {note()}</span>}</Show>
                                   </label>
                                 )}
                               </For>
@@ -1676,6 +1701,7 @@ p.small { font-size: .85em; margin: .2rem 0 .4rem; }
 .found { border: 1px solid var(--border); border-radius: 6px; padding: .4rem .5rem; margin-top: .3rem; background: var(--bg); }
 .found-list { max-height: 12rem; overflow-y: auto; margin: .2rem 0 .4rem; }
 .found-item { display: block; }
+.found-item .note { color: var(--warn); font-size: .9em; }
 .found input[type=text] { width: 100%; font: inherit; margin-bottom: .3rem; }
 @media (max-width: 30rem) { .field, .field.check { grid-template-columns: 1fr; } .field-desc { grid-column: 1; } }
 .row.top { align-items: flex-start; }

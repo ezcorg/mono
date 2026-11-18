@@ -6,14 +6,20 @@
 // going out byte for byte.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
+import { createSignal } from "solid-js";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
 import { ConfigurationPanel, type ConfigurationView } from "./App";
 
-/** Thirteen ids: past twelve, the list has a filter. */
-const LISTED = Array.from({ length: 13 }, (_, i) => `model-${i}`);
+/** Thirteen models: past twelve, the list has a filter. The last is
+ * deprecated, as `claude-sonnet-4-5-20250929` is in Anthropic's real list
+ * (U2). */
+const LISTED: { id: string; note: string | null }[] = [
+  ...Array.from({ length: 12 }, (_, i) => ({ id: `model-${i}`, note: null })),
+  { id: "model-old", note: "deprecated" },
+];
 
 const inference: ConfigurationView = {
   capability: "inference",
@@ -25,6 +31,7 @@ const inference: ConfigurationView = {
   writable: true,
   fields: [
     { name: "kind", input_type: { select: ["openai", "anthropic", "echo"] }, optional: false, default: null, description: null },
+    { name: "base_url", input_type: "str", optional: false, default: null, description: null },
     { name: "api_key", input_type: "secret", optional: true, default: null, description: "API key" },
     { name: "models", input_type: "str", optional: false, default: null, description: "one per line", multiline: true },
   ],
@@ -34,6 +41,7 @@ const inference: ConfigurationView = {
       owner: "inference/work",
       values: [
         { name: "kind", value: { select: "anthropic" }, set: true },
+        { name: "base_url", value: { str: "https://api.anthropic.com" }, set: true },
         { name: "api_key", value: null, set: true },
         { name: "models", value: { str: "typed-by-hand\n" }, set: true },
       ],
@@ -46,13 +54,17 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 
 let root: HTMLElement;
 let dispose: () => void;
+/** The configuration the panel shows; a test changes it as a save would. */
+let setCfg: (cfg: ConfigurationView) => void;
 
 beforeEach(() => {
   invoke.mockReset();
   invoke.mockImplementation(async (cmd: string) => (cmd === "discover_models" ? LISTED : null));
   root = document.createElement("div");
   document.body.appendChild(root);
-  dispose = render(() => <ConfigurationPanel cfg={inference} onChanged={() => {}} />, root);
+  const [cfg, set] = createSignal(inference);
+  setCfg = set;
+  dispose = render(() => <ConfigurationPanel cfg={cfg()} onChanged={() => {}} />, root);
 });
 
 afterEach(() => {
@@ -88,7 +100,8 @@ describe("an inference backend's form", () => {
     const boxes = [...root.querySelectorAll<HTMLInputElement>(".found-item input[type=checkbox]")];
     expect(boxes).toHaveLength(LISTED.length);
     for (const [i, box] of boxes.entries()) {
-      expect(box.labels?.[0]?.textContent?.trim()).toBe(LISTED[i]);
+      const { id, note } = LISTED[i]!;
+      expect(box.labels?.[0]?.textContent?.trim()).toBe(note ? `${id} ${note}` : id);
     }
     const filter = root.querySelector<HTMLInputElement>(".found input[type=text]")!;
     expect(filter.getAttribute("aria-label")).toBe("filter the listed models");
@@ -112,5 +125,82 @@ describe("an inference backend's form", () => {
     expect(saved).toBeDefined();
     const inputs = (saved![1] as { inputs: { name: string; value: unknown }[] }).inputs;
     expect(inputs.find((i) => i.name === "models")!.value).toEqual({ str: three });
+  });
+  /** The discover button and the words beside it (`.discover`). */
+  const discoverButton = () => button("discover") as HTMLButtonElement;
+  const besideIt = () => root.querySelector(".discover")!.textContent ?? "";
+  const typeInto = (selector: string, value: string) => {
+    const input = root.querySelector<HTMLInputElement | HTMLSelectElement>(selector)!;
+    input.value = value;
+    input.dispatchEvent(new Event(input.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+  };
+
+  it("U2: a deprecated model says so after its id, unticked and still tickable", async () => {
+    await openWork();
+    discoverButton().click();
+    await settle();
+    const old = [...root.querySelectorAll<HTMLLabelElement>(".found-item")].find((l) => l.textContent?.includes("model-old"))!;
+    expect(old.textContent?.trim()).toBe("model-old deprecated");
+    const box = old.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+    expect(box.checked).toBe(false);
+    expect(box.disabled).toBe(false);
+    old.click();
+    expect(box.checked).toBe(true);
+  });
+
+  it("U2: an unsaved change discovery depends on disables the button, in words beside it", async () => {
+    await openWork();
+    expect(discoverButton().disabled).toBe(false);
+    for (const [selector, value] of [
+      ["#cfg-inference-base_url", "https://elsewhere.example"],
+      ["#cfg-inference-kind", "openai"],
+      ["#cfg-inference-api_key", "a-new-key"],
+    ] as const) {
+      await openWork();
+      typeInto(selector, value);
+      expect(discoverButton().disabled, selector).toBe(true);
+      expect(besideIt(), selector).toContain("save first");
+      // The words are text in the form, named to the button, not a tooltip.
+      const words = root.querySelector<HTMLElement>(".discover .why-not")!;
+      expect(discoverButton().getAttribute("aria-describedby")).toBe(words.id);
+    }
+    // A change to another field (the models themselves) changes nothing.
+    await openWork();
+    typeInto("textarea", "typed-by-hand\nanother\n");
+    expect(discoverButton().disabled).toBe(false);
+  });
+
+  it("U2: saving the change enables the button again", async () => {
+    await openWork();
+    typeInto("#cfg-inference-base_url", "https://elsewhere.example");
+    expect(discoverButton().disabled).toBe(true);
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await settle();
+    expect(invoke.mock.calls.some(([cmd]) => cmd === "set_configuration")).toBe(true);
+    // The daemon now holds the new URL: what a refresh after the save shows.
+    const saved = structuredClone(inference);
+    saved.instances[0]!.values.find((v) => v.name === "base_url")!.value = { str: "https://elsewhere.example" };
+    setCfg(saved);
+    await openWork();
+    expect(discoverButton().disabled).toBe(false);
+    expect(besideIt()).not.toContain("save first");
+  });
+
+  it("U2: a backend not saved yet says to save it first", async () => {
+    button("add backend").click();
+    await settle();
+    expect(discoverButton().disabled).toBe(true);
+    expect(besideIt()).toContain("save the backend first");
+  });
+
+  it("U2: the daemon's sentence is shown as it says it, not guessed", async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "discover_models") throw "this backend has no API key";
+      return null;
+    });
+    await openWork();
+    discoverButton().click();
+    await settle();
+    expect(root.querySelector(".discover .form-err")!.textContent).toBe("this backend has no API key");
   });
 });

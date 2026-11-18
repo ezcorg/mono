@@ -447,12 +447,16 @@ pub struct Served {
     pub iface: wit_parser::InterfaceId,
 }
 
-/// Asks backend `name` which models it lists (`icanhaz_host::discover`).
+/// Asks backend `name` which models it lists (`icanhaz_host::discover`):
+/// each model's id and the lifecycle its provider gave, if any.
 pub type DiscoveryHook = Arc<
     dyn Fn(
             String,
         ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = Result<Vec<String>, String>> + Send>,
+            Box<
+                dyn std::future::Future<Output = Result<Vec<(String, Option<String>)>, String>>
+                    + Send,
+            >,
         > + Send
         + Sync,
 >;

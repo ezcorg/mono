@@ -872,6 +872,7 @@ pub async fn run(
             providers
                 .discover(&backend)
                 .await
+                .map(|models| models.into_iter().map(|m| (m.id, m.lifecycle)).collect())
                 .map_err(|e| e.to_string())
         })
     }));

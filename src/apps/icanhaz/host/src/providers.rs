@@ -737,10 +737,10 @@ impl Providers {
     pub async fn discover(
         &self,
         name: &str,
-    ) -> Result<Vec<String>, crate::discover::DiscoverError> {
-        let backend = self.named(name).ok_or_else(|| {
-            crate::discover::DiscoverError::Malformed(format!("no backend `{name}`"))
-        })?;
+    ) -> Result<Vec<crate::discover::Model>, crate::discover::DiscoverError> {
+        let backend = self
+            .named(name)
+            .ok_or_else(|| crate::discover::DiscoverError::NoBackend(name.to_string()))?;
         crate::discover::discover_models(&self.http, &backend).await
     }
 
@@ -2001,6 +2001,19 @@ mod redirect_tests {
             }],
             None,
         )
+    }
+
+    /// U2: a backend not configured (one being added, not yet saved) is
+    /// said as such, not as a malformed answer.
+    #[tokio::test]
+    async fn discovery_of_an_unknown_backend_says_so() {
+        let answer = providers(ProviderKind::Anthropic, "http://127.0.0.1:9")
+            .discover("draft")
+            .await;
+        assert_eq!(
+            answer,
+            Err(crate::discover::DiscoverError::NoBackend("draft".into()))
+        );
     }
 
     #[tokio::test]

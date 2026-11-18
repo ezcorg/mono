@@ -613,20 +613,39 @@ pub async fn annotate_model(app: AppHandle) -> Option<icanhaz_host::annotate::Mo
     Some(icanhaz_host::annotate::resolve_model(services.store.as_ref(), &services.providers).await)
 }
 
+/// One model as the tray's discovery list shows it: its id and what is
+/// said after it (`icanhaz_host::discover::lifecycle_note`, the command
+/// line's `--long` rule: `deprecated`, or another lifecycle the provider
+/// gives; nothing for `active`).
+#[derive(Serialize)]
+pub struct ListedModel {
+    pub id: String,
+    pub note: Option<String>,
+}
+
 /// The models inference backend `instance` lists (B5), asked with its
 /// stored key: the operator's only, so it is a tray command and nothing
 /// on the wire (a page, a plugin or an application has no route to it).
-/// One line on failure.
+/// One line on failure, the daemon's own (U2: "this backend has no API
+/// key", "the provider refused the key", no such backend).
 #[tauri::command]
-pub async fn discover_models(app: AppHandle, instance: String) -> Result<Vec<String>, String> {
+pub async fn discover_models(app: AppHandle, instance: String) -> Result<Vec<ListedModel>, String> {
     let Some(services) = app.try_state::<Services>() else {
         return Err("the daemon is still starting".to_string());
     };
-    services
+    let models = services
         .providers
         .discover(&instance)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(models
+        .into_iter()
+        .map(|m| ListedModel {
+            note: icanhaz_host::discover::lifecycle_note(m.lifecycle.as_deref())
+                .map(str::to_string),
+            id: m.id,
+        })
+        .collect())
 }
 
 /// A site with durable pairing trust: origin + the capability kinds it covers.

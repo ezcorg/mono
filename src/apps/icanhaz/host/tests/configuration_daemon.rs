@@ -1138,3 +1138,122 @@ async fn settings_field_names_instances_and_private_values() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && err.contains("private"), "{err}");
 }
+
+/// A local stand-in for Anthropic's `GET /v1/models`: no key (an empty
+/// `x-api-key`) and the key `refused-key` get a 401; `listed-key` gets one
+/// page in the real answer's shape (2026-11-18: `display_name`,
+/// `created_at`, `lifecycle`), one model deprecated. Its base URL.
+async fn models_endpoint() -> String {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a free port");
+    let base = format!("http://{}", listener.local_addr().expect("bound"));
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if socket.read(&mut byte).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                let (status, body) = if head.contains("x-api-key: listed-key") {
+                    (
+                        200,
+                        r#"{"data":[{"type":"model","id":"claude-opus-4-6","display_name":"Claude Opus 4.6","created_at":"2026-02-05T00:00:00Z","lifecycle":"active"},{"type":"model","id":"claude-sonnet-4-5-20250929","display_name":"Claude Sonnet 4.5","created_at":"2025-09-29T00:00:00Z","lifecycle":"deprecated"}],"has_more":false,"first_id":"claude-opus-4-6","last_id":"claude-sonnet-4-5-20250929"}"#,
+                    )
+                } else {
+                    (
+                        401,
+                        r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#,
+                    )
+                };
+                let response = format!(
+                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    base
+}
+
+/// U2 (m93 H10): `icanhaz capability models` says, from the daemon's own
+/// error, why a backend lists nothing: no key stored, the key refused, no
+/// such backend (one not saved yet). A listing prints ids alone, and with
+/// `--long` a deprecated model's id, a tab and `deprecated`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_line_lists_models_and_says_why_it_cannot() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let daemon = start(dir.path(), &[]).await;
+    let base = models_endpoint().await;
+    for (name, key) in [
+        ("keyless", None),
+        ("refused", Some("refused-key")),
+        ("listed", Some("listed-key")),
+    ] {
+        let base_url = format!("base_url={base}");
+        let mut args = vec![
+            "capability",
+            "configure",
+            "inference",
+            name,
+            "kind=anthropic",
+            &base_url,
+            "models=claude-opus-4-6",
+        ];
+        let api_key = key.map(|k| format!("api_key={k}"));
+        if let Some(api_key) = &api_key {
+            args.push(api_key);
+        }
+        let out = cli(&daemon, &args);
+        assert!(
+            out.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let said = |backend: &str| {
+        let out = operator_cli(&daemon, &["capability", "models", backend]);
+        assert!(!out.status.success(), "{backend} listed models");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let keyless = said("keyless");
+    assert!(keyless.contains("this backend has no API key"), "{keyless}");
+    let refused = said("refused");
+    assert!(
+        refused.contains("the provider refused the key"),
+        "{refused}"
+    );
+    let draft = said("draft");
+    assert!(
+        draft.contains("there is no inference backend `draft`: save the backend first"),
+        "{draft}"
+    );
+
+    let out = operator_cli(&daemon, &["capability", "models", "listed"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "claude-opus-4-6\nclaude-sonnet-4-5-20250929\n"
+    );
+    let out = operator_cli(&daemon, &["capability", "models", "--long", "listed"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "claude-opus-4-6\nclaude-sonnet-4-5-20250929\tdeprecated\n"
+    );
+}

@@ -91,6 +91,15 @@ interface operator {
   /// Whether one was live, once durable.
   revoke: func(handle: string) -> result<bool, string>;
 
+  /// One model a backend lists (`discover-models`).
+  record discovered-model {
+    /// The id a backend's `models` names it by.
+    id: string,
+    /// Where the provider says it is in its life (Anthropic's `active`,
+    /// `deprecated`), as given; none when it says nothing usable.
+    lifecycle: option<string>,
+  }
+
   /// A registered application.
   record application-entry {
     name: string,
@@ -115,11 +124,11 @@ interface operator {
   /// configuration's, and is refused.
   set-application-remote: func(name: string, remote: bool) -> result<_, string>;
 
-  /// The model ids inference backend `backend` lists, asked with its
+  /// The models inference backend `backend` lists, asked with its
   /// stored key and base URL (a models listing: Anthropic's and
-  /// OpenAI-compatible ones). Stores nothing, sets nothing. One line on
-  /// failure.
-  discover-models: func(backend: string) -> result<list<string>, string>;
+  /// OpenAI-compatible ones), in the provider's order. Stores nothing,
+  /// sets nothing. One line on failure.
+  discover-models: func(backend: string) -> result<list<discovered-model>, string>;
 
   /// The declaration an application serves an interface by, now: what
   /// `icanhaz call` types its arguments and results with, so the command
