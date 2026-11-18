@@ -48,7 +48,7 @@ use annotate_core::record::{
     ANNOTATOR_KEY, Annotation, Label, Producer, VERSION_KEY, annotation_key, batch_extension,
     failed_key, pending_key, version_prefixes,
 };
-use annotate_core::refusal::is_refusal;
+use annotate_core::refusal::{is_refusal, PROVIDER};
 use annotate_core::reply::{Answer, parse_reply};
 use annotate_core::rubric::{Rubric, Setting, Verdict};
 use annotate_core::{Prepared, check_limits, prepare};
@@ -384,10 +384,12 @@ async fn ask(
     };
     let reader = session.complete(request).await.map_err(BatchError::of)?;
     let reply = read_frames(&reader.collect().await);
-    // An error frame is the provider's (an HTTP status, an overload), never
-    // the gate's: a failure, whatever its words.
+    // An error frame is the provider's (an HTTP status, an overload, no
+    // answer), never the gate's: a failure, whatever its words, tagged as
+    // the provider's so a reader can tell it from a reply that came and
+    // could not be used (`refusal::PROVIDER`).
     if let Some(e) = reply.error {
-        return Err(BatchError::Failed(e));
+        return Err(BatchError::Failed(format!("{PROVIDER}{e}")));
     }
     Ok(parse_reply(&reply.text, lines.len(), &rubric.label_names()))
 }

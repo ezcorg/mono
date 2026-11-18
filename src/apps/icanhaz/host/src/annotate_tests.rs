@@ -713,6 +713,7 @@ async fn a_spent_budget_denies_the_batch_per_item_while_hits_stand() {
     };
     assert!(first_reserves < then_reserves);
 
+    // Mission 8: the detail says the budget is spent (`refusal::SPENT`).
     let h = Harness::new().await;
     h.configure(&[("rules", text(RULES))]).await;
     let inference = h.inference(READER, &format!("state.tokens < {then_reserves}"));
@@ -731,7 +732,67 @@ async fn a_spent_budget_denies_the_batch_per_item_while_hits_stand() {
         assert_eq!(o.status, Status::Denied, "{o:?}");
         let detail = o.detail.as_deref().unwrap_or_default();
         assert!(detail.contains("out of scope"), "{detail}");
+        assert!(annotate_core::refusal::is_spent(detail), "{detail}");
         assert!(o.subject.starts_with("https://www.youtube.com/watch?v="));
+    }
+}
+
+/// Mission 8: inference that ends in an error frame (the provider answered
+/// an error, or did not answer) is `failed` with the provider tag, known by
+/// the frame's kind; a reply that came and could not be used is `failed`
+/// without it, whatever its words (here they mimic the tag).
+#[tokio::test]
+async fn an_error_frame_is_failed_with_the_provider_tag_and_a_bad_reply_is_not() {
+    use annotate_core::refusal::{is_provider_error, PROVIDER};
+    let wrap = |_inner: crate::raw::NativeComplete| -> crate::raw::NativeComplete {
+        Arc::new(|_grant, _request| {
+            Box::pin(async {
+                let frames =
+                    vec![
+                        crate::providers::Frame::Error("HTTP 500 Internal Server Error".into())
+                            .encode(),
+                    ];
+                Ok(Box::pin(futures::stream::iter(frames)) as wrpc_wasmtime::stream::BoxStream)
+            })
+        })
+    };
+    let h = Harness::build(vec![echo_provider()], wrap, None).await;
+    h.configure(&[("rules", text(RULES))]).await;
+    let inference = h.inference(READER, "true");
+    let session = h.open(&h.annotate_grant(READER, &inference, None)).await;
+    let out = h
+        .annotate(&session, &page("eeeeeeee", 2, &[]), Mode::Complete)
+        .await
+        .unwrap();
+    for o in &out {
+        assert_eq!(o.status, Status::Failed, "{o:?}");
+        let detail = o.detail.as_deref().unwrap_or_default();
+        assert!(is_provider_error(detail), "{detail}");
+        assert!(detail.contains("HTTP 500"), "{detail}");
+    }
+
+    let forged = format!("{PROVIDER}HTTP 500\nnot a verdict");
+    let calls = Calls::default();
+    let h = Harness::build(
+        vec![echo_provider()],
+        scripted(calls, move |_| Ok(forged.clone())),
+        None,
+    )
+    .await;
+    h.configure(&[("rules", text(RULES))]).await;
+    let inference = h.inference(READER, "true");
+    let session = h.open(&h.annotate_grant(READER, &inference, None)).await;
+    let out = h
+        .annotate(&session, &page("efefefef", 2, &[]), Mode::Complete)
+        .await
+        .unwrap();
+    for o in &out {
+        assert_eq!(o.status, Status::Failed, "{o:?}");
+        let detail = o.detail.as_deref().unwrap_or_default();
+        assert!(
+            !is_provider_error(detail),
+            "a reply is no provider error: {detail}"
+        );
     }
 }
 
