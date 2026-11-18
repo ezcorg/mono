@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The window's title bar on Linux (m8 D4, the lead's design; the host
-//! review's H4; m9 E1, the maintainer on Hyprland): the page's top row (the
+//! The window's title bar on Linux (m8 D4; m9 E1): the page's top row (the
 //! panes' heads, the theme toggle, the window's controls where the app draws
 //! them) is the title bar, and no mode shows title text unless asked to.
 //! Chosen before the window is built:
@@ -307,8 +306,7 @@ pub fn layout_or_default(setting: Option<&str>) -> Layout {
     parse_layout(setting.unwrap_or(GTK_DEFAULT_LAYOUT))
 }
 
-/// Where GTK's `gtk-decoration-layout` came from, as far as `plain` cares
-/// (m9 E1: why a lone close button was drawn under Hyprland).
+/// Where GTK's `gtk-decoration-layout` came from, as far as `plain` cares.
 ///
 /// On Wayland GTK 3 reads the setting from GSettings, the GNOME key
 /// `org.gnome.desktop.wm.preferences button-layout`
@@ -378,6 +376,14 @@ static CHOSEN: std::sync::OnceLock<Choice> = std::sync::OnceLock::new();
 /// Choose the mode (the first call decides; `flag` is the first launch's
 /// `--decorations`), and say once on standard error what was chosen and
 /// why, and an override that was ignored.
+///
+/// TODO: a setting in the app as a third override (the mode was asked
+/// for one where it fits). Not now: the mode is needed before the first
+/// window and the vault it shows exist, and a vault's `.settings/` follows
+/// it to other machines, whose desktops differ. It would take an app-wide
+/// settings file of the Rust side's (the platform's config folder), read
+/// here before the flag and the variable are weighed, and a page to edit
+/// it; the mode would still apply from the next start.
 pub fn chosen(flag: Option<Mode>) -> &'static Choice {
     CHOSEN.get_or_init(|| {
         let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
@@ -708,7 +714,7 @@ mod tests {
                 );
             }
         }
-        // The maintainer's desktop, as Hyprland sets it.
+        // Hyprland, as it sets the variable.
         assert_eq!(mode(Some("Hyprland"), &[], None, None), Mode::Bare);
         assert_eq!(mode(Some("Hyprland:wlroots"), &[], None, None), Mode::Bare);
         assert_eq!(mode(Some(" sway "), &[], None, None), Mode::Bare);
@@ -951,9 +957,9 @@ mod tests {
     #[test]
     fn draws_gnomes_default_layout_outside_gnome_as_gtks_own() {
         use LayoutSource::*;
-        // m9 E1: under Hyprland on Ubuntu GTK read `appmenu:close` (the
-        // GNOME key's default: Ubuntu's three buttons are its `:ubuntu`
-        // override), and `plain` drew a lone close.
+        // Outside GNOME on Wayland the GNOME key holds GNOME's default,
+        // `appmenu:close` (Ubuntu's three are its `:ubuntu` override):
+        // `plain` draws GTK's own three instead of a lone close.
         assert_eq!(
             layout_for(Mode::Plain, Some("appmenu:close"), GnomeDefault),
             parse_layout(GTK_DEFAULT_LAYOUT)

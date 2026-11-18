@@ -194,15 +194,13 @@ body {
    window's themed currentColor / --ezco-mde-bg so it reads on both
    surfaces.
 
-   Its height comes from the row, never from its content (m9 E2): it
-   stands on the names' line, 15px above the row's floor, and reaches
-   down to the row's gap above the 1px bottom border, so it is twice
-   (15px - 1px - the gap) tall (20px) and its buttons fill it. It was
-   28px, the inactive tabs' height, which on that line ends exactly on
-   the border: the maintainer saw it touch the row's edge, at every
-   scale and in every font (title-row.browser.tsx measures it). The gap
-   above is larger (10px): the line is below the row's middle, and the
-   line is kept (C2: names, lights and toggle on one line).
+   Its height comes from the row, never from its content: it stands on
+   the names' line, 15px above the row's floor, and reaches down to the
+   row's gap above the 1px bottom border, so it is twice (15px - 1px -
+   the gap) tall (20px) and its buttons fill it, whatever the font or
+   the scale (title-row.browser.tsx measures it). The gap above is
+   larger (10px): the line is below the row's middle, and names, lights
+   and toggle stay on one line.
    ────────────────────────────────────────────────────────────── */
 .theme-toggle {
   position: relative;

@@ -17,12 +17,11 @@ part) moves the window and a double press maximizes it; a tab, the field,
 "+" and the toggle are never handles. The notes folder shows as a tree
 beside the note.
 
-The theme toggle stands on the tabs' names' line, 20px down the 35px
-row, and is sized from the row: 20px tall, 4px clear of the row's bottom
-border (10px under its top, since the line is below the row's middle).
-It was 28px, the inactive tabs' height, which on that line ends exactly
-on the border: it touched the row's edge in every mode, theme, font and
-scale, not only on one desktop (m9 E2; the browser suite measures it).
+The theme toggle and the window controls stand on the tabs' names'
+line, 20px down the 35px row, and are sized from the row: 20px tall, 4px
+clear of the row's bottom border (10px under its top, the line being
+below the row's middle), each taking a press over 24px of height. The
+browser suite measures it.
 
 `pnpm test:browser` lays the row out in Chromium
 (`src/title-row.browser.tsx`: no overlap, the toggle's line, the insets,
@@ -105,31 +104,27 @@ finds its two handlers on the web view by their order and disconnects
 them, and if it finds another shape (a Tauri upgrade) it leaves them and
 says so on standard error.
 
-**Why only a close button was drawn under Hyprland** (before `bare`, in
-`plain`). On Wayland GTK 3 reads `gtk-decoration-layout` from GSettings'
-GNOME key `org.gnome.desktop.wm.preferences button-layout` whatever the
-desktop (`gdk/wayland/gdkscreen-wayland.c`), and on X11 from the
-desktop's settings daemon (XSETTINGS), else from its own default,
+**Where the controls' layout comes from.** On Wayland GTK 3 reads
+`gtk-decoration-layout` from GNOME's key
+`org.gnome.desktop.wm.preferences button-layout` whatever the desktop
+(`gdk/wayland/gdkscreen-wayland.c`), and on X11 from the desktop's
+settings daemon (XSETTINGS), else from its own default,
 `menu:minimize,maximize,close`. The key's default is GNOME's
 `appmenu:close`, and a distribution's own default can be given to its
 desktop only (GLib's per-desktop overrides, matched against
-`XDG_CURRENT_DESKTOP`): Ubuntu's three buttons are, as far as we know,
-given that way to `ubuntu` sessions, so under Hyprland on Ubuntu GTK
-reported `appmenu:close` and the page drew a lone X. Reproduced here
-under a headless sway with GNOME's schema and a stand-in for Ubuntu's
-override (`[org.gnome.desktop.wm.preferences:ubuntu]`): with
-`XDG_CURRENT_DESKTOP=ubuntu:GNOME` GTK reports the three, with
-`Hyprland` the close alone. On your desktop,
-`gsettings get org.gnome.desktop.wm.preferences button-layout` in the
-Hyprland session, and again with `XDG_CURRENT_DESKTOP=ubuntu:GNOME`
-before it, shows the two values.
+`XDG_CURRENT_DESKTOP`; Ubuntu's three buttons, as far as is known, are
+given to `ubuntu` sessions that way). So outside GNOME's desktops on
+Wayland the key usually holds GNOME's default, meant for GNOME:
+`gsettings get org.gnome.desktop.wm.preferences button-layout` shows
+it, and the same with `XDG_CURRENT_DESKTOP=ubuntu:GNOME` before it
+shows Ubuntu's.
 
-So `plain` (which is not GNOME) no longer follows that key where nobody
-set it: on Wayland, the key at its default (no value in the user's
+So `plain` (which is not GNOME) follows that key only where someone set
+it: on Wayland, the key at its default (no value in the user's
 dconf, or no GNOME schema at all) gives GTK's own default, the three
 controls at the end, as an X11 session with no settings daemon does; a
 value someone set (GNOME Tweaks, KDE's GTK settings module, `gsettings
-set`) and X11's XSETTINGS are followed as before. `client` follows GTK's
+set`) and X11's XSETTINGS are followed. `client` follows GTK's
 layout as read, whatever its source (on GNOME's desktops the key is the
 desktop's own): GNOME's close at the end, Ubuntu's three, elementary's
 close at the start, following a change made in GNOME Tweaks while
