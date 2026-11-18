@@ -467,6 +467,12 @@ pub trait Keychain: Send + Sync {
     fn unreachable_reason(&self) -> Option<String> {
         None
     }
+    /// Why a write would wait on a prompt, when that can be asked without
+    /// writing (on Linux: the Secret Service's default collection is
+    /// locked). Asked by the probe before it writes (critique A 13).
+    fn locked_reason(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The platform's keychain, through `keyring`.
@@ -498,6 +504,19 @@ impl Keychain for PlatformKeychain {
         let linux = cfg!(all(unix, not(target_os = "macos")));
         let no_bus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none_or(|a| a.is_empty());
         (linux && no_bus).then(|| "no session bus (DBUS_SESSION_BUS_ADDRESS is unset)".to_string())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn locked_reason(&self) -> Option<String> {
+        use dbus_secret_service::{EncryptionType, SecretService};
+        let service = SecretService::connect(EncryptionType::Plain).ok()?;
+        let collection = service.get_default_collection().ok()?;
+        match collection.is_locked() {
+            Ok(true) => Some(
+                "its default collection is locked (unlocking it would show a prompt)".to_string(),
+            ),
+            _ => None,
+        }
     }
 }
 
@@ -538,6 +557,8 @@ pub struct MemoryKeychain {
     stalled: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Services whose `database` item reads back another secret.
     lying: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// The collection is locked: a write would prompt.
+    locked: std::sync::atomic::AtomicBool,
 }
 
 impl MemoryKeychain {
@@ -573,6 +594,11 @@ impl MemoryKeychain {
         } else {
             lying.remove(service);
         }
+    }
+
+    /// Make the fake's collection locked (`true`) or not, for every service.
+    pub fn lock_collection(&self, locked: bool) {
+        self.locked.store(locked, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Make every `set` on `service` fail (`true`) or not.
@@ -619,6 +645,12 @@ impl MemoryKeychain {
 }
 
 impl Keychain for MemoryKeychain {
+    fn locked_reason(&self) -> Option<String> {
+        self.locked
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .then(|| "its default collection is locked".to_string())
+    }
+
     fn get(&self, service: &str, account: &str) -> Result<Option<String>, keyring::Error> {
         self.check(service)?;
         // A prompt nobody answers: held until the test releases it.
@@ -700,6 +732,11 @@ pub fn probe_keychain(service: &str) -> Result<(), String> {
     std::thread::spawn(move || {
         let secret = Key::generate();
         let tried = (|| -> Result<(), String> {
+            // A locked collection would prompt on the write: not reachable,
+            // and nothing written.
+            if let Some(why) = keychain.locked_reason() {
+                return Err(why);
+            }
             keychain
                 .set(&service, &account, secret.expose())
                 .map_err(|e| format!("it refused a write ({e})"))?;
@@ -1172,4 +1209,21 @@ mod tests {
         let _ = keyring::Entry::new("ezdb-test", "database").and_then(|e| e.delete_credential());
         Ok(())
     }
+
+    /// Critique A 13: a locked collection is not reachable, and the probe
+    /// writes nothing to find that out.
+    #[test]
+    fn a_locked_collection_is_not_reachable_and_nothing_is_written() {
+        let fake = std::sync::Arc::new(MemoryKeychain::default());
+        fake.reachable("probe-locked", true);
+        fake.lock_collection(true);
+        set_keychain(fake.clone());
+        let why = probe_keychain("probe-locked").expect_err("not reachable");
+        assert!(why.contains("locked"), "{why}");
+        assert!(fake.accounts("probe-locked").is_empty(), "nothing written");
+        fake.lock_collection(false);
+        probe_keychain("probe-locked").expect("reachable once unlocked");
+        set_keychain(std::sync::Arc::new(PlatformKeychain));
+    }
 }
+

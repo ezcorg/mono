@@ -214,4 +214,17 @@ the key already (file or keychain).
   `--db-key-source` is given (said at info); every keychain read is
   bounded by the probe's 2 s, past which it is "not reachable" and a
   recorded-`keychain` database gets the one error.
+- **7: `db key move` could delete the real key.** It checks the recorded
+  key against the database before writing anything, never overwrites a
+  target (the same key is adopted, another refused naming both) and
+  undoes only what it created.
+- **11, 12**: the marker is written aside and renamed; an empty or
+  unknown marker says what it may hold and advises no password; an
+  explicit `--db-key-source` against the record is said, naming
+  `witm db key move`.
+- **13: a locked collection.** On Linux the probe first reads the
+  Secret Service's default collection's `Locked` property
+  (`dbus-secret-service`, already under `keyring`) and writes nothing
+  when it is locked. Tested with the fake only; the real Secret Service
+  is not on this VM.
 

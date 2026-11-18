@@ -2816,6 +2816,7 @@ name = "ezdb"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dbus-secret-service",
  "keyring",
  "libsqlite3-sys",
  "rand 0.8.5",
