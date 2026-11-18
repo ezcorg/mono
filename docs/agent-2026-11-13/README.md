@@ -329,7 +329,7 @@ that branch. Nothing in this document's tables depends on it, and the
 gates and the final pass here were run without it.
 
 **It stops at 80 commits** (tip `2040bb24`, the last code `a847fab5`;
-the bundle verified at that tip, 14:45Z; the operator's word m109), with
+the bundle verified at that tip, 14:43Z; the operator's word m109), with
 282 shots, the four readers' own in `reader*/`. It has been read once by
 a fresh Opus reader as a user of the app, with one fix round after;
 then, at the operator's word (m107), the leftovers of P's first three
