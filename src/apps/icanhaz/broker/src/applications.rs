@@ -95,11 +95,12 @@ pub const MAX_DECLARED_KINDS: usize = 64;
 /// The most interfaces one declaration may serve. Each brings its own kinds
 /// (the interface and every function), on top of [`MAX_DECLARED_KINDS`].
 pub const MAX_SERVED: usize = 8;
-/// The most worlds one application may have a current declaration of: a
-/// declaration of a ninth is refused. A world, once declared, stays one of
-/// the application's until it is removed (withdrawing is declaring the
-/// world again without the kind), so this bounds what one application's
-/// declarations can make every lookup walk.
+/// The most worlds one application may have a current declaration of that
+/// are not retired: a declaration of a ninth is refused. A world retires
+/// when its latest declaration owns no names and no live grant names one of
+/// its declarations ([`State::retired`]: U3); until then it stays one of the
+/// application's, so this bounds what one application's declarations can
+/// make every lookup walk.
 pub const MAX_CURRENT_WORLDS: usize = 8;
 /// The most functions a served interface may have: each is a kind with an
 /// environment of its own.
@@ -533,6 +534,33 @@ impl State {
             Some(d) => Some(d).filter(|d| d.names(name)),
             None => latest_naming(name),
         }
+    }
+
+    /// Whether `world` of `app` is retired (U3; provided.md, "Mission 9: a
+    /// world retires"): its latest declaration owns none of the names it
+    /// names (each belongs, by [`State::current_for`], to a later
+    /// declaration of another world, or to none), and no live grant names
+    /// any declaration of the world (`held`: whether one names `d`). The one
+    /// decision: `prune` forgets a retired world, and `declare`'s bound of
+    /// [`MAX_CURRENT_WORLDS`] counts only the worlds that are not. Retiring
+    /// changes what no name resolves to: a retired world owns none, and its
+    /// older declarations, which no grant names either, go with it.
+    fn retired(&self, app: &str, world: &str, held: &dyn Fn(&Declared) -> bool) -> bool {
+        let of_world: Vec<&Declared> = self
+            .declarations
+            .get(app)
+            .into_iter()
+            .flat_map(HashMap::values)
+            .filter(|d| d.world == world)
+            .collect();
+        let Some(latest) = of_world.iter().max_by_key(|d| d.seq) else {
+            return false;
+        };
+        let owns = latest.every_kind().iter().any(|name| {
+            self.current_for(app, name)
+                .is_some_and(|owner| owner.digest == latest.digest)
+        });
+        !owns && !of_world.iter().any(|d| held(d))
     }
 
     /// Keep only the routes `keep` says yes to.
@@ -1105,20 +1133,36 @@ impl Applications {
                 .into_iter()
                 .map(|d| d.digest.clone())
                 .collect();
+            let mut grants = self.store();
+            let unused: Vec<String> = {
+                let held = |d: &Declared| {
+                    d.every_kind()
+                        .iter()
+                        .any(|k| grants.names_key(&provided_env_key(app, &d.digest, k)))
+                };
+                let Some(by_digest) = state.declarations.get(app) else {
+                    return;
+                };
+                let worlds: HashSet<&str> = by_digest.values().map(|d| d.world.as_str()).collect();
+                let retired: HashSet<&str> = worlds
+                    .into_iter()
+                    .filter(|world| state.retired(app, world, &held))
+                    .collect();
+                // What no grant names and is not its world's current, and
+                // every declaration of a retired world (none of which a
+                // grant names).
+                by_digest
+                    .values()
+                    .filter(|d| {
+                        retired.contains(d.world.as_str())
+                            || (!current.contains(&d.digest) && !held(d))
+                    })
+                    .map(|d| d.digest.clone())
+                    .collect()
+            };
             let Some(by_digest) = state.declarations.get_mut(app) else {
                 return;
             };
-            let mut grants = self.store();
-            let unused: Vec<String> = by_digest
-                .values()
-                .filter(|d| !current.contains(&d.digest))
-                .filter(|d| {
-                    !d.every_kind()
-                        .iter()
-                        .any(|k| grants.names_key(&provided_env_key(app, &d.digest, k)))
-                })
-                .map(|d| d.digest.clone())
-                .collect();
             for digest in &unused {
                 if let Some(d) = by_digest.remove(digest) {
                     for k in d.every_kind() {
@@ -2230,14 +2274,25 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 None => {
                     // New bytes. Of a world the application has, they replace
                     // that world's current declaration; of a new world they
-                    // stand beside the others, up to the bound.
+                    // stand beside the others, up to the bound, which counts
+                    // the worlds that are not retired (U3: the same decision
+                    // `prune` makes, so a world whose last grant went since
+                    // the last prune frees its place now).
+                    let grants = self.store();
+                    let held = |d: &Declared| {
+                        d.every_kind()
+                            .iter()
+                            .any(|k| grants.names_key(&provided_env_key(&app, &d.digest, k)))
+                    };
                     let worlds: HashSet<&str> = state
                         .declarations
                         .get(&app)
                         .into_iter()
                         .flat_map(HashMap::values)
                         .map(|d| d.world.as_str())
+                        .filter(|w| !state.retired(&app, w, &held))
                         .collect();
+                    drop(grants);
                     if !worlds.contains(world.as_str()) && worlds.len() >= MAX_CURRENT_WORLDS {
                         return Ok(Err(Denied::Unsupported(format!(
                             "an application declares at most {MAX_CURRENT_WORLDS} worlds"

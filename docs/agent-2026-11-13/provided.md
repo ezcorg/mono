@@ -1023,10 +1023,17 @@ bound at `declare`, which counts the worlds that are not retired.
   lookup finds it), and the next declare's bound decides by the same
   function, so a released grant frees its world's slot for that very
   declare.
-- **Nothing a name resolves to changes.** Retiring removes only
-  declarations that own no name and that no grant names: `current_for`
-  answers the same for every name before and after, and the gate's
-  equality (`Served::admits_grant_of`) is untouched.
+- **Nothing a name resolves to changes when a world retires.** Retiring
+  removes only declarations that own no name and that no grant names:
+  `current_for` answers the same for every name before and after, and
+  the gate's equality (`Served::admits_grant_of`) is untouched. **And a
+  retired world does not come back**: if the world that took its names
+  later withdraws one, nothing serves that name until it is declared
+  again (before, the stale declaration of the old world became its owner
+  again, bytes the application had stopped declaring). So a name now
+  resolves to fewer declarations, never to more, and never to retired
+  bytes. A world that a grant keeps live is not retired, and it does
+  regain a name the taker withdraws, as before.
 - **The restore case next.md names.** A superseded mission-7 declaration
   that a grant still holds, whose bytes encode another world than its
   successor's, is the latest of its world at restore and so current;

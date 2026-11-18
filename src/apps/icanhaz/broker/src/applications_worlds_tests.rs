@@ -471,6 +471,178 @@ async fn the_ninth_world_is_refused() {
 }
 
 // ==============================================================================
+// A world retires (U3)
+// ==============================================================================
+
+/// The interfaces the slot worlds serve: `proxy:slots/slot<k>@0.1.0`.
+const SLOTS: usize = 10;
+
+fn slot_iface(slot: usize) -> String {
+    format!("proxy:slots/slot{slot}@0.1.0")
+}
+
+/// World `n` of `proxy` (package `proxy:w<n>`), serving the slots `slots`:
+/// worlds that serve one slot take it from one another.
+fn slots_world(n: usize, slots: &[usize]) -> Declaration {
+    let host: String = std::iter::once("package proxy:slots@0.1.0;\n".to_string())
+        .chain(
+            (0..SLOTS)
+                .map(|k| format!("interface slot{k} {{ f: func(grant: string) -> result; }}\n")),
+        )
+        .collect();
+    let exports: String = slots
+        .iter()
+        .map(|&k| format!("  export {};\n", slot_iface(k)))
+        .collect();
+    Declaration {
+        wit: encoded(
+            &[&host],
+            &format!("package proxy:w{n}@0.1.0;\nworld w {{\n{exports}}}\n"),
+        ),
+        kinds: vec![],
+        opaque: vec![],
+        serve: slots
+            .iter()
+            .map(|&k| Served {
+                interface: slot_iface(k),
+                pin_required: false,
+            })
+            .collect(),
+    }
+}
+
+fn slot_world(n: usize, slot: usize) -> Declaration {
+    slots_world(n, &[slot])
+}
+
+/// The digests of `app`'s declarations the daemon keeps.
+fn kept(d: &Daemon, app: &str) -> std::collections::HashSet<String> {
+    d.apps
+        .state()
+        .declarations
+        .get(app)
+        .map(|by_digest| by_digest.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+fn digest_of_bytes(declaration: &Declaration) -> String {
+    format!("sha256:{:x}", Sha256::digest(&declaration.wit))
+}
+
+/// U3: an application that rotates through twenty worlds over its life,
+/// never more than three owning names at once (world `n` takes slot `n %
+/// 3` from world `n - 3`), is never refused, and the daemon keeps at most
+/// three of them, then four while a program holds a grant on an old one;
+/// that grant's world stays until it is revoked, and retires at the next
+/// declare. A retired world's names are granted against the bytes that
+/// took them, never its own.
+#[tokio::test]
+async fn twenty_worlds_rotated_three_at_a_time_are_never_refused() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, _) = d.app("proxy").await;
+    let mut held = None;
+    for n in 0..20 {
+        let world = slot_world(n, n % 3);
+        client::declare(&s, (), &world)
+            .await
+            .unwrap()
+            .unwrap_or_else(|e| panic!("world {n}: {e:?}"));
+        if n == 1 {
+            // A program holds a grant on world 1's slot.
+            held = Some((
+                stranger_grant(&d, &slot_iface(1), None).await,
+                digest_of_bytes(&world),
+            ));
+        }
+        let kept = kept(&d, "proxy");
+        let limit = if n >= 4 && n < 12 { 4 } else { 3 };
+        assert!(kept.len() <= limit, "after world {n}: {} kept", kept.len());
+        if let Some((_, was)) = held.as_ref().filter(|_| n < 12) {
+            assert!(
+                kept.contains(was),
+                "after world {n}: the held grant's declaration is kept"
+            );
+        }
+        // Every slot's name resolves to the world that took it last.
+        for slot in 0..3 {
+            if slot > n {
+                continue;
+            }
+            let owner = (0..=n)
+                .rev()
+                .find(|k| k % 3 == slot)
+                .expect("a world of the slot");
+            let serving = d.apps.serving(&ProvidedRequest {
+                kind: slot_iface(slot),
+                app: "proxy".into(),
+                pinned: None,
+                declaration: None,
+            });
+            assert_eq!(
+                serving.ok(),
+                Some(digest_of_bytes(&slot_world(owner, slot))),
+                "slot {slot} after world {n}"
+            );
+        }
+        if n == 11 {
+            // The grant goes: world 1 retires at the next declare.
+            let (token, _) = held.as_ref().expect("held from world 1");
+            assert!(d.grants.lock().unwrap().revoke(token));
+        }
+    }
+    let (_, was) = held.expect("held");
+    assert!(
+        !kept(&d, "proxy").contains(&was),
+        "world 1 retired once its grant went"
+    );
+    // A retired world's name is granted against the bytes that took it.
+    let token = stranger_grant(&d, &slot_iface(1), None).await;
+    assert_eq!(digest_of(&d, &token), digest_of_bytes(&slot_world(19, 1)));
+}
+
+/// U3, a hostile application: retiring takes nothing from the bound. Eight
+/// worlds that each own a name of their own: a ninth is refused, as
+/// before, even one that would take another's only name (the bound counts
+/// the worlds live before the declare). Once one of the eight gives its
+/// name away (world 1 declared again, other bytes, naming world 0's slot
+/// too), world 0 owns nothing, retires, and the ninth fits.
+#[tokio::test]
+async fn worlds_that_own_names_still_meet_the_ninth_refused() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, _) = d.app("proxy").await;
+    for n in 0..MAX_CURRENT_WORLDS {
+        client::declare(&s, (), &slot_world(n, n))
+            .await
+            .unwrap()
+            .unwrap_or_else(|e| panic!("world {n}: {e:?}"));
+    }
+    for slot in [MAX_CURRENT_WORLDS, 0] {
+        refused_because(
+            client::declare(&s, (), &slot_world(MAX_CURRENT_WORLDS, slot))
+                .await
+                .unwrap(),
+            "worlds",
+        )
+        .expect("a ninth world");
+    }
+    // World 1 takes world 0's only name: world 0 retires.
+    let both = slots_world(1, &[1, 0]);
+    client::declare(&s, (), &both)
+        .await
+        .unwrap()
+        .expect("world 1 again");
+    assert!(
+        !kept(&d, "proxy").contains(&digest_of_bytes(&slot_world(0, 0))),
+        "world 0 retired"
+    );
+    client::declare(&s, (), &slot_world(MAX_CURRENT_WORLDS, MAX_CURRENT_WORLDS))
+        .await
+        .unwrap()
+        .expect("the ninth fits once world 0 retired");
+    assert_eq!(kept(&d, "proxy").len(), MAX_CURRENT_WORLDS);
+}
+
+// ==============================================================================
 // Restore
 // ==============================================================================
 
@@ -704,41 +876,65 @@ fn iface(i: usize) -> String {
 /// tested above it, and not what this property is about).
 #[derive(Clone, Debug)]
 struct Declares {
-    table: [[(u8, u8); VARIANTS]; WORLDS],
-    /// Each step: the world and variant declared, and the interface (if
-    /// any) a program then takes a grant on and holds to the end, so the
-    /// declaration it was checked against outlives `prune` (critique A5 2).
-    steps: Vec<(usize, usize, Option<usize>)>,
+    /// Per (world, variant): what it serves, what it names without
+    /// serving, and whether it names its world's own opaque kind (a name no
+    /// other world has: without it, a world's names can all be taken by
+    /// later declarations of other worlds, and it retires: U3).
+    table: [[(u8, u8, bool); VARIANTS]; WORLDS],
+    steps: Vec<Step>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    /// The world and variant declared, and the interface (if any) a
+    /// program then takes a grant on and holds, so the declaration it was
+    /// checked against outlives `prune` (critique A5 2) until revoked.
+    Declare(usize, usize, Option<usize>),
+    /// The `n`-th held grant (modulo how many) revoked, then `prune` (U3:
+    /// a world's last grant gone).
+    Revoke(usize),
 }
 
 impl quickcheck::Arbitrary for Declares {
     fn arbitrary(g: &mut quickcheck::Gen) -> Self {
-        let mut table = [[(0, 0); VARIANTS]; WORLDS];
+        let mut table = [[(0, 0, false); VARIANTS]; WORLDS];
         for row in &mut table {
             for cell in row.iter_mut() {
                 let serves = u8::arbitrary(g) % (1 << IFACES);
                 let names = (u8::arbitrary(g) % (1 << IFACES)) & !serves;
-                *cell = (serves, names);
+                // A declaration names at least one thing.
+                let opaque = (serves | names) == 0 || bool::arbitrary(g);
+                *cell = (serves, names, opaque);
             }
         }
-        let len = 1 + usize::arbitrary(g) % 12;
+        let len = 1 + usize::arbitrary(g) % 14;
         let steps = (0..len)
             .map(|_| {
-                (
-                    usize::arbitrary(g) % WORLDS,
-                    usize::arbitrary(g) % VARIANTS,
-                    bool::arbitrary(g).then(|| usize::arbitrary(g) % IFACES),
-                )
+                if u8::arbitrary(g) % 5 == 0 {
+                    Step::Revoke(usize::arbitrary(g))
+                } else {
+                    Step::Declare(
+                        usize::arbitrary(g) % WORLDS,
+                        usize::arbitrary(g) % VARIANTS,
+                        bool::arbitrary(g).then(|| usize::arbitrary(g) % IFACES),
+                    )
+                }
             })
             .collect();
         Declares { table, steps }
     }
 
     fn shrink(&self) -> Box<dyn Iterator<Item = Self>> {
+        // One step fewer at a time.
         let table = self.table;
+        let steps = self.steps.clone();
         Box::new(
-            self.steps
-                .shrink()
+            (0..steps.len())
+                .map(move |n| {
+                    let mut fewer = steps.clone();
+                    fewer.remove(n);
+                    fewer
+                })
                 .filter(|steps| !steps.is_empty())
                 .map(move |steps| Declares { table, steps }),
         )
@@ -779,7 +975,11 @@ fn world_bytes() -> &'static Vec<Vec<Bytes>> {
 
 /// For any sequence of declares by one application, a grant's call is
 /// forwarded if and only if its digest is that of the latest declare of the
-/// world that last named its interface, and that declare serves it.
+/// world that last named its interface, and that declare serves it. And
+/// (U3) for any sequence of declares and revocations: a world's
+/// declarations are kept if and only if the world is live (its latest
+/// declaration owns a name, or a live grant names one of its
+/// declarations), and a held grant's declaration is always kept.
 fn forwarded_iff_the_latest_naming_world_serves(case: Declares) -> quickcheck::TestResult {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -798,38 +998,103 @@ fn forwarded_iff_the_latest_naming_world_serves(case: Declares) -> quickcheck::T
         let bit = |mask: u8, i: usize| mask & (1 << i) != 0;
         // The model: each world's latest declare (step, variant).
         let mut latest: [Option<(usize, usize)>; WORLDS] = [None; WORLDS];
-        // Grants held: (token, interface, the digest it was checked against).
-        let mut held: Vec<(String, usize, String)> = Vec::new();
-        for (step, &(w, v, hold)) in case.steps.iter().enumerate() {
-            let (serves, names) = case.table[w][v];
-            let declaration = ServerDeclaration {
-                wit: world_bytes()[w][v].clone(),
-                kinds: (0..IFACES).filter(|&i| bit(names, i)).map(iface).collect(),
-                opaque: vec![format!("proxy:w{w}/events.request")],
-                serve: (0..IFACES)
-                    .filter(|&i| bit(serves, i))
-                    .map(|i| ServerServed {
-                        interface: iface(i),
-                        pin_required: false,
-                    })
-                    .collect(),
-            };
-            match d.apps.declare(cx.clone(), declaration).await {
-                Ok(Ok(got)) if got == digest(w, v) => {}
-                other => {
-                    return quickcheck::TestResult::error(format!("declare {w}/{v}: {other:?}"))
-                }
-            }
-            latest[w] = Some((step, v));
-            let expected_of = |i: usize| {
-                let owner = (0..WORLDS)
+        // Grants held: (token, interface, the digest it was checked
+        // against, the world it is of).
+        let mut held: Vec<(String, usize, String, usize)> = Vec::new();
+        for (step, &what) in case.steps.iter().enumerate() {
+            // The owner of interface `i` now: of the worlds' latest
+            // declares naming it, the latest; served or only named.
+            let owner_of = |latest: &[Option<(usize, usize)>; WORLDS], i: usize| {
+                (0..WORLDS)
                     .filter_map(|w| latest[w].map(|(step, v)| (step, w, v)))
                     .filter(|&(_, w, v)| {
-                        let (serves, names) = case.table[w][v];
+                        let (serves, names, _) = case.table[w][v];
                         bit(serves | names, i)
                     })
-                    .max();
-                owner
+                    .max()
+            };
+            let (w, v) = match what {
+                Step::Revoke(n) => {
+                    if held.is_empty() {
+                        continue;
+                    }
+                    let (token, ..) = held.remove(n % held.len());
+                    assert!(d.grants.lock().unwrap().revoke(&token), "a held grant");
+                    d.apps.prune("proxy").await;
+                    (usize::MAX, usize::MAX)
+                }
+                Step::Declare(w, v, hold) => {
+                    let (serves, names, opaque) = case.table[w][v];
+                    let declaration = ServerDeclaration {
+                        wit: world_bytes()[w][v].clone(),
+                        kinds: (0..IFACES).filter(|&i| bit(names, i)).map(iface).collect(),
+                        opaque: if opaque {
+                            vec![format!("proxy:w{w}/events.request")]
+                        } else {
+                            vec![]
+                        },
+                        serve: (0..IFACES)
+                            .filter(|&i| bit(serves, i))
+                            .map(|i| ServerServed {
+                                interface: iface(i),
+                                pin_required: false,
+                            })
+                            .collect(),
+                    };
+                    match d.apps.declare(cx.clone(), declaration).await {
+                        Ok(Ok(got)) if got == digest(w, v) => {}
+                        other => {
+                            return quickcheck::TestResult::error(format!(
+                                "declare {w}/{v}: {other:?}"
+                            ))
+                        }
+                    }
+                    latest[w] = Some((step, v));
+                    if let Some(i) = hold {
+                        if let Some((_, ow, ov)) = owner_of(&latest, i)
+                            .filter(|&(_, ow, ov)| bit(case.table[ow][ov].0, i))
+                        {
+                            let token = d
+                                .broker
+                                .request(
+                                    ReqCtx::default(),
+                                    provided("proxy", &iface(i), None),
+                                    "held".into(),
+                                    None,
+                                )
+                                .await
+                                .expect("invoke request")
+                                .expect("a served interface is granted")
+                                .token;
+                            held.push((token, i, digest(ow, ov), ow));
+                        }
+                    }
+                    (w, v)
+                }
+            };
+            // U3, the model's retirement, at each declare's and each
+            // revocation's prune: a world whose latest declare owns no name
+            // (its own opaque kind, or an interface it is the owner of) and
+            // of which no grant is held is forgotten. It does not come
+            // back when the world that took its names withdraws them.
+            let owns = |latest: &[Option<(usize, usize)>; WORLDS], world: usize| {
+                latest[world].is_some_and(|(_, lv)| {
+                    let (serves, names, opaque) = case.table[world][lv];
+                    opaque
+                        || (0..IFACES).any(|i| {
+                            bit(serves | names, i)
+                                && owner_of(latest, i).is_some_and(|(_, ow, _)| ow == world)
+                        })
+                })
+            };
+            let snapshot = latest;
+            for world in 0..WORLDS {
+                if !owns(&snapshot, world) && !held.iter().any(|(.., gw)| *gw == world) {
+                    latest[world] = None;
+                }
+            }
+            let expected_of = |i: usize| {
+                owner_of(&latest, i)
                     .filter(|&(_, w, v)| bit(case.table[w][v].0, i))
                     .map(|(_, w, v)| digest(w, v))
             };
@@ -841,23 +1106,6 @@ fn forwarded_iff_the_latest_naming_world_serves(case: Declares) -> quickcheck::T
                     declaration: None,
                 })
             };
-            if let Some(i) = hold {
-                if let Some(expected) = expected_of(i) {
-                    let token = d
-                        .broker
-                        .request(
-                            ReqCtx::default(),
-                            provided("proxy", &iface(i), None),
-                            "held".into(),
-                            None,
-                        )
-                        .await
-                        .expect("invoke request")
-                        .expect("a served interface is granted")
-                        .token;
-                    held.push((token, i, expected));
-                }
-            }
             for i in 0..IFACES {
                 let expected = expected_of(i);
                 let routed = d.apps.provider(&iface(i)).map(|s| s.digest);
@@ -879,13 +1127,37 @@ fn forwarded_iff_the_latest_naming_world_serves(case: Declares) -> quickcheck::T
             }
             // Every grant held: forwarded if and only if the model says
             // its digest is the one serving its interface now.
-            for (token, i, was) in &held {
+            for (token, i, was, _) in &held {
                 let model = expected_of(*i).as_ref() == Some(was);
                 if forwards(&d, token, &iface(*i)) != model {
                     return quickcheck::TestResult::error(format!(
                         "after step {step} ({w}/{v}), a grant on interface {i} checked \
                          against {was}: forwarded {}, the model says {model}",
                         !model
+                    ));
+                }
+            }
+            // U3: which worlds are kept: those the model has not forgotten.
+            let kept: std::collections::HashSet<String> = d
+                .apps
+                .state()
+                .declarations
+                .get("proxy")
+                .map(|by_digest| by_digest.keys().cloned().collect())
+                .unwrap_or_default();
+            for world in 0..WORLDS {
+                let live = latest[world].is_some();
+                let any_kept = (0..VARIANTS).any(|var| kept.contains(&digest(world, var)));
+                if any_kept != live {
+                    return quickcheck::TestResult::error(format!(
+                        "after step {step}, world {world}: kept {any_kept}, the model says live {live}"
+                    ));
+                }
+            }
+            for (_, i, was, _) in &held {
+                if !kept.contains(was) {
+                    return quickcheck::TestResult::error(format!(
+                        "after step {step}, the declaration {was} a grant on interface {i} holds was forgotten"
                     ));
                 }
             }
@@ -896,7 +1168,7 @@ fn forwarded_iff_the_latest_naming_world_serves(case: Declares) -> quickcheck::T
 
 #[test]
 fn a_call_is_forwarded_iff_the_latest_declare_of_the_world_naming_it_serves_it() {
-    quickcheck::QuickCheck::new().tests(200).quickcheck(
+    quickcheck::QuickCheck::new().tests(300).quickcheck(
         forwarded_iff_the_latest_naming_world_serves as fn(Declares) -> quickcheck::TestResult,
     );
 }
