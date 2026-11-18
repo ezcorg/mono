@@ -1586,7 +1586,7 @@ provider's own `usage`:
 | the budget lasted | 11 minutes (500,000) | 138 minutes (3,600,000) | 8 minutes (200,000) |
 | document: through the proxy / direct / added, median (pairs) | 3.4 / 1.5 / 1.8 s (30) | 3.1 / 1.4 / 1.7 s (77) | 3.1 / 1.6 / 1.7 s (30) |
 | more on a scroll: through the proxy / direct, median | 2.8 / 1.3 s | 2.7 / 1.2 s | 2.7 / 1.3 s |
-| panics; the proxy's error lines; the daemon's | 0; 1; 4 | 0; 2; 9 | 0; 2; 10 |
+| panics; error lines: the proxy's, the daemon's | 0; 2, 3 | 0; 7, 4 | 0; 2, 10 |
 
 - **The accounting holds to the token** on all three, over 1,880
   answered calls and 3.6 hours of instance time: what each grant says
@@ -1617,9 +1617,10 @@ provider's own `usage`:
   which **the proxy turned into a 502** (a finding: SESSION.md; and the
   sign that three scripted browsers from one address were noticed);
   five loaded with no video in 45 seconds. The proxy's own error lines
-  are those redirects; the daemon's are a caller's stream reset at its
-  deadline (`wrpc_transport … ConnectionReset`), logged as errors and
-  not errors. The provider refused 116 calls with 429 while the harness
+  are those redirects and "connection closed before message completed"
+  (the browser closing a page mid-response: seven in all); the
+  daemon's are a caller's stream reset at its deadline (`wrpc_transport
+  … ConnectionReset`, sixteen), logged as errors and not errors. The provider refused 116 calls with 429 while the harness
   was using the organisation's concurrency (all in the first quarter
   hour); the daemon's wait got past most and the rest cost nothing.
 - **Latency: a feed document takes 1.7 to 1.8 seconds longer through
