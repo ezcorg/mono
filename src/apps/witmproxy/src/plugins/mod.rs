@@ -5,7 +5,7 @@ use anyhow::{Context as _, Result};
 use cel_cxx::Activation;
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Row, Sqlite, Transaction, query, sqlite::SqliteRow};
-use tracing::error;
+use tracing::{error, warn};
 use wasmtime::component::Component;
 
 use crate::events::Event;
@@ -370,7 +370,7 @@ impl WitmPlugin {
     ) -> Result<Vec<Self>> {
         let rows = query(
             "
-            SELECT component, enabled, limits
+            SELECT component, enabled, limits, namespace, name
             FROM plugins
             ",
         )
@@ -384,11 +384,25 @@ impl WitmPlugin {
 
         let mut plugins = Vec::new();
         for row in rows {
+            let who = format!(
+                "`{}/{}`",
+                row.try_get::<String, _>("namespace").unwrap_or_default(),
+                row.try_get::<String, _>("name").unwrap_or_default()
+            );
             match WitmPlugin::from_db_row(row, db, &runtime, env, grants, authority).await {
                 Ok(plugin) => plugins.push(plugin),
+                // Built for another plugin WIT: named, and what to do said
+                // (critique A5 5). Its row stays, and what the daemon holds
+                // for it is not withdrawn (SESSION.md).
+                Err(e) if e.downcast_ref::<crate::wasm::ForeignPluginWit>().is_some() => {
+                    let foreign = e
+                        .downcast_ref::<crate::wasm::ForeignPluginWit>()
+                        .expect("matched just above");
+                    warn!("{}", foreign.sentence(&who));
+                }
                 Err(e) => {
                     error!(
-                        "Failed to load plugin from database row, dropping and continuing: {}",
+                        "Failed to load plugin {who} from database row, dropping and continuing: {}",
                         e
                     );
                 }

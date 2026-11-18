@@ -86,6 +86,63 @@ impl Drop for EpochTicker {
     }
 }
 
+/// The plugin WIT this host links (`wit/world.wit`'s package), as a plugin
+/// imports it. A test keeps the two in step.
+pub const PLUGIN_WIT: &str = "witmproxy:plugin@0.0.10";
+
+/// A plugin built for another plugin WIT than [`PLUGIN_WIT`] (critique A5
+/// 5): it imports `witmproxy:plugin/<interface>@<another version>`, which
+/// this host's linker does not have, so it cannot be instantiated. Told
+/// apart from any other failure by the component's own imports, read
+/// before linking, so the operator is told which plugin and what to do
+/// rather than the linker's "a matching implementation was not found".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignPluginWit {
+    /// The import, as the component names it
+    /// (`witmproxy:plugin/capabilities@0.0.9`).
+    pub import: String,
+}
+
+impl ForeignPluginWit {
+    /// The component's first `witmproxy:plugin/*` import of another
+    /// version, if any.
+    pub fn of(engine: &Engine, component: &Component) -> Option<Self> {
+        let ours = PLUGIN_WIT
+            .rsplit_once('@')
+            .map(|(_, version)| version)
+            .expect("PLUGIN_WIT is versioned");
+        component
+            .component_type()
+            .imports(engine)
+            .map(|(name, _)| name)
+            .find(|name| {
+                name.strip_prefix("witmproxy:plugin/")
+                    .is_some_and(|rest| rest.rsplit_once('@').map(|(_, v)| v) != Some(ours))
+            })
+            .map(|name| ForeignPluginWit {
+                import: name.to_string(),
+            })
+    }
+
+    /// What the operator is told, `who` being the plugin
+    /// (`` `ezco/noop` ``, or "this plugin" before its manifest is read).
+    pub fn sentence(&self, who: &str) -> String {
+        format!(
+            "{who} was built for another plugin WIT (it imports `{}`); rebuild it against \
+             `{PLUGIN_WIT}` and add it again. It is not loaded.",
+            self.import
+        )
+    }
+}
+
+impl std::fmt::Display for ForeignPluginWit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.sentence("This plugin"))
+    }
+}
+
+impl std::error::Error for ForeignPluginWit {}
+
 pub struct Runtime {
     pub engine: Engine,
     pub linker: Linker<Host>,
@@ -280,6 +337,9 @@ impl Runtime {
         limits: &ResolvedLimits,
         breaches: Arc<BreachRecorder>,
     ) -> Result<(Plugin, Store<Host>)> {
+        if let Some(foreign) = ForeignPluginWit::of(&self.engine, component) {
+            return Err(foreign.into());
+        }
         let mut store = self.new_store(limits, breaches)?;
         let instance = self.linker.instantiate_async(&mut store, component).await?;
         let plugin = Plugin::new(&mut store, &instance)?;
@@ -307,5 +367,59 @@ impl Runtime {
         let instance = pre.instantiate_async(&mut store).await?;
         let plugin = Plugin::new(&mut store, &instance)?;
         Ok((plugin, store))
+    }
+}
+
+#[cfg(test)]
+mod foreign_plugin_wit_tests {
+    #![allow(clippy::expect_used)]
+    use super::*;
+
+    /// The constant is the WIT's package, as the bump procedure keeps them.
+    #[test]
+    fn the_plugin_wit_is_the_worlds_package() {
+        let world = include_str!("../../wit/world.wit");
+        assert_eq!(
+            world.lines().next(),
+            Some(format!("package {PLUGIN_WIT};").as_str())
+        );
+    }
+
+    /// Critique A5 5: the noop plugin compiled against the 0.0.9 plugin WIT
+    /// (`tests/fixtures/plugins/`, built from the commit before the bump) is
+    /// told apart by its imports before linking, and the operator is told
+    /// which plugin and what to do; the plugin as built now is not.
+    #[tokio::test]
+    async fn a_plugin_built_for_0_0_9_is_named_and_told_what_to_do() {
+        let runtime = Runtime::try_default().expect("a runtime");
+        let old = Component::from_binary(
+            &runtime.engine,
+            include_bytes!("../../tests/fixtures/plugins/noop-built-for-0.0.9.wasm"),
+        )
+        .expect("it compiles");
+        let foreign = ForeignPluginWit::of(&runtime.engine, &old).expect("another plugin WIT");
+        assert_eq!(foreign.import, "witmproxy:plugin/capabilities@0.0.9");
+        let err = runtime
+            .instantiate_plugin_component(&old)
+            .await
+            .err()
+            .expect("not instantiated");
+        assert_eq!(err.downcast_ref::<ForeignPluginWit>(), Some(&foreign));
+        assert_eq!(
+            foreign.sentence("`ezco/noop`"),
+            "`ezco/noop` was built for another plugin WIT (it imports \
+             `witmproxy:plugin/capabilities@0.0.9`); rebuild it against \
+             `witmproxy:plugin@0.0.10` and add it again. It is not loaded."
+        );
+        // What `witm plugin add` prints, before any manifest names it.
+        assert!(
+            err.to_string()
+                .starts_with("This plugin was built for another plugin WIT")
+        );
+
+        let now = std::fs::read(crate::test_utils::noop_plugin_path().expect("built"))
+            .expect("the noop plugin");
+        let now = Component::from_binary(&runtime.engine, &now).expect("it compiles");
+        assert_eq!(ForeignPluginWit::of(&runtime.engine, &now), None);
     }
 }

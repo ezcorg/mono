@@ -36,7 +36,7 @@ use crate::wasm::bindgen::witmproxy::plugin::capabilities::{
 };
 use bindgen::ezco::ezcap::types::CapabilityError;
 use icanhaz_broker::broker::bindings::icanhaz::nocap::types::Denied;
-pub use runtime::{Runtime, epoch_ticks};
+pub use runtime::{ForeignPluginWit, PLUGIN_WIT, Runtime, epoch_ticks};
 pub use served::{AnnotatorClient, InferenceClient, Served};
 
 pub mod bindgen;
