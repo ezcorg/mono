@@ -6,7 +6,7 @@
 # ==============================================================================
 #
 #   src/scripts/release-in-container.sh [--out <dir>] [--engine podman|docker]
-#                                       [--extra-ca <pem>] [-- <check-release.sh args>]
+#                                       [--extra-ca <pem>] [--host-network] [-- <check-release.sh args>]
 #
 # Builds the image src/scripts/release.Containerfile describes (Ubuntu
 # 22.04, glibc 2.35: its header says why), then runs check-release.sh
@@ -24,9 +24,16 @@
 #     mono-release-cargo mono-release-cache mono-release-pnpm` makes the
 #     next one cold.
 #   - Each app's bundles are collected by src/scripts/release-tauri.sh into
-#     `<dir>/<app>/` (default `dist/release-container/` here), a host
-#     directory mounted read-write: the only thing the run writes on the
-#     host.
+#     `<dir>/<app>/` (default `dist/release-container/` here; a relative
+#     `--out` is taken from the current directory), a host directory
+#     mounted read-write: the only thing the run writes on the host. Its
+#     files are given to the user who ran this script at the end (the
+#     build runs as root inside).
+#   - The network is the engine's own (a bridge with NAT): the build's
+#     scripts and the apps started by the smoke step do not reach the
+#     host's loopback services or its abstract sockets (an X server's
+#     among them). `--host-network` shares the host's instead, for a proxy
+#     that listens on the host's loopback only; then they do.
 #   - The smoke step runs too, on an Xvfb inside, under a D-Bus session of
 #     its own (eznote's single-instance lock is a D-Bus name).
 #
@@ -40,7 +47,8 @@
 # build secret, not written into the Containerfile).
 #
 # Run once whole (2026-11-18, on f5a2a750, this repository's NixOS VM):
-# podman 5.8.6 rootful, behind a TLS-re-signing proxy with `--extra-ca`;
+# podman 5.8.6 rootful, on the host's network (the only one then),
+# behind a TLS-re-signing proxy with `--extra-ca`;
 # 28 minutes on a target volume two failed runs had warmed, all six
 # bundles (deb, rpm, AppImage per app) in the output directory, the
 # smoke and the tree check passed. Not run: docker, rootless podman, the
@@ -60,18 +68,22 @@ cd "$root"
 
 usage() { sed -n '8,9p' "$0" | sed 's/^#   //'; }
 
-out=$root/dist/release-container engine='' extra_ca=''
+out=$root/dist/release-container engine='' extra_ca='' network=()
 while [ $# -gt 0 ]; do
   case $1 in
     --out) [ $# -ge 2 ] || { usage >&2; exit 64; }; out=$2; shift 2 ;;
     --engine) [ $# -ge 2 ] || { usage >&2; exit 64; }; engine=$2; shift 2 ;;
     --extra-ca) [ $# -ge 2 ] || { usage >&2; exit 64; }; extra_ca=$2; shift 2 ;;
+    --host-network) network=(--network host); shift ;;
     --) shift; break ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; exit 64 ;;
   esac
 done
 gate_args=("$@")
+# An absolute path, so the engine mounts this directory (a bare name would
+# be taken for a named volume, a relative path refused).
+out=$(realpath -m -- "$out")
 
 if [ -z "$engine" ]; then
   if command -v podman > /dev/null; then engine=podman
@@ -130,8 +142,17 @@ while read -r name path; do
   git submodule update --init --quiet -- "$path"
 done < /stage/submodules
 echo "release-in-container: building $(git rev-parse --short HEAD) on $(. /etc/os-release && echo "$PRETTY_NAME"), $(ldd --version | head -n1)"
+# The image's pinned AppImage tools over whatever the cache volume holds
+# (tauri-bundler uses what it finds there and never checks it).
+mkdir -p "$HOME/.cache/tauri"
+(cd /opt/tauri-tools && sha256sum -c --quiet SHA256SUMS)
+cp -f /opt/tauri-tools/AppRun-x86_64 /opt/tauri-tools/linuxdeploy-* "$HOME/.cache/tauri/"
 export CARGO_TARGET_DIR=/build/target RELEASE_DIR=/out
-exec dbus-run-session -- src/scripts/check-release.sh "$@"
+status=0
+dbus-run-session -- src/scripts/check-release.sh "$@" || status=$?
+# The bundles are the caller's, not root's.
+chown -R "$OUT_OWNER" /out
+exit "$status"
 INSIDE
 
 # ------------------------------------------------------------------------------
@@ -142,12 +163,13 @@ image=mono-release:ubuntu22.04
 secret_args=()
 [ -z "$extra_ca" ] || secret_args=(--secret "id=extra_ca,src=$extra_ca")
 echo "== image: $engine build $image"
-"${engine_cmd[@]}" build --network host "${build_proxy_args[@]}" "${secret_args[@]}" \
+"${engine_cmd[@]}" build "${network[@]}" "${build_proxy_args[@]}" "${secret_args[@]}" \
   -t "$image" -f src/scripts/release.Containerfile src/scripts
 
 mkdir -p "$out"
 echo "== run: check-release.sh ${gate_args[*]} (bundles to $out)"
-"${engine_cmd[@]}" run --rm --network host --init "${proxy_args[@]}" \
+"${engine_cmd[@]}" run --rm "${network[@]}" --init "${proxy_args[@]}" \
+  --env "OUT_OWNER=$(id -u):$(id -g)" \
   -v "$stage:/stage:ro" -v "$out:/out" \
   -v mono-release-target:/build/target -v mono-release-cargo:/opt/cargo/registry \
   -v mono-release-cache:/root/.cache -v mono-release-pnpm:/root/.local/share/pnpm \
