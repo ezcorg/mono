@@ -1,6 +1,6 @@
 # `icanhaz call`: calling what an application serves, with no compiled stubs
 
-Status: design (2026-11-18), written before the code. The maintainer's
+Status: built (2026-11-18) from this design, written before the code; "As built" at the end says what differs. The maintainer's
 decision (mission 8): the icanhaz command line names no application. A
 command that was compiled against one application's WIT is replaced by
 one that calls whatever any registered application serves through the
@@ -83,9 +83,10 @@ way to stop being asked).
 ## Deadlines and bounds
 
 Connecting 5 s; consent 120 s; the call 30 s (`--timeout`); every one a
-flag. Arguments, encoded, at most 4 MiB (the daemon's own cap on a
-forwarded call's parameters: checked before sending, so the error is
-the command's and not a dropped stream). Results at most 4 MiB encoded;
+flag. Arguments, encoded, at most 1 MiB (the daemon's own cap on a
+forwarded call's parameters, by its constant: checked before sending,
+so the error is the command's and not a dropped stream; the design
+first said 4 MiB, which is the cap on results). Results at most 4 MiB encoded;
 past it the call is abandoned and the error says the size. Output goes
 to stdout as WAVE text (strings escaped, so a hostile application
 cannot write terminal escapes), errors to stderr; `--json` is a TODO
@@ -115,3 +116,19 @@ consent never answered exits 3 and holds no grant after; a provider
 that never answers hits `--timeout`; a 5 MiB result is abandoned;
 `declared-wit` from a non-operator transport is refused; the grant is
 gone after a successful call (`grants list` is empty).
+
+## As built
+
+- `WasmValue` is implemented on a thin pair (`call::Typed`: a `Value`
+  with its `Ty`), not on `Value` alone: the printer asks a value for its
+  field, case and flag names, and `Value` keeps those as indices into
+  its type. Still one value model.
+- Flags may be written after the arguments (the live run found the
+  argument list swallowing `--pin`).
+- Resource and stream functions are refused, and tested on the WIT
+  directly: the daemon lets no application declare one, so no fixture
+  can serve it. A function with no result is not tested for the same
+  reason (the daemon serves only functions that end in a `result`).
+- After a consent deadline (exit 3) the request stays parked at the
+  daemon; a human who approves it later grants to a connection that is
+  gone (SESSION.md).

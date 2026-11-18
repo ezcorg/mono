@@ -121,6 +121,16 @@ with a real key: Anthropic's page now shows `Authorization: Bearer` and
 a newer API version; discovery sends what the messages call sends
 (`x-api-key`, `2023-06-01`).
 
+### `icanhaz call` (the maintainer's decision, m94)
+
+After the host review of B6 the maintainer decided both: the
+`icanhaz witmproxy` subcommand moves to `witm` (B6's row), and icanhaz
+gains a command that names no application.
+
+| what | commit | how to try it | state |
+|---|---|---|---|
+| `icanhaz call <application> <interface> <function> [args…]`: whatever a registered application serves through the daemon, with no compiled stubs. The types come from the application's current declaration at the daemon (`declared-wit` on the operator interface: a read of types, no grant); arguments and results are written in WAVE (JSON has no faithful form for a variant, a nested option, a `u64` or flags); a function that takes or returns a resource or a stream is refused with a sentence before anything is sent; the grant is asked as any caller's and always released; 5 s to connect, 120 s for consent, 30 s for the call; arguments at most 1 MiB, results 4 MiB; exit 2 on a refusal, 3 on a deadline. Design and "As built": `src/apps/icanhaz/docs/call.md`. | design `1ba67882`; `fa4bea80`, `1631b1d6`, `31757036` | `src/scripts/check-icanhaz.sh` (a fixture application, `shapes`, echoes every shape back: a string with an escape, `u64` and `s8` at their bounds, `list<u8>`, a record, a variant, an option of an option, flags, both arms of a `result`; consent refused and unanswered; a stalled provider; a 5 MiB result; `declared-wit` over loopback TCP refused). Against a real `witm run` with a child (witmproxy's README): `icanhaz call witmproxy witmproxy:host/plugins installed --daemon unix:<instance root>/icanhaz/icanhazd.sock`, and a plugin's storage with `--pin <subject>` | landed; Opus-built from the design in 20 minutes; gated (43, 27, 141, 30, 221; 21, 10, 5, 3, 3); no component's bytes moved (`build-wasm.sh --check`) |
+
 ### C. markdown-editor
 
 Each item: a "before" shot from the untouched tree, the change, a test
