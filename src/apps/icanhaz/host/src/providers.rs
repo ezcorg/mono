@@ -196,10 +196,10 @@ impl Frame {
     ///
     /// The usage payload carries the cache figures as two more keys, only
     /// when they are not zero: every decoder of it (annotate-core's
-    /// `frames.rs`, witmproxy's `usage_of`, the web client, the remote
-    /// path's `FrameDecoder`, the client crate passes the bytes on) reads
-    /// the keys it knows and ignores the rest, and a backend without a
-    /// cache sends the payload byte for byte as before.
+    /// `frames.rs`, an application's reader of the usage payload, the web
+    /// client, the remote path's `FrameDecoder`; the client crate passes
+    /// the bytes on) reads the keys it knows and ignores the rest, and a
+    /// backend without a cache sends the payload byte for byte as before.
     pub fn encode(&self) -> Bytes {
         let (kind, payload): (u8, String) = match self {
             Frame::Text(t) => (0, t.clone()),
