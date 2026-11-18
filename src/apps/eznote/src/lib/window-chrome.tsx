@@ -193,6 +193,45 @@ export interface Decorations {
  *  layout came with it. */
 export const drawsControls = (mode: DecorationMode | undefined): boolean => mode === "client" || mode === "plain";
 
+/**
+ * The width of the strip along each edge of a frameless window (`plain`)
+ * where a press resizes the window instead of reaching the page:
+ * tauri-runtime-wry's undecorated resizing (`undecorated_resizing.rs`,
+ * `BORDERLESS_RESIZE_INSET`) takes a press within 5px times GDK's scale of
+ * an edge. GDK's scale is an integer, and is the page's
+ * `devicePixelRatio` in WebKitGTK; CSS px are GDK's logical px.
+ */
+export const RESIZE_INSET = 5;
+
+/**
+ * `plain` (m9 U6): the zone's width on `root` as `--eznote-resize-edge`,
+ * kept when the window moves to a screen of another scale. App.css keeps
+ * the panes' scrollers out of it on the window's end and bottom edges, so
+ * a press on a scrollbar scrolls (it resized the window by the
+ * scrollbar's outer pixels) and the edge still resizes. Returns the
+ * listener's removal.
+ */
+export function resizeEdge(root: HTMLElement): () => void {
+  let query: MediaQueryList | null = null;
+  const set = () => {
+    const scale = Math.max(1, Math.round(window.devicePixelRatio || 1));
+    const value = `${RESIZE_INSET * scale}px`;
+    if (root.style.getPropertyValue("--eznote-resize-edge") !== value) root.style.setProperty("--eznote-resize-edge", value);
+    query?.removeEventListener("change", set);
+    query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    query.addEventListener("change", set);
+  };
+  set();
+  // A scale change is not always told as the query's change (Chromium's
+  // emulation is not): a resize, which a move to another screen is too,
+  // looks again.
+  window.addEventListener("resize", set);
+  return () => {
+    query?.removeEventListener("change", set);
+    window.removeEventListener("resize", set);
+  };
+}
+
 /** Whether a double press on the row maximizes in `mode`: not in a tiling
  *  session (`bare`; see `windowHandles`). */
 export const doublePressMaximizes = (mode: DecorationMode | undefined): boolean => mode !== "bare";

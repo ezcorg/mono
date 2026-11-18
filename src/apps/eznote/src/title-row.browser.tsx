@@ -18,6 +18,7 @@ import {
   WindowChrome,
   WindowControls,
   drawsControls,
+  resizeEdge,
   windowHandles,
   type DecorationMode,
   type Decorations,
@@ -39,10 +40,10 @@ afterEach(() => {
  *  (`mac`: the lights' room at the start; `decorations`: Linux's mode and
  *  GTK's layout, the controls drawn only where App.tsx draws them), a
  *  workspace with `tabs` open in one pane, or two side by side. */
-async function windowWith(width: number, panes: string[][], mac: boolean, decorations?: Decorations) {
+async function windowWith(width: number, panes: string[][], mac: boolean, decorations?: Decorations, text?: string) {
   const controls = decorations && drawsControls(decorations.mode) ? decorations.layout : undefined;
   const files: Record<string, string> = {};
-  for (const set of panes) for (const name of set) files[name] = `# ${name}\n`;
+  for (const set of panes) for (const name of set) files[name] = `# ${name}\n${text ?? ""}`;
   const vault = await Vault.open(memoryVfs(files), { watch: false });
   const app = document.createElement("div");
   app.className = "app";
@@ -481,4 +482,63 @@ describe("eznote's title row", () => {
       expect(found).toEqual([]);
     });
   }
+
+  // m9 U6: in `plain` Tauri resizes the window by a press within 5px
+  // times the scale of an edge, where the end pane's scrollbar was: its
+  // outer pixels resized the window. The panes on the end and bottom edges
+  // keep their scrollers out of that strip (`--eznote-resize-edge`), at
+  // scale 1 and 2; elsewhere, and in the other modes, nothing moves.
+  it("keeps the edge panes' scrollers out of `plain`'s resize edge, at scale 1 and 2, and nothing else moves", async () => {
+    const note = Array.from({ length: 80 }, (_, i) => `A line of the note, the ${i + 1}th.`).join("\n\n");
+    const found: string[] = [];
+    for (const mode of ["plain", "client"] as const) {
+      document.documentElement.classList.add(`is-linux-${mode}`);
+      const { app } = await windowWith(900, [["a.md", "b.md"], ["c.md"]], false, { mode, layout: UBUNTU }, note);
+      let stop = () => {};
+      try {
+        for (const scale of [1, 2]) {
+          await cdp().send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: scale, mobile: false });
+          await frame();
+          // Measured as the page starts at that scale: Chromium's emulation
+          // tells the test's frame of the change by neither the media
+          // query nor a resize, so the live update is not tested here.
+          stop();
+          if (mode === "plain") stop = resizeEdge(app);
+          await still(app);
+          const edge = mode === "plain" ? 5 * scale : 0;
+          const where = `${mode}, scale ${scale}`;
+          if (mode === "plain" && app.style.getPropertyValue("--eznote-resize-edge") !== `${edge}px`) found.push(`${where}: the edge is ${app.style.getPropertyValue("--eznote-resize-edge")}`);
+          const win = app.getBoundingClientRect();
+          for (const pane of app.querySelectorAll<HTMLElement>(".ezco-mde-pane")) {
+            const edges = (pane.dataset.edges ?? "").split(/\s+/);
+            const body = pane.querySelector<HTMLElement>(":scope > .ezco-mde-pane-body")!;
+            const b = body.getBoundingClientRect();
+            const p = pane.getBoundingClientRect();
+            // The note scrolls (headless Chromium's scrollbars overlay and
+            // take no width; the body's box is where any is drawn).
+            if (body.scrollHeight <= body.clientHeight) found.push(`${where}: ${pane.dataset.edges}: nothing to scroll`);
+            // A scrollbar is drawn inside the body's box: the box wholly
+            // out of the strip.
+            const right = edges.includes("end") ? win.right - edge : p.right;
+            if (Math.abs(b.right - right) > EPS) found.push(`${where}: ${pane.dataset.edges}: the scroller ends at ${b.right.toFixed(2)}, not ${right.toFixed(2)}`);
+            const bottom = edges.includes("bottom") ? win.bottom - edge : p.bottom;
+            if (Math.abs(b.bottom - bottom) > EPS) found.push(`${where}: ${pane.dataset.edges}: the scroller's bottom at ${b.bottom.toFixed(2)}, not ${bottom.toFixed(2)}`);
+            // What a press at the window's very edge, by the scrollbar,
+            // lands on: never the scroller in the strip.
+            if (edges.includes("end") && edge > 0) {
+              const hit = document.elementFromPoint(win.right - edge / 2, b.top + b.height / 2);
+              if (hit && body.contains(hit)) found.push(`${where}: the scroller takes a press in the resize edge`);
+            }
+          }
+          found.push(...problems(app, where));
+        }
+      } finally {
+        stop();
+        await cdp().send("Emulation.clearDeviceMetricsOverride");
+        document.documentElement.classList.remove(`is-linux-${mode}`);
+        cleanups.pop()!();
+      }
+    }
+    expect(found).toEqual([]);
+  });
 });

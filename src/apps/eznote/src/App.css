@@ -272,6 +272,19 @@ body {
   font-family: "Source Serif 4", system-ui, Georgia, serif;
 }
 
+/* `plain` (m9 U6): no frame, and Tauri resizes the window by a press
+   within `--eznote-resize-edge` of its edges (window-chrome.tsx,
+   `resizeEdge`). The panes on the window's end and bottom edges keep their
+   scrollers out of that strip, so a press on a scrollbar scrolls; the
+   strip itself still resizes. The heads stay full width (nothing in them
+   takes a press at the very edge but the row's empty part). */
+:root.is-linux-plain .ezco-mde-workspace .ezco-mde-pane[data-edges~="end"] > .ezco-mde-pane-body {
+  margin-right: var(--eznote-resize-edge, 5px);
+}
+:root.is-linux-plain .ezco-mde-workspace .ezco-mde-pane[data-edges~="bottom"] > .ezco-mde-pane-body {
+  margin-bottom: var(--eznote-resize-edge, 5px);
+}
+
 /* The workspace (the markdown editor's panes with tabs and splits) fills
    the body; each pane scrolls on its own under its head. The note keeps
    the padding and face it had in the one editor. */

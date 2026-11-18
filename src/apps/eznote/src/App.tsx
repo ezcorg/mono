@@ -21,6 +21,7 @@ import {
   doublePressMaximizes,
   drawsControls,
   isMac,
+  resizeEdge,
   windowHandles,
   type Decorations,
   type ThemeMode,
@@ -75,6 +76,7 @@ function App() {
   let app!: HTMLDivElement;
   let workspaceHost!: HTMLDivElement;
   let stopHandles: (() => void) | null = null;
+  let stopEdge: (() => void) | null = null;
   // The panes: editors with tabs, split side by side or stacked, each its
   // own head of tabs (the markdown editor's workspace, with its defaults).
   let workspace: Workspace | null = null;
@@ -163,6 +165,8 @@ function App() {
     applyTheme(themeMode());
     // The row moves the window where no control is (window-chrome.tsx).
     const win = getCurrentWindow();
+    // `plain`: the panes' scrollers clear of the window's resize edge.
+    if (DECORATIONS?.mode === "plain") stopEdge = resizeEdge(app);
     // A press still asks to move the window in a tiling session (a
     // floating window moves; the compositor ignores it for a tiled one),
     // but a double press maximizes nothing there.
@@ -299,6 +303,7 @@ function App() {
 
   onCleanup(() => {
     stopHandles?.();
+    stopEdge?.();
     for (const stop of unlistenWindow.splice(0)) stop();
     unlisten?.();
     unregister(SCRATCH_SHORTCUT).catch(() => {});
