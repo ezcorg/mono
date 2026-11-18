@@ -254,6 +254,7 @@ if (flat) for (const file of fs.readdirSync(shots)) if (file.endsWith('.png')) f
 // loads ../mockups/*.css) and the faces those name, so each opens from the
 // hand-off's file URL with no failed request: the faces are copied into
 // fonts/ and the copy of tokens.css names them there.
+if (flat) fs.copyFileSync(path.join(designs, 'build-brief.md'), path.join(target, 'build-brief.md'))
 if (flat) {
     const mk = (d) => fs.mkdirSync(path.join(target, d), { recursive: true })
     mk('prototypes'), mk('mockups'), mk('fonts')
