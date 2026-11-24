@@ -238,10 +238,57 @@ describe('The settings page, as a tab', () => {
         expect(sectionOf(page)).toBe('Advanced')
         await userEvent.keyboard('{Home}')
         expect(sectionOf(page)).toBe('Appearance')
-        // The shown section's row is filled, its icon in the accent.
+        // The shown section's row is filled (the tiles carry the colour:
+        // the next case).
         const shown = tabsOf(page)[0]
         expect(getComputedStyle(shown).backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
-        expect(getComputedStyle(shown.querySelector('.ezco-mde-settings-tab-icon')!).color).not.toBe(getComputedStyle(tabsOf(page)[1].querySelector('.ezco-mde-settings-tab-icon')!).color)
+    })
+
+    it('draws each section’s icon white in a coloured 20px tile, legible in light and dark; the chosen row stays the neutral fill', async () => {
+        const { workspace, element, button } = await open()
+        const page = await settingsAt(button, element)
+        const tiles = () => tabsOf(page).map((tab) => tab.querySelector<HTMLElement>('.ezco-mde-settings-tab-icon')!)
+        /** A computed colour's channels, 0 to 1 (`rgb(…)` or, from a
+         *  `color-mix`, `color(srgb …)`). */
+        const channels = (colour: string): number[] => {
+            const numbers = colour.match(/-?\d*\.?\d+(e-?\d+)?/g)!.map(Number)
+            return colour.startsWith('color(') ? numbers.slice(0, 3) : numbers.slice(0, 3).map((n) => n / 255)
+        }
+        const luminance = (colour: string) => {
+            const [r, g, b] = channels(colour).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        const contrast = (a: string, b: string) => {
+            const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+            return (hi + 0.05) / (lo + 0.05)
+        }
+        for (const theme of ['light', 'dark'] as const) {
+            await workspace.settings.set('appearance.theme', theme)
+            await waitFor(() => document.documentElement.getAttribute('data-theme') === theme, 2000)
+            const fills = tiles().map((tile) => getComputedStyle(tile).backgroundColor)
+            for (const [index, tile] of tiles().entries()) {
+                const name = `${tabsOf(page)[index].textContent} in ${theme}`
+                expect([box(tile).width, box(tile).height], name).toEqual([20, 20])
+                expect(getComputedStyle(tile).borderRadius, name).toBe('5px')
+                const glyph = tile.querySelector('svg')!
+                expect([box(glyph).width, box(glyph).height], name).toEqual([13, 13])
+                // White on the fill, at 3:1 or better.
+                expect(channels(getComputedStyle(tile).color), name).toEqual([1, 1, 1])
+                expect(contrast(getComputedStyle(tile).color, fills[index]), `${name}: ${fills[index]}`).toBeGreaterThanOrEqual(3)
+            }
+            // A colour a section: only the last two (Shortcuts, Advanced:
+            // the neutral grey) share one.
+            expect(new Set(fills).size).toBe(fills.length - 1)
+            expect(fills.at(-1)).toBe(fills.at(-2))
+            // The chosen row: the menus' neutral fill, as before; its tile
+            // is as the others' (no accent of its own).
+            const probe = document.createElement('i')
+            probe.style.background = 'var(--ezco-mde-context-menu-item-bg-hover)'
+            page.appendChild(probe)
+            expect(getComputedStyle(chosenTab(page)).backgroundColor).toBe(getComputedStyle(probe).backgroundColor)
+            probe.remove()
+        }
+        await workspace.settings.unset('appearance.theme')
     })
 })
 

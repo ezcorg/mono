@@ -2588,6 +2588,9 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '32px 8px 16px',
     },
     '.ezco-mde-settings-tab': {
+        // Its tile's colour, unless its section has one below: the
+        // neutral grey (Shortcuts, Advanced).
+        '--ezco-mde-settings-tile': 'color-mix(in srgb, color-mix(in srgb, var(--ezco-mde-fg) 55%, var(--ezco-mde-bg)) 92%, black)',
         display: 'flex',
         'align-items': 'center',
         gap: '8px',
@@ -2605,24 +2608,59 @@ export const styleModule: StyleModule = new StyleModule({
         cursor: 'pointer',
         outline: 'none',
     },
+    // A section's icon: white, in a 20px rounded tile of the section's
+    // colour, as System Settings draws them (the colour is the tiles'; the
+    // chosen row stays the calm neutral fill).
     '.ezco-mde-settings-tab-icon': {
         display: 'inline-flex',
+        'align-items': 'center',
+        'justify-content': 'center',
         flex: 'none',
-        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        width: '20px',
+        height: '20px',
+        'border-radius': '5px',
+        background: 'var(--ezco-mde-settings-tile)',
+        color: 'var(--ezco-mde-accent-fg)',
     },
-    '.ezco-mde-settings-tab-icon > svg': { display: 'block' },
+    '.ezco-mde-settings-tab-icon > svg': { display: 'block', width: '13px', height: '13px' },
+    // The tiles' colours: each from colours the editor has, darkened
+    // toward black as far as its white glyph needs to stand at 3:1 or
+    // better in both themes (the dark theme's tokens are the lighter:
+    // they set the amounts; settings-page.test.ts measures each).
+    // Not the writers' hues 3 to 5: those are mixed with the ink, which
+    // turns them pale in dark; and hue 0 is the accent itself. The teal
+    // and the purple are the accent mixed with the suggestions' green and
+    // with the danger red.
+    '.ezco-mde-settings-tab[data-section="appearance"]': {
+        '--ezco-mde-settings-tile': 'color-mix(in srgb, var(--ezco-mde-accent) 88%, black)',
+    },
+    '.ezco-mde-settings-tab[data-section="layout"]': {
+        '--ezco-mde-settings-tile': 'color-mix(in srgb, var(--ezco-mde-author-0) 55%, black)',
+    },
+    '.ezco-mde-settings-tab[data-section="typing"]': {
+        '--ezco-mde-settings-tile': 'color-mix(in srgb, var(--ezco-mde-author-1) 80%, black)',
+    },
+    '.ezco-mde-settings-tab[data-section="notes"]': {
+        '--ezco-mde-settings-tile': 'color-mix(in srgb, var(--ezco-mde-suggestion-color) 70%, black)',
+    },
+    '.ezco-mde-settings-tab[data-section="comments"]': {
+        '--ezco-mde-settings-tile': 'color-mix(in srgb, var(--ezco-mde-comment-color) 72%, black)',
+    },
+    '.ezco-mde-settings-tab[data-section="links"]': {
+        '--ezco-mde-settings-tile': 'color-mix(in srgb, color-mix(in srgb, var(--ezco-mde-accent) 50%, var(--ezco-mde-suggestion-color)) 75%, black)',
+    },
+    '.ezco-mde-settings-tab[data-section="sharing"]': {
+        '--ezco-mde-settings-tile': 'color-mix(in srgb, color-mix(in srgb, var(--ezco-mde-accent) 50%, var(--ezco-mde-danger)) 82%, black)',
+    },
     '.ezco-mde-settings-tab:hover': {
         background: 'color-mix(in srgb, var(--ezco-mde-context-menu-item-bg-hover) 55%, transparent)',
     },
     // The chosen section says so without the keyboard: the menus' whole
-    // hover fill, its label at 600, its icon in the accent. (The ring
-    // under it is the keyboard's alone.)
+    // hover fill and its label at 600. (The ring under it is the
+    // keyboard's alone; the colour is the tiles', every row's.)
     '.ezco-mde-settings-tab[aria-selected="true"]': {
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
         'font-weight': 600,
-    },
-    '.ezco-mde-settings-tab[aria-selected="true"] > .ezco-mde-settings-tab-icon': {
-        color: 'var(--ezco-mde-accent)',
     },
     '.ezco-mde-settings-tab:focus-visible': {
         outline: '2px solid var(--ezco-mde-accent)',
