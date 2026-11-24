@@ -91,11 +91,11 @@ export async function settle(page, ms = 400) {
  * writes `<name>-<theme>[-narrow]…-<suffix>.png`: the name's `{c}` is
  * replaced by the condition (`6-selection-{c}-open`).
  */
-export async function eachCondition(note, scene) {
+export async function eachCondition(note, scene, conditions = CONDITIONS) {
     fs.mkdirSync(OUT, { recursive: true })
     const browser = await chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {})
     try {
-        for (const condition of CONDITIONS) {
+        for (const condition of conditions) {
             const context = await browser.newContext({ viewport: { width: condition.width, height: HEIGHT }, colorScheme: condition.theme, deviceScaleFactor: 1, locale: 'en-GB', timezoneId: 'UTC' })
             // The demo's own seeds stay out: the vault is ours.
             await context.addInitScript(() => localStorage.setItem('ezco-demo-cleared', '1'))
@@ -104,7 +104,12 @@ export async function eachCondition(note, scene) {
             await page.goto(`${BASE}?tabs`, { waitUntil: 'domcontentloaded' })
             await page.waitForFunction(() => !!window.editor && !!window.workspace && !!document.querySelector('.ezco-mde-body'), null, { timeout: 120_000 })
             await page.addStyleTag({ content: AS_EZNOTE })
-            await page.locator(`.theme-toggle button[aria-label="${condition.theme === 'dark' ? 'Dark' : 'Light'}"]`).click()
+            // The theme: the context's colour scheme is the condition's, and
+            // the demo follows it (`appearance.theme` is `auto` in a fresh
+            // vault). A tree from before mission 10's item 1 still has the
+            // title bar's toggle, pressed there as a person would.
+            const toggle = page.locator(`.theme-toggle button[aria-label="${condition.theme === 'dark' ? 'Dark' : 'Light'}"]`)
+            if (await toggle.count()) await toggle.click()
             for (const [file, text] of Object.entries(FILES)) await page.evaluate(([p, t]) => window.editor.storage.persistence.options.fs.writeFile(p, t), [file, text])
             await page.evaluate((p) => window.workspace.open(p), note)
             await page.waitForFunction((p) => window.editor?.storage.persistence?.options.filepath === p && window.editor.getText().length > 0, note, { timeout: 30_000 })

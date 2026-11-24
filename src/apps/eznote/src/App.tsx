@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createSignal, onCleanup, onMount } from "solid-js";
-import { createWorkspace, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
+import { createWorkspace, settingsOf, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -25,6 +25,7 @@ import {
   type ThemeMode,
 } from "./lib/window-chrome";
 import "./App.css";
+import packageInfo from "../package.json";
 // The comments work is behind the library's switch until it ships
 // (comments-feature.ts): eznote turns it on, as the demo does (m8 D1:
 // "Enable every available markdown-editor feature"). Before any editor
@@ -62,9 +63,20 @@ const LAYOUT_CHANGED = "eznote://decoration-layout";
  *  elsewhere. */
 const DECORATIONS = (window as unknown as { __EZNOTE_DECORATIONS__?: Decorations }).__EZNOTE_DECORATIONS__;
 
+/** Where the theme is kept between launches, as a copy: what the window is
+ *  painted from before the vault (whose settings hold it) is read. */
+const THEME_KEY = "eznote-theme";
+
+/** The copy's theme ("system" is what installs before mission 10 stored
+ *  for "auto"). */
+function storedTheme(): ThemeMode {
+  const stored = localStorage.getItem(THEME_KEY);
+  return stored === "light" || stored === "dark" ? stored : "auto";
+}
+
 /** Whether `mode` should render dark right now. */
 function isDark(mode: ThemeMode): boolean {
-  if (mode === "system") {
+  if (mode === "auto") {
     return window.matchMedia("(prefers-color-scheme: dark)").matches;
   }
   return mode === "dark";
@@ -97,22 +109,29 @@ function App() {
   };
   let unlistenWindow: (() => void)[] = [];
 
-  const stored = (localStorage.getItem("eznote-theme") as ThemeMode | null) ?? "system";
-  const [themeMode, setThemeMode] = createSignal<ThemeMode>(stored);
+  // The theme is a setting (`appearance.theme`: the app's menu and the
+  // settings page write it) that this app applies. Until the vault is
+  // read it is the copy kept here from the last launch; that copy is also
+  // the settings' default in this install (`setHostDefault`, below), so a
+  // theme chosen before mission 10 stays until one is chosen in the files.
+  const stored = storedTheme();
+  let themeMode: ThemeMode = stored;
 
-  /** Drive the editor's light/dark theme from a `data-theme` on the root
-   *  element (the markdown-editor's CSS variables key off it; `system` removes
-   *  it so the OS preference wins) and re-theme already-mounted codeblocks. */
+  /** Apply `mode`: a `data-theme` on the root element (the
+   *  markdown-editor's CSS variables key off it; `auto` removes it so the
+   *  OS preference wins), the window's own theme, and the code blocks
+   *  already mounted. Kept as the copy for the next launch's first paint. */
   function applyTheme(mode: ThemeMode) {
+    themeMode = mode;
     const root = document.documentElement;
-    if (mode === "system") root.removeAttribute("data-theme");
+    if (mode === "auto") root.removeAttribute("data-theme");
     else root.setAttribute("data-theme", mode);
-    localStorage.setItem("eznote-theme", mode);
+    localStorage.setItem(THEME_KEY, mode);
     // The window's own theme too, so GTK's frame (the `client` mode's
     // border and shadow) follows the app rather than the system (host
     // review H6). `null`: the system's. Not in a browser (no Tauri).
     if ((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
-      void getCurrentWindow().setTheme(mode === "system" ? null : mode).catch(() => {});
+      void getCurrentWindow().setTheme(mode === "auto" ? null : mode).catch(() => {});
     }
     // Every tab's editor (a pane keeps one per tab).
     for (const pane of workspace?.panes() ?? []) {
@@ -126,9 +145,11 @@ function App() {
     }
   }
 
-  function changeTheme(mode: ThemeMode) {
-    setThemeMode(mode);
-    applyTheme(mode);
+  /** The theme the settings hold now, applied (when it differs, or a new
+   *  editor's code blocks need it). */
+  function followTheme() {
+    const theme = (workspace?.settings.get("appearance.theme") as ThemeMode | undefined) ?? themeMode;
+    applyTheme(theme);
   }
 
   /** Open a note the command line sent: the tab that already holds it,
@@ -160,7 +181,7 @@ function App() {
 
   onMount(async () => {
     // Apply the persisted theme immediately so first paint is correct.
-    applyTheme(themeMode());
+    applyTheme(themeMode);
     // The row moves the window where no control is (window-chrome.tsx).
     const win = getCurrentWindow();
     // `plain`: the panes' scrollers clear of the window's resize edge.
@@ -226,8 +247,8 @@ function App() {
     workspace = createWorkspace({
       element: workspaceHost,
       // The top panes' heads are the window's title bar (m8 D2, as the
-      // demo's): `window-chrome.tsx` lays the lights' room and the toggle
-      // over their insets.
+      // demo's): `window-chrome.tsx` lays the lights' room and the menu's
+      // button over their insets.
       chrome: "window",
       open: filepath,
       // A native window: ⌘T, ⌘W, ⌘⇧] and ⌘⇧[ reach the page here.
@@ -282,14 +303,24 @@ function App() {
       }),
     });
     editor = workspace.focused().editor;
+    // This install's theme from before the settings held one: each
+    // editor's default for `appearance.theme`, until the reader chooses.
+    const keepStored = (tabEditor: MarkdownEditor) => settingsOf(tabEditor)?.setHostDefault("appearance.theme", stored);
+    for (const pane of workspace.panes()) pane.editors().forEach(keepStored);
     workspace.subscribe((event) => {
       if (event.type === "focus") editor = event.pane.editor;
       // The focused pane showing another tab: that tab's editor.
       if (event.type === "show" && workspace?.focused() === event.pane) editor = event.editor;
-      if (event.type === "editor") applyTheme(themeMode());
+      if (event.type === "editor") {
+        keepStored(event.editor);
+        followTheme();
+      }
       (window as unknown as { editor?: MarkdownEditor }).editor = editor ?? undefined;
     });
-    applyTheme(themeMode());
+    // The theme follows the settings from here on (the menu, the settings
+    // page, the file edited by hand or by a sync).
+    workspace.settings.subscribe(followTheme);
+    followTheme();
     for (const note of [...launch.more, ...opened]) openNote(note);
     // Expose for manual debugging / inspection.
     (window as unknown as { editor?: MarkdownEditor }).editor = editor;
@@ -331,7 +362,7 @@ function App() {
   return (
     <div class="app" ref={app} classList={{ "is-mac": isMac() }}>
       {/* The title row: the top panes' heads (the workspace's), with the
-          lights' room and the theme toggle laid over their insets. */}
+          lights' room and the app's menu button laid over their insets. */}
       <TitleRow
         root={() => app}
         mac={isMac()}
@@ -339,8 +370,7 @@ function App() {
         layout={layout()}
         maximized={maximized()}
         actions={actions}
-        theme={themeMode()}
-        onTheme={changeTheme}
+        menu={{ workspace: () => workspace, about: `${packageInfo.name} ${packageInfo.version}` }}
       />
       {/* The panes take the whole window; each scrolls on its own, under
           its head of tabs. */}

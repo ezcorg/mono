@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createEditor, MarkdownEditor, showVaultProgress, type MarkdownEditorOptions } from './lib/editor';
 import { createWorkspace, type Workspace } from './lib/workspace';
+import { createAppMenu } from './lib/editor/ui/app-menu';
+import packageInfo from '../package.json';
 import { backendPreference, browserVfs, isBackendChoice, resolveBackend, setBackendPreference, vaultFileCount, type BackendChoice } from '@joinezco/storage/browser';
 import { applyBatch, deferredVfs, memoryNetwork, memoryVfs, type RestoreProgress, type Transport } from '@joinezco/storage';
 import { settingsOf } from './lib/editor/settings';
@@ -370,49 +372,33 @@ function PeerPane({
   );
 }
 
-type ThemeMode = 'light' | 'dark' | 'system';
+/** The theme: a setting now (`appearance.theme`), which this host applies
+ *  (the effect in `App`). The menu and the settings page write it. */
+type ThemeMode = 'light' | 'dark' | 'auto';
 
 /** Resolve whether `mode` should render dark right now. */
 function isDark(mode: ThemeMode): boolean {
-  if (mode === 'system') {
+  if (mode === 'auto') {
     return typeof window !== 'undefined'
       && window.matchMedia('(prefers-color-scheme: dark)').matches;
   }
   return mode === 'dark';
 }
 
-const THEME_OPTIONS: { mode: ThemeMode; glyph: string; label: string }[] = [
-  { mode: 'light', glyph: '☀', label: 'Light' },
-  { mode: 'system', glyph: '◐', label: 'System' },
-  { mode: 'dark', glyph: '☾', label: 'Dark' },
-];
-
-/** A light / system / dark segmented control for the titlebar. */
-function ThemeToggle({
-  mode,
-  onChange,
-}: {
-  mode: ThemeMode;
-  onChange: (mode: ThemeMode) => void;
-}) {
-  return (
-    <div className="theme-toggle" role="radiogroup" aria-label="Color theme">
-      {THEME_OPTIONS.map(({ mode: m, glyph, label }) => (
-        <button
-          key={m}
-          type="button"
-          role="radio"
-          aria-checked={mode === m}
-          aria-label={label}
-          title={label}
-          className={mode === m ? 'is-active' : ''}
-          onClick={() => onChange(m)}
-        >
-          <span aria-hidden="true">{glyph}</span>
-        </button>
-      ))}
-    </div>
-  );
+/** The app's menu at the title bar's end, where the theme switch stood:
+ *  the library's own button and menu (`createAppMenu`), mounted here. It
+ *  asks for the workspace and the editor at each opening, so it is made
+ *  once, before either. */
+function AppMenuButton({ workspace, editor }: { workspace: () => Workspace | null; editor: () => MarkdownEditor | null }) {
+  const slot = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const menu = createAppMenu({ workspace, editor, about: `${packageInfo.name} ${packageInfo.version}` });
+    slot.current?.appendChild(menu.element);
+    return () => menu.destroy();
+    // Made once: the getters read refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return <span className="mac-titlebar-menu" ref={slot} />;
 }
 
 // A small non-Markdown file the demo seeds into the VFS, to show that opening
@@ -564,8 +550,8 @@ function App() {
       editors: [editorRef.current, ...list].filter(Boolean),
     });
   };
-  const [themeMode, setThemeMode] = useState<ThemeMode>('system');
-  const themeModeRef = useRef<ThemeMode>('system');
+  const [themeMode, setThemeMode] = useState<ThemeMode>('auto');
+  const themeModeRef = useRef<ThemeMode>('auto');
   const size = useResizableWidth();
   const editorBodyRef = useRef<HTMLDivElement>(null);
   const workspaceElRef = useRef<HTMLDivElement>(null);
@@ -797,6 +783,15 @@ function App() {
         (window as unknown as { workspace?: Workspace }).workspace = ws;
       } else ed = createEditor({ element: editorBodyRef.current, ...optionsFor(true) });
       editorRef.current = ed;
+      // The theme is a setting the host applies (the menu and the settings
+      // page write it): read now, and heard from here on (the listener
+      // goes with the workspace or the editor).
+      const themeFrom = workspaceRef.current?.settings ?? settingsOf(ed);
+      const readTheme = () => {
+        if (!cancelled) setThemeMode((themeFrom?.get('appearance.theme') as ThemeMode | undefined) ?? 'auto');
+      };
+      themeFrom?.subscribe(readTheme);
+      readTheme();
       if (restoring) sayProgress(restoring);
       else if (restoreFailed) sayProgress(restoreFailed);
       // The vault indexes in the background; what lands then (the comments
@@ -896,14 +891,14 @@ function App() {
     };
   }, []);
 
-  // Drive the editor's light/dark theme from the titlebar toggle. A
+  // Apply the theme the settings hold (`appearance.theme`). A
   // `data-theme` on the root element flips the markdown-editor's CSS
-  // variables and is read by embedded codeblocks; `system` removes it so the
+  // variables and is read by embedded codeblocks; `auto` removes it so the
   // OS `prefers-color-scheme` wins (and the codeblocks' own OS listener keeps
   // them in step). `setCodeblockTheme` re-themes already-mounted codeblocks.
   useEffect(() => {
     const root = document.documentElement;
-    if (themeMode === 'system') root.removeAttribute('data-theme');
+    if (themeMode === 'auto') root.removeAttribute('data-theme');
     else root.setAttribute('data-theme', themeMode);
     if (workspaceRef.current) for (const pane of workspaceRef.current.panes()) for (const editor of pane.editors()) editor.commands.setCodeblockTheme({ dark: isDark(themeMode) });
     else editorRef.current?.commands.setCodeblockTheme({ dark: isDark(themeMode) });
@@ -934,7 +929,7 @@ function App() {
         toolbarMountRef={toolbarMountRef}
         startMountRef={startMountRef}
         indicatorsMountRef={indicatorsMountRef}
-        titlebarExtra={<ThemeToggle mode={themeMode} onChange={setThemeMode} />}
+        titlebarExtra={<AppMenuButton workspace={() => workspaceRef.current} editor={() => editorRef.current} />}
         size={size}
       >
         {/* .mac-body is the scroll container with a left gutter; the editor

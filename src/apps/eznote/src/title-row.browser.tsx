@@ -23,6 +23,11 @@ import {
 } from "./lib/window-chrome";
 import "./App.css";
 
+/** The app's menu button at the row's end (the theme toggle's place until
+ *  mission 10: what these tests call "the toggle" in their words is this
+ *  button's box now, measured in every mode, theme, width and scale). */
+const MENU_BUTTON = ".app-menu > .ezco-mde-app-menu-button";
+
 const LONG = "the quarterly planning notes for the editor team, with every decision we took and why we took it.md";
 /** Ubuntu's layout (GTK's own default too): three controls at the end. */
 const UBUNTU: Decorations["layout"] = { start: [], end: ["minimize", "maximize", "close"] };
@@ -46,6 +51,9 @@ async function windowWith(width: number, panes: string[][], mac: boolean, decora
   app.className = "app";
   Object.assign(app.style, { width: `${width}px`, height: "500px", position: "relative" });
   document.body.appendChild(app);
+  // The row is drawn before the workspace is made, as in App.tsx: the
+  // menu asks for it at each opening.
+  let made: Workspace | null = null;
   const dispose = render(
     () => (
       <TitleRow
@@ -55,8 +63,7 @@ async function windowWith(width: number, panes: string[][], mac: boolean, decora
         layout={decorations?.layout ?? { start: [], end: [] }}
         maximized={false}
         actions={NO_ACTIONS}
-        theme="system"
-        onTheme={() => {}}
+        menu={{ workspace: () => made, about: "eznote test" }}
       />
     ),
     app,
@@ -70,6 +77,7 @@ async function windowWith(width: number, panes: string[][], mac: boolean, decora
     open: panes[0][0],
     editor: () => ({ fs: { fs: vault.fs, autoSave: false }, search: vault.search, files: vault.files, settings: false }),
   });
+  made = workspace;
   cleanups.push(() => {
     workspace.destroy();
     dispose();
@@ -139,7 +147,7 @@ const mid = (r: { top: number; height: number }) => r.top + r.height / 2;
 function problems(app: HTMLElement, where: string): string[] {
   const out: string[] = [];
   const say = (what: string) => out.push(`${where}: ${what}`);
-  const toggle = app.querySelector<HTMLElement>(".theme-toggle")!;
+  const toggle = app.querySelector<HTMLElement>(MENU_BUTTON)!;
   const start = app.querySelector<HTMLElement>(".window-chrome-start")!;
   const end = app.querySelector<HTMLElement>(".window-chrome-end")!;
   // The insets are the row's parts' widths, measured.
@@ -237,7 +245,7 @@ describe("eznote's title row", () => {
     expect(press(b.querySelector(".cm-toolbar-tab-label")!)).toEqual([]);
     expect(press(b.querySelector(".cm-toolbar-input")!)).toEqual([]);
     expect(press(b.querySelector(".cm-toolbar-tab-add")!)).toEqual([]);
-    expect(press(app.querySelector(".theme-toggle button")!)).toEqual([]);
+    expect(press(app.querySelector(MENU_BUTTON)!)).toEqual([]);
     // Handles: the head (its insets), the bar's and the strip's empty part.
     const head = workspace.panes()[0].element.querySelector(".ezco-mde-pane-head")!;
     expect(press(head)).toEqual(["move"]);
@@ -250,7 +258,7 @@ describe("eznote's title row", () => {
     const hit = document.elementFromPoint(add.right + 40, add.top + add.height / 2)!;
     expect(press(hit)).toEqual(["move"]);
     // And over the toggle's room, beside the toggle: the head under it.
-    const toggle = app.querySelector(".theme-toggle")!.getBoundingClientRect();
+    const toggle = app.querySelector(MENU_BUTTON)!.getBoundingClientRect();
     const beside = document.elementFromPoint(toggle.left - 2, toggle.top + toggle.height / 2)!;
     expect(press(beside)).toEqual(["move"]);
   });
@@ -273,7 +281,7 @@ describe("eznote's title row", () => {
       expect(drawn("start")).toEqual(layout.start);
       expect(drawn("end")).toEqual(layout.end);
       // At the end the controls come after the toggle.
-      const toggle = app.querySelector(".theme-toggle")!.getBoundingClientRect();
+      const toggle = app.querySelector(MENU_BUTTON)!.getBoundingClientRect();
       for (const control of app.querySelectorAll(".window-chrome-end .window-control")) expect(control.getBoundingClientRect().left).toBeGreaterThan(toggle.right);
       // 28px wide, as tall as the toggle: sized from the row (m100 H2).
       for (const control of app.querySelectorAll(".window-control")) {
@@ -437,7 +445,7 @@ describe("eznote's title row", () => {
     const out: string[] = [];
     // The toggle, and the window controls where the mode draws them
     // (m100 H2: they ended on the border as the toggle had).
-    const parts: [string, Element][] = [["the toggle", app.querySelector(".theme-toggle")!]];
+    const parts: [string, Element][] = [["the menu's button", app.querySelector(MENU_BUTTON)!]];
     for (const control of app.querySelectorAll(".window-control")) parts.push([`the control ${control.getAttribute("aria-label")}`, control]);
     for (const [what, part] of parts) {
       const t = part.getBoundingClientRect();
@@ -450,7 +458,7 @@ describe("eznote's title row", () => {
   }
 
   for (const mode of ["client", "plain", "bare", "system"] as DecorationMode[]) {
-    it(`leaves a gap of ${GAP}px or more under and over the theme toggle and the window controls in \`${mode}\`, both themes, at 900, 700 and 480, whatever the font and the scale`, async () => {
+    it(`leaves a gap of ${GAP}px or more under and over the menu's button and the window controls in \`${mode}\`, both themes, at 900, 700 and 480, whatever the font and the scale`, async () => {
       const found: string[] = [];
       const { app } = await windowWith(900, [EIGHT.slice(0, 3)], false, { mode, layout: UBUNTU });
       try {
@@ -544,10 +552,10 @@ describe("eznote's title row", () => {
   // smaller than a 24px target (the row's gap bounds their boxes), so each
   // takes a press over 24px of height: a press 11.5px above or below its
   // centre lands on it.
-  it("takes a press over 24px of height on each toggle button and window control", async () => {
+  it("takes a press over 24px of height on the menu's button and each window control", async () => {
     const { app } = await windowWith(900, [["a.md", "b.md"]], false, { mode: "plain", layout: UBUNTU });
     const found: string[] = [];
-    for (const button of app.querySelectorAll<HTMLElement>(".theme-toggle button, .window-control")) {
+    for (const button of app.querySelectorAll<HTMLElement>(`${MENU_BUTTON}, .window-control`)) {
       const r = button.getBoundingClientRect();
       const x = r.left + r.width / 2;
       const y = r.top + r.height / 2;

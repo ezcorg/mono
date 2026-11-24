@@ -2169,6 +2169,133 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-context-menu-item[aria-expanded="true"]:not(:focus)': {
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
     },
+    // A row that holds a choice (ui/context-menu.ts, `choice`: the app
+    // menu's Theme): the label as an item's, a segmented control at its
+    // end. With the arrows on it the row is tinted, not accented (the
+    // control must stay readable), and the chosen segment has the ring.
+    '.ezco-mde-context-menu-choice': {
+        cursor: 'default',
+        // The control is 24px tall in a row whose text line is 17px: the
+        // row keeps the others' height (7px + 17px + 7px) by 3.5px less
+        // above and below.
+        'padding-top': 'calc(var(--ezco-mde-row-pad-y) - 3.5px)',
+        'padding-bottom': 'calc(var(--ezco-mde-row-pad-y) - 3.5px)',
+    },
+    '.ezco-mde-context-menu-choice:focus-within': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+    },
+    '.ezco-mde-context-menu-choice > .ezco-mde-segmented': {
+        'margin-left': 'auto',
+    },
+    // A quiet line that is not an item (the app menu's foot: the build).
+    '.ezco-mde-context-menu-note': {
+        padding: '4px var(--ezco-mde-row-pad-x) 3px',
+        'font-size': '12px',
+        'line-height': 1.3,
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'user-select': 'text',
+    },
+    // ─────────────────────────────────────────────────────────────
+    // A segmented control (ui/segmented.ts): a track, a button per
+    // choice, the chosen one raised. One look in the menu and on the
+    // settings page.
+    // ─────────────────────────────────────────────────────────────
+    '.ezco-mde-segmented': {
+        display: 'inline-flex',
+        'align-items': 'stretch',
+        gap: '2px',
+        padding: '2px',
+        'box-sizing': 'border-box',
+        height: '24px',
+        'border-radius': '6px',
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '12px',
+        flex: 'none',
+    },
+    '.ezco-mde-segment': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        gap: '4px',
+        'min-width': '28px',
+        margin: '0',
+        padding: '0 6px',
+        border: '0',
+        'border-radius': '4px',
+        background: 'transparent',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        font: 'inherit',
+        'line-height': 1,
+        cursor: 'pointer',
+        outline: 'none',
+    },
+    '.ezco-mde-segment > svg': {
+        display: 'block',
+        flex: 'none',
+    },
+    '.ezco-mde-segment:hover': {
+        color: 'var(--ezco-mde-context-menu-color)',
+    },
+    // The chosen one: the menu's surface, lifted toward white (the accent's
+    // own foreground is the theme's white in both themes), so it is the
+    // lighter of the two in dark as in light; a hairline round it.
+    '.ezco-mde-segment[aria-checked="true"]': {
+        background: 'color-mix(in srgb, var(--ezco-mde-accent-fg) 16%, var(--ezco-mde-context-menu-bg))',
+        color: 'var(--ezco-mde-context-menu-color)',
+        'box-shadow': '0 0 0 1px var(--ezco-mde-context-menu-border)',
+    },
+    '.ezco-mde-segment:focus-visible': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '1px',
+    },
+    // ─────────────────────────────────────────────────────────────
+    // The app's menu (ui/app-menu.ts): a chevron at a title bar's end, a
+    // 28×20px target, and the menu under it, the context menu's own
+    // surface at about 260px.
+    // ─────────────────────────────────────────────────────────────
+    '.ezco-mde-app-menu-button': {
+        position: 'relative',
+        'z-index': 1,
+        flex: 'none',
+        display: 'inline-flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        'box-sizing': 'border-box',
+        width: '28px',
+        height: '20px',
+        margin: '0',
+        padding: '0',
+        border: '0',
+        'border-radius': '6px',
+        background: 'transparent',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        cursor: 'pointer',
+        outline: 'none',
+        transition: 'background-color 120ms ease, color 120ms ease',
+    },
+    '.ezco-mde-app-menu-button > svg': {
+        display: 'block',
+    },
+    '.ezco-mde-app-menu-button:hover, .ezco-mde-app-menu-button[aria-expanded="true"]': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        color: 'var(--ezco-mde-context-menu-color)',
+    },
+    '.ezco-mde-app-menu-button:focus-visible': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '1px',
+    },
+    // About 260px: no narrower, and as wide as its longest row with its
+    // key needs (a row's words never wrap: "Command palette…" beside
+    // Ctrl+Shift+P is wider than ⇧⌘P leaves it on a Mac).
+    '.ezco-mde-context-menu.ezco-mde-app-menu': {
+        'min-width': '260px',
+        width: 'max-content',
+        'box-sizing': 'border-box',
+    },
+    '.ezco-mde-app-menu .ezco-mde-context-menu-item': {
+        'white-space': 'nowrap',
+    },
     '.ezco-mde-context-menu-item-icon > svg': {
         display: 'block',
     },

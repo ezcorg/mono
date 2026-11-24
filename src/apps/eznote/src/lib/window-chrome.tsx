@@ -6,47 +6,40 @@
  * `--ezco-mde-head-height`, the tabs on the floor, their names centred 15px
  * above it); this module lays what the window adds over them, on the same
  * line: at the start the room for macOS's traffic lights (drawn by the OS
- * over the page: `titleBarStyle: Overlay`), at the end the theme toggle.
+ * over the page: `titleBarStyle: Overlay`), at the end the app's menu
+ * button (the theme toggle's place until mission 10).
  * The room they take is given to the heads as the library's insets
  * (`--ezco-mde-head-inset-start/-end`), measured, so a tab never stands
  * under them (C6's stages hold).
  *
  * The row moves the window wherever a press lands on no control: the
  * heads' own surface (their insets), the panel's and the strip's empty
- * part. A tab, the field, "+" and the toggle are not handles (a tab
- * dragged is a tab pressed, never a window move).
+ * part. A tab, the field, "+" and the menu's button are not handles (a
+ * tab dragged is a tab pressed, never a window move).
  */
 import { For, onCleanup, onMount, type JSX } from "solid-js";
+import { createAppMenu, type AppMenuOptions } from "@joinezco/markdown-editor";
 
-export type ThemeMode = "light" | "system" | "dark";
+/** The theme, as the settings hold it (`appearance.theme`): the app's menu
+ *  and the settings page write it, and `App.tsx` applies it. ("system" in
+ *  what an older install stored is "auto".) */
+export type ThemeMode = "light" | "dark" | "auto";
 
-const THEME_OPTIONS: { mode: ThemeMode; glyph: string; label: string }[] = [
-  { mode: "light", glyph: "☀", label: "Light" },
-  { mode: "system", glyph: "◐", label: "System" },
-  { mode: "dark", glyph: "☾", label: "Dark" },
-];
-
-/** Light / system / dark segmented control for the title row. */
-export function ThemeToggle(props: { mode: ThemeMode; onChange: (mode: ThemeMode) => void }) {
-  return (
-    <div class="theme-toggle" role="radiogroup" aria-label="Color theme">
-      <For each={THEME_OPTIONS}>
-        {(opt) => (
-          <button
-            type="button"
-            role="radio"
-            aria-checked={props.mode === opt.mode}
-            aria-label={opt.label}
-            title={opt.label}
-            classList={{ "is-active": props.mode === opt.mode }}
-            onClick={() => props.onChange(opt.mode)}
-          >
-            <span aria-hidden="true">{opt.glyph}</span>
-          </button>
-        )}
-      </For>
-    </div>
-  );
+/**
+ * The app's menu at the row's end, where the theme toggle stood: the
+ * markdown editor's own button and menu (`createAppMenu`), mounted here.
+ * It asks for the workspace at each opening, so the row can be drawn
+ * before the vault is open. Its box in the row is App.css's (20px tall on
+ * the names' line, a press taken over 24px).
+ */
+export function AppMenuButton(props: { menu: AppMenuOptions }) {
+  let slot!: HTMLSpanElement;
+  onMount(() => {
+    const menu = createAppMenu(props.menu);
+    slot.appendChild(menu.element);
+    onCleanup(() => menu.destroy());
+  });
+  return <span class="app-menu" ref={slot} />;
 }
 
 /** Whether this page runs on macOS (the OS draws the traffic lights over
@@ -63,7 +56,7 @@ export function WindowChrome(props: { root: () => HTMLElement | undefined; start
   let end!: HTMLDivElement;
   onMount(() => {
     // The insets are the groups' widths, measured whenever they change (a
-    // control added, the toggle's font arriving): never a guess.
+    // control added, a font arriving): never a guess.
     const measure = () => {
       const root = props.root();
       if (!root) return;
@@ -172,7 +165,7 @@ export function windowHandles(
 // the row draws the window's controls: which ones and on which side as
 // GTK's `gtk-decoration-layout` says (read by the Rust side, given to the
 // page before it draws as `window.__EZNOTE_DECORATIONS__`, and again when
-// it changes). In the chrome's language: 28px wide, as tall as the toggle, the menus'
+// it changes). In the chrome's language: 28px wide, as tall as the menu's button, the menus'
 // hover tint, close in the danger colour only while pointed at; maximize
 // shows restore while the window is maximized. A tiling compositor
 // (`bare`) and the compositor's own frame (`system`) get none.
@@ -312,9 +305,9 @@ export function WindowControls(props: { controls: WindowControl[]; maximized: bo
 /**
  * eznote's title row: [`WindowChrome`] with what stands over each inset.
  * At the start the macOS lights' room (`mac`), else the window controls
- * where the mode draws them ([`drawsControls`]); at the end the theme
- * toggle, then the controls. `App.tsx` and the browser suite both render
- * this, so the suite tests what the app draws.
+ * where the mode draws them ([`drawsControls`]); at the end the app's
+ * menu button, then the controls. `App.tsx` and the browser suite both
+ * render this, so the suite tests what the app draws.
  */
 export function TitleRow(props: {
   root: () => HTMLElement | undefined;
@@ -323,8 +316,8 @@ export function TitleRow(props: {
   layout: Decorations["layout"];
   maximized: boolean;
   actions: WindowActions;
-  theme: ThemeMode;
-  onTheme: (mode: ThemeMode) => void;
+  /** What the app's menu is told (the workspace, the build). */
+  menu: AppMenuOptions;
 }) {
   const controls = () => !props.mac && drawsControls(props.decorations?.mode);
   return (
@@ -339,7 +332,7 @@ export function TitleRow(props: {
       }
       end={
         <>
-          <ThemeToggle mode={props.theme} onChange={props.onTheme} />
+          <AppMenuButton menu={props.menu} />
           {controls() && <WindowControls controls={props.layout.end} maximized={props.maximized} actions={props.actions} />}
         </>
       }

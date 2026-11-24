@@ -27,7 +27,7 @@ import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '.
 import { persistenceOf } from '../editor/extensions/filesystem'
 import { openToolbarField, type EditorTabs } from '../editor/extensions/toolbar'
 import { KEY_PATTERN, keyFor, runKeys, nativeTabKeys, type KeyPath } from '../editor/keys'
-import { settingsOf, type SettingPath } from '../editor/settings'
+import { settingsOf, type SettingPath, type SettingsStorage } from '../editor/settings'
 import { bindWorkspace, type WorkspaceTestState } from '../editor/testing'
 import { dismissPopoversWithin } from '../editor/ui/popover'
 import { createTabGroup, type TabGroup, type TabGroupInit } from './tabs'
@@ -83,8 +83,33 @@ export type WorkspaceEvent =
     /** A pane shows another tab's editor (`pane.editor` changed). */
     | { type: 'show'; pane: WorkspacePane; editor: MarkdownEditor }
 
+/**
+ * The settings, for a host of a workspace (mission 10, item 1: the theme
+ * is a setting the host applies). Every tab's editor has settings of its
+ * own over the same files; this follows the focused pane's shown editor,
+ * so a host reads, writes and listens in one place and never chases
+ * editors as tabs come and go.
+ */
+export interface WorkspaceSettings {
+    /** The value in effect (the focused pane's shown editor's; undefined
+     *  where the editors are made without settings). */
+    get: SettingsStorage['get']
+    /** Set a value (the chrome's scope by default), through the focused
+     *  pane's shown editor; the other editors read the file again at once. */
+    set: SettingsStorage['set']
+    unset: SettingsStorage['unset']
+    /** Hear every change: a choice from here, from any editor, from the
+     *  files, and the shown editor changing. */
+    subscribe(listener: () => void): () => void
+    /** The focused pane's shown editor's own settings, for what this does
+     *  not carry (its scopes, its file, its trouble). */
+    current(): SettingsStorage | null
+}
+
 export interface Workspace {
     readonly element: HTMLElement
+    /** The settings in effect, and a way to write and hear them. */
+    readonly settings: WorkspaceSettings
     panes(): readonly WorkspacePane[]
     /** The pane holding the focus, or the last one to. */
     focused(): WorkspacePane
@@ -300,6 +325,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             if (stood && strip && field) holdStrip(strip, field, stood.left)
             shownView = next
             say({ type: 'show', pane, editor: next.editor })
+            settingsChanged()
             if (hadFocus) focusInto(pane)
         }
 
@@ -399,6 +425,8 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             for (const [key, value] of Object.entries(nativeTabKeys())) settings?.setHostDefault(key as SettingPath, value as never)
         }
         bindWorkspace(editor, state)
+        // Its settings' changes, to whoever listens to the workspace's.
+        settingsOf(editor)?.subscribe(settingsChanged)
 
         // The editor to the model: a file opened however it was (the field,
         // a link, the file tree) is its tab's; one closed (deleted, the
@@ -505,6 +533,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         focusedPane = pane
         for (const p of panes) p.element.classList.toggle('is-focused', p === pane)
         say({ type: 'focus', pane })
+        settingsChanged()
     }
 
     /** The editor mounted, and its toolbar with it (Tiptap mounts a tick
@@ -514,6 +543,60 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             ? Promise.resolve()
             : new Promise<void>((resolve) => editor.on('create', () => resolve()))
         return made.then(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    }
+
+    // ==========================================================================
+    // The settings, as one (`WorkspaceSettings`)
+    // ==========================================================================
+    //
+    // Each editor's settings are a store of their own over the same files,
+    // which they watch: a choice written through one reaches the others by
+    // the watch, a moment later. So a choice made here is written through
+    // the focused pane's shown editor, kept here until it has landed
+    // (`written`: what `get` answers meanwhile, whichever editor is asked),
+    // and the other editors are told to read the files again at once
+    // rather than wait for the watch: a host that paints the theme from
+    // `get` after a tab switch would otherwise paint the old one for that
+    // moment.
+
+    const settingsListeners = new Set<() => void>()
+    const written = new Map<string, unknown>()
+    function settingsChanged() {
+        if (destroyed) return
+        for (const listener of [...settingsListeners]) listener()
+    }
+    const currentSettings = () => (panes.length ? settingsOf(current().editor) : null)
+    async function writeSetting(path: string, value: unknown, scope: Parameters<SettingsStorage['set']>[2]) {
+        const through = currentSettings()
+        if (!through) return
+        written.set(path, value)
+        settingsChanged()
+        try {
+            await through.write(path, value, scope)
+            await Promise.all(panes.flatMap((pane) => pane.editors()).map((editor) => {
+                const other = editor.isDestroyed ? null : settingsOf(editor)
+                return other && other !== through ? other.config?.reload().catch(() => {}) : undefined
+            }))
+        } finally {
+            if (written.get(path) === value) written.delete(path)
+            settingsChanged()
+        }
+    }
+    const settings: WorkspaceSettings = {
+        get: ((path: SettingPath) => {
+            const through = currentSettings()
+            // A choice that could not be written is not the setting: the
+            // editor's own answer (with its `problem`) once the write ended.
+            if (written.has(path) && written.get(path) !== undefined) return written.get(path)
+            return through?.get(path)
+        }) as SettingsStorage['get'],
+        set: (path, value, scope) => writeSetting(path, value, scope),
+        unset: (path, scope) => writeSetting(path, undefined, scope),
+        subscribe(listener) {
+            settingsListeners.add(listener)
+            return () => settingsListeners.delete(listener)
+        },
+        current: currentSettings,
     }
 
     // ==========================================================================
@@ -668,6 +751,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
 
     return {
         element: root,
+        settings,
         panes: () => panes,
         focused: () => current(),
         open: (path, opts) => void current(opts?.pane).tabs.open(path, { newTab: opts?.newTab }),
@@ -690,6 +774,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             }
             splits.destroy()
             listeners.clear()
+            settingsListeners.clear()
             root.classList.remove('ezco-mde-workspace', 'ezco-mde-workspace--window')
         },
     }

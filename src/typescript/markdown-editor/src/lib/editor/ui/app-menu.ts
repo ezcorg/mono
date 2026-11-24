@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * The app's menu (mission 10, item 1): a chevron at the end of a host's
+ * title bar, where the theme switch stood, and the menu under it. One
+ * implementation both hosts mount (the demo, eznote): plain DOM, built on
+ * the chrome's own menu (`ContextMenu`: the icon column, the key at a
+ * row's end) in the chrome's own popover.
+ *
+ * What is in it, and why (the maintainer asked for the theme moved into a
+ * menu, and for what else belongs there):
+ *
+ * - **Theme**: light, dark, auto, as a segmented control in the row.
+ *   Choosing does not close the menu (the change is seen behind it).
+ * - **Hide side panel / Show side panel**: the panel must be findable
+ *   when it is hidden; the row's words say what a press does.
+ * - **Command palette…**: the palette is the way to everything else, and
+ *   nothing on screen says it exists.
+ * - **Keyboard shortcuts** and **Settings…**: the settings page (at its
+ *   Shortcuts section, or where it was left).
+ * - a quiet last line: which build this is.
+ *
+ * Left out on purpose: a new note or tab (the "+" is beside it), splits,
+ * the comments panel, export and import (the palette's), help links,
+ * updates.
+ *
+ * The theme is a setting (`appearance.theme`), written here to the
+ * chrome's scope. **The host applies it**: this module sets no
+ * `data-theme` and themes no code block; a host hears the setting
+ * (`workspace.settings`, or `settingsOf(editor)`) and does what its window
+ * needs.
+ */
+import type { Editor } from '@tiptap/core'
+import { StyleModule } from 'style-mod'
+import { styleModule } from '../styles'
+import { keyFor, keyLabel, type KeyPath } from '../keys'
+import { settingsOf, type SettingsStorage } from '../settings'
+import { railFor, sidePanelShown } from '../extensions/rail'
+import { openToolbarField } from '../extensions/toolbar'
+import type { Workspace } from '../../workspace/workspace'
+import { ContextMenu, type ContextMenuEntry } from './context-menu'
+import { MENU_ICONS } from './icons'
+import { menuPopover, type Popover } from './popover'
+
+/** The theme's three choices, in the order the control shows them. */
+export type ThemeChoice = 'light' | 'dark' | 'auto'
+export const THEME_CHOICES: readonly { value: ThemeChoice; label: string; icon: string }[] = [
+    { value: 'light', label: 'Light', icon: MENU_ICONS.sun },
+    { value: 'dark', label: 'Dark', icon: MENU_ICONS.moon },
+    { value: 'auto', label: 'Auto', icon: MENU_ICONS.auto },
+]
+
+export interface AppMenuOptions {
+    /** The host's workspace, when it has one. A function: a host may draw
+     *  its title bar before the workspace is made (eznote opens its vault
+     *  first), and the menu asks at each opening. */
+    workspace?: () => Workspace | null | undefined
+    /** The editor the menu acts on, for a host without a workspace (with
+     *  one: the focused pane's shown editor). */
+    editor?: () => Editor | null | undefined
+    /** The menu's last line: the app and its version ("eznote 0.1.0"),
+     *  from the host's own package at build time. None: no line. */
+    about?: string
+    /** Open the settings page (at a section, by its id). The host's, when
+     *  it shows the page some other way; by default the workspace's
+     *  `openSettings`, else the editor's `showSettingsPage`. */
+    openSettings?: (section?: string) => void
+}
+
+export interface AppMenu {
+    /** The button: put it where the menu belongs (a title bar's end). */
+    readonly element: HTMLButtonElement
+    /** Open the menu (its first row focused), as a press does. */
+    open(): void
+    close(): void
+    destroy(): void
+}
+
+/** How far under the button the menu hangs. */
+const MENU_GAP = 6
+
+export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
+    // The button can stand in a page before any editor has mounted the
+    // chrome's styles (a host's title bar drawn first).
+    if (typeof document !== 'undefined') StyleModule.mount(document, styleModule)
+
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'ezco-mde-app-menu-button'
+    button.setAttribute('aria-haspopup', 'menu')
+    button.setAttribute('aria-expanded', 'false')
+    button.setAttribute('aria-label', 'Menu')
+    button.title = 'Menu'
+    button.innerHTML = MENU_ICONS.chevronDown
+
+    let popup: Popover | null = null
+    let menu: ContextMenu | null = null
+
+    const workspace = () => options.workspace?.() ?? null
+    /** The editor the rows act on: the focused pane's shown one. */
+    const editor = (): Editor | null => {
+        const ws = workspace()
+        const current = ws ? ws.focused().editor : options.editor?.() ?? null
+        return current && !current.isDestroyed ? current : null
+    }
+    /** The settings read and written: the workspace's (one for all its
+     *  editors), else the editor's own. */
+    const settings = (): Pick<SettingsStorage, 'get' | 'set'> | null => workspace()?.settings ?? (editor() ? settingsOf(editor()!) : null)
+    const key = (path: KeyPath) => {
+        const current = editor()
+        return current ? keyLabel(keyFor(current, path)) || undefined : undefined
+    }
+
+    function entries(): ContextMenuEntry[] {
+        const current = editor()
+        const store = settings()
+        const rows: ContextMenuEntry[] = []
+        // ---- The theme: what the button replaced. Only where there are
+        // settings to keep it in.
+        if (store) {
+            rows.push({
+                type: 'choice',
+                label: 'Theme',
+                icon: MENU_ICONS.auto,
+                options: THEME_CHOICES,
+                value: (store.get('appearance.theme') as ThemeChoice | undefined) ?? 'auto',
+                // Written, not applied: the host hears it. The menu stays.
+                onChoose: (value) => void store.set('appearance.theme', value as ThemeChoice),
+            })
+        }
+        // ---- What stands around the note.
+        if (current && railFor(current)) {
+            if (rows.length) rows.push({ type: 'separator' })
+            rows.push({
+                label: sidePanelShown(current) ? 'Hide side panel' : 'Show side panel',
+                icon: MENU_ICONS.sidebar,
+                shortcut: key('keys.sidePanel'),
+                onSelect: () => {
+                    close()
+                    current.commands.toggleSidePanel()
+                },
+            })
+            // TODO (mission 10, item 4): "Show tabs in side panel" / "Show
+            // tabs in top bar" here, writing `layout.tabs`, once the tabs
+            // can stand in the side panel. Not before: a row that does
+            // nothing is worse than none.
+        }
+        // ---- The ways on: the palette, the shortcuts, the settings.
+        const ways: ContextMenuEntry[] = []
+        if (current) {
+            ways.push({
+                label: 'Command palette…',
+                icon: MENU_ICONS.command,
+                shortcut: key('keys.commands'),
+                onSelect: () => {
+                    close()
+                    // Once the press that chose the row is over: the
+                    // toolbar takes a click outside its field for "put the
+                    // field back", and this press is still on its way up.
+                    setTimeout(() => {
+                        if (!current.isDestroyed) openToolbarField(current, '>')
+                    }, 0)
+                },
+            })
+        }
+        const openSettings = settingsOpener()
+        if (openSettings) {
+            ways.push({
+                label: 'Keyboard shortcuts',
+                icon: MENU_ICONS.keyboard,
+                onSelect: () => {
+                    close()
+                    openSettings('shortcuts')
+                },
+            })
+            ways.push({
+                label: 'Settings…',
+                icon: MENU_ICONS.gear,
+                shortcut: key('keys.settings'),
+                onSelect: () => {
+                    close()
+                    openSettings()
+                },
+            })
+        }
+        if (ways.length) {
+            if (rows.length) rows.push({ type: 'separator' })
+            rows.push(...ways)
+        }
+        // ---- Which build this is: the first question of a report.
+        if (options.about) {
+            if (rows.length) rows.push({ type: 'separator' })
+            rows.push({ type: 'note', text: options.about })
+        }
+        return rows
+    }
+
+    /** How the settings page opens here, or null where it cannot. */
+    function settingsOpener(): ((section?: string) => void) | null {
+        if (options.openSettings) return options.openSettings
+        const ws = workspace() as (Workspace & { openSettings?: (section?: string) => void }) | null
+        if (ws?.openSettings) return (section) => ws.openSettings!(section)
+        const current = editor()
+        const show = current && (current.commands as unknown as Record<string, ((section?: string) => boolean) | undefined>).showSettingsPage
+        return show ? (section) => void show(section) : null
+    }
+
+    function open() {
+        if (popup) return
+        const rows = entries()
+        if (!rows.length) return
+        menu = new ContextMenu({
+            className: 'ezco-mde-app-menu',
+            items: rows,
+            // Escape, and Tab: the menu goes and the button has the focus
+            // (from where Tab moves on).
+            onClose: () => close(true),
+        })
+        menu.dom.setAttribute('aria-label', 'Menu')
+        button.setAttribute('aria-expanded', 'true')
+        popup = menuPopover(button, menu, {
+            // Under the button, their right edges together; kept inside
+            // the window by the popover (a narrow window moves it left).
+            placement: 'bottom-end',
+            offset: [0, MENU_GAP],
+            onHide: () => {
+                popup = null
+                menu = null
+                button.setAttribute('aria-expanded', 'false')
+            },
+        })
+    }
+
+    function close(refocus = false) {
+        const had = popup
+        if (!had) return
+        // The focus back to the button before the menu's rows go (a focus
+        // left on a removed row falls to the page's body).
+        if (refocus || had.dom.contains(document.activeElement)) button.focus()
+        had.hide()
+    }
+
+    // A press, Enter and Space are the button's click; ↓ opens it too.
+    // (The press's `mousedown` keeps the focus where it was: in a note,
+    // the selection stays drawn while the menu is up.)
+    button.addEventListener('mousedown', (event) => event.preventDefault())
+    // Not a handle of the host's window, whatever it listens for.
+    button.addEventListener('dblclick', (event) => event.stopPropagation())
+    button.addEventListener('click', () => {
+        if (popup) close(true)
+        else open()
+    })
+    button.addEventListener('keydown', (event) => {
+        if (event.key !== 'ArrowDown' || popup) return
+        event.preventDefault()
+        open()
+    })
+
+    return {
+        element: button,
+        open,
+        close: () => close(),
+        destroy() {
+            popup?.destroy()
+            popup = null
+            menu = null
+            button.remove()
+        },
+    }
+}

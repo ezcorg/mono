@@ -199,54 +199,15 @@
   max-width: none;
 }
 
-/* Light / system / dark segmented control in the titlebar. Colours derive
-   from the window's themed `currentColor` / `--ezco-mde-bg` so it reads on
-   both surfaces. */
-.theme-toggle {
+/* The app's menu button (the library's, `createAppMenu`) at the title
+   bar's end, where the theme switch stood: its slot only; the button's
+   own look is the library's. */
+.mac-titlebar-menu {
   position: relative;
   z-index: 1;
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px;
-  height: 28px;
-  box-sizing: border-box;
-  border-radius: 7px;
-  background: rgba(127, 127, 127, 0.16);
-}
-
-.theme-toggle button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: currentColor;
-  opacity: 0.5;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  outline: none;
-  transition: background-color 120ms ease, opacity 120ms ease;
-}
-
-.theme-toggle button:hover {
-  opacity: 0.85;
-}
-
-.theme-toggle button:focus-visible {
-  outline: 2px solid var(--ezco-mde-link-color, #5861ff);
-  outline-offset: 1px;
-}
-
-.theme-toggle button.is-active {
-  background: var(--ezco-mde-bg, #fff);
-  opacity: 1;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 
 /* The toolbar is the library's default floating, auto-hiding pill — it
@@ -398,7 +359,7 @@
 
 /* Tabs and splits (`?tabs`): the title bar is the top panes' heads, on
    the window's white (the note's surface): the traffic lights stand before
-   the tabs of the pane at the top's start, the theme switch where the
+   the tabs of the pane at the top's start, the menu's button where the
    single editor has it, after the tabs of the pane at the top's end. The
    bar itself only holds the two, over the heads, and lets every other
    press through to the tabs. The panes say which of the workspace's edges
@@ -412,12 +373,12 @@
   pointer-events: none;
 }
 .mac-window--tabs > .mac-titlebar > .mac-lights,
-.mac-window--tabs > .mac-titlebar > .theme-toggle {
+.mac-window--tabs > .mac-titlebar > .mac-titlebar-menu {
   pointer-events: auto;
 }
-/* The heads keep room for the lights and the switch: the library's insets
+/* The heads keep room for the lights and the menu's button: the library's insets
    (`--ezco-mde-head-inset-*`, added to the head's own 8px). The tabs'
-   names on the lights' and the switch's centre line (m8 C2): in
+   names on the lights' and the button's centre line (m8 C2): in
    `chrome: 'window'` they are centred 15px above the head's bottom edge,
    and the controls stand where the single editor has them, centred 20px
    down the bar, so the heads are 35px tall (the bar, 40px and
@@ -426,9 +387,8 @@
   --ezco-mde-head-height: 35px;
   /* The bar's 14px, three lights of 12px 8px apart, 14px clear: 80px. */
   --ezco-mde-head-inset-start: 72px;
-  /* The theme switch's width (--mac-toggle-width), the bar's 14px, 12px
-     clear: the switch's width and 26px. */
-  --ezco-mde-head-inset-end: calc(var(--mac-toggle-width, 80px) + 18px);
+  /* The menu button's width (28px), the bar's 14px, 12px clear of it. */
+  --ezco-mde-head-inset-end: calc(28px + 18px);
 }
 
 .mac-workspace {

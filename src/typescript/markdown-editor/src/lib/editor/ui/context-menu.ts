@@ -19,6 +19,7 @@
  *   whatever popover host you're using (Tippy, native popover, etc.).
  */
 import { CHEVRON_RIGHT_ICON } from './icons'
+import { segmented, type Segmented, type SegmentedOption } from './segmented'
 
 export interface ContextMenuItem {
     label: string
@@ -46,11 +47,36 @@ export interface ContextMenuSeparator {
     type: 'separator'
 }
 
-export type ContextMenuEntry = ContextMenuItem | ContextMenuSeparator
+/**
+ * A row that holds one of a few choices as a segmented control at its end
+ * (the app menu's Theme: light, dark, auto), each a `menuitemradio`. ↑/↓
+ * reach the row as any other (the focus is the chosen segment's); ←/→
+ * move the choice and apply it at once; a press on a segment chooses it.
+ * Choosing never closes the menu: the owner sees the change behind it.
+ */
+export interface ContextMenuChoice {
+    type: 'choice'
+    label: string
+    icon?: string
+    options: readonly SegmentedOption<string>[]
+    value: string
+    onChoose: (value: string) => void
+}
+
+/** A quiet line of words, not an item: nothing focuses or presses it (the
+ *  app menu's foot, which says the build). */
+export interface ContextMenuNote {
+    type: 'note'
+    text: string
+}
+
+export type ContextMenuEntry = ContextMenuItem | ContextMenuSeparator | ContextMenuChoice | ContextMenuNote
 
 export const isSeparator = (entry: ContextMenuEntry): entry is ContextMenuSeparator => 'type' in entry && entry.type === 'separator'
-/** An entry that is an item (not a separator). */
-export const isItem = (entry: ContextMenuEntry): entry is ContextMenuItem => !isSeparator(entry)
+const isChoice = (entry: ContextMenuEntry): entry is ContextMenuChoice => 'type' in entry && entry.type === 'choice'
+const isNote = (entry: ContextMenuEntry): entry is ContextMenuNote => 'type' in entry && entry.type === 'note'
+/** An entry that is an item (not a separator, a choice or a note). */
+export const isItem = (entry: ContextMenuEntry): entry is ContextMenuItem => !('type' in entry)
 
 /**
  * `items` in sections, a separator between one section and the next: the
@@ -100,8 +126,11 @@ const SUBMENU_PADDING = 8
 export class ContextMenu {
     public readonly dom: HTMLDivElement
     private readonly options: ContextMenuOptions
+    /** What the arrows move through: the items, and the choice rows (each
+     *  as an item with no action, its control in `choices`). */
     private readonly items: ContextMenuItem[] = []
-    private readonly itemButtons: HTMLButtonElement[] = []
+    private readonly itemButtons: (HTMLButtonElement | HTMLElement)[] = []
+    private readonly choices = new Map<number, Segmented<string>>()
     private focusedIndex = 0
     private readonly onKeyDown: (e: KeyboardEvent) => void
     private docListenerAttached = false
@@ -183,6 +212,17 @@ export class ContextMenu {
                 line.className = 'ezco-mde-context-menu-separator'
                 line.setAttribute('role', 'separator')
                 root.appendChild(line)
+                return
+            }
+            if (isNote(entry)) {
+                const note = document.createElement('div')
+                note.className = 'ezco-mde-context-menu-note'
+                note.textContent = entry.text
+                root.appendChild(note)
+                return
+            }
+            if (isChoice(entry)) {
+                root.appendChild(this.buildChoice(entry))
                 return
             }
             const item = entry
@@ -311,6 +351,48 @@ export class ContextMenu {
         }
 
         return root
+    }
+
+    /** A choice row: its glyph and label as an item's, a segmented control
+     *  at its end. The row is a stop of the arrows like an item; what holds
+     *  the focus there is the chosen segment (a `menuitemradio`), so a
+     *  screen reader says the choice, and the row is tinted, not accented
+     *  (`:focus-within`, styles.ts): the control must stay readable. */
+    private buildChoice(entry: ContextMenuChoice): HTMLElement {
+        const index = this.itemButtons.length
+        this.items.push({ label: entry.label })
+        const row = document.createElement('div')
+        row.className = 'ezco-mde-context-menu-item ezco-mde-context-menu-choice'
+        row.setAttribute('role', 'group')
+        row.setAttribute('aria-label', entry.label)
+        if (entry.icon !== undefined) {
+            const icon = document.createElement('span')
+            icon.className = 'ezco-mde-context-menu-item-icon'
+            if (entry.icon.startsWith('<svg')) icon.innerHTML = entry.icon
+            else icon.textContent = entry.icon
+            row.appendChild(icon)
+        }
+        row.append(entry.label)
+        const control = segmented({ options: entry.options, value: entry.value, label: entry.label, role: 'menuitemradio', onChoose: entry.onChoose })
+        row.appendChild(control.element)
+        this.choices.set(index, control)
+        // Pointed at, the row is the arrows' place (as an item is); a
+        // press on a segment chooses and leaves the focus on it.
+        row.addEventListener('mousemove', () => {
+            if (this.pointedAt === index) return
+            this.pointedAt = index
+            if (!row.contains(document.activeElement)) this.setFocus(index)
+            this.closeSoon()
+        })
+        row.addEventListener('mouseleave', () => {
+            if (this.pointedAt === index) this.pointedAt = -1
+        })
+        row.addEventListener('mousedown', (e) => e.preventDefault())
+        row.addEventListener('focusin', () => {
+            this.focusedIndex = index
+        })
+        this.itemButtons.push(row)
+        return row
     }
 
     // ==========================================================================
@@ -466,6 +548,22 @@ export class ContextMenu {
             return
         }
         const focused = this.items[this.focusedIndex]
+        // On a choice row ←/→ move the choice, applied at once; Enter and
+        // Space have nothing more to do there (and must not reach the page).
+        const choice = this.choices.get(this.focusedIndex)
+        if (choice && this.itemButtons[this.focusedIndex].contains(document.activeElement)) {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                e.preventDefault()
+                e.stopPropagation()
+                choice.step(e.key === 'ArrowRight' ? 1 : -1)
+                return
+            }
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                e.stopPropagation()
+                return
+            }
+        }
         switch (e.key) {
             case 'ArrowDown':
                 e.preventDefault()
@@ -538,7 +636,7 @@ export class ContextMenu {
         let index = this.focusedIndex
         for (let step = 0; step < this.itemButtons.length; step++) {
             index = (index + delta + this.itemButtons.length) % this.itemButtons.length
-            if (!this.itemButtons[index].disabled) {
+            if (!this.disabledAt(index)) {
                 this.setFocus(index)
                 return
             }
@@ -547,20 +645,31 @@ export class ContextMenu {
 
     private setFocus(index: number): void {
         if (index < 0 || index >= this.itemButtons.length) return
-        this.itemButtons[this.focusedIndex]?.setAttribute('tabindex', '-1')
+        // A choice row's stop is its chosen segment (the control keeps its
+        // own tab index).
+        if (!this.choices.has(this.focusedIndex)) this.itemButtons[this.focusedIndex]?.setAttribute('tabindex', '-1')
         this.focusedIndex = index
+        const choice = this.choices.get(index)
+        if (choice) {
+            choice.chosen().focus()
+            return
+        }
         const target = this.itemButtons[index]
         target.setAttribute('tabindex', '0')
         target.focus()
     }
 
     private firstEnabledIndex(): number {
-        return this.itemButtons.findIndex((b) => !b.disabled)
+        return this.itemButtons.findIndex((_, i) => !this.disabledAt(i))
+    }
+
+    private disabledAt(index: number): boolean {
+        return (this.itemButtons[index] as HTMLButtonElement | undefined)?.disabled === true
     }
 
     private lastEnabledIndex(): number {
         for (let i = this.itemButtons.length - 1; i >= 0; i--) {
-            if (!this.itemButtons[i].disabled) return i
+            if (!this.disabledAt(i)) return i
         }
         return -1
     }

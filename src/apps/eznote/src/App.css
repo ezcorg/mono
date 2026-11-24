@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* ──────────────────────────────────────────────────────────────
    eznote — the markdown-editor as a full-window Markdown scratch pad.
-   The chrome (titlebar with the file-search toolbar + theme toggle)
+   The chrome (titlebar with the file-search toolbar + the app's menu)
    mirrors the library demo's "custom" variant, adapted to fill the
    native Tauri window rather than a simulated floating card.
    ────────────────────────────────────────────────────────────── */
@@ -58,7 +58,7 @@ body {
    The title row (m8 D2): the top panes' heads are the window's title
    bar, as in the markdown editor's demo (`chrome: 'window'`). Their
    names are centred 15px above the heads' floor; the row's own parts
-   (the macOS lights' room, the theme toggle) are laid over the heads'
+   (the macOS lights' room, the app's menu button) are laid over the heads'
    insets and centred on the same line: 20px down, so the heads are 35px
    tall (the library's rule: controls centred C px down, heads C + 15px).
    The macOS lights are tuned to that line (`trafficLightPosition`, below).
@@ -96,7 +96,7 @@ body {
 .window-chrome-end > * {
   pointer-events: auto;
 }
-/* The end: the toggle, 14px from the window's edge and 4px (with the
+/* The end: the menu's button, 14px from the window's edge and 4px (with the
    head's own 8px, 12px) clear of the strip's end. */
 .window-chrome-end {
   padding: 0 14px 0 4px;
@@ -119,8 +119,8 @@ body {
 }
 
 /* The window's controls (Linux, `client` and `plain`: m8 D4), as GTK's
-   decoration layout places them: 28px wide and as tall as the theme
-   toggle, sized from the row as it is (on the names' line, the row's gap
+   decoration layout places them: 28px wide and as tall as the menu's
+   button, sized from the row as it is (on the names' line, the row's gap
    clear of its bottom border: m100 H2), rounded as it is; the menus'
    hover tint, close in the danger colour only while pointed at. Their
    group takes no press of its own (a gap between two is a handle). */
@@ -190,80 +190,35 @@ body {
 }
 
 /* ──────────────────────────────────────────────────────────────
-   Theme toggle (light / system / dark). Colours derive from the
-   window's themed currentColor / --ezco-mde-bg so it reads on both
-   surfaces.
+   The app's menu button (the markdown editor's `createAppMenu`: a
+   chevron, 28px wide, the theme toggle's place until mission 10). Its
+   look is the library's; its box in the row is set here.
 
    Its height comes from the row, never from its content: it stands on
    the names' line, 15px above the row's floor, and reaches down to the
    row's gap above the 1px bottom border, so it is twice (15px - 1px -
-   the gap) tall (20px) and its buttons fill it, whatever the font or
-   the scale (title-row.browser.tsx measures it). The gap above is
-   larger (10px): the line is below the row's middle, and names, lights
-   and toggle stay on one line.
+   the gap) tall (20px), whatever the font or the scale
+   (title-row.browser.tsx measures it). The gap above is larger (10px):
+   the line is below the row's middle, and names, lights and button stay
+   on one line.
    ────────────────────────────────────────────────────────────── */
-.theme-toggle {
+.app-menu {
   position: relative;
   z-index: 1;
   flex: none;
   display: flex;
-  align-items: stretch;
-  gap: 2px;
-  padding: 2px;
-  height: calc(2 * (15px - 1px - var(--eznote-row-gap)));
-  box-sizing: border-box;
-  border-radius: 6px;
-  background: rgba(127, 127, 127, 0.16);
-}
-
-.theme-toggle button {
-  display: flex;
   align-items: center;
-  justify-content: center;
-  width: 24px;
-  /* As tall as the toggle inside its padding, whatever the glyph's font
-     says: a taller face overflows its button (not clipped: the button's
-     press area reaches past its box, below), it does not grow the row. */
-  height: auto;
-  min-height: 0;
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: currentColor;
-  opacity: 0.5;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  outline: none;
-  transition: background-color 120ms ease, opacity 120ms ease;
 }
-
-/* As the window controls: the buttons are drawn 16px tall inside the
-   toggle's 20px, and take a press over 24px (4px past the box above and
-   below, over the toggle's padding and the row's gap, invisibly). */
-.theme-toggle button {
-  position: relative;
+.app-menu > .ezco-mde-app-menu-button {
+  height: calc(2 * (15px - 1px - var(--eznote-row-gap)));
 }
-.theme-toggle button::after {
+/* As the window controls: drawn 20px tall, a press is taken over 24px
+   (2px past the box above and below, over the row's gap, invisibly:
+   m100 H5). */
+.app-menu > .ezco-mde-app-menu-button::after {
   content: "";
   position: absolute;
-  inset: -4px 0;
-}
-
-.theme-toggle button:hover {
-  opacity: 0.85;
-}
-
-.theme-toggle button:focus-visible {
-  outline: 2px solid var(--ezco-mde-link-color, #5861ff);
-  outline-offset: 1px;
-}
-
-.theme-toggle button.is-active {
-  background: var(--ezco-mde-bg, #fff);
-  opacity: 1;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  inset: -2px 0;
 }
 
 /* ──────────────────────────────────────────────────────────────
