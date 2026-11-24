@@ -2032,6 +2032,50 @@ export const styleModule: StyleModule = new StyleModule({
         'align-self': 'center',
         flex: 'none',
     },
+    // ── The bar with the tabs in the side panel (`layout.tabs: side`,
+    // m10 item 4; workspace.ts sets `is-side-tabs` on a pane whose tabs
+    // are listed in its panel) ──
+    // The bar draws the shown tab's field alone. A lone tab's outline
+    // there read as a strip with its other tabs missing, so at rest the
+    // field is the note's name on the bar, in the same place and box (the
+    // hairline and surface are transparent, nothing moves); pressed, it
+    // is the tab the list of files hangs from, as ever.
+    [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head .cm-toolbar-strip > .cm-toolbar-input-container:not(:focus-within)`]: {
+        'border-color': 'transparent',
+        background: 'transparent',
+    },
+    // The panel that lists the tabs stands at the pane's start edge, as a
+    // window's sidebar does, not against the note's column: the row's
+    // spare room goes between the panel and the note instead of before
+    // the panel (two auto margins share it as the centring did, so the
+    // note stays exactly where it was). Beside a file shown as code the
+    // rail is at the pane's edge already, so the list is in one place
+    // whichever tab is shown; centred with the note, it stepped sideways
+    // between a note's tab and a code file's.
+    '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs .ezco-mde-content > .ezco-mde-rail': {
+        'margin-inline-end': 'auto',
+    },
+    '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs .ezco-mde-content::after': {
+        'margin-inline-start': 'auto',
+    },
+    // And the bar's field begins where the panel ends: the side panel's
+    // button over the panel, the note's name over the note. The list the
+    // field opens (a new tab asks what to open at once) then hangs over
+    // the note, never over the tabs it was opened from. The start slot is
+    // as wide as the panel less what the head keeps before it (its 8px,
+    // a host's inset on the window's first pane, a split's 6px) and 4px
+    // of the 12px the slot's margin and the head's gap put after it, so
+    // the field's hairline stands 8px past the panel's edge.
+    [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
+        'box-sizing': 'border-box',
+        'min-width': 'calc(var(--ezco-mde-rail-width) - 4px - var(--ezco-mde-side-tabs-before, 8px))',
+    },
+    [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs[data-edges~="top"][data-edges~="start"] > .ezco-mde-pane-head > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
+        '--ezco-mde-side-tabs-before': 'calc(8px + var(--ezco-mde-head-inset-start, 0px))',
+    },
+    [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs:not([data-edges~="start"]) > .ezco-mde-pane-head > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
+        '--ezco-mde-side-tabs-before': '14px',
+    },
     '.ezco-mde-workspace .ezco-mde-pane-body': {
         'container-type': 'inline-size',
         'container-name': 'ezco-mde-pane',
@@ -6133,6 +6177,230 @@ export const styleModule: StyleModule = new StyleModule({
         'overflow-wrap': 'anywhere',
     },
     '.ezco-mde-files-status:empty': {
+        display: 'none',
+    },
+    // ─────────────────────────────────────────────────────────────
+    // Tabs in the side panel (workspace/side-tabs.ts, m10 item 4): a
+    // pane's tabs as a list, the first section of its rail, with
+    // `layout.tabs: side`. Of the file tree's family: the chrome's face at
+    // 13px, the `--ezco-mde-row-*` corner and side padding, the menus'
+    // hover tint, the accent's inset ring for the keyboard's focus, and
+    // the shown tab filled as the tree fills the open file. A row is 28px
+    // (a tab is pressed more often than a file: a fixed, even target), its
+    // icon in a 16px column, and at its end one 16px slot that holds the
+    // dirty dot or the ×, never both.
+    // ─────────────────────────────────────────────────────────────
+    '.ezco-mde-side-tabs': {
+        'box-sizing': 'border-box',
+        width: 'var(--ezco-mde-rail-width)',
+        display: 'flex',
+        'flex-direction': 'column',
+        // It keeps its place at the rail's top while a long outline or
+        // tree scrolls under it: the tabs are always at hand.
+        position: 'sticky',
+        top: 0,
+        'z-index': 2,
+        background: 'var(--ezco-mde-bg)',
+        // At most 40% of the panel, so the outline and the files keep
+        // their room, but never under five rows and "New tab" where the
+        // panel has that much (6 x 28px, their 1px gaps, the insets).
+        'max-height': 'max(calc(var(--ezco-mde-rail-height, 100vh) * 0.4), min(var(--ezco-mde-rail-height, 100vh), 181px))',
+        // The outline's and the tree's sides (the three share the rail:
+        // their rows' fills start and end at one place).
+        padding: 'var(--ezco-mde-row-inset) 0 var(--ezco-mde-row-inset) 0.7rem',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        'line-height': 1.3,
+        color: 'var(--ezco-mde-fg)',
+        'user-select': 'none',
+        // Drawn while the tab before is being hidden and the tab shown is
+        // not mounted yet (a tab just made: workspace.ts moves the list to
+        // its rail a tick later), so the list never blinks at a switch.
+        visibility: 'visible',
+    },
+    // A hairline under it when the outline or the files follow, as
+    // between those two.
+    '.ezco-mde-side-tabs:has(~ :not([hidden], .ezco-mde-sidebar--empty))': {
+        'border-bottom': '1px solid var(--ezco-mde-divider)',
+    },
+    // In the narrow pane's drawer: the drawer's width and surface.
+    '.ezco-mde-rail.is-peek > .ezco-mde-side-tabs': {
+        width: 'auto',
+        'min-width': 0,
+        background: 'var(--ezco-mde-context-menu-bg)',
+    },
+    // What scrolls: the rows alone ("New tab" stays under them).
+    '.ezco-mde-side-tabs-list': {
+        position: 'relative',
+        flex: '0 1 auto',
+        'min-height': 0,
+        'overflow-x': 'hidden',
+        'overflow-y': 'auto',
+        'overscroll-behavior': 'contain',
+        'scrollbar-width': 'thin',
+        'scrollbar-color': 'color-mix(in srgb, var(--ezco-mde-fg) 24%, transparent) transparent',
+        display: 'flex',
+        'flex-direction': 'column',
+        gap: '1px',
+    },
+    // An end with rows past it fades (side-tabs.ts marks it), as the
+    // strip's ends do.
+    '.ezco-mde-side-tabs-list.has-more-above': {
+        'mask-image': 'linear-gradient(to bottom, transparent, currentColor 16px)',
+    },
+    '.ezco-mde-side-tabs-list.has-more-below': {
+        'mask-image': 'linear-gradient(to top, transparent, currentColor 16px)',
+    },
+    '.ezco-mde-side-tabs-list.has-more-above.has-more-below': {
+        'mask-image': 'linear-gradient(to bottom, transparent, currentColor 16px, currentColor calc(100% - 16px), transparent)',
+    },
+    '.ezco-mde-side-tabs-row, .ezco-mde-side-tabs-new': {
+        'box-sizing': 'border-box',
+        flex: 'none',
+        height: '28px',
+        display: 'flex',
+        'align-items': 'center',
+        gap: '6px',
+        'min-width': 0,
+        padding: '0 var(--ezco-mde-row-pad-x)',
+        'border-radius': 'var(--ezco-mde-row-radius)',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'white-space': 'nowrap',
+        cursor: 'pointer',
+        outline: 'none',
+    },
+    // "New tab" is a button: the row's box, nothing of a button's own.
+    '.ezco-mde-side-tabs-new': {
+        width: '100%',
+        margin: '1px 0 0',
+        border: 0,
+        background: 'transparent',
+        font: 'inherit',
+        'text-align': 'start',
+    },
+    '.ezco-mde-side-tabs-row:hover, .ezco-mde-side-tabs-new:hover': {
+        color: 'var(--ezco-mde-fg)',
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+    },
+    '.ezco-mde-side-tabs-row:focus-visible, .ezco-mde-side-tabs-new:focus-visible': {
+        color: 'var(--ezco-mde-fg)',
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-accent)',
+    },
+    // The shown tab: the panel's one "current" (the tree's open file).
+    '.ezco-mde-side-tabs-row[aria-selected="true"]': {
+        color: 'var(--ezco-mde-accent-fg)',
+        background: 'var(--ezco-mde-accent)',
+    },
+    '.ezco-mde-side-tabs-row[aria-selected="true"]:focus-visible': {
+        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-accent), inset 0 0 0 3px var(--ezco-mde-accent-fg)',
+    },
+    // The icon column: the file's glyph in its colour (the icon font), or
+    // a drawn mark ("New tab"'s plus, a tab that is no file).
+    '.ezco-mde-side-tabs-icon': {
+        flex: 'none',
+        width: '16px',
+        height: '16px',
+        display: 'inline-flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        'font-family': 'var(--cm-icon-font-family)',
+        'font-size': '15px',
+        'line-height': 1,
+        color: 'var(--ezco-mde-side-tabs-icon-color, var(--ezco-mde-context-menu-item-color-muted))',
+    },
+    '.ezco-mde-side-tabs-icon > svg, .ezco-mde-side-tabs-end svg': {
+        display: 'block',
+        width: '16px',
+        height: '16px',
+    },
+    '.ezco-mde-side-tabs-row[aria-selected="true"] > .ezco-mde-side-tabs-icon': {
+        color: 'var(--ezco-mde-accent-fg)',
+    },
+    '.ezco-mde-side-tabs-new > .ezco-mde-side-tabs-icon': {
+        color: 'inherit',
+    },
+    // The name never wraps and never widens the panel: an ellipsis.
+    '.ezco-mde-side-tabs-name': {
+        flex: '0 1 auto',
+        'min-width': 0,
+        overflow: 'hidden',
+        'text-overflow': 'ellipsis',
+    },
+    // The folder of a name two tabs share, after it and quieter; it gives
+    // way before the name does.
+    '.ezco-mde-side-tabs-folder': {
+        flex: '0 1000 auto',
+        'min-width': 0,
+        overflow: 'hidden',
+        'text-overflow': 'ellipsis',
+        'font-size': '12px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-side-tabs-folder[hidden]': {
+        display: 'none',
+    },
+    '.ezco-mde-side-tabs-row[aria-selected="true"] > .ezco-mde-side-tabs-folder': {
+        color: 'color-mix(in srgb, var(--ezco-mde-accent-fg) 72%, transparent)',
+    },
+    // The slot at the row's end: the dot (unsaved edits) and the ×, one
+    // in the other's place. The × shows on the row pointed at, focused or
+    // shown; a shown tab with unsaved edits keeps its dot until pointed
+    // at, or the tab being written in would never show one.
+    '.ezco-mde-side-tabs-end': {
+        flex: 'none',
+        'margin-inline-start': 'auto',
+        width: '16px',
+        height: '16px',
+        display: 'grid',
+        'place-items': 'center',
+    },
+    '.ezco-mde-side-tabs-dot, .ezco-mde-side-tabs-close': {
+        'grid-area': '1 / 1',
+        display: 'none',
+        'place-items': 'center',
+    },
+    // (A 20px target around the 16px mark, over the slot's edges.)
+    '.ezco-mde-side-tabs-close': {
+        width: '20px',
+        height: '20px',
+        margin: '-2px',
+        'border-radius': 'var(--ezco-mde-row-radius)',
+        transition: 'background-color 120ms ease-out',
+    },
+    '.ezco-mde-side-tabs-close:hover': {
+        background: 'color-mix(in srgb, currentColor 16%, transparent)',
+    },
+    '.ezco-mde-side-tabs-row.is-dirty .ezco-mde-side-tabs-dot': {
+        display: 'grid',
+    },
+    '.ezco-mde-side-tabs-row:hover .ezco-mde-side-tabs-close, .ezco-mde-side-tabs-row:focus-visible .ezco-mde-side-tabs-close, .ezco-mde-side-tabs-row[aria-selected="true"]:not(.is-dirty) .ezco-mde-side-tabs-close': {
+        display: 'grid',
+    },
+    '.ezco-mde-side-tabs-row.is-dirty:hover .ezco-mde-side-tabs-dot, .ezco-mde-side-tabs-row.is-dirty:focus-visible .ezco-mde-side-tabs-dot': {
+        display: 'none',
+    },
+    // A row being dragged to another place: itself faded, a 2px line of
+    // the accent in the gap it will land in; nothing else answers the
+    // pointer meanwhile.
+    '.ezco-mde-side-tabs-row.is-dragging': {
+        opacity: 0.5,
+    },
+    '.ezco-mde-side-tabs.is-reordering': {
+        cursor: 'grabbing',
+    },
+    '.ezco-mde-side-tabs.is-reordering > *': {
+        'pointer-events': 'none',
+    },
+    '.ezco-mde-side-tabs-line': {
+        position: 'absolute',
+        'inset-inline': '0',
+        height: '2px',
+        'border-radius': '1px',
+        background: 'var(--ezco-mde-accent)',
+        'pointer-events': 'none',
+    },
+    '.ezco-mde-side-tabs-line[hidden]': {
         display: 'none',
     },
     // ─────────────────────────────────────────────────────────────

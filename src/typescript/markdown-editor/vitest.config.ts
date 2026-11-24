@@ -34,6 +34,40 @@ async function pointerStroke(ctx: any, points: [number, number][]): Promise<void
     }
 }
 
+/** The same stroke left held at its last point (a drag under way: a key
+ *  pressed during it, a look at what is drawn), until `pointerRelease`. */
+async function pointerHold(ctx: any, points: [number, number][]): Promise<void> {
+    const frame = await ctx.frame()
+    const element = await frame.frameElement()
+    const box = await element.boundingBox()
+    const width: number = await frame.evaluate(() => window.innerWidth)
+    const scale = box && width ? box.width / width : 1
+    const at = ([x, y]: [number, number]): [number, number] => [(box?.x ?? 0) + x * scale, (box?.y ?? 0) + y * scale]
+    // Raised over the frames run beside it until the release (the style
+    // before is kept on the element for `pointerRelease` to put back).
+    await element.evaluate((el: HTMLElement) => {
+        el.dataset.heldStyle = el.style.cssText
+        el.style.position = el.style.position || 'relative'
+        el.style.zIndex = '2147483647'
+    })
+    const [first, ...rest] = points
+    await ctx.page.mouse.move(...at(first))
+    await ctx.page.mouse.down()
+    for (const point of rest) await ctx.page.mouse.move(...at(point), { steps: 4 })
+}
+
+/** Release the mouse `pointerHold` left pressed. */
+async function pointerRelease(ctx: any): Promise<void> {
+    const frame = await ctx.frame()
+    const element = await frame.frameElement()
+    await ctx.page.mouse.up()
+    await element.evaluate((el: HTMLElement) => {
+        if (el.dataset.heldStyle === undefined) return
+        el.style.cssText = el.dataset.heldStyle
+        delete el.dataset.heldStyle
+    })
+}
+
 export default defineConfig({
     // `BAKEOFF_MEASURE=1` runs the live-mode bake-off's measurements
     // (src/lib/editor/live/bakeoff-measure.test.ts), skipped otherwise.
@@ -59,7 +93,9 @@ export default defineConfig({
             // strokes, doodle.test.ts): `pointerStroke(points)` presses at
             // the first point, moves through the rest and releases; points
             // are the test frame's client coordinates.
-            commands: { pointerStroke },
+            // `pointerHold(points)` leaves the button down at the last
+            // point (a drag under way) until `pointerRelease()`.
+            commands: { pointerStroke, pointerHold, pointerRelease },
             instances: [
                 {
                     browser: 'chromium',

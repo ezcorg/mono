@@ -45,6 +45,23 @@ export const UNDO_ICON = svg(`<path ${stroke} d="M5.5 3.5 2.5 6.5l3 3M2.5 6.5h7a
  *  fill (`.fill`) is drawn while the panel is shown (styles.ts). */
 export const SIDE_PANEL_ICON = svg(`<path class="fill" fill="currentColor" stroke="none" d="M2.6 3h3.15v10H2.6A.85.85 0 0 1 1.75 12.15v-8.3A.85.85 0 0 1 2.6 3z"/><rect x="1" y="2.25" width="14" height="11.5" rx="2.5" ${stroke}/><path ${stroke} d="M5.75 2.5v11"/>`)
 
+// The tabs in the side panel (mission 10, item 4; workspace/side-tabs.ts):
+// a row's marks and the menu's two rows, in the menus' 16px box drawn at
+// 1:1 with the one `stroke`, so they are of a weight with the side
+// panel's button and the menus' icons.
+const tabMark = (body: string) => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">${body}</svg>`
+/** ×, a row's close. */
+export const TAB_CLOSE_ICON = tabMark(`<path ${stroke} d="M4.75 4.75l6.5 6.5M11.25 4.75l-6.5 6.5"/>`)
+/** A dot: unsaved edits, in the close's place. */
+export const TAB_DIRTY_ICON = tabMark('<circle cx="8" cy="8" r="3" fill="currentColor"/>')
+/** A plus: the list's "New tab". */
+export const TAB_NEW_ICON = tabMark(`<path ${stroke} d="M8 3.75v8.5M3.75 8h8.5"/>`)
+/** A window with its tabs as rows in its side column: "Show tabs in side
+ *  panel" (the side panel's window, the rows in place of its fill). */
+export const TABS_SIDE_ICON = tabMark(`<rect x="1" y="2.25" width="14" height="11.5" rx="2.5" ${stroke}/><path ${stroke} d="M6.75 2.5v11M3.5 5.75h.75M3.5 8h.75M3.5 10.25h.75"/>`)
+/** The same window with its tabs across its top: "Show tabs in top bar". */
+export const TABS_TOP_ICON = tabMark(`<rect x="1" y="2.25" width="14" height="11.5" rx="2.5" ${stroke}/><path ${stroke} d="M1.25 6.5h13.5M5.75 2.5v4M10.25 2.5v4"/>`)
+
 /** A pencil: the doodle's brush, and a doodle's mark in the gutter. */
 export const PENCIL_ICON = svg(`<path ${stroke} d="M3 13l.7-2.7 7.2-7.2a1.41 1.41 0 0 1 2 2L5.7 12.3 3 13zM9.6 4.4l2 2"/>`)
 /** A scribble, one looping stroke: a doodle's mark in the gutter (the

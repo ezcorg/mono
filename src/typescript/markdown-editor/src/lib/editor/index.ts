@@ -883,6 +883,9 @@ export type { FileSystemOptions, FileSystemStorage, FileEvent, LoadOptions } fro
 export { ExtendedLink } from './extensions/link';
 export { Settings, settingsOf, EditorSettingsSchema, editorSettingsJsonSchema } from './settings';
 export { SettingsPage, settingsPageOf, SECTIONS as SETTINGS_SECTIONS, LEFT_TO_FILES, type SettingsPageHost, type SettingsPageStorage } from './extensions/settings-page';
+
+// Where a workspace's tabs are (`layout.tabs`): what a host's control says and runs.
+export { tabsPlacement, setTabsPlacement, type TabsPlacement } from './ui/tabs-placement';
 export type { SettingsOptions, SettingsStorage, EditorSettings, SettingPath } from './settings';
 export { Testing, testingOf } from './testing';
 export type { TestState, Busy } from './testing';

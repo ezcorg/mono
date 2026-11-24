@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { afterEach, describe, expect, it } from 'vitest'
+import { commands, userEvent } from '@vitest/browser/context'
+import { memoryVfs } from '@joinezco/storage'
+import { Vault } from '@joinezco/vault'
+import { createWorkspace, type Workspace, type WorkspacePane } from './index'
+import { settingsOf } from '../editor/settings'
+import { setTabsPlacement, tabsPlacement } from '../editor/ui/tabs-placement'
+import { openToolbarField } from '../editor/extensions/toolbar'
+import { frames, mod, waitFor } from '../../test/utils'
+
+declare module 'vitest/browser' {
+    interface BrowserCommands {
+        /** vitest.config.ts: a press carried through `points` and left held. */
+        pointerHold(points: [number, number][]): Promise<void>
+        pointerRelease(): Promise<void>
+    }
+}
+
+/**
+ * A pane's tabs as a list in its side panel (`layout.tabs: side`, mission
+ * 10 item 4; side-tabs.ts): measured in Chromium and driven as a person
+ * would, by clicks, a pointer's drag and keys.
+ */
+
+const LONG = 'quarterly-planning-review-notes-for-the-whole-editor-team-26.md'
+const NOTE = (name: string) => `# ${name}\n\n## One\n\ntext of ${name}\n\n## Two\n\nmore\n`
+const FILES: Record<string, string> = {
+    'a.md': NOTE('A'),
+    'b.md': NOTE('B'),
+    'c.md': NOTE('C'),
+    'work/notes.md': NOTE('Work'),
+    'home/notes.md': NOTE('Home'),
+    [LONG]: NOTE('Long'),
+    'code.ts': 'export const text = "text of code"\n',
+    ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`many/n${String(i + 1).padStart(2, '0')}.md`, NOTE(`N${i + 1}`)])),
+}
+
+let made: { workspace: Workspace; element: HTMLElement; vault: Vault }[] = []
+afterEach(async () => {
+    for (const { workspace, element, vault } of made.splice(0)) {
+        // A choice written in one test is the next one's too (the settings'
+        // files are localStorage's): taken back, not set to the default.
+        for (const editor of workspace.panes().flatMap((pane) => pane.editors())) {
+            const settings = settingsOf(editor)
+            if (!settings) continue
+            await settings.unset('layout.tabs').catch(() => {})
+            await settings.unset('layout.sidePanel').catch(() => {})
+            await settings.unset('files.autosave').catch(() => {})
+            break
+        }
+        workspace.destroy()
+        element.remove()
+        vault.close()
+    }
+})
+
+async function open(options: { width?: number; height?: number; tabs?: string[]; side?: boolean } = {}) {
+    const vault = await Vault.open(memoryVfs(FILES), { watch: false })
+    const element = document.createElement('div')
+    Object.assign(element.style, { width: `${options.width ?? 1200}px`, height: `${options.height ?? 600}px` })
+    document.body.appendChild(element)
+    const workspace = createWorkspace({
+        element,
+        open: 'a.md',
+        editor: () => ({ fs: { fs: vault.fs, autoSave: true }, links: { resolver: vault.links, index: vault.links }, search: vault.search, files: vault.files, sidebar: {}, fileTree: {} }),
+    })
+    made.push({ workspace, element, vault })
+    const pane = workspace.panes()[0]
+    await waitFor(() => pane.editor.getText().includes('text of A'), 5000)
+    await waitFor(() => !!bar(pane)?.querySelector('.cm-toolbar-input'), 5000)
+    await settingsOf(pane.editor)!.ready
+    for (const path of options.tabs ?? ['b.md', 'c.md']) await openTab(workspace, pane, path)
+    if (options.side !== false) await toSide(pane)
+    return { workspace, element, vault, pane }
+}
+
+/** `path` in a new tab of `pane`, shown and loaded. */
+async function openTab(workspace: Workspace, pane: WorkspacePane, path: string) {
+    workspace.open(path, { newTab: true, pane })
+    // (A file shown as code is in its code view, not in the note.)
+    await waitFor(() => pane.tabs.active()?.path === path && (pane.editor.getText().includes('text of') || !!body(pane)?.querySelector('.cm-content')?.textContent?.includes('text of')), 5000)
+}
+
+/** The setting written as the menu's row and the page's control write it. */
+async function toSide(pane: WorkspacePane) {
+    expect(setTabsPlacement(pane.editor, 'side')).toBe(true)
+    // (In a pane with room the list is drawn; in a narrow one it waits in
+    // the rail for the drawer.)
+    const narrow = pane.element.getBoundingClientRect().width < 720
+    await waitFor(() => rows(pane).length === pane.tabs.tabs().length && (narrow || !!section(pane)?.getClientRects().length), 5000)
+}
+
+/** A pane's shown tab's bar and body (a pane keeps one of each per tab). */
+const bar = (pane: WorkspacePane) => pane.element.querySelector<HTMLElement>('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden])')
+const body = (pane: WorkspacePane) => pane.element.querySelector<HTMLElement>(':scope > .ezco-mde-pane-body:not([hidden])')!
+const rail = (pane: WorkspacePane) => body(pane).querySelector<HTMLElement>('.ezco-mde-rail')!
+const section = (pane: WorkspacePane) => body(pane).querySelector<HTMLElement>('.ezco-mde-rail > .ezco-mde-side-tabs')
+const list = (pane: WorkspacePane) => section(pane)!.querySelector<HTMLElement>('[role="tablist"]')!
+const rows = (pane: WorkspacePane) => [...(section(pane)?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])]
+const names = (pane: WorkspacePane) => rows(pane).map((row) => row.querySelector('.ezco-mde-side-tabs-name')!.textContent)
+const paths = (pane: WorkspacePane) => pane.tabs.tabs().map((tab) => tab.path)
+const newRow = (pane: WorkspacePane) => section(pane)!.querySelector<HTMLElement>('.ezco-mde-side-tabs-new')!
+const drawn = (element: Element | null | undefined) => !!element && element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden'
+/** The strip's tabs drawn in the pane's bar, and its "+". */
+const stripTabs = (pane: WorkspacePane) => [...bar(pane)!.querySelectorAll<HTMLElement>('.cm-toolbar-tab:not(.cm-toolbar-tab-add)')].filter(drawn)
+const stripAdd = (pane: WorkspacePane) => [...bar(pane)!.querySelectorAll<HTMLElement>('.cm-toolbar-tab-add')].filter(drawn)
+const middle = (element: Element): [number, number] => {
+    const r = element.getBoundingClientRect()
+    return [r.left + r.width / 2, r.top + r.height / 2]
+}
+
+describe('Tabs in the side panel: the list', () => {
+    it('with `side` the bar keeps the field alone and the panel lists every tab, 28px a row, the shown one selected', async () => {
+        const { pane } = await open({ side: false })
+        // The default: the strip, and no list.
+        expect(stripTabs(pane).length).toBe(2)
+        expect(stripAdd(pane).length).toBe(1)
+        expect(section(pane)).toBeNull()
+        expect(tabsPlacement(pane.editor)).toBe('top')
+        const noteBefore = pane.editor.view.dom.getBoundingClientRect().left
+
+        await toSide(pane)
+        expect(tabsPlacement(pane.editor)).toBe('side')
+        await waitFor(() => stripTabs(pane).length === 0, 3000)
+        expect(stripAdd(pane).length).toBe(0)
+        expect(bar(pane)!.querySelector<HTMLInputElement>('.cm-toolbar-input')!.value).toBe('c.md')
+        expect(drawn(bar(pane)!.querySelector('.cm-toolbar-input'))).toBe(true)
+        expect(drawn(bar(pane)!.querySelector('.ezco-mde-side-toggle'))).toBe(true)
+
+        // The list: first in the rail, one row a tab in the model's order.
+        expect(rail(pane).firstElementChild).toBe(section(pane))
+        expect(list(pane).getAttribute('aria-orientation')).toBe('vertical')
+        expect(list(pane).getAttribute('aria-label')).toBe('Tabs')
+        expect(names(pane)).toEqual(['a.md', 'b.md', 'c.md'])
+        for (const row of rows(pane)) expect(row.getBoundingClientRect().height).toBe(28)
+        expect(rows(pane).map((row) => row.getAttribute('aria-selected'))).toEqual(['false', 'false', 'true'])
+        // No heading (the owner's rule), and the rows in the chrome's face.
+        expect(section(pane)!.querySelector('h1, h2, h3, h4, [role="heading"]')).toBeNull()
+        expect(getComputedStyle(rows(pane)[0]).fontSize).toBe('13px')
+        // Inside the rail's width, each row's parts on one line.
+        const r = rail(pane).getBoundingClientRect()
+        for (const row of rows(pane)) {
+            const box = row.getBoundingClientRect()
+            expect(box.left).toBeGreaterThanOrEqual(r.left)
+            expect(box.right).toBeLessThanOrEqual(r.right + 0.5)
+        }
+        // The panel stands at the pane's start edge, under its button; the
+        // note has not moved; the bar's field begins where the panel ends.
+        expect(r.left).toBe(pane.element.getBoundingClientRect().left)
+        expect(pane.editor.view.dom.getBoundingClientRect().left).toBe(noteBefore)
+        const fieldBox = bar(pane)!.querySelector<HTMLElement>('.cm-toolbar-input-container')!.getBoundingClientRect()
+        expect(fieldBox.left).toBeGreaterThanOrEqual(r.right)
+        expect(fieldBox.left - r.right).toBeLessThanOrEqual(8)
+        const toggle = bar(pane)!.querySelector<HTMLElement>('.ezco-mde-side-toggle')!.getBoundingClientRect()
+        expect(toggle.right).toBeLessThanOrEqual(r.right)
+        // The outline is under it, a hairline between.
+        const outline = rail(pane).querySelector<HTMLElement>('.ezco-mde-sidebar')!
+        expect(outline.getBoundingClientRect().top).toBeGreaterThanOrEqual(section(pane)!.getBoundingClientRect().bottom - 0.5)
+        expect(parseFloat(getComputedStyle(section(pane)!).borderBottomWidth)).toBe(1)
+    })
+
+    it('one tab, the pane’s first: the bar is the single editor’s field, no × and no "+"', async () => {
+        const { pane } = await open({ tabs: [] })
+        expect(names(pane)).toEqual(['a.md'])
+        await waitFor(() => stripAdd(pane).length === 0, 3000)
+        expect(stripTabs(pane).length).toBe(0)
+        expect(drawn(bar(pane)!.querySelector('.cm-toolbar-tab-close'))).toBe(false)
+        expect(bar(pane)!.querySelector<HTMLInputElement>('.cm-toolbar-input')!.value).toBe('a.md')
+        // Another tab opened and the first shown again: its bar still.
+        await userEvent.click(newRow(pane))
+        await waitFor(() => rows(pane).length === 2, 3000)
+        await userEvent.click(rows(pane)[0])
+        await waitFor(() => pane.tabs.active()?.path === 'a.md' && bar(pane)!.querySelector<HTMLInputElement>('.cm-toolbar-input')?.value === 'a.md', 3000)
+        expect(stripTabs(pane).length).toBe(0)
+        expect(stripAdd(pane).length).toBe(0)
+    })
+
+    it('a click shows a tab, the row pressed standing where it stood; the focus goes to its note', async () => {
+        const { pane } = await open()
+        const row = rows(pane)[0]
+        const before = row.getBoundingClientRect()
+        await userEvent.click(row)
+        await waitFor(() => pane.tabs.active()?.path === 'a.md' && pane.editor.getText().includes('text of A'), 3000)
+        await waitFor(() => rows(pane)[0]?.getAttribute('aria-selected') === 'true', 3000)
+        // The same element, in the shown tab's rail, at the same place.
+        expect(rows(pane)[0]).toBe(row)
+        const after = row.getBoundingClientRect()
+        expect([after.left, after.top, after.width, after.height]).toEqual([before.left, before.top, before.width, before.height])
+        expect(rows(pane).map((r) => r.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false'])
+        await waitFor(() => pane.editor.view.hasFocus(), 3000)
+        // The bar's field names the tab shown.
+        expect(bar(pane)!.querySelector<HTMLInputElement>('.cm-toolbar-input')!.value).toBe('a.md')
+    })
+
+    it('a note’s tab and a code file’s: the list stands in one place', async () => {
+        const { pane } = await open({ tabs: ['code.ts'] })
+        expect(names(pane)).toEqual(['a.md', 'code.ts'])
+        const code = section(pane)!.getBoundingClientRect()
+        expect(code.left).toBe(pane.element.getBoundingClientRect().left)
+        const row = rows(pane)[0]
+        const before = row.getBoundingClientRect()
+        await userEvent.click(row)
+        await waitFor(() => pane.tabs.active()?.path === 'a.md' && row.getAttribute('aria-selected') === 'true', 3000)
+        const after = row.getBoundingClientRect()
+        expect([after.left, after.top, after.width]).toEqual([before.left, before.top, before.width])
+        expect(section(pane)!.getBoundingClientRect().left).toBe(code.left)
+    })
+
+    it('× closes a tab, a middle click too; "New tab" opens one', async () => {
+        const { pane } = await open()
+        // The shown row's × is drawn at rest; another row's on hover.
+        const shown = rows(pane)[2]
+        expect(drawn(shown.querySelector('.ezco-mde-side-tabs-close'))).toBe(true)
+        const other = rows(pane)[1]
+        expect(drawn(other.querySelector('.ezco-mde-side-tabs-close'))).toBe(false)
+        await userEvent.hover(other)
+        await waitFor(() => drawn(other.querySelector('.ezco-mde-side-tabs-close')), 2000)
+        await userEvent.click(other.querySelector('.ezco-mde-side-tabs-close')!)
+        await waitFor(() => paths(pane).join() === 'a.md,c.md', 3000)
+        expect(names(pane)).toEqual(['a.md', 'c.md'])
+        // Closing a tab that was not shown shows no other.
+        expect(pane.tabs.active()?.path).toBe('c.md')
+
+        rows(pane)[0].dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))
+        await waitFor(() => paths(pane).join() === 'c.md', 3000)
+
+        expect(newRow(pane).textContent).toBe('New tab')
+        expect(newRow(pane).title).toMatch(/^New tab \(.+\)$/)
+        await userEvent.click(newRow(pane))
+        await waitFor(() => paths(pane).length === 2 && paths(pane)[1] === null, 3000)
+        await waitFor(() => rows(pane).length === 2 && rows(pane)[1].getAttribute('aria-selected') === 'true', 3000)
+        expect(names(pane)[1]).toBe('New tab')
+        // An empty tab asks what to open: its field, in the bar, and the
+        // list it opens hangs beside the tabs, not over them.
+        await waitFor(() => document.activeElement === bar(pane)!.querySelector('.cm-toolbar-input'), 3000)
+        const dropdown = () => bar(pane)!.querySelector<HTMLElement>('.cm-search-results')
+        await waitFor(() => drawn(dropdown()), 3000)
+        expect(dropdown()!.getBoundingClientRect().left).toBeGreaterThanOrEqual(section(pane)!.getBoundingClientRect().right)
+    })
+
+    it('the dirty dot shows on an edited tab and gives way to × on hover', async () => {
+        const { pane } = await open()
+        await settingsOf(pane.editor)!.set('files.autosave', false)
+        pane.editor.commands.focus('end')
+        await userEvent.keyboard(' edited')
+        await waitFor(() => pane.tabs.active()?.dirty === true, 3000)
+        const row = rows(pane)[2]
+        const dot = row.querySelector<HTMLElement>('.ezco-mde-side-tabs-dot')!
+        const close = row.querySelector<HTMLElement>('.ezco-mde-side-tabs-close')!
+        // The pointer elsewhere: the dot, in the slot at the row's end.
+        await userEvent.hover(rows(pane)[0])
+        await waitFor(() => drawn(dot) && !drawn(close), 2000)
+        const slot = dot.parentElement!.getBoundingClientRect()
+        expect([slot.width, slot.height]).toEqual([16, 16])
+        expect(row.getBoundingClientRect().right - slot.right).toBeLessThanOrEqual(12)
+        await userEvent.hover(row)
+        await waitFor(() => !drawn(dot) && drawn(close), 2000)
+        // The × stands where the dot stood.
+        const c = close.getBoundingClientRect()
+        expect(Math.abs(c.left + c.width / 2 - (slot.left + 8))).toBeLessThanOrEqual(0.5)
+        expect(Math.abs(c.top + c.height / 2 - (slot.top + 8))).toBeLessThanOrEqual(0.5)
+        // A clean tab has no dot at all.
+        expect(drawn(rows(pane)[0].querySelector('.ezco-mde-side-tabs-dot'))).toBe(false)
+    })
+
+    it('a long name is cut with an ellipsis, its path in the title; two tabs of one name show their folders', async () => {
+        const { pane } = await open({ tabs: [LONG, 'work/notes.md', 'home/notes.md'] })
+        const [, long, work, home] = rows(pane)
+        const name = long.querySelector<HTMLElement>('.ezco-mde-side-tabs-name')!
+        expect(name.textContent).toBe(LONG)
+        expect(name.scrollWidth).toBeGreaterThan(name.clientWidth)
+        expect(getComputedStyle(name).textOverflow).toBe('ellipsis')
+        expect(long.title).toBe(LONG)
+        expect(long.getBoundingClientRect().height).toBe(28)
+        expect(long.getBoundingClientRect().right).toBeLessThanOrEqual(rail(pane).getBoundingClientRect().right + 0.5)
+
+        expect(work.querySelector('.ezco-mde-side-tabs-name')!.textContent).toBe('notes.md')
+        expect(work.querySelector('.ezco-mde-side-tabs-folder')!.textContent).toBe('work/')
+        expect(home.querySelector('.ezco-mde-side-tabs-folder')!.textContent).toBe('home/')
+        expect(work.title).toBe('work/notes.md')
+        // A name that is the only one of its kind shows no folder.
+        expect(drawn(long.querySelector('.ezco-mde-side-tabs-folder'))).toBe(false)
+        // One of the two closed: the other's folder goes.
+        pane.tabs.close(pane.tabs.tabs()[3].id)
+        await waitFor(() => rows(pane).length === 3, 2000)
+        expect(drawn(rows(pane)[2].querySelector('.ezco-mde-side-tabs-folder'))).toBe(false)
+    })
+
+    it('thirty tabs: the section is no taller than 40% of the panel and scrolls; the outline stays in view; the scroll is kept across a switch', async () => {
+        const many = Array.from({ length: 29 }, (_, i) => `many/n${String(i + 1).padStart(2, '0')}.md`)
+        const { pane, workspace } = await open({ tabs: [], side: false })
+        // (Opened in the model alone: a tab's editor is made when shown.)
+        for (const path of many) pane.tabs.open(path, { newTab: true })
+        pane.tabs.activate(pane.tabs.tabs()[0].id)
+        await waitFor(() => pane.editor.getText().includes('text of A'), 5000)
+        await toSide(pane)
+        expect(rows(pane).length).toBe(30)
+
+        const panel = body(pane).clientHeight
+        const height = section(pane)!.getBoundingClientRect().height
+        expect(height).toBeLessThanOrEqual(panel * 0.4 + 0.5)
+        // At least five rows of it.
+        expect(height).toBeGreaterThanOrEqual(5 * 28)
+        expect(list(pane).scrollHeight).toBeGreaterThan(list(pane).clientHeight)
+        // "New tab" under the list, in view whatever the scroll.
+        const foot = newRow(pane).getBoundingClientRect()
+        expect(foot.bottom).toBeLessThanOrEqual(section(pane)!.getBoundingClientRect().bottom)
+        expect(foot.top).toBeGreaterThanOrEqual(list(pane).getBoundingClientRect().bottom - 0.5)
+        // The outline's first row under the section, in the pane.
+        const first = rail(pane).querySelector<HTMLElement>('.ezco-mde-sidebar-link')!.getBoundingClientRect()
+        expect(first.top).toBeGreaterThanOrEqual(section(pane)!.getBoundingClientRect().bottom - 0.5)
+        expect(first.bottom).toBeLessThanOrEqual(body(pane).getBoundingClientRect().bottom)
+
+        // Scrolled, then a row pressed: the list stays where it was.
+        list(pane).scrollTop = 300
+        await frames(2)
+        const row = rows(pane).find((r) => r.getBoundingClientRect().top > list(pane).getBoundingClientRect().top + 30)!
+        const before = row.getBoundingClientRect().top
+        await userEvent.click(row)
+        await waitFor(() => row.getAttribute('aria-selected') === 'true' && pane.editor.getText().includes('text of'), 5000)
+        await frames(2)
+        expect(list(pane).scrollTop).toBe(300)
+        expect(row.getBoundingClientRect().top).toBe(before)
+
+        // Shown by key: the shown row is brought into view.
+        pane.tabs.activate(pane.tabs.tabs()[0].id)
+        await waitFor(() => rows(pane)[0].getAttribute('aria-selected') === 'true', 3000)
+        await waitFor(() => rows(pane)[0].getBoundingClientRect().top >= list(pane).getBoundingClientRect().top - 0.5, 3000)
+        workspace.cycleTab(-1, pane)
+        await waitFor(() => rows(pane)[29].getAttribute('aria-selected') === 'true', 3000)
+        await waitFor(() => rows(pane)[29].getBoundingClientRect().bottom <= list(pane).getBoundingClientRect().bottom + 0.5, 3000)
+    })
+})
+
+describe('Tabs in the side panel: the order', () => {
+    it('a row dragged below the third: the model follows, and the strip back in `top`', async () => {
+        const { pane } = await open({ tabs: ['b.md', 'c.md', 'work/notes.md'] })
+        const [first, , third] = rows(pane)
+        const from = middle(first)
+        const to = third.getBoundingClientRect()
+        await commands.pointerHold([from, [from[0] + 6, from[1] + 8], [from[0] + 6, to.bottom - 4]])
+        // Under way: the line where it will land, after the third row.
+        const line = section(pane)!.querySelector<HTMLElement>('.ezco-mde-side-tabs-line')!
+        await waitFor(() => drawn(line), 2000)
+        const l = line.getBoundingClientRect()
+        expect(l.height).toBe(2)
+        expect(Math.abs(l.top + 1 - (to.bottom + 0.5))).toBeLessThanOrEqual(1)
+        expect(first.classList.contains('is-dragging')).toBe(true)
+        // Nothing moved yet.
+        expect(paths(pane)).toEqual(['a.md', 'b.md', 'c.md', 'work/notes.md'])
+        await commands.pointerRelease()
+        await waitFor(() => paths(pane).join() === 'b.md,c.md,a.md,work/notes.md', 3000)
+        expect(names(pane)).toEqual(['b.md', 'c.md', 'a.md', 'notes.md'])
+        expect(drawn(line)).toBe(false)
+        // The release is no click: the tab shown is the one that was.
+        expect(pane.tabs.active()?.path).toBe('work/notes.md')
+
+        expect(setTabsPlacement(pane.editor, 'top')).toBe(true)
+        await waitFor(() => stripTabs(pane).length === 3, 3000)
+        const strip = [...bar(pane)!.querySelectorAll<HTMLElement>('.cm-toolbar-tab:not(.cm-toolbar-tab-add), .cm-toolbar-input')].map((e) => (e instanceof HTMLInputElement ? e.value : e.querySelector('.cm-toolbar-tab-label')!.textContent))
+        expect(strip).toEqual(['b.md', 'c.md', 'a.md', 'work/notes.md'])
+        expect(section(pane)).toBeNull()
+    })
+
+    it('Escape during a drag cancels it; a press that does not move 4px is a click', async () => {
+        const { pane } = await open()
+        const [first, , third] = rows(pane)
+        const from = middle(first)
+        await commands.pointerHold([from, [from[0], third.getBoundingClientRect().bottom - 4]])
+        const line = section(pane)!.querySelector<HTMLElement>('.ezco-mde-side-tabs-line')!
+        await waitFor(() => drawn(line), 2000)
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !drawn(line) && !first.classList.contains('is-dragging'), 2000)
+        await commands.pointerRelease()
+        await frames(2)
+        expect(paths(pane)).toEqual(['a.md', 'b.md', 'c.md'])
+        expect(pane.tabs.active()?.path).toBe('c.md')
+
+        await commands.pointerStroke([from, [from[0] + 2, from[1] + 2]])
+        await waitFor(() => pane.tabs.active()?.path === 'a.md', 3000)
+        expect(paths(pane)).toEqual(['a.md', 'b.md', 'c.md'])
+    })
+
+    it('Alt+↓ and Alt+↑ move the focused row, the focus kept on it', async () => {
+        const { pane } = await open()
+        rows(pane)[0].focus()
+        await userEvent.keyboard('{Alt>}{ArrowDown}{/Alt}')
+        await waitFor(() => paths(pane).join() === 'b.md,a.md,c.md', 3000)
+        expect(names(pane)).toEqual(['b.md', 'a.md', 'c.md'])
+        expect(document.activeElement).toBe(rows(pane)[1])
+        await userEvent.keyboard('{Alt>}{ArrowDown}{/Alt}')
+        await userEvent.keyboard('{Alt>}{ArrowDown}{/Alt}')
+        await waitFor(() => paths(pane).join() === 'b.md,c.md,a.md', 3000)
+        await userEvent.keyboard('{Alt>}{ArrowUp}{/Alt}')
+        await waitFor(() => paths(pane).join() === 'b.md,a.md,c.md', 3000)
+        expect(document.activeElement).toBe(rows(pane)[1])
+        expect(document.activeElement!.querySelector('.ezco-mde-side-tabs-name')!.textContent).toBe('a.md')
+    })
+})
+
+describe('Tabs in the side panel: the keys', () => {
+    it('one Tab stop; arrows, Home and End move the focus; Enter shows; Delete closes and keeps the focus in the list', async () => {
+        const { pane } = await open({ tabs: ['b.md', 'c.md', 'work/notes.md'] })
+        // One stop: the shown tab's row.
+        expect(rows(pane).map((row) => row.tabIndex)).toEqual([-1, -1, -1, 0])
+        expect(newRow(pane).tabIndex).toBe(-1)
+        rows(pane)[3].focus()
+        await userEvent.keyboard('{ArrowUp}')
+        expect(document.activeElement).toBe(rows(pane)[2])
+        // The arrows move the focus alone.
+        expect(pane.tabs.active()?.path).toBe('work/notes.md')
+        await userEvent.keyboard('{Home}')
+        expect(document.activeElement).toBe(rows(pane)[0])
+        await userEvent.keyboard('{End}')
+        expect(document.activeElement).toBe(rows(pane)[3])
+        await userEvent.keyboard('{ArrowDown}')
+        expect(document.activeElement).toBe(newRow(pane))
+        await userEvent.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}')
+        expect(document.activeElement).toBe(rows(pane)[1])
+
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => pane.tabs.active()?.path === 'b.md', 3000)
+        await waitFor(() => pane.editor.view.hasFocus(), 3000)
+
+        // Delete on a row that is not shown: gone, the focus on the row
+        // that took its place.
+        rows(pane)[2].focus()
+        await userEvent.keyboard('{Delete}')
+        await waitFor(() => paths(pane).join() === 'a.md,b.md,work/notes.md', 3000)
+        await waitFor(() => document.activeElement === rows(pane)[2], 3000)
+        expect(pane.tabs.active()?.path).toBe('b.md')
+        // Backspace on the shown one: the next is shown, the focus still
+        // in the list, on the row in its place.
+        rows(pane)[1].focus()
+        await userEvent.keyboard('{Backspace}')
+        await waitFor(() => paths(pane).join() === 'a.md,work/notes.md', 3000)
+        await waitFor(() => pane.tabs.active()?.path === 'work/notes.md', 3000)
+        await waitFor(() => document.activeElement === rows(pane)[1], 3000)
+        await frames(4)
+        expect(document.activeElement).toBe(rows(pane)[1])
+        // Space shows too.
+        rows(pane)[0].focus()
+        await userEvent.keyboard(' ')
+        await waitFor(() => pane.tabs.active()?.path === 'a.md', 3000)
+    })
+
+    it('the tab keys work as ever, from the list too', async () => {
+        const { pane } = await open()
+        pane.editor.commands.focus()
+        const count = paths(pane).length
+        await userEvent.keyboard(mod('{Alt>}n{/Alt}'))
+        await waitFor(() => paths(pane).length === count + 1, 3000)
+        await waitFor(() => rows(pane).length === count + 1 && rows(pane)[count].getAttribute('aria-selected') === 'true', 3000)
+        await userEvent.keyboard(mod('{Alt>}w{/Alt}'))
+        await waitFor(() => paths(pane).length === count, 3000)
+        await waitFor(() => rows(pane).length === count, 3000)
+        // The next and the previous tab, with the focus on a row.
+        const shown = () => paths(pane).indexOf(pane.tabs.active()!.path)
+        await waitFor(() => shown() === count - 1, 3000)
+        rows(pane)[count - 1].focus()
+        await userEvent.keyboard(mod('{Alt>},{/Alt}'))
+        await waitFor(() => shown() === count - 2, 3000)
+        await waitFor(() => rows(pane)[count - 2].getAttribute('aria-selected') === 'true', 3000)
+        await userEvent.keyboard(mod('{Alt>}.{/Alt}'))
+        await waitFor(() => shown() === count - 1, 3000)
+    })
+})
+
+describe('Tabs in the side panel: panes, and the panel not there', () => {
+    it('a split: each pane lists its own tabs only; a narrow pane keeps its strip', async () => {
+        const { workspace, pane } = await open({ width: 1600 })
+        const second = workspace.split('row', pane)
+        await openTab(workspace, second, 'work/notes.md')
+        workspace.open('home/notes.md', { pane: second, newTab: true })
+        await waitFor(() => second.tabs.active()?.path === 'home/notes.md' && rows(second).length === 3, 5000)
+        // Each 800px: both have room for their panel.
+        expect(names(pane)).toEqual(['a.md', 'b.md', 'c.md'])
+        expect(names(second).slice(1)).toEqual(['notes.md', 'notes.md'])
+        expect(section(pane)).not.toBe(section(second))
+        expect(stripTabs(pane).length).toBe(0)
+        expect(stripTabs(second).length).toBe(0)
+        // The same name in the other pane asks no folder of this one's rows.
+        expect(drawn(rows(pane)[0].querySelector('.ezco-mde-side-tabs-folder'))).toBe(false)
+
+        // The second pane split again: it and the third are 400px, under
+        // the 720px a side panel needs, so each has its strip; the first
+        // keeps its list.
+        const third = workspace.split('row', second)
+        await waitFor(() => second.element.getBoundingClientRect().width < 720 && stripTabs(second).length === 2, 5000)
+        expect(stripAdd(second).length).toBe(1)
+        expect(drawn(section(second))).toBe(false)
+        expect(drawn(section(pane))).toBe(true)
+        expect(stripTabs(pane).length).toBe(0)
+        expect(third.tabs.tabs().length).toBe(1)
+    })
+
+    it('the side panel hidden: the strip is back with every tab, and gone again when the panel is shown', async () => {
+        const { pane } = await open()
+        expect(stripTabs(pane).length).toBe(0)
+        const toggle = bar(pane)!.querySelector<HTMLElement>('.ezco-mde-side-toggle')!
+        await userEvent.click(toggle)
+        await waitFor(() => stripTabs(pane).length === 2 && stripAdd(pane).length === 1, 3000)
+        expect(drawn(section(pane))).toBe(false)
+        // The wish is the reader's still.
+        expect(tabsPlacement(pane.editor)).toBe('side')
+        await userEvent.click(bar(pane)!.querySelector<HTMLElement>('.ezco-mde-side-toggle')!)
+        await waitFor(() => stripTabs(pane).length === 0 && drawn(section(pane)), 3000)
+        expect(rows(pane).length).toBe(3)
+    })
+
+    it('a 700px pane: the strip stays in the bar, and the drawer lists the tabs too', async () => {
+        const { pane } = await open({ width: 700 })
+        expect(stripTabs(pane).length).toBe(2)
+        expect(stripAdd(pane).length).toBe(1)
+        expect(drawn(section(pane))).toBe(false)
+        // The drawer (item 3): the list in it, the strip kept.
+        await userEvent.click(bar(pane)!.querySelector<HTMLElement>('.ezco-mde-side-toggle')!)
+        await waitFor(() => drawn(section(pane)) && rows(pane).length === 3, 3000)
+        expect(stripTabs(pane).length).toBe(2)
+        const drawer = rail(pane).getBoundingClientRect()
+        for (const row of rows(pane)) expect(row.getBoundingClientRect().right).toBeLessThanOrEqual(drawer.right)
+        // A tab chosen in it: shown, and the drawer put away.
+        await userEvent.click(rows(pane)[0])
+        await waitFor(() => pane.tabs.active()?.path === 'a.md', 3000)
+        await waitFor(() => !drawn(section(pane)), 3000)
+    })
+})
+
+describe('Tabs in the side panel: the setting', () => {
+    it('changed in the settings, the tabs move without a reload; every pane follows', async () => {
+        const { workspace, pane } = await open({ width: 1600, side: false })
+        const second = workspace.split('row', pane)
+        await openTab(workspace, second, 'work/notes.md')
+        const settings = settingsOf(pane.editor)!
+        expect(settings.get('layout.tabs')).toBe('top')
+        // Written as the settings file's edit lands: through the settings.
+        await settings.set('layout.tabs', 'side')
+        await waitFor(() => drawn(section(pane)) && stripTabs(pane).length === 0, 5000)
+        await waitFor(() => drawn(section(second)), 5000)
+        expect(tabsPlacement(second.editor)).toBe('side')
+        await settings.set('layout.tabs', 'top')
+        await waitFor(() => section(pane) === null && stripTabs(pane).length === 2, 5000)
+        await waitFor(() => section(second) === null, 5000)
+    })
+
+    it('the palette’s command writes it, and names the other place after', async () => {
+        const { pane } = await open({ side: false })
+        const run = async (title: string) => {
+            openToolbarField(pane.editor)
+            const input = bar(pane)!.querySelector<HTMLInputElement>('.cm-toolbar-input')!
+            await waitFor(() => document.activeElement === input, 3000)
+            await userEvent.keyboard(`>${title}`)
+            const label = () => [...bar(pane)!.querySelectorAll<HTMLElement>('.cm-search-result-label')].find((l) => l.textContent === title)
+            await waitFor(() => !!label(), 3000)
+            await userEvent.click(label()!)
+        }
+        await run('Show tabs in side panel')
+        await waitFor(() => drawn(section(pane)) && stripTabs(pane).length === 0, 5000)
+        const settings = settingsOf(pane.editor)!
+        await waitFor(() => settings.get('layout.tabs') === 'side', 3000)
+        await run('Show tabs in top bar')
+        await waitFor(() => section(pane) === null && stripTabs(pane).length === 2, 5000)
+        await waitFor(() => settings.get('layout.tabs') === 'top', 3000)
+    })
+})

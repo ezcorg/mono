@@ -129,6 +129,31 @@ export function sidePanelShown(editor: Editor): boolean {
     return isNarrow(rail) ? rail.classList.contains('is-peek') : !isCollapsed(rail)
 }
 
+/**
+ * Whether the side panel of `editor` is drawn beside the note: shown, in
+ * a pane with room for it. Not the drawer of a narrow pane, which is a
+ * look over the note and no part of the layout. What a workspace asks
+ * before it lists a pane's tabs there (`layout.tabs: side`): where this
+ * is false, the tabs stay in the pane's bar.
+ */
+export function sidePanelBeside(editor: Editor): boolean {
+    const rail = railFor(editor)
+    return !!rail && !isNarrow(rail) && !isCollapsed(rail)
+}
+
+/** Who is told when an editor's side panel is drawn again (shown, hidden,
+ *  its pane grown or shrunk past the line), by editor. */
+const watchers = new WeakMap<Editor, Set<() => void>>()
+
+/** Hear when the side panel of `editor` may have changed how it is drawn
+ *  (`sidePanelShown`, `sidePanelBeside`). Returns the way to stop. */
+export function watchSidePanel(editor: Editor, listener: () => void): () => void {
+    let set = watchers.get(editor)
+    if (!set) watchers.set(editor, (set = new Set()))
+    set.add(listener)
+    return () => void set.delete(listener)
+}
+
 /** Keep the rail's height to the scroll area it is in. */
 function fit(rail: HTMLElement): () => void {
     const scroller = scrollerOf(rail)
@@ -269,7 +294,10 @@ export const RailToggle = Extension.create<Record<string, never>, RailStorage>({
             const rail = railFor(editor)
             // An editor whose panels are gone (or not yet in): no button.
             toggle.hidden = !rail
-            if (!rail) return
+            if (!rail) {
+                for (const watcher of [...(watchers.get(editor) ?? [])]) watcher()
+                return
+            }
             if (settings && writing === 0) storage.wish = settings.get('layout.sidePanel') !== false
             setCollapsed(rail, !storage.wish)
             // A pane with room again: the drawer was the narrow pane's.
@@ -283,6 +311,7 @@ export const RailToggle = Extension.create<Record<string, never>, RailStorage>({
             toggle.classList.toggle('is-open', rail.classList.contains('is-peek'))
             // Beside the toolbar's start, once the toolbar stands somewhere.
             if (!toggle.isConnected) placeAtChromeStart(editor, toggle)
+            for (const watcher of [...(watchers.get(editor) ?? [])]) watcher()
         }
 
         // The key, with the focus on the button or in the drawer (the
@@ -390,7 +419,11 @@ function setPeek(editor: Editor, rail: HTMLElement, open: boolean): void {
     }
     const onChoose = (event: Event) => {
         const target = event.target as Element | null
-        if (target?.closest('.ezco-mde-sidebar-link, .ezco-mde-files-item:not(.is-folder)')) close(false)
+        // (A tab's row or "New tab", where the tabs are listed in the
+        // panel: workspace/side-tabs.ts. Not a row's ×: closing a tab
+        // goes nowhere.)
+        if (target?.closest('.ezco-mde-side-tabs-close')) return
+        if (target?.closest('.ezco-mde-sidebar-link, .ezco-mde-files-item:not(.is-folder), .ezco-mde-side-tabs-row, .ezco-mde-side-tabs-new')) close(false)
     }
     document.addEventListener('keydown', onKey, true)
     document.addEventListener('pointerdown', onPress, true)

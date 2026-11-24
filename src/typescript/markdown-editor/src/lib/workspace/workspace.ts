@@ -27,10 +27,13 @@ import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '.
 import { persistenceOf } from '../editor/extensions/filesystem'
 import { openToolbarField, type EditorTabs } from '../editor/extensions/toolbar'
 import { settingsPageOf } from '../editor/extensions/settings-page'
-import { KEY_PATTERN, keyFor, runKeys, nativeTabKeys, type KeyPath } from '../editor/keys'
+import { KEY_PATTERN, keyFor, keyLabel, runKeys, nativeTabKeys, type KeyPath } from '../editor/keys'
 import { settingsOf, type SettingPath, type SettingsStorage } from '../editor/settings'
 import { bindWorkspace, type WorkspaceTestState } from '../editor/testing'
 import { dismissPopoversWithin } from '../editor/ui/popover'
+import { railFor, sidePanelBeside, watchSidePanel } from '../editor/extensions/rail'
+import { bindTabsPlacement, type TabsPlacement } from '../editor/ui/tabs-placement'
+import { createSideTabs, type SideTabs } from './side-tabs'
 import { createTabGroup, SETTINGS_TAB, type TabGroup, type TabGroupInit } from './tabs'
 import { createSplits, type LayoutNode, type SplitDirection, type Splits } from './splits'
 
@@ -135,6 +138,13 @@ export interface Workspace {
     /** Halve the pane: the new one after it (inline-end for `row`, below for
      *  `column`), an empty tab in it, its field focused with the dropdown open. */
     split(direction: SplitDirection, pane?: WorkspacePane): WorkspacePane
+    /** Where the tabs are asked to be (`layout.tabs`): in each pane's bar
+     *  (`top`, the default) or as a list in each pane's side panel
+     *  (`side`). The wish: a pane whose side panel is hidden, or too
+     *  narrow to hold one, keeps its tabs in its bar either way. */
+    tabsPlacement(): TabsPlacement
+    /** Move the tabs: every pane drawn so at once, the setting written. */
+    setTabsPlacement(where: TabsPlacement): void
     subscribe(listener: (event: WorkspaceEvent) => void): () => void
     /** What the test surface reads (`editor.storage.testing.state().workspace`). */
     state(): WorkspaceTestState
@@ -284,6 +294,9 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             editors: () => [...views.values()].map((view) => view.editor),
         }
         panes.push(pane)
+        // Its tabs as a list in its side panel, when the reader asks for
+        // them there ("Tabs in the side panel", below).
+        const side = makeSide(pane, () => shownView)
 
         /** The shown tab's view drawn and the one before hidden (its scroll
          *  kept): nothing put in or taken out of the page but a new tab's
@@ -329,9 +342,13 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             const field = next.bar.querySelector('.cm-toolbar-input-container')
             if (stood && strip && field) holdStrip(strip, field, stood.left)
             shownView = next
+            // The list of tabs goes with the tab shown, into its rail.
+            side.refresh()
             say({ type: 'show', pane, editor: next.editor })
             settingsChanged()
-            if (hadFocus) focusInto(pane)
+            // (A tab closed or moved by a key in the list: the focus stays
+            // in the list.)
+            if (hadFocus && !side.list.keepsFocus()) focusInto(pane)
         }
 
         tabs.subscribe((event) => {
@@ -355,6 +372,9 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
                 if (view.bar.contains(active) || view.body.contains(active)) refocus = true
                 if (shownView === view) shownView = null
                 dismissFloating(view)
+                // (The list of tabs is in this tab's rail: taken out first,
+                // or it would go with the body.)
+                side.leave(view)
                 view.bar.remove()
                 view.body.remove()
                 retire(view.editor)
@@ -384,9 +404,14 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         // The strip in this tab's toolbar: codeblock's tabs, fed from the
         // model, this tab the field whichever is shown (only the shown tab's
         // toolbar is drawn, so a switch redraws no strip).
+        const movers = stripsOf(pane)
         const strip: EditorTabs = {
-            tabs: () => tabs.tabs().map((tab): ToolbarTab => {
-                const icon = tab.path === SETTINGS_TAB ? { glyph: COG_ICON, color: '' } : tab.path ? getFileIcon(tab.path) : { glyph: DEFAULT_FILE_ICON, color: '' }
+            // (With the tabs listed in the side panel the bar draws none:
+            // no tabs is the single editor's field, no "+" and no ×. The
+            // pane's list is asked for at each draw: the first view of a
+            // pane can be made before its list is.)
+            tabs: () => sides.get(pane)?.inEffect() ? [] : tabs.tabs().map((tab): ToolbarTab => {
+                const icon = tabIcon(tab)
                 return { id: tab.id, label: tab.title, icon: icon.glyph, iconColor: icon.color || undefined, active: tab.id === tabId, dirty: tab.dirty }
             }),
             activate: (tab) => tabs.activate(tab),
@@ -398,7 +423,16 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
                 if (open) tabs.activate(open.id)
                 else tabs.open(file, { newTab: true })
             },
-            subscribe: (changed) => tabs.subscribe(() => changed()),
+            // Drawn again when the tabs change, and when they move between
+            // the bar and the side panel.
+            subscribe: (changed) => {
+                const stop = tabs.subscribe(() => changed())
+                movers.add(changed)
+                return () => {
+                    stop()
+                    movers.delete(changed)
+                }
+            },
         }
 
         // The settings tab holds no file: its editor is made with none (the
@@ -447,6 +481,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
                 openFile: (filePath) => void pane.tabs.open(filePath, { newTab: true }),
             }
         }
+        watchPlacement(pane, view)
 
         // The editor to the model: a file opened however it was (the field,
         // a link, the file tree) is its tab's; one closed (deleted, the
@@ -708,6 +743,8 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         panes.splice(index, 1)
         dismissPopoversWithin(pane.element)
         splits.remove(pane.id)
+        sides.get(pane)?.destroy()
+        sides.delete(pane)
         // Each editor written, then destroyed.
         for (const editor of pane.editors()) retire(editor)
         say({ type: 'close-pane', pane })
@@ -793,6 +830,184 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
     document.addEventListener('keydown', onKey, true)
 
     // ==========================================================================
+    // Tabs in the side panel (`layout.tabs: side`, mission 10 item 4)
+    // ==========================================================================
+    //
+    // The reader's wish is one for the whole workspace: the tabs in each
+    // pane's bar (`top`), or listed in each pane's side panel (`side`,
+    // what browsers call vertical tabs). With `side` a pane's list
+    // (side-tabs.ts) is the first section of its shown tab's rail, and
+    // that pane's bar draws the field alone. A pane whose side panel is
+    // not drawn beside the note (the reader hid it, the pane is under
+    // 720px, its editors have no rail at all) keeps its tabs in its bar:
+    // tabs are never out of reach. So "in effect" is per pane, the wish
+    // is not.
+    //
+    // The wish is read from the settings, which every tab's editor has a
+    // copy of over the same files; a copy hears of a write a moment after
+    // the one it was made through, and a new tab's knows only the
+    // defaults until its files are read. So the workspace keeps the wish
+    // itself: the value of whichever copy last *changed*, never a copy
+    // that is merely behind.
+
+    /** The wish, as last heard. */
+    let placement: TabsPlacement = 'top'
+    /** What each editor's settings said when last asked (once read). */
+    const placementSaid = new WeakMap<MarkdownEditor, TabsPlacement>()
+
+    /** A pane's list of tabs and where it stands. */
+    interface PaneSide {
+        readonly list: SideTabs
+        /** Whether the pane's tabs are in its side panel now (so its bar
+         *  draws none). */
+        inEffect(): boolean
+        /** The list put where the wish, the shown tab and its side panel
+         *  have it; the bar told when that changed. */
+        refresh(): void
+        /** `view` is going (its tab closed): the list out of its rail. */
+        leave(view: TabView): void
+        destroy(): void
+    }
+    const sides = new Map<WorkspacePane, PaneSide>()
+    /** Each pane's toolbars' strips, to draw again when its tabs change
+     *  place (kept apart from its list: a pane's first toolbar can be
+     *  made before its list is). */
+    const strips = new WeakMap<WorkspacePane, Set<() => void>>()
+    const stripsOf = (pane: WorkspacePane) => {
+        let set = strips.get(pane)
+        if (!set) strips.set(pane, (set = new Set()))
+        return set
+    }
+
+    /** A tab's icon, the strip's and the list's: its file's, or a blank
+     *  page for an empty tab. */
+    // (The settings tab, item 1's, holds no file: its mark is the cog, in
+    // the strip and in the list alike.)
+    const tabIcon = (tab: { path: string | null }): { glyph: string; color: string } =>
+        tab.path === SETTINGS_TAB ? { glyph: COG_ICON, color: '' } : tab.path ? getFileIcon(tab.path) : { glyph: DEFAULT_FILE_ICON, color: '' }
+
+    function makeSide(pane: WorkspacePane, shown: () => TabView | null): PaneSide {
+        let effective = false
+        /** The shown tab's editor is not mounted yet: asked again once it is. */
+        let waiting: MarkdownEditor | null = null
+        const list = createSideTabs({
+            tabs: pane.tabs,
+            icon: tabIcon,
+            // The shown tab pressed again: the focus into its note alone.
+            show: (id) => (pane.tabs.active()?.id === id ? focusInto(pane) : pane.tabs.activate(id)),
+            close: (id) => void closeTab(id, pane),
+            add: () => newTab(pane),
+            newTabKey: () => keyLabel(keyOf(pane, 'keys.newTab')),
+        })
+        const set = (now: boolean) => {
+            if (now === effective) return
+            effective = now
+            pane.element.classList.toggle('is-side-tabs', now)
+            for (const changed of [...stripsOf(pane)]) changed()
+        }
+        const refresh = () => {
+            if (destroyed || !sides.has(pane)) return
+            const view = shown()
+            if (!view || view.editor.isDestroyed) return
+            if (placement !== 'side') {
+                list.moveTo(null)
+                set(false)
+                return
+            }
+            // A tab just made: its rail comes with its editor's mount, a
+            // tick from now. Until then the list stays where it is (in
+            // the rail of the tab before, still drawn: styles.ts) and the
+            // bar as it was, so nothing blinks.
+            if (!(view.editor as unknown as { isInitialized?: boolean }).isInitialized) {
+                if (waiting !== view.editor) {
+                    waiting = view.editor
+                    void whenMounted(view.editor).then(() => {
+                        if (waiting === view.editor) waiting = null
+                        refresh()
+                    })
+                }
+                return
+            }
+            const rail = railFor(view.editor)
+            list.moveTo(rail)
+            set(!!rail && sidePanelBeside(view.editor))
+        }
+        const side: PaneSide = {
+            list,
+            inEffect: () => effective,
+            refresh,
+            leave(view) {
+                if (view.body.contains(list.element)) list.moveTo(null)
+            },
+            destroy() {
+                list.destroy()
+            },
+        }
+        sides.set(pane, side)
+        return side
+    }
+
+    /** Every pane drawn as the wish has it. */
+    const refreshSides = () => {
+        for (const side of sides.values()) side.refresh()
+    }
+
+    /** `view`'s editor heard for the wish and for its side panel's state,
+     *  and given the word to pass on (`tabsPlacement(editor)`). */
+    function watchPlacement(pane: WorkspacePane, view: { editor: MarkdownEditor }) {
+        const editor = view.editor
+        const settings = settingsOf(editor)
+        bindTabsPlacement(editor, { get: () => placement, set: setTabsPlacement })
+        // Its side panel shown, hidden, or its pane past the 720px line.
+        const unwatch = watchSidePanel(editor, () => {
+            if (pane.editors().includes(editor) && sides.get(pane)) sides.get(pane)!.refresh()
+        })
+        editor.on('destroy', unwatch)
+        if (!settings) return
+        let read = false
+        const hear = () => {
+            if (!read || destroyed || editor.isDestroyed) return
+            const said: TabsPlacement = settings.get('layout.tabs') === 'side' ? 'side' : 'top'
+            const before = placementSaid.get(editor)
+            placementSaid.set(editor, said)
+            // A copy's first word is news only from the first copy read
+            // (the wish the workspace starts from); after that, only a
+            // word that changed.
+            if (before === undefined ? heard : said === before) return
+            heard = true
+            if (said === placement) return
+            placement = said
+            refreshSides()
+        }
+        void settings.ready.then(() => {
+            read = true
+            hear()
+        })
+        const stop = settings.subscribe(hear)
+        editor.on('destroy', stop)
+    }
+    /** Whether any copy of the settings has said where the tabs go. */
+    let heard = false
+
+    function setTabsPlacement(where: TabsPlacement) {
+        if (destroyed) return
+        const settings = settingsOf(current().editor)
+        if (where !== placement) {
+            placement = where
+            refreshSides()
+        }
+        // Written through the focused pane's editor; the other copies say
+        // the same as they hear of it. Refused (a settings file that does
+        // not parse: the settings say so in the field), the wish is what
+        // the files still say.
+        void settings?.set('layout.tabs', where).catch(() => {
+            if (destroyed) return
+            placement = settings.get('layout.tabs') === 'side' ? 'side' : 'top'
+            refreshSides()
+        })
+    }
+
+    // ==========================================================================
     // The test surface's view
     // ==========================================================================
 
@@ -836,6 +1051,8 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         cycleTab,
         focusPane,
         split,
+        tabsPlacement: () => placement,
+        setTabsPlacement,
         subscribe(listener) {
             listeners.add(listener)
             return () => listeners.delete(listener)
@@ -844,6 +1061,8 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         destroy() {
             destroyed = true
             document.removeEventListener('keydown', onKey, true)
+            for (const side of sides.values()) side.destroy()
+            sides.clear()
             for (const pane of panes.splice(0)) {
                 for (const editor of pane.editors()) editor.destroy()
                 pane.element.remove()

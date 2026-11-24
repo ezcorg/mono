@@ -3,6 +3,7 @@ import type { Editor } from '@tiptap/core'
 import type { SlashCommand } from '../extensions/slash-commands'
 import { persistenceOf } from '../extensions/filesystem'
 import { settingsOf } from '../settings'
+import { setTabsPlacement, tabsPlacement } from '../ui/tabs-placement'
 import { foldsOf } from '../extensions/folding'
 import { nestedListActions } from '../extensions/block-actions'
 
@@ -133,6 +134,22 @@ export function paletteCommands(): SlashCommand[] {
         },
         panel('Toggle files panel', 'Show or hide the vault’s files beside the note (⇧⌘E)', 'toggleFileTree'),
         panel('Toggle side panel', 'Show or hide the side panel beside the note: the outline, the files (⌥⌘B)', 'toggleSidePanel'),
+        // Where a workspace's tabs are (`layout.tabs`, m10 item 4): the one
+        // of the two that would change something, only in a workspace.
+        {
+            title: 'Show tabs in side panel',
+            description: 'List this window’s tabs in the side panel, above the outline, instead of the bar over the note (layout.tabs)',
+            kind: 'action',
+            when: (editor) => tabsPlacement(editor as Editor) === 'top',
+            command: ({ editor }) => void setTabsPlacement(editor as Editor, 'side'),
+        },
+        {
+            title: 'Show tabs in top bar',
+            description: 'Put this window’s tabs back in the bar over the note (layout.tabs)',
+            kind: 'action',
+            when: (editor) => tabsPlacement(editor as Editor) === 'side',
+            command: ({ editor }) => void setTabsPlacement(editor as Editor, 'top'),
+        },
         panel('Toggle links panel', 'Show or hide the note’s links and backlinks (⇧⌘L)', 'toggleLinksPanel'),
         panel('Toggle comments panel', 'Show or hide the comments beside the note (⇧⌘M)', 'toggleCommentsPanel'),
         panel('Toggle history panel', 'Show or hide the note’s history beside it: who changed what and when; show, restore or undo a change (⌥⌘Y)', 'toggleHistoryPanel'),
