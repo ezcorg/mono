@@ -75,6 +75,15 @@ export function paletteCommands(): SlashCommand[] {
         // its text kept in a `.bak` beside it, the file written afresh from
         // what was last read (the save dot's menu had it; the field says
         // the trouble, `tellProblem` in toolbar.ts).
+        // The settings page (a tab in a workspace, else in the note's
+        // place): the app's menu's "Settings…", from the keys.
+        {
+            title: 'Open settings',
+            description: 'The settings page: appearance, typing, notes, shortcuts',
+            kind: 'action',
+            when: (editor) => has(editor as Editor, 'openSettings'),
+            command: ({ editor }) => void (editor.commands as unknown as { openSettings: () => boolean }).openSettings(),
+        },
         {
             title: 'Repair the settings file',
             description: 'Keep the settings file’s text in a .bak beside it and write it afresh from what was last read',

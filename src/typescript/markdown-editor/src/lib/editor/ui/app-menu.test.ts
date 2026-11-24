@@ -271,6 +271,8 @@ describe('The app menu', () => {
         await opened()
         expect(shortcut('Command palette…')).toBe('Ctrl+Shift+P')
         expect(shortcut('Hide side panel')).toBe('Ctrl+Alt+B')
+        expect(shortcut('Settings…')).toBe('Ctrl+,')
+        expect(shortcut('Keyboard shortcuts')).toBeNull()
         await userEvent.click(row('Command palette…'))
         await closed()
         const field = element.querySelector<HTMLInputElement>('.ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input')!
@@ -342,7 +344,7 @@ describe('The app menu with a single editor', () => {
             await opened()
             expect(labels()).not.toContain('Hide side panel')
             expect(labels()).not.toContain('Show side panel')
-            expect(labels().slice(0, 2)).toEqual(['Theme', 'Command palette…'])
+            expect(labels()).toEqual(['Theme', 'Command palette…', 'Keyboard shortcuts', 'Settings…'])
             await userEvent.keyboard('{ArrowLeft}')
             await waitFor(() => settingsOf(editor)!.get('appearance.theme') === 'dark', 2000)
             await userEvent.keyboard('{Escape}')
@@ -356,4 +358,4 @@ describe('The app menu with a single editor', () => {
 })
 
 /** The menu's rows in a workspace whose editors have a side panel. */
-const ROWS = ['Theme', 'Hide side panel', 'Command palette…']
+const ROWS = ['Theme', 'Hide side panel', 'Command palette…', 'Keyboard shortcuts', 'Settings…']

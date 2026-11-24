@@ -134,8 +134,8 @@ export const MENU_ICONS = {
     keyboard: menu(`<rect x="1.75" y="4" width="12.5" height="8" rx="1.5" ${stroke}/>` + line('M4.5 6.75h.01M7 6.75h.01M9.5 6.75h.01M11.75 6.75h.01M5.5 9.5h5')),
     /** A cog: the settings. */
     gear: menu(`<circle cx="8" cy="8" r="4.25" ${stroke}/><circle cx="8" cy="8" r="1.4" ${stroke}/>` + line('M8 1.75v2M8 12.25v2M1.75 8h2M12.25 8h2M3.58 3.58 5 5M11 11l1.42 1.42M3.58 12.42 5 11M11 5l1.42-1.42')),
-    /** A letter and a caret: what typing does (Typing). */
-    typing: menu(line('M2.5 12.5 5.5 4l3 8.5M3.6 9.75h3.8M12.25 3.5v9M10.75 3.5h3M10.75 12.5h3')),
+    /** A T and a caret after it: what typing does (Typing). */
+    typing: menu(line('M2.5 4.5h7M6 4.5v8M12.5 6.5v6M11.25 6.5h2.5M11.25 12.5h2.5')),
     /** A page: Notes. */
     note: menu(line('M4 2.5h5l3 3v8H4zM9 2.5v3h3M6 8.5h4M6 11h4')),
     /** Two people: Sharing. */

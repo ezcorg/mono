@@ -69,6 +69,60 @@ await eachCondition(PLAN, async (page, condition, shoot) => {
     await shoot('1-menu-{c}-hover', await menuClip(page))
     await page.keyboard.press('Escape')
     await settle(page, 200)
+
+    // ---- The settings page: opened from the menu's row, as a tab.
+    await page.locator(BUTTON).click()
+    await page.locator(`${MENU} [role="menuitem"]`).filter({ hasText: 'Settings…' }).click()
+    await page.locator(PAGE).waitFor({ timeout: 5000 })
+    await settle(page, 400)
+    const narrow = condition.width < 1000
+    const dark = condition.theme === 'dark'
+    /** The page's block and the bar over it (the Settings tab). */
+    const pageClip = async () => {
+        const box = await boxAround(page, [`${PAGE} .ezco-mde-settings`], { l: 32, t: 0, r: 32, b: 32 })
+        return box ? { x: box.x, y: 0, width: box.width, height: box.y + box.height } : undefined
+    }
+    const section = (name) => page.locator(`${PAGE} [role="tab"]`).filter({ hasText: name }).click()
+    await shoot('1-window-{c}-settings')
+    // Every section in light at 1400; three of them in dark; the first at
+    // 700 (the sections as pills).
+    const names = await page.locator(`${PAGE} [role="tab"]`).allTextContents()
+    for (const name of names) {
+        const id = name.toLowerCase().replace(/[^a-z]+/g, '-')
+        if (narrow ? id !== 'appearance' && id !== 'typing' : dark && !['appearance', 'typing', 'shortcuts'].includes(id)) continue
+        await section(name)
+        await page.mouse.move(4, 400)
+        await settle(page, 250)
+        await shoot(`1-settings-{c}-${id}`, await pageClip())
+    }
+
+    // ---- A switch with the keyboard's focus (Typing: Tab from the
+    // section's row in the sidebar).
+    await section('Typing')
+    await page.keyboard.press('Tab')
+    await settle(page, 200)
+    await shoot('1-settings-{c}-switch-focus', await pageClip())
+
+    // ---- Reset: a switch flipped (Space), its row pointed at.
+    await page.keyboard.press('Space')
+    await settle(page, 500)
+    await page.locator(`${PAGE} .ezco-mde-settings-row`).first().hover()
+    await settle(page, 300)
+    await shoot('1-settings-{c}-reset', await pageClip())
+    await page.locator(`${PAGE} .ezco-mde-settings-reset`).first().click()
+    await settle(page, 400)
+
+    // ---- A pop-up with the keyboard's focus (Notes: what the folded line
+    // shows). Its open list is not shot: it is the platform's own, a
+    // window of the browser's that a page's screenshot does not hold.
+    if (!narrow) {
+        await section('Notes')
+        await page.keyboard.press('Tab')
+        await page.keyboard.press('Tab')
+        await page.keyboard.press('Tab')
+        await settle(page, 300)
+        await shoot('1-settings-{c}-select-focus', await pageClip())
+    }
 })
 
 // ---- The menu in a 480px window.
@@ -84,4 +138,3 @@ if (SUFFIX !== 'before' && phone.length) {
     }, phone)
 }
 void CONDITIONS
-void PAGE

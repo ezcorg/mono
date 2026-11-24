@@ -2195,6 +2195,15 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         'user-select': 'text',
     },
+    // The chrome's own buttons outside a note (the menu's button, the
+    // segmented control, the settings page's controls) draw their focus
+    // only for the keyboard (`:focus-visible`, each its own rule). A
+    // page's own sheet may ring every focused button (the demo's does:
+    // `button:focus { outline: 4px auto … }`, Vite's template), which a
+    // class alone does not outrank: said here with `:focus` in it.
+    ':is(.ezco-mde-app-menu-button, .ezco-mde-segment, .ezco-mde-settings-tab, .ezco-mde-switch, .ezco-mde-settings-button, .ezco-mde-settings-reset):focus:not(:focus-visible)': {
+        outline: 'none',
+    },
     // ─────────────────────────────────────────────────────────────
     // A segmented control (ui/segmented.ts): a track, a button per
     // choice, the chosen one raised. One look in the menu and on the
@@ -2284,6 +2293,420 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-app-menu-button:focus-visible': {
         outline: '2px solid var(--ezco-mde-accent)',
         'outline-offset': '1px',
+    },
+    // ─────────────────────────────────────────────────────────────
+    // The settings page (extensions/settings-page.ts): in the note's
+    // place, a block of at most 860px, a sidebar of sections (200px) and
+    // a pane of cards beside it, as a macOS settings window; in the
+    // chrome's face at 13px throughout, never the note's serif.
+    //
+    // While it is shown the note's column, its gutter and its comments
+    // are not drawn, and the row is the page's (no reserve keeps a
+    // column's place: there is none); the side panel stays.
+    // ─────────────────────────────────────────────────────────────
+    '.ezco-mde--settings > .ezco-mde-content > :is(.ezco-mde-gutter, .ezco-mde-body-host, .ezco-mde-annotations, .ezco-mde-comments)': {
+        display: 'none',
+    },
+    '.ezco-mde--settings > .ezco-mde-content::before, .ezco-mde--settings > .ezco-mde-content::after': {
+        display: 'none',
+    },
+    '.ezco-mde-settings-page': {
+        flex: '1 1 0',
+        'min-width': 0,
+        'box-sizing': 'border-box',
+        padding: '32px 24px 48px',
+        'container-type': 'inline-size',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        'line-height': '18px',
+        color: 'var(--ezco-mde-context-menu-color)',
+    },
+    '.ezco-mde-settings': {
+        display: 'flex',
+        'align-items': 'flex-start',
+        gap: '32px',
+        'max-width': '860px',
+        margin: '0 auto',
+    },
+    // The sidebar: one row per section, 28px, the shown one filled with
+    // the menus' row tint, its icon in the accent (not white on accent).
+    '.ezco-mde-settings-sidebar': {
+        flex: 'none',
+        width: '200px',
+        display: 'flex',
+        'flex-direction': 'column',
+        gap: '2px',
+        position: 'sticky',
+        top: '32px',
+    },
+    '.ezco-mde-settings-tab': {
+        display: 'flex',
+        'align-items': 'center',
+        gap: '8px',
+        height: '28px',
+        'box-sizing': 'border-box',
+        margin: '0',
+        padding: '0 8px',
+        border: '0',
+        'border-radius': '6px',
+        background: 'transparent',
+        color: 'var(--ezco-mde-context-menu-color)',
+        font: 'inherit',
+        'text-align': 'left',
+        'white-space': 'nowrap',
+        cursor: 'pointer',
+        outline: 'none',
+    },
+    '.ezco-mde-settings-tab-icon': {
+        display: 'inline-flex',
+        flex: 'none',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-settings-tab-icon > svg': { display: 'block' },
+    '.ezco-mde-settings-tab:hover': {
+        background: 'color-mix(in srgb, var(--ezco-mde-context-menu-item-bg-hover) 55%, transparent)',
+    },
+    '.ezco-mde-settings-tab[aria-selected="true"]': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        'font-weight': 500,
+    },
+    '.ezco-mde-settings-tab[aria-selected="true"] > .ezco-mde-settings-tab-icon': {
+        color: 'var(--ezco-mde-accent)',
+    },
+    '.ezco-mde-settings-tab:focus-visible': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '-2px',
+    },
+    // The pane: the section's name, then its cards.
+    '.ezco-mde-settings-pane': {
+        flex: '1 1 0',
+        'min-width': 0,
+        display: 'flex',
+        'flex-direction': 'column',
+        gap: '20px',
+    },
+    '.ezco-mde-settings-head': {
+        display: 'flex',
+        'align-items': 'center',
+        'justify-content': 'space-between',
+        gap: '16px',
+        'min-height': '28px',
+    },
+    '.ezco-mde-settings-title': {
+        margin: '0',
+        'font-family': 'inherit',
+        'font-size': '20px',
+        'line-height': '28px',
+        'font-weight': 600,
+        'letter-spacing': '0',
+        color: 'var(--ezco-mde-context-menu-color)',
+    },
+    '.ezco-mde-settings-group': {
+        display: 'flex',
+        'flex-direction': 'column',
+        gap: '6px',
+    },
+    '.ezco-mde-settings-caption': {
+        padding: '0 16px',
+        'font-size': '12px',
+        'line-height': '16px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-settings-card': {
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '10px',
+        background: 'var(--ezco-mde-context-menu-bg)',
+    },
+    // A row: at least 44px, the label (and its quiet line) at the left,
+    // the control at the right, on the label's line; a hairline between
+    // rows, inset from the left as far as the label is.
+    '.ezco-mde-settings-row': {
+        position: 'relative',
+        display: 'flex',
+        'align-items': 'flex-start',
+        gap: '16px',
+        'min-height': '44px',
+        'box-sizing': 'border-box',
+        padding: '12px 16px',
+    },
+    '.ezco-mde-settings-row[hidden]': { display: 'none' },
+    '.ezco-mde-settings-row + .ezco-mde-settings-row::before': {
+        content: '""',
+        position: 'absolute',
+        top: '0',
+        left: '16px',
+        right: '0',
+        height: '1px',
+        background: 'var(--ezco-mde-context-menu-border)',
+    },
+    '.ezco-mde-settings-row-text': {
+        flex: '1 1 0',
+        'min-width': 0,
+        // The label's line is 20px: a control 20px tall is level with it.
+        'line-height': '20px',
+    },
+    '.ezco-mde-settings-label': {
+        color: 'var(--ezco-mde-context-menu-color)',
+    },
+    '.ezco-mde-settings-hint, .ezco-mde-settings-status, .ezco-mde-settings-note': {
+        'font-size': '12px',
+        'line-height': '16px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-settings-hint': { 'margin-top': '2px' },
+    '.ezco-mde-settings-status': {
+        'margin-top': '6px',
+        display: 'flex',
+        'flex-wrap': 'wrap',
+        'align-items': 'center',
+        gap: '8px',
+        color: 'var(--ezco-mde-danger)',
+    },
+    '.ezco-mde-settings-status[hidden]': { display: 'none' },
+    '.ezco-mde-settings-note': {
+        margin: '0',
+        padding: '0 16px',
+    },
+    '.ezco-mde-settings-path': {
+        display: 'block',
+        'margin-top': '2px',
+        'font-family': 'var(--cm-font-family, ui-monospace, monospace)',
+        'font-size': '12px',
+        'line-height': '16px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'word-break': 'break-all',
+    },
+    // The control's side: as tall as the label's line (20px) at least, so
+    // a switch sits level with the label; taller controls (a field, a
+    // pop-up: 24px) are lifted 2px to share its middle.
+    '.ezco-mde-settings-control': {
+        flex: 'none',
+        display: 'flex',
+        'align-items': 'center',
+        gap: '8px',
+        'min-height': '20px',
+        'max-width': '60%',
+    },
+    '.ezco-mde-settings-control > :is(.ezco-mde-segmented, .ezco-mde-select, .ezco-mde-settings-field, .ezco-mde-number, .ezco-mde-slider, .ezco-mde-settings-button, .ezco-mde-keycaps)': {
+        'margin-top': '-2px',
+        'margin-bottom': '-2px',
+    },
+    // Reset: a small arrow before the control, there only while the value
+    // is a choice, drawn when the row is pointed at or holds the focus.
+    '.ezco-mde-settings-reset': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        width: '20px',
+        height: '20px',
+        margin: '0',
+        padding: '0',
+        border: '0',
+        'border-radius': '5px',
+        background: 'transparent',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        cursor: 'pointer',
+        opacity: 0,
+        outline: 'none',
+        transition: 'opacity 120ms ease',
+    },
+    '.ezco-mde-settings-reset[hidden]': { display: 'none' },
+    '.ezco-mde-settings-reset > svg': { display: 'block', width: '14px', height: '14px' },
+    '.ezco-mde-settings-row:hover .ezco-mde-settings-reset, .ezco-mde-settings-row:focus-within .ezco-mde-settings-reset': {
+        opacity: 1,
+    },
+    '.ezco-mde-settings-reset:hover': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        color: 'var(--ezco-mde-context-menu-color)',
+    },
+    '.ezco-mde-settings-reset:focus-visible, .ezco-mde-switch:focus-visible, .ezco-mde-settings-button:focus-visible, .ezco-mde-settings-field:focus-visible, .ezco-mde-select > select:focus-visible, .ezco-mde-slider > input:focus-visible': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '2px',
+    },
+    // A switch: 36×20, the accent when on, a 16px knob that slides.
+    '.ezco-mde-switch': {
+        position: 'relative',
+        flex: 'none',
+        width: '36px',
+        height: '20px',
+        margin: '0',
+        padding: '0',
+        border: '0',
+        'border-radius': '10px',
+        background: 'color-mix(in srgb, var(--ezco-mde-context-menu-color) 22%, transparent)',
+        cursor: 'pointer',
+        outline: 'none',
+        transition: 'background-color 120ms ease',
+    },
+    '.ezco-mde-switch::after': {
+        content: '""',
+        position: 'absolute',
+        top: '2px',
+        left: '2px',
+        width: '16px',
+        height: '16px',
+        'border-radius': '50%',
+        background: 'var(--ezco-mde-accent-fg)',
+        'box-shadow': '0 0 0 0.5px var(--ezco-mde-context-menu-border), 0 1px 2px color-mix(in srgb, var(--ezco-mde-context-menu-color) 24%, transparent)',
+        transition: 'transform 120ms ease',
+    },
+    '.ezco-mde-switch[aria-checked="true"]': {
+        background: 'var(--ezco-mde-accent)',
+    },
+    '.ezco-mde-switch[aria-checked="true"]::after': {
+        transform: 'translateX(16px)',
+    },
+    // A pop-up: the platform's own select, drawn as a quiet bordered
+    // control with the family's chevron.
+    '.ezco-mde-select': {
+        position: 'relative',
+        display: 'inline-flex',
+        'align-items': 'center',
+    },
+    '.ezco-mde-select > select': {
+        appearance: 'none',
+        '-webkit-appearance': 'none',
+        height: '24px',
+        margin: '0',
+        padding: '0 26px 0 8px',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '6px',
+        background: 'var(--ezco-mde-context-menu-bg)',
+        color: 'var(--ezco-mde-context-menu-color)',
+        font: 'inherit',
+        'line-height': '22px',
+        cursor: 'pointer',
+        outline: 'none',
+    },
+    '.ezco-mde-select > svg': {
+        position: 'absolute',
+        right: '5px',
+        top: '4px',
+        'pointer-events': 'none',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    // A field (text, a number) and a quiet bordered button.
+    '.ezco-mde-settings-field': {
+        'box-sizing': 'border-box',
+        height: '24px',
+        width: '180px',
+        margin: '0',
+        padding: '0 8px',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '6px',
+        background: 'var(--ezco-mde-context-menu-bg)',
+        color: 'var(--ezco-mde-context-menu-color)',
+        font: 'inherit',
+        outline: 'none',
+    },
+    '.ezco-mde-settings-field::placeholder': {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-number': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        gap: '8px',
+    },
+    '.ezco-mde-number > .ezco-mde-settings-field': {
+        width: '64px',
+        'font-variant-numeric': 'tabular-nums',
+    },
+    '.ezco-mde-number-unit, .ezco-mde-slider-end': {
+        'font-size': '12px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-slider': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        gap: '8px',
+        height: '24px',
+    },
+    '.ezco-mde-slider > input': {
+        width: '140px',
+        margin: '0',
+        'accent-color': 'var(--ezco-mde-accent)',
+        outline: 'none',
+        'border-radius': '4px',
+    },
+    '.ezco-mde-slider-value': {
+        'min-width': '3ch',
+        'text-align': 'right',
+        'font-variant-numeric': 'tabular-nums',
+    },
+    '.ezco-mde-settings-button': {
+        height: '24px',
+        margin: '0',
+        padding: '0 10px',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '6px',
+        background: 'var(--ezco-mde-context-menu-bg)',
+        color: 'var(--ezco-mde-context-menu-color)',
+        font: 'inherit',
+        'white-space': 'nowrap',
+        cursor: 'pointer',
+        outline: 'none',
+    },
+    '.ezco-mde-settings-button:hover': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+    },
+    // A key, as keycaps: one per modifier and one for the key.
+    '.ezco-mde-keycaps': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        gap: '4px',
+        height: '24px',
+    },
+    '.ezco-mde-keycap': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        'box-sizing': 'border-box',
+        'min-width': '22px',
+        height: '22px',
+        padding: '0 6px',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-bottom-width': '2px',
+        'border-radius': '5px',
+        background: 'var(--ezco-mde-context-menu-bg)',
+        color: 'var(--ezco-mde-context-menu-color)',
+        'font-family': 'inherit',
+        'font-size': '12px',
+        'line-height': 1,
+    },
+    // Under 620px of page (the pane it is in, not the window): the
+    // sidebar is one row over the pane, the sections pills that scroll
+    // sideways.
+    '@container (max-width: 619.98px)': {
+        '.ezco-mde-settings': {
+            'flex-direction': 'column',
+            'align-items': 'stretch',
+            gap: '16px',
+        },
+        '.ezco-mde-settings-sidebar': {
+            position: 'static',
+            width: 'auto',
+            'flex-direction': 'row',
+            gap: '4px',
+            'overflow-x': 'auto',
+            'scrollbar-width': 'none',
+            // Room for the pills' focus ring inside the scroller's clip.
+            padding: '2px',
+            margin: '-2px',
+        },
+        '.ezco-mde-settings-tab': {
+            flex: 'none',
+            'border-radius': '14px',
+            padding: '0 12px 0 10px',
+        },
+        '.ezco-mde-settings-control': {
+            'max-width': '70%',
+        },
+        '.ezco-mde-slider > input': {
+            width: '96px',
+        },
+        '.ezco-mde-slider-end': {
+            display: 'none',
+        },
     },
     // About 260px: no narrower, and as wide as its longest row with its
     // key needs (a row's words never wrap: "Command palette…" beside

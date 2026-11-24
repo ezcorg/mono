@@ -22,15 +22,16 @@
  * alike. `keys: 'native'` (a host whose keys a browser does not keep:
  * eznote) makes ⌘T, ⌘W, ⌘⇧] and ⌘⇧[ the defaults.
  */
-import { getFileIcon, DEFAULT_FILE_ICON, TAB_STRIP_MEASURE_EVENT, type ToolbarTab } from '@joinezco/codeblock'
+import { getFileIcon, COG_ICON, DEFAULT_FILE_ICON, TAB_STRIP_MEASURE_EVENT, type ToolbarTab } from '@joinezco/codeblock'
 import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '../editor/index'
 import { persistenceOf } from '../editor/extensions/filesystem'
 import { openToolbarField, type EditorTabs } from '../editor/extensions/toolbar'
+import { settingsPageOf } from '../editor/extensions/settings-page'
 import { KEY_PATTERN, keyFor, runKeys, nativeTabKeys, type KeyPath } from '../editor/keys'
 import { settingsOf, type SettingPath, type SettingsStorage } from '../editor/settings'
 import { bindWorkspace, type WorkspaceTestState } from '../editor/testing'
 import { dismissPopoversWithin } from '../editor/ui/popover'
-import { createTabGroup, type TabGroup, type TabGroupInit } from './tabs'
+import { createTabGroup, SETTINGS_TAB, type TabGroup, type TabGroupInit } from './tabs'
 import { createSplits, type LayoutNode, type SplitDirection, type Splits } from './splits'
 
 /** A pane: its tabs, their editors and its element (the head the tab strip
@@ -117,6 +118,10 @@ export interface Workspace {
     open(path: string, options?: { newTab?: boolean; pane?: WorkspacePane }): void
     /** A new empty tab, its field focused with the dropdown open. */
     newTab(pane?: WorkspacePane): void
+    /** The settings page, in a tab titled "Settings" (one per workspace:
+     *  asked for again, the open one is shown, in whichever pane holds it),
+     *  at `section` (the page's own id for it: `shortcuts`) or where it was. */
+    openSettings(section?: string): void
     /** Close a tab (the shown one by default). The last tab of a pane
      *  closes the pane, unless it is the last pane: that keeps an empty tab. */
     closeTab(id?: string, pane?: WorkspacePane): void
@@ -136,7 +141,7 @@ export interface Workspace {
     destroy(): void
 }
 
-const TAB_KEYS: KeyPath[] = ['keys.newTab', 'keys.closeTab', 'keys.nextTab', 'keys.previousTab', 'keys.splitRight', 'keys.splitDown', 'keys.nextPane', 'keys.previousPane']
+const TAB_KEYS: KeyPath[] = ['keys.newTab', 'keys.closeTab', 'keys.nextTab', 'keys.previousTab', 'keys.splitRight', 'keys.splitDown', 'keys.nextPane', 'keys.previousPane', 'keys.settings']
 
 let workspaces = 0
 
@@ -381,7 +386,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         // toolbar is drawn, so a switch redraws no strip).
         const strip: EditorTabs = {
             tabs: () => tabs.tabs().map((tab): ToolbarTab => {
-                const icon = tab.path ? getFileIcon(tab.path) : { glyph: DEFAULT_FILE_ICON, color: '' }
+                const icon = tab.path === SETTINGS_TAB ? { glyph: COG_ICON, color: '' } : tab.path ? getFileIcon(tab.path) : { glyph: DEFAULT_FILE_ICON, color: '' }
                 return { id: tab.id, label: tab.title, icon: icon.glyph, iconColor: icon.color || undefined, active: tab.id === tabId, dirty: tab.dirty }
             }),
             activate: (tab) => tabs.activate(tab),
@@ -396,6 +401,10 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             subscribe: (changed) => tabs.subscribe(() => changed()),
         }
 
+        // The settings tab holds no file: its editor is made with none (the
+        // persistence layer never hears the reserved path) and shows the
+        // settings page in the note's place once it is mounted.
+        const file = path === SETTINGS_TAB ? null : path
         const base = options.editor({ id: pane.id, index })
         const editor = createEditor({
             ...base,
@@ -404,12 +413,12 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             // pane made by a split opens its field, and a tab shown later is
             // focused by the switch.
             ...(quiet ? { autofocus: false } : {}),
-            ...(base.fs ? { fs: { ...base.fs, filepath: path ?? undefined } } : {}),
+            ...(base.fs ? { fs: { ...base.fs, filepath: file ?? undefined } } : {}),
             toolbar: base.toolbar === false
                 ? false
                 : {
                     ...base.toolbar,
-                    filepath: path ?? undefined,
+                    filepath: file ?? undefined,
                     mount: base.toolbar?.mount ?? (() => bar),
                     autoHide: false,
                     tabs: strip,
@@ -427,6 +436,17 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         bindWorkspace(editor, state)
         // Its settings' changes, to whoever listens to the workspace's.
         settingsOf(editor)?.subscribe(settingsChanged)
+        // The settings page of this editor: opened as a tab here (its key,
+        // the palette's "Open settings"), written through the workspace's
+        // settings, its file opened in a tab of its own.
+        const page = settingsPageOf(editor)
+        if (page) {
+            page.host = {
+                open: (section) => openSettings(section),
+                settings: () => settings,
+                openFile: (filePath) => void pane.tabs.open(filePath, { newTab: true }),
+            }
+        }
 
         // The editor to the model: a file opened however it was (the field,
         // a link, the file tree) is its tab's; one closed (deleted, the
@@ -438,7 +458,9 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             const tab = tabs.tabs().find((t) => t.id === tabId)
             if (!tab) return
             const now = persistence.options.filepath ?? null
-            if ((event.type === 'load' || event.type === 'save') && now !== tab.path) tabs.update(tab.id, { path: now })
+            // (The settings tab has no file and stays the settings tab until
+            // one is opened in it, which takes it over as it would a note's.)
+            if ((event.type === 'load' || event.type === 'save') && now !== tab.path && !(now === null && tab.path === SETTINGS_TAB)) tabs.update(tab.id, { path: now })
             // A file chosen in this tab's field: the focus goes into it, as
             // the single editor's does. The editor moves it itself only on a
             // load after its first, and an empty tab has had none.
@@ -463,6 +485,11 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         persistence?.subscribe(dirty)
         editor.on('transaction', dirty)
         say({ type: 'editor', pane, editor })
+        // The settings tab shows the page (at the section asked for), its
+        // field saying so; it asks for no file.
+        if (path === SETTINGS_TAB) void whenMounted(editor).then(() => {
+            if (!editor.isDestroyed && tabs.tabs().find((t) => t.id === tabId)?.path === SETTINGS_TAB) showSettingsIn(editor)
+        })
         // An empty tab asks what to open, once its toolbar is there.
         if (path === null) void whenMounted(editor).then(() => {
             if (!editor.isDestroyed && !body.hidden && tabs.tabs().find((t) => t.id === tabId)?.path === null) openToolbarField(editor)
@@ -495,20 +522,60 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         if (active instanceof HTMLElement && (view.body.contains(active) || view.bar.contains(active))) active.blur()
     }
 
-    /** `path` into `view`'s editor (the model moved its tab's file). */
+    /** `path` into `view`'s editor (the model moved its tab's file). The
+     *  settings tab: no file (what was open is closed), and the page. */
     function follow(view: TabView, path: string | null) {
         const persistence = persistenceOf(view.editor)
         if (!persistence || destroyed || view.editor.isDestroyed) return
-        if ((persistence.options.filepath ?? null) === path) return
+        const file = path === SETTINGS_TAB ? null : path
+        if ((persistence.options.filepath ?? null) === file) {
+            if (path === SETTINGS_TAB) showSettingsIn(view.editor)
+            return
+        }
         view.switching++
         switching++
-        const work = path ? persistence.loadFile(path) : persistence.close()
-        work.catch((error: unknown) => console.warn(`[workspace] ${path ? `${path} not opened` : 'not closed'}:`, error)).finally(() => {
+        const work = file ? persistence.loadFile(file) : persistence.close()
+        work.catch((error: unknown) => console.warn(`[workspace] ${file ? `${file} not opened` : 'not closed'}:`, error)).finally(() => {
             view.switching--
             switching--
             if (destroyed || view.editor.isDestroyed) return
-            if (path === null && !view.body.hidden) openToolbarField(view.editor)
+            if (path === SETTINGS_TAB) showSettingsIn(view.editor)
+            else if (path === null && !view.body.hidden) openToolbarField(view.editor)
         })
+    }
+
+    // ==========================================================================
+    // The settings page, as a tab
+    // ==========================================================================
+
+    /** The section the page is asked to open at (`openSettings`), until the
+     *  tab's editor has shown it. */
+    let settingsSection: string | undefined
+    /** The settings page in `editor`, in the note's place. */
+    function showSettingsIn(editor: MarkdownEditor) {
+        const section = settingsSection
+        settingsSection = undefined
+        ;(editor.commands as unknown as { showSettingsPage?: (section?: string) => boolean }).showSettingsPage?.(section)
+    }
+
+    function openSettings(section?: string) {
+        if (destroyed || !panes.length) return
+        // One per workspace: the open one shown, wherever it is.
+        for (const pane of panes) {
+            const tab = pane.tabs.tabs().find((t) => t.path === SETTINGS_TAB)
+            if (!tab) continue
+            settingsSection = section
+            pane.tabs.activate(tab.id)
+            focus(pane)
+            if (section !== undefined) showSettingsIn(pane.editor)
+            settingsSection = undefined
+            focusInto(pane)
+            return
+        }
+        settingsSection = section
+        const pane = current()
+        pane.tabs.open(SETTINGS_TAB, { newTab: true })
+        focus(pane)
     }
 
     /** The focus into `pane`'s shown tab: its file (the caret where it was
@@ -518,6 +585,12 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         void whenMounted(editor).then(() => {
             if (editor.isDestroyed || destroyed) return
             const persistence = persistenceOf(editor)
+            // The settings page: its own focus (the section shown).
+            const page = settingsPageOf(editor)
+            if (page?.shown) {
+                page.focus()
+                return
+            }
             if (!persistence?.options.filepath) {
                 openToolbarField(editor)
                 return
@@ -684,6 +757,8 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         'keys.splitDown': (pane) => (split('column', pane), true),
         'keys.nextPane': () => focusPane(1),
         'keys.previousPane': () => focusPane(-1),
+        // The settings page, from anywhere in the workspace.
+        'keys.settings': () => (openSettings(), true),
     }
 
     /** The pane a key was pressed in, else the focused one. */
@@ -756,6 +831,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         focused: () => current(),
         open: (path, opts) => void current(opts?.pane).tabs.open(path, { newTab: opts?.newTab }),
         newTab,
+        openSettings,
         closeTab,
         cycleTab,
         focusPane,

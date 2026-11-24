@@ -2,6 +2,7 @@
 import { AnyExtension, Editor, EditorOptions, Extension } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { MarkKeys } from './extensions/mark-keys';
+import { SettingsPage } from './extensions/settings-page';
 import { TableKit } from '@tiptap/extension-table'
 import { MarkdownTable, MarkdownTableRow } from './extensions/table'
 import { Markdown, MarkdownStorage } from 'tiptap-markdown';
@@ -535,7 +536,10 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                 ...options.settings,
                 fs: options.settings?.fs ?? services.fs,
                 user: options.settings?.user ?? (options.comments !== false ? options.comments?.author : undefined),
-            })]
+            }),
+            // The settings as a page (the app's menu, ⌘,): in the note's
+            // place, or a workspace's tab (extensions/settings-page.ts).
+            SettingsPage]
             : []),
         ExtendedLink.configure({}),
         ...syntaxExtensions({ ...options, links: { ...options.links, resolver: services.resolver }, embeds: { render: innerSetup, providers: options.embeds?.providers } }),
@@ -878,6 +882,7 @@ export { openDocuments, type OpenDocuments, type OpenDocument, type TextEdit, ty
 export type { FileSystemOptions, FileSystemStorage, FileEvent, LoadOptions } from './extensions/filesystem';
 export { ExtendedLink } from './extensions/link';
 export { Settings, settingsOf, EditorSettingsSchema, editorSettingsJsonSchema } from './settings';
+export { SettingsPage, settingsPageOf, SECTIONS as SETTINGS_SECTIONS, LEFT_TO_FILES, type SettingsPageHost, type SettingsPageStorage } from './extensions/settings-page';
 export type { SettingsOptions, SettingsStorage, EditorSettings, SettingPath } from './settings';
 export { Testing, testingOf } from './testing';
 export type { TestState, Busy } from './testing';

@@ -695,6 +695,9 @@ export class ToolbarCore {
     /** What the field says instead of the path (the language of an unnamed
      *  block whose file is a stand-in); back to it whenever the field resets. */
     private shownAs: string | null = null;
+    /** The glyph the field shows at rest with `shownAs`, when the host
+     *  gave one (a title that is no language: "Settings" and its cog). */
+    private shownIcon: string | null = null;
     private resultsExpanded = false;
     private visibleItems: VisibleItem[] = [];
     private results: SearchResult[] = [];
@@ -819,10 +822,11 @@ export class ToolbarCore {
 
     /** Update the current file path (called when the host opens a new file).
      *  `shownAs` is what the field says instead of the path (the language of
-     *  an unnamed block whose file is a stand-in). A file that opens on its
+     *  an unnamed block whose file is a stand-in; a title, with `icon` its
+     *  glyph, for what is no file: a settings page). A file that opens on its
      *  own (a region loading, a link followed) while the field is being typed
      *  in does not take the typing: the field names it once left or reset. */
-    setFilePath(path: string | null, shownAs?: string) {
+    setFilePath(path: string | null, shownAs?: string, icon?: string) {
         const asked = this.opening !== null && ToolbarCore.splitLines(this.opening).file === path;
         this.opening = null;
         // Typing is kept: a file that opens on its own, or the one asked for
@@ -831,6 +835,7 @@ export class ToolbarCore {
         const typing = (!asked || this.typedSinceOpen) && this.inputTouched && document.activeElement === this.input;
         this.currentFilePath = path;
         this.shownAs = shownAs ?? null;
+        this.shownIcon = shownAs !== undefined ? icon ?? null : null;
         if (typing || this.namingMode.active || this.settingsMode.active) return;
         this.input.value = shownAs ?? path ?? '';
         this.inputTouched = false;
@@ -1478,7 +1483,7 @@ export class ToolbarCore {
         } else {
             const path = this.getCurrentFilePath();
             const searching = document.activeElement === this.input || this.results.length > 0 || this.hovered;
-            const named = this.shownAs ? getLanguageIcon(this.shownAs) : path ? getFileIcon(path) : this.host.language ? getLanguageIcon(this.host.language) : null;
+            const named = this.shownAs && this.shownIcon ? { glyph: this.shownIcon, color: '' } : this.shownAs ? getLanguageIcon(this.shownAs) : path ? getFileIcon(path) : this.host.language ? getLanguageIcon(this.host.language) : null;
             if (!searching && named) {
                 this.setGlyph(named.glyph);
                 color = named.color;

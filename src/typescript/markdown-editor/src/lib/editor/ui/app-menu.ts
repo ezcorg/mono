@@ -61,8 +61,8 @@ export interface AppMenuOptions {
      *  from the host's own package at build time. None: no line. */
     about?: string
     /** Open the settings page (at a section, by its id). The host's, when
-     *  it shows the page some other way; by default the workspace's
-     *  `openSettings`, else the editor's `showSettingsPage`. */
+     *  it shows the page some other way; by default the editor's own
+     *  `openSettings` (a tab in a workspace, else in the note's place). */
     openSettings?: (section?: string) => void
 }
 
@@ -194,14 +194,15 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
         return rows
     }
 
-    /** How the settings page opens here, or null where it cannot. */
+    /** How the settings page opens here, or null where it cannot (an
+     *  editor made without settings has no page). The editor's own
+     *  `openSettings` knows its host: a tab in a workspace, else in the
+     *  note's place. */
     function settingsOpener(): ((section?: string) => void) | null {
         if (options.openSettings) return options.openSettings
-        const ws = workspace() as (Workspace & { openSettings?: (section?: string) => void }) | null
-        if (ws?.openSettings) return (section) => ws.openSettings!(section)
         const current = editor()
-        const show = current && (current.commands as unknown as Record<string, ((section?: string) => boolean) | undefined>).showSettingsPage
-        return show ? (section) => void show(section) : null
+        const open = current && (current.commands as unknown as Record<string, ((section?: string) => boolean) | undefined>).openSettings
+        return open ? (section) => void open(section) : null
     }
 
     function open() {

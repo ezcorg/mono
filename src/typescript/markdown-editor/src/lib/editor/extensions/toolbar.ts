@@ -159,6 +159,21 @@ export function showToolbarStatus(editor: object, text: string): void {
     else waiting.set(editor, text)
 }
 
+/**
+ * Have the toolbar's field of `editor` say `title` (with `icon`, a glyph
+ * of the toolbar's own font) in place of a file's path: for what is shown
+ * in the editor that is no file (the settings page: "Settings" and a
+ * cog). Null puts the field back to the file open, or to none. False when
+ * the editor has no toolbar yet.
+ */
+export function titleToolbarField(editor: object, title: string | null, icon?: string): boolean {
+    const core = cores.get(editor)
+    if (!core) return false
+    if (title === null) core.setFilePath((editor as { storage?: { persistence?: { options?: { filepath?: string } } } }).storage?.persistence?.options?.filepath ?? null)
+    else core.setFilePath(null, title, icon)
+    return true
+}
+
 /** Take down a line `showToolbarStatus` said (the news it gave is over). */
 export function clearToolbarStatus(editor: object): void {
     waiting.delete(editor)

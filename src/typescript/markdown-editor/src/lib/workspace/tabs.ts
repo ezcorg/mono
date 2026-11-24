@@ -8,8 +8,19 @@
  * `tabs` option; the default is `createTabGroup`.
  */
 
-/** One tab: a file, or nothing yet (`path: null`, an empty tab whose field
- *  asks what to open). */
+/**
+ * The "path" of a tab that shows the settings page instead of a file
+ * (mission 10, item 1). A tab is a file or nothing; the settings page is
+ * the one thing a tab holds that is neither, and rather than a second
+ * kind of tab it is a reserved path the workspace recognises: no file is
+ * read or written by this name (the workspace gives the tab's editor no
+ * file, and shows the page in it), its title is "Settings", and a file
+ * opened in the tab takes it over as it would a note's.
+ */
+export const SETTINGS_TAB = 'ezco:settings'
+
+/** One tab: a file, the settings page (`SETTINGS_TAB`), or nothing yet
+ *  (`path: null`, an empty tab whose field asks what to open). */
 export interface WorkspaceTab {
     readonly id: string
     path: string | null
@@ -53,7 +64,7 @@ export interface TabGroupInit {
 }
 
 /** What a tab says for `path`. */
-export const tabTitle = (path: string | null): string => path ?? 'new tab'
+export const tabTitle = (path: string | null): string => (path === SETTINGS_TAB ? 'Settings' : path ?? 'new tab')
 
 let tabs = 0
 
