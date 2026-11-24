@@ -1351,7 +1351,7 @@ add({
         const fold = menu.locator(':scope > .ezco-mde-context-menu-item[aria-haspopup="menu"]', { hasText: 'Turn into list' })
         t.expect((await fold.count()) === 1, 'a row that folds the nested list’s kinds')
         if (await fold.count()) await fold.click()
-        const nested = menu.locator('.ezco-mde-context-submenu .ezco-mde-context-menu-item', { hasText: /nested.*bullet/i }).first()
+        const nested = menu.locator('.ezco-mde-context-submenu .ezco-mde-context-menu-item[title="Nested list to bullets"]', { hasText: 'Bullets' }).first()
         await nested.waitFor({ timeout: 3000 }).catch(() => {})
         t.expect((await nested.count()) === 1, 'a row for the nested list to bullets')
         if (await nested.count()) await nested.click()

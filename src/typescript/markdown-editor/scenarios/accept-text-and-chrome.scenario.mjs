@@ -49,6 +49,41 @@ async function selectionMenu(page) {
     await stillOf(page, '.ezco-mde-selection-menu')
 }
 
+/**
+ * The nested list the caret's line is in, made another kind, by the
+ * pointer: the line selected, the selection menu's button pressed, "Turn
+ * into list" pressed open, and the row whose sentence (its title: "Nested
+ * list to numbers"; its label is the kind alone) matches `pattern`
+ * pressed. A nested list's kind is the selection menu's since m8 C3, and
+ * behind that row since m10. The submenu's rows, as [label, title]; a
+ * missing row is a failed expectation.
+ */
+async function nestedKind(t, page, pattern) {
+    await selectionMenu(page)
+    const menu = page.locator('.ezco-mde-selection-menu').last()
+    const fold = menu.locator(':scope > .ezco-mde-context-menu-item[aria-haspopup="menu"]', { hasText: 'Turn into list' })
+    if (!(await fold.count())) {
+        t.expect(false, `a "Turn into list" row (menu: ${JSON.stringify(await menu.locator(':scope > .ezco-mde-context-menu-item').allTextContents())})`)
+        await page.keyboard.press('Escape')
+        return []
+    }
+    await fold.click()
+    const rows = menu.locator('.ezco-mde-context-submenu .ezco-mde-context-menu-item')
+    await rows.first().waitFor({ timeout: 3000 })
+    const kinds = await rows.evaluateAll((items) => items.map((i) => [[...i.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(''), i.title]))
+    const at = kinds.findIndex(([, title]) => pattern.test(title))
+    if (at < 0) {
+        t.expect(false, `a row ${pattern} under "Turn into list" (rows: ${JSON.stringify(kinds)})`)
+        await page.keyboard.press('Escape')
+        await page.keyboard.press('Escape')
+        return kinds
+    }
+    await rows.nth(at).click()
+    await waitFor(page, () => page.evaluate(() => !document.querySelector('.ezco-mde-selection-menu')), 3000, 'the menu closed')
+    await idle(page)
+    return kinds
+}
+
 // ------------------------------------------------------------------------------
 // The title bar's field and the file shown as code
 // ------------------------------------------------------------------------------
@@ -273,10 +308,12 @@ export const scenarios = [
             await page.keyboard.press('ArrowRight')
             const kinds = page.locator('.ezco-mde-selection-menu .ezco-mde-context-submenu')
             await kinds.waitFor({ timeout: 3000 })
-            t.eq(await kinds.evaluate(itemLabels), ['Nested list to bullets', 'Nested list to dashes', 'Nested list to letters', 'Nested list to tasks'], 'the nested list’s kinds, less its own')
+            // Each row is its kind alone; its title keeps the sentence.
+            t.eq(await kinds.evaluate(itemLabels), ['Bullets', 'Dashes', 'Letters', 'Tasks'], 'the nested list’s kinds, less its own')
+            t.eq(await kinds.evaluate((m) => [...m.querySelectorAll('.ezco-mde-context-menu-item')].map((i) => i.title)), ['Nested list to bullets', 'Nested list to dashes', 'Nested list to letters', 'Nested list to tasks'], 'each row’s title says what it does')
             await t.shot(page, 'menu')
             t.step('to tasks, by the keyboard')
-            for (let i = 0; i < 20 && (await focusedLabel()) !== 'Nested list to tasks'; i++) await page.keyboard.press('ArrowDown')
+            for (let i = 0; i < 20 && (await focusedLabel()) !== 'Tasks'; i++) await page.keyboard.press('ArrowDown')
             await page.keyboard.press('Enter')
             await waitFor(page, () => page.evaluate(() => !document.querySelector('.ezco-mde-selection-menu')), 3000, 'the menu to close')
             await idle(page)
@@ -901,28 +938,13 @@ export const acceptance = [
             await page.keyboard.press('Enter')
             await typeKeys(page, 'inner beta')
             await idle(page)
-            t.step('the selection menu on the nested item: offered?')
-            await selectionMenu(page)
-            const sel = await page.locator('.ezco-mde-selection-menu').last().evaluate((m) => m.textContent)
-            t.log('selection menu:', JSON.stringify(sel))
-            await t.shot(page, 'selection-menu')
-            await page.keyboard.press('Escape')
-            t.step('the block action button beside the list, clicked, caret in the nested item')
+            // (Until mission 10's fix round this scenario asked the block
+            // menu, which has offered no nested list's kind since m8 C3.)
+            t.step('the nested item’s line selected: the selection menu’s "Turn into list", by the pointer')
             await clickOn(page, page.locator('.ezco-mde-body li li p', { hasText: 'inner beta' }).first())
-            const button = page.locator('.ezco-mde-block-action-btn').filter({ visible: true }).first()
-            await button.click()
-            const menu = page.locator('.ezco-mde-block-action-menu').last()
-            await menu.waitFor({ timeout: 3000 })
-            await stillOf(page, '.ezco-mde-block-action-menu')
-            const labels = await menu.locator('.ezco-mde-context-menu-item').allTextContents()
-            t.log('block menu:', JSON.stringify(labels))
-            await t.shot(page, 'block-menu')
-            const nested = menu.locator('.ezco-mde-context-menu-item', { hasText: /nested.*bullet/i }).first()
-            t.expect((await nested.count()) === 1, 'the button’s menu offers the nested list to bullets')
-            if (await nested.count()) {
-                await nested.click()
-                await idle(page)
-            } else await page.keyboard.press('Escape')
+            const kinds = await nestedKind(t, page, /nested.*bullet/i)
+            t.log('kinds:', JSON.stringify(kinds))
+            t.expect(kinds.some(([label, title]) => label === 'Bullets' && title === 'Nested list to bullets'), 'the fold offers the nested list to bullets')
             const md = await markdownOf(page)
             t.log('md:', JSON.stringify(md.slice(md.indexOf('1. **Share'), md.indexOf('2. **Open'))))
             t.expect(/\n {2,4}[-*+] inner alpha\n {2,4}[-*+] inner beta\n/.test(md), 'the nested list is bullets')
@@ -935,23 +957,9 @@ export const acceptance = [
         tags: ['text-and-chrome', 'accept'],
         async run(t) {
             const page = await solo(t)
-            const toKind = async (pattern) => {
-                await page.keyboard.press('Control+Slash')
-                const menu = page.locator('.ezco-mde-block-action-menu').last()
-                await menu.waitFor({ timeout: 3000 })
-                await stillOf(page, '.ezco-mde-block-action-menu')
-                const labels = await menu.locator('.ezco-mde-context-menu-item').allTextContents()
-                const item = menu.locator('.ezco-mde-context-menu-item', { hasText: pattern }).first()
-                if (!(await item.count())) {
-                    t.expect(false, `a row ${pattern} (menu: ${JSON.stringify(labels)})`)
-                    await page.keyboard.press('Escape')
-                    return labels
-                }
-                await item.click()
-                await waitFor(page, () => page.evaluate(() => !document.querySelector('.ezco-mde-block-action-menu')), 3000, 'the menu closed')
-                await idle(page)
-                return labels
-            }
+            // (As `accept-tc-nested-kind-by-mouse`: the selection menu's
+            // fold, where this once asked the block menu.)
+            const toKind = (pattern) => nestedKind(t, page, pattern)
             t.step('n1: a task sublist under a task (test.md): to numbers, the tasks kept')
             await openFile(page, 'test.md')
             await fileOpen(page, 'test.md')

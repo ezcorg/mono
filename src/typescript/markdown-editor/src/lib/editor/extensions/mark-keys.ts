@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { Extension } from '@tiptap/core'
+import { Extension, type Editor } from '@tiptap/core'
 import { keysPlugin, type KeyPath } from '../keys'
 
 /**
@@ -21,9 +21,11 @@ import { keysPlugin, type KeyPath } from '../keys'
  * new one, and the browser's own bold or italic of an editable does not
  * answer it either.
  *
- * TODO: a link has no key (the selection menu's Link shows none), and the
- * headings', the quote's and the lists' keys are still fixed (`FIXED_KEYS`
- * in keys.ts).
+ * A link's key is here too (`keys.link`, ⌘K: mission 10's fix round), a
+ * key of the editor's own: nothing bound it before, so it retires none.
+ *
+ * TODO: the headings', the quote's and the lists' keys are still fixed
+ * (`FIXED_KEYS` in keys.ts).
  */
 const MARKS: [KeyPath, string, readonly string[]][] = [
     // Tiptap binds the capital too (Caps Lock held with ⌘B).
@@ -32,6 +34,26 @@ const MARKS: [KeyPath, string, readonly string[]][] = [
     ['keys.strike', 'strike', ['Mod-Shift-s']],
     ['keys.code', 'code', ['Mod-e']],
 ]
+
+/**
+ * A link for the selection, as the selection menu's Link row and
+ * `keys.link` do it: a selection that is all link has the link taken off
+ * it (and off it alone); otherwise the inline link field opens (LinkMenu)
+ * for the selection, or for the link the caret is in. False where there is
+ * nothing to link (a caret in plain text) or no link field: the key is
+ * then left to whatever else wants it.
+ */
+export function linkSelection(editor: Editor): boolean {
+    if (!editor.schema.marks.link) return false
+    const { empty } = editor.state.selection
+    if (!empty && editor.isActive('link')) return editor.chain().focus().unsetMark('link').run()
+    if (empty && !editor.isActive('link')) return false
+    const field = (editor.storage as unknown as Record<string, { view?: { startEdit?: () => void } } | undefined>).linkMenu?.view
+    if (!field?.startEdit) return false
+    editor.chain().focus().run()
+    field.startEdit()
+    return true
+}
 
 export const MarkKeys = Extension.create({
     name: 'markKeys',
@@ -50,6 +72,7 @@ export const MarkKeys = Extension.create({
             bindings[path] = () => editor.commands.toggleMark(mark)
             builtIn[path] = own
         }
+        bindings['keys.link'] = () => linkSelection(editor)
         return [keysPlugin(editor, 'markKeys', bindings, builtIn)]
     },
 })

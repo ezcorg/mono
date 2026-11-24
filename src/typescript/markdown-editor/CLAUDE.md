@@ -981,7 +981,7 @@ demo. So, for any change that shows:
   drawn as a drawing, not a code window (m10 item 6a): its bar is
   `display: none` (still in the DOM: codeblock's toolbar keeps the file),
   `codeRuns` makes it a run of its own (never a tab of a neighbour), its
-  gutter glyph is a pencil placed by the frame's top corner
+  gutter glyph is a scribble placed by the frame's top corner
   (`isDoodleFrame` in block-actions.ts: the first text in its DOM is the
   hidden bar's, which measured 0 and threw the glyph off the page), and
   the indicator carries `data-doodle` to draw no line. The tools are one

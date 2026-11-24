@@ -7,7 +7,8 @@ import { button, pressable } from '../ui/dom'
 import { MENU_ICONS } from '../ui/icons'
 import { menuPopover, type Popover } from '../ui/popover'
 import { FIXED_KEYS, keyFor, keyLabel, type KeyPath } from '../keys'
-import { nestedListActions } from './block-actions'
+import { nestedListActions, type ListKind } from './block-actions'
+import { linkSelection } from './mark-keys'
 
 /**
  * Selection menu.
@@ -38,7 +39,8 @@ import { nestedListActions } from './block-actions'
  *   fixed one (`FIXED_KEYS`); a row with no key shows nothing;
  * - the heading levels fold into one row, "Turn into heading", and a
  *   nested list's kinds into another, "Turn into list": each opens a
- *   nested list beside it (`ContextMenuItem.submenu`). Quote stays a row
+ *   nested list beside it (`ContextMenuItem.submenu`), its rows the
+ *   kinds alone ("Numbers"; the sentence is the row's title). Quote stays a row
  *   of its own: a quote is not a heading, and its row is a switch (it
  *   shows a check and takes the quote off again).
  */
@@ -63,10 +65,15 @@ interface SelectionAction {
     isAvailable?: (editor: Editor) => boolean
     /** What it does. A row that only folds others (`children`) does nothing. */
     run?: (editor: Editor) => void
+    /** What the row's title and a screen reader say beyond its label. */
+    description?: string
     /** The actions folded behind this row, offered in a nested list beside
      *  it: the row is shown when any of them is available. */
     children?: SelectionAction[]
 }
+
+/** A list kind's row under "Turn into list". */
+const LIST_KIND_NAMES: Record<ListKind, string> = { bullets: 'Bullets', dashes: 'Dashes', numbers: 'Numbers', letters: 'Letters', tasks: 'Tasks' }
 
 /** The key of `action` as a person reads it, or nothing. */
 function shortcutOf(editor: Editor, action: SelectionAction): string | undefined {
@@ -148,21 +155,16 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
             label: 'Link',
             icon: MENU_ICONS.link,
             section: TEXT,
-            // No key: nothing binds one for a link today.
+            key: { path: 'keys.link' },
             isActive: (e) => e.isActive('link'),
             // A selection that is all link: the link taken off it (and off
             // it alone: the rest of a link that reaches past the selection
             // stays a link). Otherwise the inline link editor (LinkMenu)
             // rather than a blocking window.prompt; the editor is focused
             // all the same when the LinkMenu extension isn't installed.
+            // (`linkSelection`, mark-keys.ts: what `keys.link` does too.)
             run: (e) => {
-                if (e.isActive('link')) {
-                    e.chain().focus().unsetMark('link').run()
-                    return
-                }
-                e.chain().focus().run()
-                const linkView = (e.storage as Record<string, any>).linkMenu?.view
-                if (linkView?.startEdit) linkView.startEdit()
+                if (!linkSelection(e)) e.chain().focus().run()
             },
         })
     }
@@ -244,7 +246,11 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
         label: 'Turn into list',
         icon: MENU_ICONS.list,
         section: LIST,
-        children: nestedListActions(editor).map((action) => ({ label: action.label, icon: MENU_ICONS[action.kind], section: LIST, run: action.run })),
+        // Under "Turn into list" a row is its kind alone ("Numbers"): the
+        // full sentence ("Nested list to numbers": it is the innermost
+        // list that turns) is its title and its description, and the
+        // palette's command of that name (m10's reader: redundant, wide).
+        children: nestedListActions(editor).map((action) => ({ label: LIST_KIND_NAMES[action.kind], description: action.label, icon: MENU_ICONS[action.kind], section: LIST, run: action.run })),
     })
 
     // The selected text made a footnote: moved into a numbered definition
@@ -504,6 +510,7 @@ class SelectionMenuView {
                 : action.label,
             icon: action.icon,
             shortcut: shortcutOf(this.editor, action),
+            ...(action.description ? { description: action.description } : {}),
             ...(action.children
                 ? { submenu: action.children.map(row) }
                 : {

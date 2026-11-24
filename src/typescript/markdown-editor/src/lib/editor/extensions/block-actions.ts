@@ -9,7 +9,7 @@ import { foldAt, foldsOf, type Fold } from './folding'
 import { CALLOUT_KINDS, calloutIcon, calloutType } from './callout'
 import { codeRunAt } from './code-runs'
 import { keysPlugin } from '../keys'
-import { IMAGE_ICON, PENCIL_ICON } from '../ui/icons'
+import { IMAGE_ICON, SCRIBBLE_ICON } from '../ui/icons'
 import { isDoodle } from './doodle'
 import { button, el, labelled, pressable } from '../ui/dom'
 import { observeResize, rafThrottle, resolveMount, type Mount } from '../ui/layout'
@@ -81,8 +81,9 @@ const TYPE_ICONS: Record<string, string> = {
     image: `<span class="ezco-mde-block-icon-image">${IMAGE_ICON}</span>`,
 }
 
-/** A doodle's glyph in the gutter and the indicator: the brush's pencil. */
-const DOODLE_GLYPH = `<span class="ezco-mde-block-icon-image">${PENCIL_ICON}</span>`
+/** A doodle's glyph in the gutter and the indicator: a scribble (not the
+ *  pencil, which is the brush's button in the doodle's own tools). */
+const DOODLE_GLYPH = `<span class="ezco-mde-block-icon-image">${SCRIBBLE_ICON}</span>`
 
 /** A task list's glyph in the gutter: a box the size of its checkboxes
  *  (`--ezco-mde-checkbox-size`, an em of the list's text, which the glyph
@@ -137,7 +138,7 @@ function iconForNode(node: PMNode): string {
             // The kind's own icon, as the callout draws it before its title.
             return calloutIcon((attrs as { kind?: string }).kind ?? 'note')
         case 'ezcodeBlock':
-            // A doodle is a drawing, not code (doodle.ts): a pencil, drawn
+            // A doodle is a drawing, not code (doodle.ts): a scribble, drawn
             // as an image's picture is, where a fence has `</>`.
             return isDoodle(node.attrs) ? DOODLE_GLYPH : TYPE_ICONS.ezcodeBlock
         default:

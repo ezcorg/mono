@@ -245,6 +245,7 @@ const KEY_NAMES: Record<KeyPath, string> = {
     'keys.italic': 'Italic',
     'keys.strike': 'Strikethrough',
     'keys.code': 'Inline code',
+    'keys.link': 'Link',
     'keys.newTab': 'New tab',
     'keys.closeTab': 'Close tab',
     'keys.nextTab': 'Next tab',
@@ -257,7 +258,7 @@ const KEY_NAMES: Record<KeyPath, string> = {
 /** The Shortcuts section's cards: the keys in the order a person looks. */
 const KEY_GROUPS: { caption: string; keys: KeyPath[]; workspace?: boolean }[] = [
     { caption: 'Finding things', keys: ['keys.palette', 'keys.commands', 'keys.settings', 'keys.save'] },
-    { caption: 'The note', keys: ['keys.bold', 'keys.italic', 'keys.strike', 'keys.code', 'keys.blockMenu', 'keys.comment'] },
+    { caption: 'The note', keys: ['keys.bold', 'keys.italic', 'keys.strike', 'keys.code', 'keys.link', 'keys.blockMenu', 'keys.comment'] },
     { caption: 'Around the note', keys: ['keys.sidePanel', 'keys.history'] },
     { caption: 'Tabs and panes', keys: ['keys.newTab', 'keys.closeTab', 'keys.nextTab', 'keys.previousTab', 'keys.splitRight', 'keys.splitDown', 'keys.nextPane', 'keys.previousPane'], workspace: true },
 ]

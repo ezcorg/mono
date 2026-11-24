@@ -35,6 +35,10 @@ export interface ContextMenuItem {
      *  (`keyLabel` of the binding in effect), shown muted at the item's
      *  end. The menu only shows it: the key is bound elsewhere. */
     shortcut?: string
+    /** More than the label says, for a pointer resting on the item (its
+     *  `title`) and a screen reader (its description): a short label's
+     *  full sentence ("Numbers": "Nested list to numbers"). */
+    description?: string
     /** A nested list: the item opens it beside itself (a `›` at its end)
      *  and does nothing else; its own `onSelect` is never called. */
     submenu?: ContextMenuEntry[]
@@ -236,6 +240,10 @@ export class ContextMenu {
             if (item.disabled) {
                 btn.disabled = true
                 btn.setAttribute('aria-disabled', 'true')
+            }
+            if (item.description) {
+                btn.title = item.description
+                btn.setAttribute('aria-description', item.description)
             }
 
             if (item.icon !== undefined) {

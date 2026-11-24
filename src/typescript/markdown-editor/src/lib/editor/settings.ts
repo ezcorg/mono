@@ -163,6 +163,7 @@ export const EditorSettingsSchema = z.object({
             italic: key('keys.italic', 'Makes the selection italic, or takes the italic off it.'),
             strike: key('keys.strike', 'Strikes the selection through, or takes the strike off it.'),
             code: key('keys.code', 'Makes the selection inline code, or plain text again.'),
+            link: key('keys.link', 'Opens the link field for the selection (or the link the caret is in); on a selection that is all link, takes the link off.'),
         })
         .meta({ title: 'Keys' }),
 })

@@ -47,6 +47,9 @@ export const SIDE_PANEL_ICON = svg(`<path class="fill" fill="currentColor" strok
 
 /** A pencil: the doodle's brush, and a doodle's mark in the gutter. */
 export const PENCIL_ICON = svg(`<path ${stroke} d="M3 13l.7-2.7 7.2-7.2a1.41 1.41 0 0 1 2 2L5.7 12.3 3 13zM9.6 4.4l2 2"/>`)
+/** A scribble, one looping stroke: a doodle's mark in the gutter (the
+ *  pencil is the brush's, in its tools). */
+export const SCRIBBLE_ICON = svg(`<path ${stroke} d="M2 10.5c1.6-4.6 3.6-7 4.8-6 1.4 1.2-2.6 6.6-.6 7 1.8.4 2.6-4.6 4.4-4.4 1.4.2-.2 3.6 1.2 3.9.9.2 1.7-.6 2.2-1.5"/>`)
 /** A plus: another one (the doodle's "another colour"). */
 export const PLUS_ICON = svg(`<path ${stroke} d="M8 3.5v9M3.5 8h9"/>`)
 
@@ -90,10 +93,11 @@ export const MENU_ICONS = {
     clear: menu(line('M3 3.5h8.5M7.25 3.5 5.5 12.5M10 9.5l3.5 3.5M13.5 9.5 10 13')),
     /** A capital H: a heading of some level. */
     heading: menu(line('M4 3v10M12 3v10M4 8h8')),
-    /** H and a 1. */
-    heading1: menu(line('M2.5 3.5v9M8.5 3.5v9M2.5 8h6M11.5 8.25l2-1.5v5.75')),
-    /** H and a 2. */
-    heading2: menu(line('M2.5 3.5v9M8.5 3.5v9M2.5 8h6M14 12.5h-3c0-2.7 3-2 3-4.2 0-1-1.5-1.7-3-.8')),
+    /** H and a 1 as tall as it: a small digit beside the H (a subscript
+     *  of 5px) was a smudge at this size (m10's reader, B2). */
+    heading1: menu(line('M2 3.5v9M7.5 3.5v9M2 8h5.5M10.75 5.5l2.25-2v9')),
+    /** H and a 2 as tall as it. */
+    heading2: menu(line('M2 3.5v9M7.5 3.5v9M2 8h5.5M10.25 5.6a2 2 0 1 1 3.5 1.3l-3.5 5.6h4')),
     /** A rule down the side of some lines: a quote. */
     quote: menu(line('M3 3v10M6.5 5h7M6.5 8h7M6.5 11h4.5')),
     /** Lines, the middle one pushed in by an arrow. */
@@ -107,12 +111,13 @@ export const MENU_ICONS = {
     /** A 1 standing before the lines. One marker, drawn large: a 1 and a
      *  2 small enough for a line each are two blots at this size. */
     numbers: menu(line('M2.75 6 4.75 4.5v7') + LIST_LINES_SHORT),
-    /** An a standing before the lines, as the 1 does. */
-    letters: menu(`<circle cx="4.25" cy="8.75" r="2.5" ${stroke}/>` + line('M6.75 5.25v6.5') + LIST_LINES_SHORT),
+    /** A capital A standing before the lines, as the 1 does: open
+     *  strokes, where a small a's bowl closed up into a blob. */
+    letters: menu(line('M1.75 11.5 4.5 4.5l2.75 7M2.85 9.25h3.3') + LIST_LINES_SHORT),
     /** A ticked box. */
     tasks: menu(`<rect x="2.5" y="2.5" width="11" height="11" rx="2.5" ${stroke}/>` + line('M5.5 8.2l1.8 1.8 3.4-3.8')),
-    /** A letter with a raised 1 after it. */
-    footnote: menu(line('M2.5 13 5.75 5 9 13M3.75 10.25h4M11.5 3.5l1.75-1.25V7')),
+    /** Two lines of text, a small mark raised at the end of the first. */
+    footnote: menu(line('M2.5 8h6M2.5 12h11M10.75 4.5 12.25 3v5')),
     comment: menu(COMMENT_BODY),
     /** A four-pointed star: a model's rewrite. */
     spark: menu(line('M8 2.5 9.4 6.6 13.5 8 9.4 9.4 8 13.5 6.6 9.4 2.5 8 6.6 6.6z')),

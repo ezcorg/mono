@@ -169,7 +169,10 @@ beside a mark is the key in effect. They are bound by `MarkKeys`
 (`extensions/mark-keys.ts`) ahead of the marks' own keymaps; once a key is
 moved, its default is taken there and does nothing (`keysPlugin`'s
 `builtIn`), since Tiptap's binding cannot be turned off and the browser
-would otherwise make an editable's selection bold itself. A heading's, a
+would otherwise make an editable's selection bold itself. `keys.link`
+(`Mod-k`) is bound there too: the link field for the selection (or the
+link the caret is in), and the link taken off a selection that is all
+link; nothing bound it before. A heading's, a
 quote's and the lists' keys are still fixed (`FIXED_KEYS` in `keys.ts`).
 
 The defaults depend on the browser where a browser keeps a key: Firefox

@@ -42,7 +42,7 @@ export type KeyPath =
     | 'keys.sidePanel' | 'keys.settings'
 
     // The marks a selection's menu shows a key for (extensions/mark-keys.ts).
-    | 'keys.bold' | 'keys.italic' | 'keys.strike' | 'keys.code'
+    | 'keys.bold' | 'keys.italic' | 'keys.strike' | 'keys.code' | 'keys.link'
 
 /** The schema's defaults (a browser's own default may stand in: `browserKeyDefault`). */
 export const KEY_DEFAULTS: Record<KeyPath, string> = {
@@ -91,6 +91,12 @@ export const KEY_DEFAULTS: Record<KeyPath, string> = {
     'keys.italic': 'Mod-i',
     'keys.strike': 'Mod-Shift-s',
     'keys.code': 'Mod-e',
+    // A link on the selection (mission 10's fix round: the key people
+    // expect, and the one hole in the selection menu's first group).
+    // Nothing of the editor's or CodeMirror's binds ⌘K; Firefox's own
+    // (the search bar) gives way to a page that takes the key, as it does
+    // for every editor that links with it.
+    'keys.link': 'Mod-k',
 }
 
 /**
