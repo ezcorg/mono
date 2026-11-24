@@ -259,6 +259,11 @@ export interface SettingsStorage {
     /** The value at `path` someone chose (in any scope's file), or
      *  undefined: for a feature whose own default is the host's to give. */
     chosen<P extends SettingPath>(path: P): At<P> | undefined
+    /** The scopes whose own file holds a choice at `path`, the least
+     *  particular first (the last one's is the one in effect): what a Reset
+     *  must clear, and how a write to a scope under another's is known to
+     *  be hidden. */
+    chosenIn(path: SettingPath): Scope[]
     /** The host's default for `path`, over the schema's: a setting whose
      *  default is a host option (`files.autosave` is `fs.autoSave`), so
      *  `get` says what is in effect until the reader chooses. */
@@ -391,6 +396,10 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
             chosen(path) {
                 if (path in this.pressed) return this.pressed[path].value as never
                 return this.config?.chosen(path) as never
+            },
+            chosenIn(path) {
+                const config = this.config
+                return config ? config.scopes().filter((scope) => getAt(config.at(scope), path) !== undefined) : []
             },
             set(path, value, scope) {
                 return this.write(path, value, scope)

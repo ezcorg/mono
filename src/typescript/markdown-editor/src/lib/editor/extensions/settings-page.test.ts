@@ -465,6 +465,49 @@ describe('The settings page’s controls', () => {
         await waitFor(() => settings.get('typography.ellipsis') === false, 3000)
     })
 
+    it('Reset clears a choice from every scope that holds it, and a row says when a more particular scope hides what is written (host review m118, 5)', async () => {
+        const { element, button, note, vault } = await open()
+        const settings = settingsOf(note)!
+        // Chosen for the whole vault (Everywhere), by another device say;
+        // the page edits this device.
+        await settings.set('typography.emDash', false, 'global')
+        const page = await settingsAt(button, element, 'Typing')
+        const row = () => rowAt(page, 'typography.emDash')
+        const undo = () => row().querySelector<HTMLElement>('.ezco-mde-settings-reset')!
+        const over = () => row().querySelector<HTMLElement>('.ezco-mde-settings-over')!
+        await waitFor(() => switchAt(page, 'typography.emDash').getAttribute('aria-checked') === 'false' && !undo().hidden, 3000)
+        // Reset is shown: it must do something. The default again.
+        await userEvent.click(undo())
+        await waitFor(() => settings.chosen('typography.emDash') === undefined, 3000)
+        await waitFor(() => switchAt(page, 'typography.emDash').getAttribute('aria-checked') === 'true' && undo().hidden, 3000)
+        await waitFor(async () => !/emDash/.test(String(await vault.fs.readFile(settings.file('global')!))), 3000)
+
+        // This device has a choice of its own; the page set to write
+        // Everywhere. The row says whose choice is used here.
+        await settings.set('typography.emDash', false, 'device')
+        await userEvent.click(tabsOf(page).find((tab) => tab.textContent === 'Advanced')!)
+        await userEvent.selectOptions(page.querySelector<HTMLSelectElement>('select[aria-label="Apply changes to"]')!, 'global')
+        await userEvent.click(tabsOf(page).find((tab) => tab.textContent === 'Typing')!)
+        await waitFor(() => !over().hidden, 3000)
+        expect(over().textContent).toBe('This device has its own choice, which is the one used here. Reset clears it.')
+        // Flipped: written Everywhere, and hidden by the device's (the
+        // switch is back where the device has it), which the row says.
+        await userEvent.click(switchAt(page, 'typography.emDash'))
+        await waitFor(async () => /emDash:\s*true/.test(String(await vault.fs.readFile(settings.file('global')!))), 3000)
+        await waitFor(() => settings.writing === 0 && switchAt(page, 'typography.emDash').getAttribute('aria-checked') === 'false', 3000)
+        expect(over().hidden).toBe(false)
+        // Reset: both scopes' choices gone, nothing hidden any more.
+        await userEvent.click(undo())
+        await waitFor(() => settings.chosen('typography.emDash') === undefined, 3000)
+        await waitFor(async () => !/emDash/.test(String(await vault.fs.readFile(settings.file('global')!))) && !/emDash/.test(String(await vault.fs.readFile(settings.file('device')!))), 3000)
+        await waitFor(() => over().hidden && undo().hidden && switchAt(page, 'typography.emDash').getAttribute('aria-checked') === 'true', 3000)
+        // A row whose only choice is in the scope being edited says nothing.
+        await userEvent.click(switchAt(page, 'typography.ellipsis'))
+        await waitFor(() => settings.chosen('typography.ellipsis') === false, 3000)
+        expect(rowAt(page, 'typography.ellipsis').querySelector<HTMLElement>('.ezco-mde-settings-over')!.hidden).toBe(true)
+        await settings.unset('typography.ellipsis', 'global')
+    })
+
     it('shows the shortcuts as keycaps, the keys in effect, and opens the settings file as code in a tab of its own', async () => {
         const { workspace, element, button, note } = await open()
         const settings = settingsOf(note)!

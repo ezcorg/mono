@@ -525,9 +525,19 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         last = path
         void (writer().set as (path: SettingPath, value: unknown, scope: Scope) => Promise<void>)(path, value, scope)
     }
+    /**
+     * Reset: the default again, so the choice is taken out of every scope
+     * that holds it. (Out of the page's scope alone, a Reset shown for a
+     * choice made Everywhere did nothing on a page editing This device:
+     * host review m118, finding 5.) One after another: each is a write to
+     * its own file.
+     */
     const reset = (path: SettingPath) => {
         last = path
-        void writer().unset(path, scope)
+        const held = settings.chosenIn(path)
+        void (async () => {
+            for (const each of held.length ? held : [scope]) await writer().unset(path, each)
+        })()
     }
     const openFile = (path: string | null) => {
         if (!path) return
@@ -613,6 +623,12 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         label.id = `${id}-label-${spec.path}`
         text.appendChild(label)
         if (spec.hint) text.appendChild(hinted(spec.hint))
+        // Said while a scope more particular than the one being edited
+        // holds this setting: what is written here is hidden by it (the
+        // control goes back to that scope's value), and the row says why.
+        const over = el('div', 'ezco-mde-settings-hint ezco-mde-settings-over')
+        over.hidden = true
+        text.appendChild(over)
         const status = el('div', 'ezco-mde-settings-status')
         status.hidden = true
         text.appendChild(status)
@@ -741,6 +757,11 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
             // Reset: only for a value someone chose (a default has nothing
             // to go back to).
             undo.hidden = settings.chosen(spec.path) === undefined
+            const order = settings.scopes()
+            const editing = order.includes(scope) ? scope : 'global'
+            const above = settings.chosenIn(spec.path).filter((each) => order.indexOf(each) > order.indexOf(editing))
+            over.hidden = above.length === 0
+            if (above.length) over.textContent = `${SCOPE_NAMES[above[above.length - 1]]} has its own choice, which is the one used here. Reset clears it.`
             // A choice not written, said where it was made, with its cure.
             const trouble = last === spec.path ? settings.trouble() : null
             status.hidden = !trouble
