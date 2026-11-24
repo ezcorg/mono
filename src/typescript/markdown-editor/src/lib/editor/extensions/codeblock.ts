@@ -1821,6 +1821,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                         author: () => doodleAuthor(editor),
                         refusal: () => doodleRefusal(editor, cm),
                         reading: () => !!cm.state.field(currentFileField, false)?.loading,
+                        file: () => node.attrs.file,
                         // The reader's picked colours and drawn tip: settings
                         // (`doodle.*`), written to the chrome's scope.
                         prefs: {

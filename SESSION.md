@@ -2962,3 +2962,23 @@ Store busy (`store-busy`), found while fixing:
   comment input stands in a bubble or a reply field, which cancel it),
   and `.ezco-mde-comment-thread > .ezco-mde-comment-message.is-composer`
   (no composer message stands in a thread since m5 comments-3).
+
+## Mission 10, item 6 (found on the way)
+
+- A doodle's file can no longer be renamed together with its fence: the
+  code window's tab did both (codeblock's toolbar, "Rename to …"), and the
+  tab is gone (6a). The file tree's and the palette's renames move the
+  file only: the vault rewrites links, and a doodle's file is none
+  (`vault/src/parse.ts`, `doodles`: "nothing rewrites or resolves it"), so
+  the fence keeps the old name and `writeMissing` writes the drawing there
+  again (a copy). TODO by the name in `doodle.ts`; the toolbar's rename is
+  private to its field (`ToolbarCore.performRename`).
+- `firstTextLine` (block-actions.ts) takes the first text node of a block
+  whether or not it is drawn: a block whose first text is `display: none`
+  measures a rect of zeros, and its gutter glyph goes to the top of the
+  page (the doodle's did until it was placed by its frame). Any other
+  block that hides its first text would do the same.
+- A doodle's radio groups (`role="radiogroup"`: colours, widths, tips) are
+  a Tab stop per radio, not one stop with the arrows moving inside, as
+  the ARIA pattern has it. Left so: the item asks that Tab reach every
+  tool.

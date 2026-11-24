@@ -1385,16 +1385,24 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         'user-select': 'none',
     },
-    // A doodle (extensions/doodle.ts): the code area's surface and edges,
-    // as a terminal's, the sheet in it at the drawing's 2:1, the tools in
-    // a row under it in the chrome's type. Each ink is the chrome's own
-    // meaning colour (the file carries literals for elsewhere), so a
-    // drawing follows the theme.
+    // A doodle (extensions/doodle.ts), framed as a drawing and not as a
+    // code window (mission 10, item 6a): no bar (so no tab, no × and no
+    // "+"), one rounded frame holding the sheet at the drawing's 2:1 and,
+    // under it, one 36px row of tools in the chrome's type. Each ink is
+    // the chrome's own meaning colour (the file carries literals for
+    // elsewhere), so a drawing follows the theme.
+    //
+    // The row's rhythm: every tool is one 28px box (4px above and below
+    // it in the row), its picture 16px; 2px between boxes, so a tool
+    // chosen and its neighbour pointed at are two tints, not one bar; the
+    // groups are 8px either side of a hairline.
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence][data-doodle] > .cm-panels.cm-panels-top': {
+        display: 'none',
+    },
     '.ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-doodle': {
         background: 'var(--cm-background)',
         border: '1px solid var(--ezco-mde-cb-tab-border)',
         'border-radius': '8px',
-        'border-start-start-radius': 0,
         padding: '0',
         'min-width': '0',
         overflow: 'hidden',
@@ -1402,13 +1410,34 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-doodle-blue': 'var(--ezco-mde-accent)',
         '--ezco-mde-doodle-red': 'var(--ezco-mde-danger)',
         '--ezco-mde-doodle-amber': 'var(--ezco-mde-warning, var(--ezco-mde-comment-color))',
+        // The tools' pictures: quieter than the note's ink, stronger than
+        // the file's name beside them.
+        '--ezco-mde-doodle-tool': 'color-mix(in srgb, var(--ezco-mde-fg) 72%, transparent)',
+        // A tool chosen (a width, a tip, the brush while its panel is
+        // open) stands on the menus' row tint; one pointed at on less.
+        '--ezco-mde-doodle-chosen': 'var(--ezco-mde-context-menu-item-bg-hover)',
+        '--ezco-mde-doodle-hover': 'color-mix(in srgb, var(--ezco-mde-context-menu-item-bg-hover) 55%, transparent)',
     },
+    // The block indicator beside a doodle keeps its glyph and draws no
+    // line: the frame has its own edge all round, and a line down its side
+    // read as a code window's (block-actions.ts sets `data-doodle`).
+    '.ezco-mde-block-action-btn[data-doodle], .ezco-mde-block-action-btn[data-doodle]:hover': {
+        'border-right-color': 'transparent',
+    },
+    // The sheet. A faint dot grid says it is for drawing: the editor's
+    // alone, a background of this element, so it is never in the SVG
+    // written to the file (which holds strokes and tips only) nor in
+    // anything that renders the file. Dots 24px apart, laid out from the
+    // sheet's middle so the margins match at any width.
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-sheet': {
         display: 'block',
         width: '100%',
         height: 'auto',
         'aspect-ratio': '2 / 1',
-        background: 'var(--ezco-mde-bg)',
+        'background-color': 'var(--ezco-mde-bg)',
+        'background-image': 'radial-gradient(circle, color-mix(in srgb, var(--ezco-mde-fg) 20%, transparent) 1px, transparent 1.5px)',
+        'background-size': '24px 24px',
+        'background-position': 'center',
         'border-bottom': '1px solid var(--ezco-mde-cb-tab-border)',
         cursor: 'crosshair',
         // The pointer draws: no scrolling or zooming by touch on the sheet.
@@ -1419,12 +1448,15 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-sheet:focus, .ezco-mde .ezco-mde-body .ezco-mde-doodle-sheet:focus-visible': {
         outline: 'none',
     },
+    // Not for drawing, for a reader who may not: no grid.
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle[data-read-only] .ezco-mde-doodle-sheet': {
         cursor: 'default',
+        'background-image': 'none',
     },
     // Nothing to choose for a reader who may not draw: the row stays (its
-    // height, for the refusal said on a press), its tools do not.
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle[data-read-only] .ezco-mde-doodle-tools > :not(.ezco-mde-doodle-notice)': {
+    // height, for the refusal said on a press, and the file's name), its
+    // tools do not.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle[data-read-only] .ezco-mde-doodle-tools > :not(.ezco-mde-doodle-notice):not(.ezco-mde-doodle-name)': {
         display: 'none',
     },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle [data-ink="ink"]': { stroke: 'var(--ezco-mde-doodle-ink)' },
@@ -1442,9 +1474,9 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools': {
         display: 'flex',
         'align-items': 'center',
-        gap: '12px',
-        padding: '4px 8px',
-        'min-height': '28px',
+        gap: '2px',
+        height: '36px',
+        padding: '0 8px',
         'box-sizing': 'border-box',
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
@@ -1456,70 +1488,79 @@ export const styleModule: StyleModule = new StyleModule({
         display: 'inline-flex',
         'align-items': 'center',
         gap: '2px',
+        flex: 'none',
     },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button': {
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-separator': {
+        flex: 'none',
+        width: '1px',
+        height: '16px',
+        // 8px either side, with the row's own 2px.
+        margin: '0 6px',
+        background: 'var(--ezco-mde-cb-tab-border)',
+    },
+    // One box for every tool: a button, or the picker's label.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button, .ezco-mde .ezco-mde-body .ezco-mde-doodle-picker': {
+        position: 'relative',
         display: 'inline-flex',
         'align-items': 'center',
         'justify-content': 'center',
-        width: '22px',
-        height: '22px',
+        flex: 'none',
+        'box-sizing': 'border-box',
+        width: '28px',
+        height: '28px',
+        margin: '0',
         padding: '0',
         border: '0',
-        'border-radius': '5px',
+        'border-radius': '6px',
         background: 'transparent',
-        color: 'inherit',
+        color: 'var(--ezco-mde-doodle-tool)',
         font: 'inherit',
         cursor: 'pointer',
     },
     // A recent colour's swatch with no colour yet stays out of the row.
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button[hidden]': { display: 'none' },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button:hover': {
-        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button:hover, .ezco-mde .ezco-mde-body .ezco-mde-doodle-picker:hover': {
+        background: 'var(--ezco-mde-doodle-hover)',
+        color: 'var(--ezco-mde-fg)',
     },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button[aria-checked="true"]': {
-        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-context-menu-item-color-muted)',
+    // The keyboard's focus: the chrome's ring, inside the tool's box (the
+    // frame clips what reaches past it). The picker's input is unseen, so
+    // its focus is its label's.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button:focus-visible, .ezco-mde .ezco-mde-body .ezco-mde-doodle-picker:focus-within, .ezco-mde .ezco-mde-body .ezco-mde-doodle-brush button:focus-visible': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '-2px',
     },
-    // An ink's swatch: a dot of the colour.
+    // The tools' pictures (the plus, the pencil, Undo): one 16px box, one
+    // line weight (ui/icons.ts).
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools svg': {
+        display: 'block',
+        width: '16px',
+        height: '16px',
+    },
+    // An ink's swatch: a round dot of the colour, a faint edge on it so a
+    // colour close to the surface's still has a shape. The chosen one is
+    // ringed in the accent, a gap of the surface between.
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink::before': {
         content: '""',
-        width: '12px',
-        height: '12px',
+        width: '16px',
+        height: '16px',
         'border-radius': '50%',
         background: 'currentColor',
+        'box-shadow': 'inset 0 0 0 1px color-mix(in srgb, var(--ezco-mde-fg) 14%, transparent)',
     },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[data-ink="ink"]': { color: 'var(--ezco-mde-doodle-ink)' },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[data-ink="blue"]': { color: 'var(--ezco-mde-doodle-blue)' },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[data-ink="red"]': { color: 'var(--ezco-mde-doodle-red)' },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[data-ink="amber"]': { color: 'var(--ezco-mde-doodle-amber)' },
-    // The colour picker, the last swatch: the colour last picked in a ring
-    // (a swatch that opens something), the native input laid over it
-    // unseen, so a press opens the platform's own picker.
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-picker': {
-        position: 'relative',
-        display: 'inline-flex',
-        'align-items': 'center',
-        'justify-content': 'center',
-        width: '22px',
-        height: '22px',
-        'border-radius': '5px',
-        cursor: 'pointer',
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[aria-checked="true"]::before': {
+        'box-shadow': '0 0 0 2px var(--cm-background), 0 0 0 3.5px var(--ezco-mde-accent)',
     },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-picker::before': {
-        width: '8px',
-        height: '8px',
-        'box-shadow': '0 0 0 2px var(--ezco-mde-bg), 0 0 0 3.5px var(--ezco-mde-context-menu-item-color-muted)',
-    },
-    // The input is unseen, so its focus is the swatch's: the ring the
-    // chrome's focused controls have.
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-picker:focus-within': {
-        outline: '2px solid var(--ezco-mde-accent)',
-        'outline-offset': '1px',
-    },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-picker:hover': {
-        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
-    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-ink[data-ink="ink"]': { color: 'var(--ezco-mde-doodle-ink)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-ink[data-ink="blue"]': { color: 'var(--ezco-mde-doodle-blue)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-ink[data-ink="red"]': { color: 'var(--ezco-mde-doodle-red)' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-ink[data-ink="amber"]': { color: 'var(--ezco-mde-doodle-amber)' },
+    // The colour picker, after the swatches: a plus, the native input laid
+    // over it unseen, so a press (or Enter, the focus being the input's)
+    // opens the platform's own picker. While a colour is being picked the
+    // plus is drawn in it (doodle.ts sets the colour), on the chosen tint.
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-picker[data-checked]': {
-        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-context-menu-item-color-muted)',
+        background: 'var(--ezco-mde-doodle-chosen)',
     },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-picker input': {
         position: 'absolute',
@@ -1532,21 +1573,56 @@ export const styleModule: StyleModule = new StyleModule({
         opacity: '0',
         cursor: 'pointer',
     },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button.ezco-mde-doodle-brush-button': {
-        width: 'auto',
-        padding: '0 6px',
+    // A width's sample: a dot as wide as the line is thick, more or less
+    // (3, 6 and 12 units of the sheet, drawn at 4, 6 and 10 px). The chosen
+    // one stands on the tint.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-width::before': {
+        content: '""',
+        width: '4px',
+        height: '4px',
+        'border-radius': '50%',
+        background: 'var(--ezco-mde-fg)',
     },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button.ezco-mde-doodle-brush-button[aria-expanded="true"]': {
-        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-width[data-width="6"]::before': { width: '6px', height: '6px' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-width[data-width="12"]::before': { width: '10px', height: '10px' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-width[aria-checked="true"], .ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-brush-button[aria-expanded="true"]': {
+        background: 'var(--ezco-mde-doodle-chosen)',
         color: 'var(--ezco-mde-fg)',
     },
-    // The brush's panel: under the tools, on request, in the same type.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button:disabled': {
+        opacity: '0.4',
+        cursor: 'default',
+        background: 'transparent',
+    },
+    // What a refused press says, and the file's name: at the row's end,
+    // quiet; the name gives way (an ellipsis) before a tool does.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-notice': {
+        'margin-left': 'auto',
+        'padding-left': '12px',
+        'white-space': 'nowrap',
+        overflow: 'hidden',
+        'text-overflow': 'ellipsis',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-name': {
+        'margin-left': 'auto',
+        'padding-left': '12px',
+        'padding-right': '4px',
+        'min-width': '0',
+        'white-space': 'nowrap',
+        overflow: 'hidden',
+        'text-overflow': 'ellipsis',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-notice:not([hidden]) + .ezco-mde-doodle-name': {
+        'margin-left': '0',
+    },
+    // The brush's panel: under the tools, on request, in the same type and
+    // the same boxes.
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-brush': {
         display: 'flex',
         'flex-wrap': 'wrap',
         'align-items': 'center',
         gap: '8px 16px',
-        padding: '6px 8px 8px',
+        padding: '8px',
         'border-top': '1px solid var(--ezco-mde-cb-tab-border)',
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
@@ -1559,20 +1635,20 @@ export const styleModule: StyleModule = new StyleModule({
         display: 'inline-flex',
         'align-items': 'center',
         'justify-content': 'center',
-        width: '26px',
-        height: '26px',
+        width: '28px',
+        height: '28px',
         padding: '0',
         border: '0',
-        'border-radius': '5px',
+        'border-radius': '6px',
         background: 'transparent',
         color: 'var(--ezco-mde-fg)',
         cursor: 'pointer',
     },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-brush button:hover': {
-        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        background: 'var(--ezco-mde-doodle-hover)',
     },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-brush button[aria-checked="true"]': {
-        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-context-menu-item-color-muted)',
+        background: 'var(--ezco-mde-doodle-chosen)',
     },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tip svg': {
         width: '14px',
@@ -1582,7 +1658,7 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-range': {
         display: 'inline-flex',
         'align-items': 'center',
-        gap: '6px',
+        gap: '8px',
     },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-range input': {
         width: '96px',
@@ -1596,7 +1672,7 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pad-wrap': {
         display: 'inline-flex',
         'align-items': 'center',
-        gap: '6px',
+        gap: '8px',
     },
     // The tip pad: a small sheet of its own; the tip drawn last shown in it.
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pad': {
@@ -1605,7 +1681,7 @@ export const styleModule: StyleModule = new StyleModule({
         height: '44px',
         background: 'var(--ezco-mde-bg)',
         border: '1px solid var(--ezco-mde-cb-tab-border)',
-        'border-radius': '5px',
+        'border-radius': '6px',
         cursor: 'crosshair',
         'touch-action': 'none',
     },
@@ -1618,28 +1694,6 @@ export const styleModule: StyleModule = new StyleModule({
         'stroke-width': '0.08',
         'stroke-linecap': 'round',
         'stroke-linejoin': 'round',
-    },
-    // A width's sample: a bar as thick as the line (3, 6, 12 units drawn
-    // at 2, 3 and 5 px).
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-width::before': {
-        content: '""',
-        width: '12px',
-        height: '2px',
-        'border-radius': '2px',
-        background: 'var(--ezco-mde-fg)',
-    },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-width[data-width="6"]::before': { height: '3px' },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-width[data-width="12"]::before': { height: '5px' },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button:disabled': {
-        opacity: '0.4',
-        cursor: 'default',
-        background: 'transparent',
-    },
-    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-notice': {
-        'margin-left': 'auto',
-        'white-space': 'nowrap',
-        overflow: 'hidden',
-        'text-overflow': 'ellipsis',
     },
     // ─────────────────────────────────────────────────────────────
     // A workspace (src/lib/workspace): panes placed by the splits in one

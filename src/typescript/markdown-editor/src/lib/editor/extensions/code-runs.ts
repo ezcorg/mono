@@ -6,13 +6,15 @@
  * window with a tab per fence (code-tabs.ts), folds as one block
  * (folding.ts), and is copied or commented on whole (block-actions.ts).
  * Shared here so folding need not know about tabs. An empty paragraph
- * (written as a non-breaking space) between two fences keeps them apart.
+ * (written as a non-breaking space) between two fences keeps them apart,
+ * and so does a doodle, which is always a run of its own.
  *
  * Runs are per parent: a fence in a list item and one right after the
  * list are not siblings, so they are not one window, however the Markdown
  * reads.
  */
 import type { Node as PMNode } from '@tiptap/pm/model'
+import { isDoodle } from './doodle'
 
 export const CODE_BLOCK = 'ezcodeBlock'
 
@@ -38,6 +40,14 @@ export function codeRuns(doc: PMNode): CodeRun[] {
                 // A fence holds only text; anything else with block
                 // children may hold fences of its own.
                 if (node.isBlock && !node.isTextblock && node.childCount) walk(node, pos + 1)
+                return
+            }
+            // A doodle is a drawing in its own frame, never a tab of a
+            // window (doodle.ts): a run of one, and the fences on either
+            // side of it are not one run across it.
+            if (isDoodle(node.attrs)) {
+                runs.push({ from: pos, to: pos + node.nodeSize, blocks: [{ pos, node }] })
+                run = null
                 return
             }
             if (!run) runs.push((run = { from: pos, to: pos + node.nodeSize, blocks: [] }))

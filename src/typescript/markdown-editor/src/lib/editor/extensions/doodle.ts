@@ -1,21 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { UNDO_ICON } from '../ui/icons'
+import { PENCIL_ICON, PLUS_ICON, UNDO_ICON } from '../ui/icons'
 
 /**
  * Doodles in the note: a ```` ```doodle attachments/plan-doodle-x1y2z.svg ````
  * fence is a drawing, kept in the SVG file it names, that everyone in a
  * live note draws on at once.
  *
- * It is a code block like any other (`ezcodeBlock`, language `doodle`, a
- * file), as a terminal is (terminal.ts): the window's bar and its tab (the
- * file's name in the field), "+" and ×, a group with the fences beside it,
- * folding, and its Markdown, the fence with the file's text as its body,
- * as any named fence has. Codeblock reads and writes the file (through the
- * version log), live mode carries the body in the note's document and its
- * writer writes it through to the file (live/fence-files.ts). Only the
- * node view differs (codeblock.ts): the code is hidden and the drawing is
- * drawn where it stood, from the code's text, and a stroke drawn is a line
- * of that text.
+ * Underneath it is a code block like any other (`ezcodeBlock`, language
+ * `doodle`, a file), as a terminal is (terminal.ts): folding, and its
+ * Markdown, the fence with the file's text as its body, as any named fence
+ * has. Codeblock reads and writes the file (through the version log), live
+ * mode carries the body in the note's document and its writer writes it
+ * through to the file (live/fence-files.ts). Only the node view differs
+ * (codeblock.ts): the code is hidden and the drawing is drawn where it
+ * stood, from the code's text, and a stroke drawn is a line of that text.
+ *
+ * It is framed as a drawing, though, not as a code window (mission 10,
+ * item 6a): no bar, no tab, no "+" or ×, never a tab of the fences beside
+ * it (code-runs.ts keeps a doodle a run of its own), a drawn mark in the
+ * gutter instead of `</>`. One rounded frame holds the sheet and, under
+ * it, one row of tools with the file's name at its end.
  *
  * The file is an SVG a person can read and any viewer renders: a `<path>`
  * per stroke, one per line, keyed by `data-author` and `data-t`, appended
@@ -28,7 +32,8 @@ import { UNDO_ICON } from '../ui/icons'
 /** The fence's language, which makes a code block naming a file a doodle. */
 export const DOODLE_LANGUAGE = 'doodle'
 
-/** The tab's glyph and the slash command's: Font Awesome's pencil. */
+/** The slash command's glyph (and the file's, where a tab or a list names
+ *  it): Font Awesome's pencil. */
 export const DOODLE_ICON = ''
 
 /** Whether a code block's attributes make it a doodle: the language, and
@@ -436,6 +441,9 @@ export interface DoodleHost {
     /** Whether the file is still being read: a press then draws nothing
      *  (the text is about to be replaced by the file's). */
     reading(): boolean
+    /** The file the drawing is kept in (the fence's), shown at the end of
+     *  the tools' row; without it, the box's own `data-file`. */
+    file?(): string
     /** The reader's kept choices (the settings `doodle.colours` and
      *  `doodle.customTip`), read as the tools are drawn; none, and the
      *  tools keep nothing past the page. */
@@ -492,11 +500,14 @@ function strokeElement(stroke: Stroke): SVGPathElement {
  * it. The surface is an SVG in the sheet's coordinates; a stroke being
  * drawn is a path of its own until it is let go, then a line of the text,
  * drawn from there as every other stroke (in the same task, so the stroke
- * never blinks). Under the sheet, a row of tools: the inks, the colours
- * picked lately and the colour picker (the last swatch), the widths, the
- * brush (its panel: the tip, the size, the opacity, and a pad to draw a
- * tip of one's own), and Undo (⌘Z / Ctrl+Z on the sheet), which takes
- * away this author's last stroke only.
+ * never blinks). Under the sheet, one row of tools: the inks and the
+ * colours picked lately as round swatches (the chosen one ringed), "+"
+ * for another colour (the platform's picker), the widths as dots of three
+ * sizes, the brush as a pencil (its panel: the tip, the size, the opacity,
+ * and a pad to draw a tip of one's own), and Undo (⌘Z / Ctrl+Z on the
+ * sheet), which takes away this author's last stroke only; at the row's
+ * end, the file's name. Every tool is a Tab stop in the row's order, and
+ * Enter or Space presses it.
  */
 export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
     box.classList.add('ezco-mde-doodle')
@@ -547,9 +558,9 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
     }
 
     // The inks, then up to three colours picked lately, then the picker: a
-    // native colour input behind a swatch (the platform's own dialog, with
-    // its eyedropper where there is one), the colour it shows the one last
-    // picked.
+    // native colour input behind a "+" (the platform's own dialog, with
+    // its eyedropper where there is one). A colour picked becomes the first
+    // of the recent swatches, so the "+" itself never stands for a colour.
     const inkButtons = INKS.map((each) => {
         const b = button(each.label, 'ezco-mde-doodle-ink', () => chooseColour(each.name, each.file))
         b.dataset.ink = each.name
@@ -563,8 +574,9 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
         return b
     })
     const picker = document.createElement('label')
-    picker.className = 'ezco-mde-doodle-ink ezco-mde-doodle-picker'
+    picker.className = 'ezco-mde-doodle-picker'
     picker.title = 'Pick a colour'
+    picker.innerHTML = PLUS_ICON
     const pickerInput = document.createElement('input')
     pickerInput.type = 'color'
     pickerInput.setAttribute('aria-label', 'Pick a colour')
@@ -605,7 +617,7 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
     // button): the tips, the size, the opacity, the tip pad.
     const brushButton = button('Brush', 'ezco-mde-doodle-brush-button', () => showPanel(panel.hidden))
     brushButton.setAttribute('aria-expanded', 'false')
-    brushButton.textContent = 'Brush'
+    brushButton.innerHTML = PENCIL_ICON
     const panel = document.createElement('div')
     panel.className = 'ezco-mde-doodle-brush'
     panel.hidden = true
@@ -657,7 +669,37 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
     const notice = document.createElement('span')
     notice.className = 'ezco-mde-doodle-notice'
     notice.hidden = true
-    tools.append(group('Colour', [...inkButtons, ...recentButtons, picker]), group('Width', widthButtons), brushButton, undo, notice)
+    // The file's name, quiet, at the row's end: its last part (the folder
+    // is `attachments/` for every doodle made here), the path whole in its
+    // title. It is not a control.
+    // TODO: renaming the file from here. The code window's tab offered it
+    // (codeblock's toolbar: its field's "Rename to …" moved the file and
+    // renamed the fence together). With no bar nothing does both: the
+    // file tree's and the palette's renames move the file, the vault
+    // rewrites links and a doodle's file is none (vault's parse.ts), so
+    // the fence keeps the old name and writes its drawing there again. A
+    // press on the name should open a field that moves the file (through
+    // the version log) and sets the fence's `file`; not done here because
+    // the toolbar's rename (its overwrite question, the share's coverage,
+    // live mode's detached files) is not callable from outside its field.
+    const name = document.createElement('span')
+    name.className = 'ezco-mde-doodle-name'
+    const showName = () => {
+        const file = host.file?.() ?? box.dataset.file ?? ''
+        const last = file.split('/').pop() ?? ''
+        if (name.textContent !== last) name.textContent = last
+        if (name.title !== file) name.title = file
+    }
+    showName()
+    // Thin lines between the groups, as drawn; not for a reader of the
+    // tools' names (the groups are named).
+    const separator = () => {
+        const line = document.createElement('span')
+        line.className = 'ezco-mde-doodle-separator'
+        line.setAttribute('aria-hidden', 'true')
+        return line
+    }
+    tools.append(group('Colour', [...inkButtons, ...recentButtons, picker]), separator(), group('Width', widthButtons), brushButton, separator(), undo, notice, name)
     box.replaceChildren(surface, tools, panel)
 
     /** The tips offered: the drawing's own, the tips the file declares
@@ -713,8 +755,11 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
     const markChosen = () => {
         for (const b of inkButtons) b.setAttribute('aria-checked', String(brush.ink === b.dataset.ink))
         for (const b of recentButtons) b.setAttribute('aria-checked', String(!brush.ink && !b.hidden && b.dataset.colour === brush.colour))
-        picker.toggleAttribute('data-checked', !brush.ink && !recentButtons.some((b) => !b.hidden && b.dataset.colour === brush.colour))
-        picker.style.color = pickerInput.value
+        // A colour being picked (the dialog still open, so not yet among
+        // the recent ones) is the "+"'s own for the while: drawn in it.
+        const picking = !brush.ink && !recentButtons.some((b) => !b.hidden && b.dataset.colour === brush.colour)
+        picker.toggleAttribute('data-checked', picking)
+        picker.style.color = picking ? brush.colour : ''
         for (const b of widthButtons) b.setAttribute('aria-checked', String(Number(b.dataset.width) === brush.size))
         for (const [name, b] of tipButtons) b.setAttribute('aria-checked', String(name === brush.tip))
         sizeRange.input.value = String(brush.size)
@@ -774,6 +819,7 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
         access()
         box.dataset.strokes = String(strokes.length)
         undo.disabled = mine === 0
+        showName()
         // A tip that came with the text (a peer's) is offered at once.
         if (!panel.hidden) showTips()
     }
@@ -973,9 +1019,9 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
 /** A new doodle's file name: `attachments/doodle-<id>.svg`, under
  *  `attachments/` (where pasted images go), the id a short random word so
  *  a name an earlier doodle had (deleted from the note, its file left) is
- *  never taken again. Short, so the window's tab shows it whole (its
- *  field stops at 28ch); the note it is drawn in is not in the name (a
- *  note named after a doodle repeated the word). */
+ *  never taken again. Short, so the tools' row shows it whole at any
+ *  width; the note it is drawn in is not in the name (a note named after
+ *  a doodle repeated the word). */
 export function doodleFileName(_note?: string | null): string {
     return `attachments/doodle-${Math.random().toString(36).slice(2, 8)}.svg`
 }

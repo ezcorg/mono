@@ -9,7 +9,8 @@ import { foldAt, foldsOf, type Fold } from './folding'
 import { CALLOUT_KINDS, calloutIcon, calloutType } from './callout'
 import { codeRunAt } from './code-runs'
 import { keysPlugin } from '../keys'
-import { IMAGE_ICON } from '../ui/icons'
+import { IMAGE_ICON, PENCIL_ICON } from '../ui/icons'
+import { isDoodle } from './doodle'
 import { button, el, labelled, pressable } from '../ui/dom'
 import { observeResize, rafThrottle, resolveMount, type Mount } from '../ui/layout'
 
@@ -80,6 +81,9 @@ const TYPE_ICONS: Record<string, string> = {
     image: `<span class="ezco-mde-block-icon-image">${IMAGE_ICON}</span>`,
 }
 
+/** A doodle's glyph in the gutter and the indicator: the brush's pencil. */
+const DOODLE_GLYPH = `<span class="ezco-mde-block-icon-image">${PENCIL_ICON}</span>`
+
 /** A task list's glyph in the gutter: a box the size of its checkboxes
  *  (`--ezco-mde-checkbox-size`, an em of the list's text, which the glyph
  *  is set in). */
@@ -132,6 +136,10 @@ function iconForNode(node: PMNode): string {
         case 'callout':
             // The kind's own icon, as the callout draws it before its title.
             return calloutIcon((attrs as { kind?: string }).kind ?? 'note')
+        case 'ezcodeBlock':
+            // A doodle is a drawing, not code (doodle.ts): a pencil, drawn
+            // as an image's picture is, where a fence has `</>`.
+            return isDoodle(node.attrs) ? DOODLE_GLYPH : TYPE_ICONS.ezcodeBlock
         default:
             return TYPE_ICONS[node.type.name] ?? '·'
     }
@@ -166,6 +174,7 @@ function computeIconOffsetY(dom: HTMLElement): number {
     // Icon's intrinsic height = font-size 13px × line-height 1 in
     // `.ezco-mde-block-action-btn` (see styles.ts).
     const iconHalf = 6.5
+    if (isDoodleFrame(dom)) return DOODLE_GLYPH_CENTRE - 7
 
     const firstLine = firstTextLineRect(dom)
     if (firstLine && firstLine.height > 0) {
@@ -190,6 +199,14 @@ function computeIconOffsetY(dom: HTMLElement): number {
     if (isNaN(lineHeight) || lineHeight <= 0) lineHeight = 20
     return Math.max(2, Math.round(lineHeight / 2 - iconHalf))
 }
+
+/** A doodle's window (doodle.ts): a frame with no line of text at its top
+ *  (its bar is not drawn, its code hidden; the only words are the file's
+ *  name in the tools' row at its foot). Its glyph stands by the frame's
+ *  top corner instead, as far under the top edge as the tools' pictures
+ *  are over the bottom one: the middle of a 36px row. */
+const isDoodleFrame = (dom: HTMLElement) => dom.matches?.('.cm-editor[data-doodle]') === true
+const DOODLE_GLYPH_CENTRE = 18
 
 /**
  * Measure the rect of the first character of the first non-whitespace
@@ -236,6 +253,7 @@ function firstTextLine(root: HTMLElement): { rect: DOMRect; element: HTMLElement
  *  and a glyph centred on it stood that much off the text. Null for a
  *  block with no text. */
 function firstLineBox(dom: HTMLElement): { top: number; height: number; font: string } | null {
+    if (isDoodleFrame(dom)) return null
     const line = firstTextLine(dom)
     const element = line?.element ?? (dom.matches('p, h1, h2, h3, h4, h5, h6, li, blockquote, ul, ol') ? findFirstTextElement(dom) : null)
     if (!element) return null
@@ -1177,6 +1195,7 @@ class BlockActionsView {
             this.btn.dataset.blockType = 'spanning'
             this.lastBlockType = 'spanning'
         }
+        if (this.btn.hasAttribute('data-doodle')) this.btn.removeAttribute('data-doodle')
         if (this.lastIconText !== '✳') {
             this.btnIcon.textContent = '✳'
             this.lastIconText = '✳'
@@ -1366,6 +1385,11 @@ class BlockActionsView {
             this.btn.dataset.blockType = blockTypeName
             this.lastBlockType = blockTypeName
         }
+        // A doodle is framed whole (its own border all round): the
+        // indicator keeps its glyph there and draws no line down the
+        // frame's side (styles.ts, `[data-doodle]`).
+        const doodle = blockTypeName === 'ezcodeBlock' && isDoodle(blockNode.attrs)
+        if (this.btn.hasAttribute('data-doodle') !== doodle) this.btn.toggleAttribute('data-doodle', doodle)
         // Icon glyph is keyed by the icon string, not the type name —
         // see the comment on `lastIconText`. Updating only when the
         // glyph actually changes also avoids spurious textContent

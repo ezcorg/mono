@@ -197,8 +197,8 @@ describe('A doodle in the note', () => {
         expect(block.attrs.language).toBe('doodle')
         expect(block.attrs.file).toBe(SKETCH)
         const fence = container.querySelector<HTMLElement>('.cm-editor[data-fence][data-doodle]')!
-        // The window's tab names the file; the code is hidden, the sheet drawn.
-        expect(fence.querySelector<HTMLInputElement>('.cm-toolbar-input')!.value).toContain('plan-doodle-ab12c.svg')
+        // The tools' row names the file; the code is hidden, the sheet drawn.
+        expect(fence.querySelector<HTMLElement>('.ezco-mde-doodle-name')!.textContent).toBe('plan-doodle-ab12c.svg')
         expect(fence.querySelector<HTMLElement>(':scope > .cm-scroller')!.getBoundingClientRect().height).toBe(0)
         const sheet = sheetOf(container)!.getBoundingClientRect()
         expect(sheet.width).toBeGreaterThan(400)
@@ -366,3 +366,184 @@ describe('A doodle in the note', () => {
         expect(strokesOf(container).length).toBe(0)
     })
 })
+
+/**
+ * Mission 10, item 6a: a doodle is framed as a drawing, not as a code
+ * window. No tab, no ×, no "+", no `</>` in the gutter, no bar at its left;
+ * one rounded frame holding the sheet (a faint dot grid on it, the editor's
+ * alone) and one 36px row of tools, the file's name at its end.
+ */
+describe('A doodle framed as a drawing', () => {
+    const tools = (c: HTMLElement) => c.querySelector<HTMLElement>('.ezco-mde-doodle-tools')!
+    /** The tools a person can press: every button and the picker, drawn. */
+    const pressable = (c: HTMLElement) => [...tools(c).querySelectorAll<HTMLElement>('button, .ezco-mde-doodle-picker')].filter((b) => b.getClientRects().length > 0)
+    const brush = (c: HTMLElement) => JSON.parse(c.querySelector<HTMLElement>('.ezco-mde-doodle')!.dataset.brush!) as { ink: string; size: number }
+    const drawn = (el: Element | null) => !!el && el.getClientRects().length > 0
+
+    it('wears no code window: no tab, no "+", no </> in the gutter, no bar at its left; a fence beside it keeps its own', async () => {
+        const svg = emptyDoodle()
+        const NOTE = `Sketch:\n\n\`\`\`doodle ${SKETCH}\n${svg}\`\`\`\n\n\`\`\`js\nlet a = 1\n\`\`\`\n\nAfter.`
+        const { editor, container } = await openVault({ 'plan.md': NOTE, [SKETCH]: svg }, { size: { width: 900, height: 900, scroll: true } })
+        await waitFor(() => !!sheetOf(container) && read(editor) && container.querySelectorAll('.ezco-mde-block-icon[data-block-type="ezcodeBlock"]').length === 2, 5000)
+        const doodle = container.querySelector<HTMLElement>('.cm-editor[data-fence][data-doodle]')!
+        const code = container.querySelector<HTMLElement>('.cm-editor[data-fence]:not([data-doodle])')!
+        // Nothing of the window's bar is drawn on the doodle.
+        for (const part of ['.cm-panels-top', '.cm-toolbar-panel', '.cm-toolbar-input', '.cm-toolbar-tab', '.cm-toolbar-tab-add', '.cm-toolbar-tab-close']) {
+            for (const el of doodle.querySelectorAll(part)) expect(drawn(el), part).toBe(false)
+        }
+        // The fence right after it is a window of its own: both are shown
+        // (neither a tab hidden behind the other), its bar holds its own
+        // field and "+" and no tab for the drawing.
+        expect(doodle.getBoundingClientRect().height).toBeGreaterThan(100)
+        expect(code.getBoundingClientRect().height).toBeGreaterThan(20)
+        expect(code.getBoundingClientRect().top).toBeGreaterThanOrEqual(doodle.getBoundingClientRect().bottom)
+        expect(drawn(code.querySelector('.cm-toolbar-input'))).toBe(true)
+        expect(drawn(code.querySelector('.cm-toolbar-tab-add'))).toBe(true)
+        expect([...code.querySelectorAll('.cm-toolbar-tab:not(.cm-toolbar-tab-add)')].filter(drawn).length).toBe(0)
+        // The gutter: the fence keeps its </>, the doodle has a drawn mark.
+        const [doodleGlyph, codeGlyph] = [...container.querySelectorAll<HTMLElement>('.ezco-mde-block-icon[data-block-type="ezcodeBlock"]')]
+        expect(codeGlyph.textContent).toBe('</>')
+        expect(doodleGlyph.textContent).not.toContain('</>')
+        expect(doodleGlyph.querySelector('svg')).not.toBeNull()
+        // One rounded frame: every corner, the first too (a tab stood on it).
+        const frame = getComputedStyle(container.querySelector('.ezco-mde-doodle')!)
+        expect([frame.borderTopLeftRadius, frame.borderTopRightRadius, frame.borderBottomLeftRadius, frame.borderBottomRightRadius]).toEqual(['8px', '8px', '8px', '8px'])
+        // With the doodle the block in hand, the indicator draws no line
+        // down its left (the fence's does).
+        const indicator = container.querySelector<HTMLElement>('.ezco-mde-block-action-btn')!
+        sheetOf(container)!.focus()
+        await waitFor(() => indicator.style.opacity === '1' && indicator.hasAttribute('data-doodle'), 3000)
+        expect(getComputedStyle(indicator).borderRightColor).toBe('rgba(0, 0, 0, 0)')
+        code.querySelector<HTMLElement>('.cm-content')!.focus()
+        await waitFor(() => indicator.style.opacity === '1' && !indicator.hasAttribute('data-doodle'), 3000)
+        expect(getComputedStyle(indicator).borderRightColor).not.toBe('rgba(0, 0, 0, 0)')
+    })
+
+    it('draws a faint dot grid on the sheet, which is never in the file; none for a reader who may not draw', async () => {
+        const svg = emptyDoodle()
+        const NOTE = `Sketch:\n\n\`\`\`doodle ${SKETCH}\n${svg}\`\`\``
+        const { editor, container, fs } = await openVault({ 'plan.md': NOTE, [SKETCH]: svg }, { autoSave: true, size: { width: 900, height: 700, scroll: true } })
+        await waitFor(() => !!sheetOf(container) && read(editor), 5000)
+        expect(getComputedStyle(sheetOf(container)!).backgroundImage).toContain('radial-gradient')
+        await commands.pointerStroke(across(sheetOf(container)!, [0.1, 0.2], [0.6, 0.8]))
+        await waitFor(async () => parseDoodle(String(await fs.readFile(SKETCH))).length === 1, 5000)
+        // The file is the sheet, its style and the stroke: nothing of a grid.
+        const written = String(await fs.readFile(SKETCH))
+        expect(written).toBe(cleanDoodle(written))
+        expect(written).not.toMatch(/gradient|pattern|circle|grid|background/)
+        expect(written.split('\n').filter(Boolean).length).toBe(4)
+        expect(editor.state.doc.child(1).textContent).not.toMatch(/gradient|pattern|circle|grid|background/)
+        // Nor in the drawing's own element: the strokes' layer and the
+        // stroke being drawn, nothing else.
+        expect([...sheetOf(container)!.children].map((c) => c.tagName)).toEqual(['g', 'path'])
+
+        const shown = await openVault({ 'plan.md': NOTE, [SKETCH]: svg }, { editable: false, size: { width: 900, height: 700, scroll: true } })
+        await waitFor(() => !!sheetOf(shown.container) && shown.container.querySelector('.ezco-mde-doodle')!.hasAttribute('data-read-only'), 5000)
+        expect(getComputedStyle(sheetOf(shown.container)!).backgroundImage).toBe('none')
+        // The file's name still shows there.
+        expect(drawn(shown.container.querySelector('.ezco-mde-doodle-name'))).toBe(true)
+    })
+
+    it('keeps the tools in one 36px row, every tool one box, each named, the file’s name at the row’s end', async () => {
+        const svg = emptyDoodle()
+        const NOTE = `Sketch:\n\n\`\`\`doodle ${SKETCH}\n${svg}\`\`\``
+        const { editor, container } = await openVault({ 'plan.md': NOTE, [SKETCH]: svg }, { size: { width: 900, height: 700, scroll: true } })
+        await waitFor(() => !!sheetOf(container) && read(editor), 5000)
+        const row = tools(container).getBoundingClientRect()
+        expect(row.height).toBe(36)
+        const boxes = pressable(container).map((b) => b.getBoundingClientRect())
+        // The four inks, the picker, three widths, the brush, Undo.
+        expect(boxes.length).toBe(10)
+        for (const box of boxes) {
+            expect([box.width, box.height]).toEqual([28, 28])
+            // Centred in the row.
+            expect(Math.abs(box.top + box.height / 2 - (row.top + row.height / 2))).toBeLessThanOrEqual(0.5)
+        }
+        // Each is named for a reader and a pointer, and holds a picture
+        // (or is one: a swatch, a dot), never a word.
+        for (const tool of pressable(container)) {
+            const named = tool.matches('label') ? tool.querySelector('input')! : tool
+            expect(named.getAttribute('aria-label'), tool.className).toBeTruthy()
+            expect(tool.title, tool.className).toBeTruthy()
+            expect(tool.textContent!.trim(), tool.className).toBe('')
+        }
+        const brushButton = tools(container).querySelector<HTMLElement>('.ezco-mde-doodle-brush-button')!
+        expect(brushButton.querySelector('svg')).not.toBeNull()
+        // Icons of one box.
+        const icons = [...tools(container).querySelectorAll<SVGElement>('button > svg, label > svg')].map((i) => i.getBoundingClientRect())
+        expect(icons.length).toBe(3)
+        for (const icon of icons) expect([icon.width, icon.height]).toEqual([16, 16])
+        // The name: the file's own, quiet, at the row's end; the path whole in its title.
+        const name = tools(container).querySelector<HTMLElement>('.ezco-mde-doodle-name')!
+        expect(name.textContent).toBe('plan-doodle-ab12c.svg')
+        expect(name.title).toBe(SKETCH)
+        const nameBox = name.getBoundingClientRect()
+        expect(row.right - nameBox.right).toBeLessThanOrEqual(13)
+        expect(nameBox.left).toBeGreaterThan(boxes.at(-1)!.right)
+        expect(getComputedStyle(name).color).toBe(getComputedStyle(tools(container)).color)
+        // The widths are dots of three sizes.
+        const dots = [...tools(container).querySelectorAll<HTMLElement>('.ezco-mde-doodle-width')].map((b) => getComputedStyle(b, '::before'))
+        expect(dots.map((d) => d.borderRadius)).toEqual(['50%', '50%', '50%'])
+        const sizes = dots.map((d) => parseFloat(d.width))
+        expect(sizes[0]).toBeLessThan(sizes[1])
+        expect(sizes[1]).toBeLessThan(sizes[2])
+        expect(dots.map((d) => d.height)).toEqual(dots.map((d) => d.width))
+    })
+
+    it('reaches every tool by Tab, in the row’s order, each with a ring; Enter and Space act', async () => {
+        const svg = emptyDoodle()
+        const NOTE = `Sketch:\n\n\`\`\`doodle ${SKETCH}\n${svg}\`\`\``
+        const { editor, container } = await openVault({ 'plan.md': NOTE, [SKETCH]: svg }, { size: { width: 900, height: 700, scroll: true } })
+        await waitFor(() => !!sheetOf(container) && read(editor), 5000)
+        // A stroke first, so there is one of this reader's to undo.
+        await commands.pointerStroke(across(sheetOf(container)!, [0.1, 0.2], [0.6, 0.8]))
+        await waitFor(() => strokesOf(container).length === 1, 3000)
+        expect(document.activeElement).toBe(sheetOf(container))
+        const label = () => document.activeElement?.getAttribute('aria-label')
+        const order = ['Ink', 'Blue', 'Red', 'Amber', 'Pick a colour', 'Fine line', 'Medium line', 'Bold line', 'Brush', 'Undo your last stroke']
+        const ringed = () => {
+            // The focused tool's own ring, or its swatch's (the picker's input is unseen).
+            const el = document.activeElement!.closest('.ezco-mde-doodle-picker') ?? document.activeElement!
+            const s = getComputedStyle(el)
+            return s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2
+        }
+        const act: Record<string, () => Promise<void>> = {
+            // Enter on a swatch chooses its ink.
+            Red: async () => {
+                await userEvent.keyboard('{Enter}')
+                await waitFor(() => brush(container).ink === 'red', 2000)
+            },
+            // Space on a width chooses it.
+            'Bold line': async () => {
+                await userEvent.keyboard(' ')
+                await waitFor(() => brush(container).size === 12, 2000)
+            },
+            // Enter on the brush opens its panel, and again closes it.
+            Brush: async () => {
+                const panel = container.querySelector<HTMLElement>('.ezco-mde-doodle-brush')!
+                await userEvent.keyboard('{Enter}')
+                await waitFor(() => !panel.hidden, 2000)
+                expect(document.activeElement!.getAttribute('aria-expanded')).toBe('true')
+                await userEvent.keyboard('{Enter}')
+                await waitFor(() => panel.hidden, 2000)
+            },
+            // Enter on Undo takes the stroke away.
+            'Undo your last stroke': async () => {
+                await userEvent.keyboard('{Enter}')
+                await waitFor(() => strokesOf(container).length === 0, 2000)
+            },
+        }
+        for (const name of order) {
+            await userEvent.keyboard('{Tab}')
+            await waitFor(() => label() === name, 2000).catch(() => { throw new Error(`Tab reached "${label()}", not "${name}"`) })
+            expect(ringed(), `${name}'s ring`).toBe(true)
+            await act[name]?.()
+            // The key acted on the tool and left the focus on it (Undo
+            // with nothing left to undo is disabled, and holds none).
+            if (!name.startsWith('Undo')) expect(label()).toBe(name)
+        }
+        // Nothing of it reached the note.
+        expect(editor.state.doc.child(0).textContent).toBe('Sketch:')
+    })
+})
+

@@ -39,3 +39,8 @@ export const UNDO_ICON = svg(`<path ${stroke} d="M5.5 3.5 2.5 6.5l3 3M2.5 6.5h7a
 /** A window with its side column: the side panel's button. The column's
  *  fill (`.fill`) is drawn while the panel is shown (styles.ts). */
 export const SIDE_PANEL_ICON = svg(`<path class="fill" fill="currentColor" stroke="none" d="M3 3.5h3v9H3a.75.75 0 0 1-.75-.75v-7.5A.75.75 0 0 1 3 3.5z"/><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.25" ${stroke}/><path ${stroke} d="M6 3v10"/>`)
+
+/** A pencil: the doodle's brush, and a doodle's mark in the gutter. */
+export const PENCIL_ICON = svg(`<path ${stroke} d="M3 13l.7-2.7 7.2-7.2a1.41 1.41 0 0 1 2 2L5.7 12.3 3 13zM9.6 4.4l2 2"/>`)
+/** A plus: another one (the doodle's "another colour"). */
+export const PLUS_ICON = svg(`<path ${stroke} d="M8 3.5v9M3.5 8h9"/>`)

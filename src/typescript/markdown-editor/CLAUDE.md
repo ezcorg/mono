@@ -925,7 +925,17 @@ demo. So, for any change that shows:
   (```` ```doodle <file>.svg ````: markdown-it puts only the first info
   word on the `<code>`, so `keepFenceInfo` keeps the whole info string as
   `data-info` and `fenceInfo` reads the file from it); `syncFileAttrs`
-  keeps its language `doodle` whatever the file's extension says. Its code
+  keeps its language `doodle` whatever the file's extension says. It is
+  drawn as a drawing, not a code window (m10 item 6a): its bar is
+  `display: none` (still in the DOM: codeblock's toolbar keeps the file),
+  `codeRuns` makes it a run of its own (never a tab of a neighbour), its
+  gutter glyph is a pencil placed by the frame's top corner
+  (`isDoodleFrame` in block-actions.ts: the first text in its DOM is the
+  hidden bar's, which measured 0 and threw the glyph off the page), and
+  the indicator carries `data-doodle` to draw no line. The tools are one
+  36px row of 28px boxes (styles.ts), the file's name at its end; the dot
+  grid is the sheet element's CSS background, so it cannot reach the file.
+  Its code
   is hidden as a terminal's and its sheet appended to the `.cm-editor`; a
   stroke is a change dispatched to the hidden CodeMirror (forwarded to the
   note as any edit of the block), and the sheet redraws from the code on

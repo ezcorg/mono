@@ -248,13 +248,21 @@ describe('What the editor draws can be seen', () => {
         expect(problems).toEqual([])
     })
 
-    it('a doodle: its tab, the sheet, its strokes, the inks, the widths and Undo', async () => {
+    it('a doodle: the sheet, its strokes, the inks, the picker, the widths, the brush, Undo, the file’s name and its mark in the gutter', async () => {
         const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480" data-doodle="1">\n<path data-author="ann" data-t="1" data-ink="blue" stroke="#2490e9" stroke-width="6" fill="none" d="M100 100L400 300"/>\n</svg>\n'
         const problems: string[] = []
         const note = (why: string | null) => why && problems.push(why)
         const { container } = await openVault({ 'Sketch.md': `A sketch:\n\n\`\`\`doodle sketch.svg\n${svg}\`\`\`\n\nAfter.`, 'sketch.svg': svg }, { path: 'Sketch.md', size: { width: 900, height: 700, scroll: true } })
-        await waitFor(() => !!container.querySelector('.ezco-mde-doodle-sheet g > path') && !!container.querySelector('.cm-editor[data-doodle] .cm-toolbar-input'), 5000)
-        note(unseen(container.querySelector('.cm-editor[data-doodle] .cm-toolbar-input'), 'the doodle’s tab'))
+        await waitFor(() => !!container.querySelector('.ezco-mde-doodle-sheet g > path') && !!container.querySelector('.ezco-mde-block-icon[data-block-type="ezcodeBlock"] svg'), 5000)
+        // No tab (m10 item 6a): the file's name stands in the tools' row,
+        // and the gutter's mark is a drawn pencil, inside the window.
+        note(blank(container.querySelector('.ezco-mde-doodle-name'), 'the doodle’s file name'))
+        const mark = container.querySelector('.ezco-mde-block-icon[data-block-type="ezcodeBlock"]')
+        note(blank(mark, 'the doodle’s mark in the gutter'))
+        const markBox = mark!.getBoundingClientRect()
+        const frame = container.querySelector('.ezco-mde-doodle')!.getBoundingClientRect()
+        if (markBox.top < frame.top || markBox.bottom > frame.bottom) problems.push(`the doodle’s mark in the gutter: at ${markBox.top}, off its frame (${frame.top} to ${frame.bottom})`)
+        note(blank(container.querySelector('.ezco-mde-doodle-picker'), 'the colour picker'))
         note(unseen(container.querySelector('.ezco-mde-doodle-sheet'), 'the doodle’s sheet'))
         const path = container.querySelector<SVGPathElement>('.ezco-mde-doodle-sheet g > path')!
         note(unseen(path, 'a stroke'))
