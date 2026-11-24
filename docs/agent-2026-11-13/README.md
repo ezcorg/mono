@@ -43,6 +43,21 @@ answers to his questions (B3, B5, D3), the reviews and where each
 finding went, then "Unfinished" and questions 16 to 22. Screenshots:
 `/work/handoff/shots-8/`.
 
+**Mission 10 (2026-11-24): the maintainer looked at the editor.** He
+read mission 9's design page and found the proposals and the panes
+branch "bland and ugly": the branch is not taken, and he asked for six
+things instead, in the editor and eznote: the theme toggle as a menu
+with a settings page, a new comment composer, another way to hide the
+side panel, tabs in the side panel, the demo's defaults, and two of
+mission 9's proposals (the doodle surface; the selection menu's
+icons, keys and folds). All six are built. Start at
+["Mission 10"](#mission-10-2026-11-24-the-maintainer-looked-at-the-editor):
+what changed, the commits, how to try each, every reading and
+decision, what seven fresh readers of the shots found and where each
+finding went, the host's review, then "Unfinished" and questions 34
+to 38. The pictures, before and after side by side:
+`/work/handoff/shots-10/index.html`.
+
 ## State
 
 | stream | state | note |
@@ -1567,13 +1582,68 @@ daemon should is not something this branch changed or examined.
 
 ## Unfinished
 
-Known, and not fixed on this branch, as of mission 9. Each is in the
+Known, and not fixed on this branch, as of mission 10. Each is in the
 stream's note or SESSION.md with more detail. What a mission closed is
 struck from this list, not kept (mission 9: the release gate off Nix
 and the lost AppImage; the click on a shrunk tab at the strip's end;
 the comment thread's test; `plain`'s resize edge over the scrollbar;
 the models endpoint reached; "judged alone, the model is milder" is
 question 15, answered with numbers).
+
+From mission 10 (the editor and eznote; each is said where it was
+found, in the mission's section above):
+
+- **Not seen in a Tauri window.** Everything of mission 10 in eznote
+  (the menu's button in the four title rows, the settings tab, the
+  side panel's button, the tab list, the theme kept in the vault's
+  settings) was built, measured and shot in eznote's browser harness
+  and by `check-release.sh --only eznote --no-bundle`, not looked at
+  in the running desktop app, and not under Hyprland. No Mac, no
+  Safari, no touch.
+- **The settings page leaves the keys read-only.** A key is changed in
+  the settings file (the page says so and opens it); a key recorder on
+  the page is a TODO. `editor.css`, `frontMatter.quiet` and
+  `comments.step` are also the file's alone.
+- **Settings, three things left open by the host review's fixes**: the
+  same settings file open as code in *two* tabs (the second takes a
+  write from the page unchecked); the toolbar's older `settings/` mode
+  has a Reset of its own that was not checked for the scopes' fault;
+  eznote's one-time move of a stored theme into the vault's settings
+  was tested in the browser, not in the app, and a read-only vault
+  moves nothing.
+- **Tabs in the side panel**: a tab cannot be dragged to another pane;
+  no reorder by touch; no drag in the top strip; `layout.sidePanel` is
+  read a frame late at launch (the tabs' own late frame is covered by
+  the hosts' copy of the choice).
+- **The side panel's drawer** (a pane under 720px) is not a focus trap,
+  and its content is not after the button in the Tab order. An editor
+  made with `toolbar: false` has no button for the side panel (the key
+  and the command only).
+- **Sharing in the demo's workspace** (item 5): the live note is
+  read-only in a second pane; a second tab on a shared note does not
+  show it as shared and can share it again; a joined share is its
+  tab's alone. In the unit harness a share taken over by another tab
+  had no live connection for 12 to 30 s in some runs (on the page it
+  reconnects in seconds): not understood. `?iroh` was not run.
+- **A doodle's file** is renamed with its fence from the tools' row
+  (refused, with words, while the note is live); the file tree's and
+  the palette's rename still move the file alone and leave the fence
+  on the old name (older than this mission). If the editor shows
+  another note by the time a rename's move ends, that note keeps the
+  old name.
+- **The composer**: an edit under way is dropped silently when its
+  thread closes (older); a text taller than the edit field scrolls
+  under its button; where the card stands at narrow widths (on the
+  paragraph's wrapped second line) is as before.
+- **Flaky scenarios, measured, not fixed** (all fail on the base too):
+  `accept-ts-tabs-same-file-again` (5 of 12 runs), `tabs-mod-enter-opens-in-a-new-tab`
+  (1 of 12), `comments-3-acc-4-menus` in Firefox (5 of 10), and under a
+  load of 40 eight `accept-live-components` cases that pass alone.
+- **The chrome's face**: the token names Inter, which is not shipped
+  (mission 9 found it); every shot here is this VM's fallback sans.
+- **The tab's own list** (the field's dropdown: monospace, 22px rows)
+  does not match the new menu, and it stays drawn after Tab moves the
+  focus on (mission 9 found the second; neither is this mission's).
 
 From mission 9:
 
@@ -1746,7 +1816,37 @@ After mission 8 (mission 7's items 1 to 3 and 7 were this list's 1, 2, 3 and 7; 
 
 ## Questions for the maintainer
 
-Mission 9's, first; each is a decision the lead took so the work could
+Mission 10's, first; each is a reading or a decision taken so the work
+could go on, and would be taken back on a word. (Question 33, the
+panes branch, is answered: not taken.)
+
+34. **Backspace in the composer closes it only when the input is
+    empty** (the operator's reading of "pressing delete/backspace in
+    the input should delete the draft"), and **a click outside keeps a
+    typed draft** behind its dashed tag instead of throwing it away.
+    Right? And the send button is an ink disc with an arrow, not a
+    bare glyph (the bare one was built first and looked too weak):
+    is a disc "a simple icon button"?
+35. **The menu's rows**: Theme; Hide side panel; Show tabs in side
+    panel; Command palette…; Keyboard shortcuts; Settings…; and the
+    build's name. Anything to take out or add? The settings page
+    leaves the keys read-only (a recorder is not built): wanted?
+36. **The side panel's button is at the start of the tab bar** (two
+    other placements are shot: the panel's foot, its edge), one wish
+    for the whole window, and in a pane under 720px the panel opens
+    over the note as a drawer. Right?
+37. **"Horizontal tabs … in the side panel" was read as vertical
+    tabs** (a list in the side panel, a setting, the default the top
+    bar). With the list in the panel the panel stands at the pane's
+    start edge rather than centred with the note, and the outline's
+    current heading is drawn quieter than the shown tab. Right?
+38. **The demo's plain URL shares** (the read of "peer support …
+    enabled by default"): so it gives each note it opens an `id:` in
+    its front matter, as eznote does. Acceptable for the demo, or
+    should the id wait until a note is actually shared (a library
+    option)?
+
+Mission 9's; each is a decision the lead took so the work could
 go on, and would take back on a word.
 
 23. **The theme toggle has 10px above it and 4px below** (E2): it stays
@@ -1802,7 +1902,9 @@ go on, and would take back on a word.
     answering "denied". The router answering with the function's own
     denied error (my pick), or `held` reporting counters to the
     application?
-33. **The panes branch (`agent/panes-2026-11-18`): take it, part of it,
+33. *Answered 2026-11-24 (mission 10's brief): not taken ("none of the
+    pane before/afters look compelling at all"); nothing of it is
+    merged or carried over.* **The panes branch (`agent/panes-2026-11-18`): take it, part of it,
     or leave it?** It is an offer beside this branch, never merged
     ("An offer beside the branch" above says what on it is finished and
     what is half-done). If you take it: the fold into "N more" or
