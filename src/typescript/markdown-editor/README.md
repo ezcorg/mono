@@ -1486,7 +1486,11 @@ new tab or a split beside a joined note opens the vault's files, not the
 share's. *Share this note…* in a second tab on a note another tab
 already shares makes a second share of it. The read-only sentence is
 said once, in the tab's field, and goes with the next key or click
-there.
+there. When a tab takes a live share over from one just closed, the peer
+and that tab wrote to each other again within seconds on the page, in
+every run and both engines; in a unit harness (the tab closed by a bare
+`destroy`) it took up to half a minute when the peer's key was the
+lower of the two, and why is not known.
 
 Sharing by name:
 

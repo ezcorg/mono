@@ -3278,3 +3278,27 @@ Store busy (`store-busy`), found while fixing:
 - The lead's `3-sidepanel.mjs` opens `?tabs` by default: since item 5
   that is the workspace with sharing (the header says so, and the note
   gets an `id:`); `?tabs&nopeer` is the page it was shot on.
+- A live share taken over by another editor of the same device (a
+  workspace's tab closed, the tab showing the note opening the share
+  again and going live): on the demo page the peer and the new tab
+  write to each other again within seconds (12 runs of
+  `defaults-share-in-tabs` in each engine). In `sharing.test.ts`'s
+  harness, where the tab is closed by a bare `editor.destroy()` and the
+  next session starts in the same turn, they had no live connection
+  (`people()` empty on both, the share's sync connected) for 12 s in
+  about half the runs and for 30 s in about one in six, always with the
+  peer's key the lower of the two. Stopping live properly before the
+  close did not change it; saying goodbye before `session.destroy()` in
+  live mode's `onDestroy`, and clearing `storage.session` there, did
+  not either (both tried and taken back). Not understood.
+- Live mode's `onDestroy` destroys the session and only then posts its
+  goodbye (`teardown`), and leaves `storage.session` set, so the
+  transport's acceptor for the share's live channel still asks a
+  destroyed editor's `takeFor` until another editor takes it over.
+  `stop()` says goodbye first and clears both. Not shown to matter
+  (above), but the two paths differ.
+- A scenario that builds its own address (`${t.url}${query}`,
+  `storage.scenario.mjs`) bypasses `t.address`: making `t.url` anything
+  but the server's bare address breaks it quietly (the query glued
+  after another, `?storage=` ignored, and the default store happened to
+  be the one asked for in three of four cases).
