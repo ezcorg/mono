@@ -2,9 +2,10 @@
 /**
  * The settings page (mission 10, item 1): the settings as a person changes
  * them, in plain words, as a macOS settings window lays them out: a
- * sidebar of sections and a pane of cards whose rows have a label, one
- * quiet line, and a control (a switch, a segmented control, a pop-up, a
- * slider, a field).
+ * sidebar of sections (a tinted column the height of the page, at its
+ * left edge) and a pane whose cards stand in one centred column, their
+ * rows a label, one quiet line, and a control (a switch, a segmented
+ * control, a pop-up, a slider, a field).
  *
  * It edits the same settings the files hold (`settings.ts`): every
  * control reads `settingsOf(editor).get(path)` and writes `set(path,
@@ -54,14 +55,16 @@ type Control =
     | { kind: 'segmented'; options: readonly { value: string; label: string; icon?: string }[] }
     | { kind: 'select'; options: readonly { value: string; label: string }[] }
     | { kind: 'slider'; min: number; max: number; step: number; low: string; high: string }
-    | { kind: 'text'; placeholder: string }
+    | { kind: 'font'; options: readonly { value: string; label: string }[]; placeholder: string }
     | { kind: 'number'; min: number; step: number; unit: string }
 
 interface RowSpec {
     path: SettingPath
     /** In plain words. */
     label: string
-    /** One quiet line under it, where it helps. */
+    /** One quiet line under it, where it helps. What stands between
+     *  backticks is what a person types or sees typed: drawn in the
+     *  monospace face, in the ink (`hinted`). */
     hint?: string
     control: Control
 }
@@ -78,6 +81,18 @@ interface SectionSpec {
 
 const toggle = (path: SettingPath, label: string, hint?: string): RowSpec => ({ path, label, hint, control: { kind: 'switch' } })
 
+/**
+ * The faces the Note font's pop-up offers: each written to `editor.font`
+ * as the CSS font-family list it is (the setting is one), so the file
+ * reads as what it does and a face the computer lacks falls to the next.
+ * Any other value in the file is the pop-up's "Custom…".
+ */
+const NOTE_FONTS = [
+    { value: '', label: 'Default (Source Serif 4)' },
+    { value: 'ui-serif, Georgia, serif', label: 'Serif' },
+    { value: 'ui-sans-serif, system-ui, sans-serif', label: 'Sans-serif' },
+    { value: 'ui-monospace, Menlo, monospace', label: 'Monospace' },
+] as const
 
 export const SECTIONS: readonly SectionSpec[] = [
     {
@@ -89,8 +104,8 @@ export const SECTIONS: readonly SectionSpec[] = [
             {
                 caption: 'The note',
                 rows: [
-                    { path: 'editor.font', label: 'Note font', hint: 'Any font on this computer.', control: { kind: 'text', placeholder: 'Source Serif 4' } },
-                    { path: 'editor.measure', label: 'Text width', hint: 'How wide the note’s column of text is.', control: { kind: 'slider', min: 20, max: 120, step: 1, low: 'Narrow', high: 'Wide' } },
+                    { path: 'editor.font', label: 'Note font', hint: 'The face a note’s text is set in.', control: { kind: 'font', options: NOTE_FONTS, placeholder: 'A font on this computer, such as Georgia' } },
+                    { path: 'editor.measure', label: 'Text width', hint: 'How wide a note’s column of text is.', control: { kind: 'slider', min: 20, max: 120, step: 1, low: 'Narrow', high: 'Wide' } },
                 ],
             },
         ],
@@ -123,10 +138,10 @@ export const SECTIONS: readonly SectionSpec[] = [
             {
                 caption: 'As you type',
                 rows: [
-                    toggle('typography.emDash', 'Em dashes', '-- becomes —'),
-                    toggle('typography.ellipsis', 'Ellipses', '... becomes …'),
-                    toggle('typography.doubleQuotes', 'Curly double quotes', '"quoted" becomes “quoted”'),
-                    toggle('typography.singleQuotes', 'Curly single quotes', 'it\'s becomes it’s'),
+                    toggle('typography.emDash', 'Em dashes', '`--` → `—`'),
+                    toggle('typography.ellipsis', 'Ellipses', '`...` → `…`'),
+                    toggle('typography.doubleQuotes', 'Curly double quotes', '`"x"` → `“x”`'),
+                    toggle('typography.singleQuotes', 'Curly single quotes', '`it\'s` → `it’s`'),
                 ],
             },
         ],
@@ -136,21 +151,21 @@ export const SECTIONS: readonly SectionSpec[] = [
         title: 'Notes',
         icon: MENU_ICONS.note,
         cards: [
-            { rows: [toggle('files.autosave', 'Save as you type', 'Off, a note is saved when you ask.')] },
+            { rows: [toggle('files.autosave', 'Save as you type', 'Off: a note is saved only when you save it.')] },
             {
                 caption: 'Properties',
                 rows: [
-                    toggle('frontMatter.collapsed', 'Fold properties', 'A note’s front matter, to one line.'),
+                    toggle('frontMatter.collapsed', 'Fold a note’s properties', 'The properties at the top of a note, folded to one line.'),
                     {
                         path: 'frontMatter.summary',
                         label: 'The folded line shows',
                         control: {
                             kind: 'select',
                             options: [
-                                { value: 'hidden', label: 'Nothing' },
+                                { value: 'hidden', label: 'A blank line' },
                                 { value: 'properties', label: 'The values' },
-                                { value: 'count', label: 'A count' },
-                                { value: 'none', label: 'No line' },
+                                { value: 'count', label: 'How many' },
+                                { value: 'none', label: 'No line at all' },
                             ],
                         },
                     },
@@ -158,7 +173,7 @@ export const SECTIONS: readonly SectionSpec[] = [
             },
             {
                 caption: 'History',
-                rows: [{ path: 'history.gap', label: 'Group history within', hint: 'Saves closer together than this are one entry.', control: { kind: 'number', min: 0, step: 1, unit: 'minutes' } }],
+                rows: [{ path: 'history.gap', label: 'Group saves within', hint: 'Saves closer together than this are one entry in a note’s history.', control: { kind: 'number', min: 0, step: 1, unit: 'minutes' } }],
             },
         ],
     },
@@ -170,7 +185,7 @@ export const SECTIONS: readonly SectionSpec[] = [
             {
                 caption: 'The panel',
                 rows: [
-                    toggle('comments.panel', 'Comments panel', 'Every comment, beside the note.'),
+                    toggle('comments.panel', 'Show the comments panel', 'All of a note’s comments in a column beside it.'),
                     toggle('comments.anchored', 'Keep each comment level with its text'),
                     toggle('comments.showResolved', 'Show resolved comments'),
                 ],
@@ -179,8 +194,8 @@ export const SECTIONS: readonly SectionSpec[] = [
                 caption: 'In the note',
                 rows: [
                     toggle('comments.openOnClick', 'Open a comment by clicking its text'),
-                    toggle('comments.inline', 'Open comments inside the note', 'The text moves aside for the comment.'),
-                    toggle('comments.beside', 'Beside the text', 'Off, under it.'),
+                    toggle('comments.inline', 'Make room in the note for an open comment', 'Off: it opens over the lines that follow.'),
+                    toggle('comments.beside', 'Open a comment beside its paragraph', 'Off: under the paragraph.'),
                 ],
             },
         ],
@@ -193,16 +208,16 @@ export const SECTIONS: readonly SectionSpec[] = [
             {
                 caption: 'Link previews',
                 rows: [
-                    toggle('linkPreviews.cards', 'Link cards', 'A card under a link on a line of its own.'),
-                    toggle('linkPreviews.hover', 'Preview on hover'),
-                    toggle('linkPreviews.popover', 'Preview in the link popover'),
+                    toggle('linkPreviews.cards', 'Link cards', 'A link on a line of its own shows a card under it.'),
+                    toggle('linkPreviews.hover', 'Preview a link when the pointer rests on it'),
+                    toggle('linkPreviews.popover', 'Preview a link when it is pressed'),
                 ],
             },
             {
                 caption: 'Media',
                 rows: [
-                    toggle('embeds.players', 'Players for video and audio links', 'Loaded only when pressed.'),
-                    toggle('embeds.media', 'Media and PDFs from the vault'),
+                    toggle('embeds.players', 'Players for video and audio links', 'A player loads only when it is pressed.'),
+                    toggle('embeds.media', 'Show pictures, media and PDFs kept in the vault'),
                 ],
             },
         ],
@@ -216,8 +231,8 @@ export const SECTIONS: readonly SectionSpec[] = [
                 rows: [
                     toggle('live.auto', 'Go live when a note is shared'),
                     toggle('live.showAuthors', 'Colour each writer’s text'),
-                    toggle('live.presence', 'Show the others’ carets'),
-                    toggle('live.bridge', 'Bridge two shares of one note'),
+                    toggle('live.presence', 'Show where the others are typing'),
+                    toggle('live.bridge', 'Join the people of two links', 'A note shared by two links: everyone edits live together.'),
                 ],
             },
         ],
@@ -228,7 +243,8 @@ export const SECTIONS: readonly SectionSpec[] = [
 
 /**
  * The settings this page leaves to the files, on purpose: said on the page
- * (Advanced) and in the README. With the keys' own values (shown under
+ * (Advanced, in one sentence: `what` is the README's and the record's
+ * wording, not the page's) and in the README. With the keys' own values (shown under
  * Shortcuts, changed in the file), these and `SECTIONS`' rows are every
  * setting of the schema (settings-page.test.ts).
  */
@@ -276,6 +292,8 @@ const KEY_GROUPS: { caption: string; keys: KeyPath[]; workspace?: boolean }[] = 
 ]
 
 const SCOPE_NAMES: Record<Scope, string> = { device: 'This device', global: 'Everywhere', instance: 'This app' }
+/** What each scope means, said under the pop-up that picks one. */
+const SCOPE_HINTS: Record<Scope, string> = { device: 'This device: only here.', global: 'Everywhere: on every device that opens this vault.', instance: 'This app: only in this app.' }
 
 // ==============================================================================
 // The extension
@@ -301,7 +319,8 @@ export interface SettingsPageStorage {
     section: string
     /** Set by a workspace on each of its editors. */
     host: SettingsPageHost | null
-    /** The focus into the page: the shown section's row of the sidebar. */
+    /** The focus into the page: on the page itself, which draws no ring
+     *  (Tab, or an arrow, goes to the shown section's row of the sidebar). */
     focus(): void
     /** @internal The page, while it is built. */
     page: Page | null
@@ -431,6 +450,15 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
     return node
 }
 
+/** A quiet line, what stands between backticks drawn as typed text. */
+function hinted(text: string, className = 'ezco-mde-settings-hint'): HTMLElement {
+    const node = el('div', className)
+    text.split('`').forEach((part, index) => {
+        if (part) node.append(index % 2 ? el('code', 'ezco-mde-settings-code', part) : part)
+    })
+    return node
+}
+
 /** A binding as keycaps: one per modifier and one for the key. */
 export function keycaps(binding: string, mac?: boolean): string[] {
     const label = keyLabel(binding, mac)
@@ -446,16 +474,26 @@ let pages = 0
 
 function buildPage(editor: Editor, storage: SettingsPageStorage, settings: SettingsStorage): Page {
     const id = `ezco-mde-settings-${++pages}`
+    // The page: [ side: the tinted column, the sidebar's rows in it,
+    // staying at the top while a long section scrolls | pane: the rest,
+    // its one column of cards centred in it ].
     const element = el('div', 'ezco-mde-settings-page')
+    // The page takes the focus itself when it opens (`focus` below): a
+    // ring belongs to a key pressed on the sidebar, not to opening.
+    element.tabIndex = -1
     const layout = el('div', 'ezco-mde-settings')
+    const side = el('div', 'ezco-mde-settings-side')
     const sidebar = el('div', 'ezco-mde-settings-sidebar')
     sidebar.setAttribute('role', 'tablist')
     sidebar.setAttribute('aria-label', 'Settings')
     sidebar.setAttribute('aria-orientation', 'vertical')
+    side.appendChild(sidebar)
     const pane = el('div', 'ezco-mde-settings-pane')
     pane.setAttribute('role', 'tabpanel')
     pane.id = `${id}-pane`
-    layout.append(sidebar, pane)
+    const column = el('div', 'ezco-mde-settings-column')
+    pane.appendChild(column)
+    layout.append(side, pane)
     element.appendChild(layout)
 
     /** The scope the page edits: where the chrome's own choices go (the
@@ -513,7 +551,7 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         sidebar.appendChild(tab)
         return tab
     })
-    sidebar.addEventListener('keydown', (event) => {
+    const onArrows = (event: KeyboardEvent) => {
         const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : event.key === 'Home' ? -Infinity : event.key === 'End' ? Infinity : 0
         if (!step) return
         event.preventDefault()
@@ -522,7 +560,48 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         const next = Math.max(0, Math.min(sections.length - 1, step === -Infinity ? 0 : step === Infinity ? sections.length - 1 : at + step))
         show(sections[next].id)
         tabs[next].focus()
+    }
+    sidebar.addEventListener('keydown', onArrows)
+    // With the focus on the page itself (as it opens), the arrows are the
+    // sidebar's all the same: there is nothing else they could mean yet.
+    element.addEventListener('keydown', (event) => {
+        if (event.target === element) onArrows(event)
     })
+
+    // ---- Under 720px the sidebar is a row of pills that scrolls: an edge
+    // with more past it fades (`data-more`, styles.ts), and the chosen
+    // pill is brought to the middle of what shows.
+    const more = () => {
+        const start = sidebar.scrollLeft > 1
+        const end = sidebar.scrollLeft + sidebar.clientWidth < sidebar.scrollWidth - 1
+        const at = start && end ? 'both' : start ? 'start' : end ? 'end' : ''
+        if (at) sidebar.dataset.more = at
+        else delete sidebar.dataset.more
+    }
+    const reveal = (tab: HTMLElement) => {
+        if (sidebar.scrollWidth > sidebar.clientWidth) sidebar.scrollLeft = tab.offsetLeft - sidebar.offsetLeft - (sidebar.clientWidth - tab.offsetWidth) / 2
+        more()
+    }
+    sidebar.addEventListener('scroll', more, { passive: true })
+    // The page's width changes (a pane resized, a side panel shown): the
+    // pills may fit now, or no longer.
+    const resizes = typeof ResizeObserver === 'function'
+        ? new ResizeObserver(() => {
+              more()
+              level()
+          })
+        : null
+    resizes?.observe(sidebar)
+    // ---- The pop-ups of a section are one width (S8): each is as wide as
+    // its own longest choice by itself, and three widths down one right
+    // edge read as a mistake. Measured, since the words decide it.
+    const level = () => {
+        const selects = [...column.querySelectorAll<HTMLElement>('.ezco-mde-select > select')]
+        for (const select of selects) select.style.minWidth = ''
+        const widest = Math.max(0, ...selects.map((select) => select.offsetWidth))
+        // (Not drawn yet, a hidden tab's page: measured when it is.)
+        if (widest > 0 && selects.length > 1) for (const select of selects) select.style.minWidth = `${widest}px`
+    }
 
     // ---- A row of the pane: label and quiet line at the left, the
     // control at the right, a Reset beside it while the value is a choice.
@@ -533,7 +612,7 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         const label = el('div', 'ezco-mde-settings-label', spec.label)
         label.id = `${id}-label-${spec.path}`
         text.appendChild(label)
-        if (spec.hint) text.appendChild(el('div', 'ezco-mde-settings-hint', spec.hint))
+        if (spec.hint) text.appendChild(hinted(spec.hint))
         const status = el('div', 'ezco-mde-settings-status')
         status.hidden = true
         text.appendChild(status)
@@ -548,6 +627,8 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         const value = () => settings.get(spec.path) as unknown
         const control = spec.control
         let sync: () => void
+        /** A line of the row's own under its two sides (the font's field). */
+        let under: HTMLElement | null = null
         if (control.kind === 'switch') {
             const button = el('button', 'ezco-mde-switch')
             button.type = 'button'
@@ -584,33 +665,59 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
             range.max = String(control.max)
             range.step = String(control.step)
             range.setAttribute('aria-labelledby', label.id)
-            const number = el('output', 'ezco-mde-slider-value')
-            // As it moves, the number follows; let go, the setting is
-            // written (a write per pixel of travel would be a file write
-            // per pixel).
-            range.addEventListener('input', () => {
-                number.textContent = range.value
-            })
+            // No number beside it (S3: "38" of what?): its ends say what
+            // the travel means. Let go, the setting is written (a write
+            // per pixel of travel would be a file write per pixel).
             chromeRange(range)
             range.addEventListener('change', () => write(spec.path, Number(range.value)))
-            wrap.append(el('span', 'ezco-mde-slider-end', control.low), range, el('span', 'ezco-mde-slider-end', control.high), number)
+            wrap.append(el('span', 'ezco-mde-slider-end', control.low), range, el('span', 'ezco-mde-slider-end', control.high))
             end.appendChild(wrap)
             sync = () => {
                 if (document.activeElement === range) return
                 range.value = String(value())
                 rangeFill(range)
-                number.textContent = String(value())
             }
-        } else if (control.kind === 'text') {
+        } else if (control.kind === 'font') {
+            // A pop-up of the faces by name; "Custom…" shows a field under
+            // the row for any other. A value that is none of the named
+            // ones (typed here, or in the file) is Custom.
+            const CUSTOM = 'custom'
+            const wrap = el('span', 'ezco-mde-select')
+            const select = el('select')
+            select.setAttribute('aria-labelledby', label.id)
+            for (const option of [...control.options, { value: CUSTOM, label: 'Custom…' }]) {
+                const node = el('option', undefined, option.label)
+                node.value = option.value
+                select.appendChild(node)
+            }
+            wrap.append(select)
+            wrap.insertAdjacentHTML('beforeend', MENU_ICONS.chevronDown)
+            end.appendChild(wrap)
+            const line = el('div', 'ezco-mde-settings-under')
             const input = el('input', 'ezco-mde-settings-field')
             input.type = 'text'
             input.placeholder = control.placeholder
             input.spellcheck = false
-            input.setAttribute('aria-labelledby', label.id)
+            input.setAttribute('aria-label', `${spec.label}: a font’s name`)
+            line.appendChild(input)
+            under = line
+            /** Custom… was picked here: the field stays while the value is
+             *  still a named face's (nothing typed yet). */
+            let asked = false
+            select.addEventListener('change', () => {
+                asked = select.value === CUSTOM
+                if (!asked) return write(spec.path, select.value)
+                sync()
+                input.focus()
+                input.select()
+            })
             input.addEventListener('change', () => write(spec.path, input.value.trim()))
-            end.appendChild(input)
             sync = () => {
-                if (document.activeElement !== input) input.value = String(value() ?? '')
+                const now = String(value() ?? '')
+                const custom = asked || !control.options.some((option) => option.value === now)
+                select.value = custom ? CUSTOM : now
+                line.hidden = !custom
+                if (document.activeElement !== input) input.value = now
             }
         } else {
             const wrap = el('span', 'ezco-mde-number')
@@ -643,6 +750,10 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
             }
         })
         row.append(text, end)
+        if (under) {
+            row.classList.add('ezco-mde-settings-row--under')
+            row.appendChild(under)
+        }
         return row
     }
 
@@ -665,7 +776,7 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         const row = el('div', 'ezco-mde-settings-row')
         const text = el('div', 'ezco-mde-settings-row-text')
         text.appendChild(el('div', 'ezco-mde-settings-label', label))
-        if (hint) text.appendChild(el('div', 'ezco-mde-settings-hint', hint))
+        if (hint) text.appendChild(hinted(hint))
         const end = el('div', 'ezco-mde-settings-control')
         end.append(...controls)
         row.append(text, end)
@@ -699,9 +810,14 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         )
         // TODO: a key recorder, so a key is changed here. Until then the
         // keys are changed where they are kept.
-        const note = el('p', 'ezco-mde-settings-note', 'Shortcuts are changed in the settings file for now. Each is written as its keys, such as Mod-Shift-p (Mod is ⌘ on a Mac and Ctrl elsewhere).')
-        const change = card([plainRow('Change a shortcut', 'Opens the settings file, where each key is a line.', button('Change in the settings file', () => openFile(settings.file(scope) ?? settings.file('global'))))])
-        return [...groups, change, note]
+        const change = card([
+            plainRow(
+                'Change a shortcut',
+                'In the settings file, a line for each key, such as `bold: Mod-Shift-b`. `Mod` is ⌘ on a Mac and Ctrl elsewhere.',
+                button('Change in the settings file', () => openFile(settings.file(scope) ?? settings.file('global'))),
+            ),
+        ])
+        return [...groups, change]
     }
 
     // ---- Advanced: which file the page writes, the file itself, what the
@@ -724,7 +840,13 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         })
         wrap.append(select)
         wrap.insertAdjacentHTML('beforeend', MENU_ICONS.chevronDown)
-        const file = plainRow('Settings file', null, button('Open settings file', () => openFile(settings.file(scope) ?? settings.file('global'))))
+        // What the page leaves to the file (`LEFT_TO_FILES`, the keys),
+        // in one sentence a person can act on, beside the way there.
+        const file = plainRow(
+            'Settings file',
+            'A few settings have no control here: a custom style sheet, which properties stay hidden, and the keys themselves. They are in the settings file.',
+            button('Open settings file', () => openFile(settings.file(scope) ?? settings.file('global'))),
+        )
         file.querySelector('.ezco-mde-settings-row-text')!.appendChild(path)
         const repair = plainRow('The settings file does not read', null, repairButton())
         repair.classList.add('ezco-mde-settings-row--trouble')
@@ -737,7 +859,7 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
             repair.hidden = !trouble || !/does not parse|not read/.test(trouble.message)
             repairWhy.textContent = trouble?.message.replace(/; Repair it with the palette.*$/, '.') ?? ''
         })
-        out.push(card([plainRow('Apply changes to', 'This device keeps a choice on this computer; Everywhere takes it wherever the vault goes.', wrap), file, repair], 'Where settings are kept'))
+        out.push(card([plainRow('Apply changes to', (['device', 'global', 'instance'] as const).filter((each) => scopes.includes(each)).map((each) => SCOPE_HINTS[each]).join(' '), wrap), file, repair], 'Where settings are kept'))
         if (offered('storage.backend')) {
             const note = settings.hostNotes['storage.backend']
             out.push(
@@ -761,11 +883,6 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
                 ),
             )
         }
-        const left = el('p', 'ezco-mde-settings-note')
-        left.textContent = `This page leaves a few things to the settings file: ${LEFT_TO_FILES.filter((entry) => offered(entry.path))
-            .map((entry) => entry.what)
-            .join(', ')}, and the shortcuts’ own keys.`
-        out.push(left)
         return out
     }
 
@@ -788,10 +905,12 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         // A single editor's way back to its note (a tab is closed instead).
         if (!storage.host?.open) head.appendChild(done)
         const body = section.custom === 'shortcuts' ? shortcuts() : section.custom === 'advanced' ? advanced() : section.cards.map((each) => card(each.rows.map(rowOf), each.caption))
-        pane.replaceChildren(head, ...body)
+        column.replaceChildren(head, ...body)
         sync()
+        level()
         // The shown section's pill in view (the narrow layout scrolls them).
-        tabs.find((tab) => tab.dataset.section === section.id)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+        const shown = tabs.find((tab) => tab.dataset.section === section.id)
+        if (shown) reveal(shown)
     }
     const sync = () => {
         for (const each of syncs) each()
@@ -802,9 +921,10 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         element,
         show,
         focus() {
-            tabs.find((tab) => tab.getAttribute('aria-selected') === 'true')?.focus({ preventScroll: true })
+            element.focus({ preventScroll: true })
         },
         destroy() {
+            resizes?.disconnect()
             unsubscribe()
             element.remove()
         },

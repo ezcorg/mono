@@ -565,6 +565,13 @@ export const scenarios = [
                 const w = document.querySelector('.mac-window').getBoundingClientRect()
                 return { right: Math.round(w.right - r.right), top: Math.round(r.top - w.top), height: Math.round(r.height) }
             })
+            // The menu's last line in the demo (mission 10, M5): what a
+            // person reads, not a package's name.
+            await single.locator('.ezco-mde-app-menu-button').click()
+            const about = await single.locator('.ezco-mde-app-menu .ezco-mde-context-menu-note').textContent()
+            t.expect(/^Markdown editor demo \d+\.\d+\.\d+$/.test(about ?? ''), `the menu's last line names the demo and its build (${about})`)
+            await single.keyboard.press('Escape')
+            await single.locator('.ezco-mde-app-menu').waitFor({ state: 'detached', timeout: 5000 })
             const page = await openTabs(t)
             await newTabWith(t, page, 0, 'example.ts')
             const bar = async () => page.evaluate(() => {

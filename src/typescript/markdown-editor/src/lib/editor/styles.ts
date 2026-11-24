@@ -6,6 +6,10 @@ const darkModeStyles: Record<string, string> = {
     '--ezco-mde-code-bg': 'var(--ezco-mde-code-bg-dark)',
     '--ezco-mde-bg': 'var(--ezco-mde-bg-dark)',
     '--ezco-mde-fg': '#e4e4e7',
+    // The settings page's ground. Dark: the note's own (its cards are the
+    // menus' lighter surface, and read as cards on it already; a tint
+    // would close that gap).
+    '--ezco-mde-settings-ground': 'var(--ezco-mde-bg)',
     '--ezco-mde-table-bg': 'var(--cm-toolbar-bg-dark)',
     '--ezco-mde-divider': 'rgba(255, 255, 255, 0.14)',
     // Popover surface (block-action / selection menus, link popover, search
@@ -552,6 +556,9 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-code-bg': 'var(--ezco-mde-code-bg-light)',
         '--ezco-mde-bg': 'var(--ezco-mde-bg-light)',
         '--ezco-mde-fg': '#1d1d1f',
+        // The settings page's ground. Light: the ink at 2.5% over the
+        // note's white, so a white card reads as a card.
+        '--ezco-mde-settings-ground': 'color-mix(in srgb, var(--ezco-mde-fg) 2.5%, var(--ezco-mde-bg))',
         '--ezco-mde-table-bg': 'var(--cm-toolbar-bg-light)',
         '--ezco-mde-divider': 'rgba(0, 0, 0, 0.12)',
 
@@ -2511,34 +2518,57 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde--settings > .ezco-mde-content::before, .ezco-mde--settings > .ezco-mde-content::after': {
         display: 'none',
     },
+    // A settings page has no outline: the outline's panel is not drawn
+    // beside it, and a side panel with nothing else to show (no files, no
+    // list of tabs) takes no room, so the page's own sidebar stands at the
+    // editor's left edge and not after an empty column.
+    '.ezco-mde--settings > .ezco-mde-content > .ezco-mde-rail > .ezco-mde-sidebar, .ezco-mde--settings > .ezco-mde-content > .ezco-mde-rail:not(:has(> :not([hidden], .ezco-mde-sidebar)))': {
+        display: 'none',
+    },
+    // A settings window: [ side | pane ]. The side is a tinted column
+    // the height of the page at its left edge; the pane is the rest, its
+    // cards one column of at most 640px centred in it. Three grounds, so
+    // each reads as itself in both themes: the side's (the ink at 4% over
+    // the page's), the page's (`--ezco-mde-settings-ground`), the cards'
+    // (the menus' surface).
     '.ezco-mde-settings-page': {
         flex: '1 1 0',
         'min-width': 0,
+        display: 'flex',
         'box-sizing': 'border-box',
-        padding: '32px 24px 48px',
         'container-type': 'inline-size',
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
         'line-height': '18px',
         color: 'var(--ezco-mde-context-menu-color)',
+        background: 'var(--ezco-mde-settings-ground)',
+        // It holds the focus when it opens, and draws nothing for it: a
+        // ring is for a key pressed on one of its controls.
+        outline: 'none',
     },
     '.ezco-mde-settings': {
+        flex: '1 1 0',
+        'min-width': 0,
         display: 'flex',
-        'align-items': 'flex-start',
-        gap: '32px',
-        'max-width': '860px',
-        margin: '0 auto',
+        'align-items': 'stretch',
     },
-    // The sidebar: one row per section, 28px, the shown one filled with
-    // the menus' row tint, its icon in the accent (not white on accent).
-    '.ezco-mde-settings-sidebar': {
+    '.ezco-mde-settings-side': {
         flex: 'none',
-        width: '200px',
+        width: '220px',
+        'box-sizing': 'border-box',
+        'border-right': '1px solid var(--ezco-mde-context-menu-border)',
+        background: 'color-mix(in srgb, var(--ezco-mde-fg) 4%, var(--ezco-mde-settings-ground))',
+    },
+    // The sidebar: one row per section, 28px, inset 8px; it stays at the
+    // top of the column while a long section scrolls. Its first row is
+    // level with the pane's title.
+    '.ezco-mde-settings-sidebar': {
         display: 'flex',
         'flex-direction': 'column',
         gap: '2px',
         position: 'sticky',
-        top: '32px',
+        top: '0',
+        padding: '32px 8px 16px',
     },
     '.ezco-mde-settings-tab': {
         display: 'flex',
@@ -2567,9 +2597,12 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-settings-tab:hover': {
         background: 'color-mix(in srgb, var(--ezco-mde-context-menu-item-bg-hover) 55%, transparent)',
     },
+    // The chosen section says so without the keyboard: the menus' whole
+    // hover fill, its label at 600, its icon in the accent. (The ring
+    // under it is the keyboard's alone.)
     '.ezco-mde-settings-tab[aria-selected="true"]': {
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
-        'font-weight': 500,
+        'font-weight': 600,
     },
     '.ezco-mde-settings-tab[aria-selected="true"] > .ezco-mde-settings-tab-icon': {
         color: 'var(--ezco-mde-accent)',
@@ -2578,20 +2611,40 @@ export const styleModule: StyleModule = new StyleModule({
         outline: '2px solid var(--ezco-mde-accent)',
         'outline-offset': '-2px',
     },
+    // The row of pills (under 720px) fades at an edge with more past it
+    // (settings-page.ts marks which).
+    '.ezco-mde-settings-sidebar[data-more="end"]': {
+        'mask-image': 'linear-gradient(to left, transparent, currentColor 40px)',
+    },
+    '.ezco-mde-settings-sidebar[data-more="start"]': {
+        'mask-image': 'linear-gradient(to right, transparent, currentColor 40px)',
+    },
+    '.ezco-mde-settings-sidebar[data-more="both"]': {
+        'mask-image': 'linear-gradient(to right, transparent, currentColor 40px, currentColor calc(100% - 40px), transparent)',
+    },
     // The pane: the section's name, then its cards.
     '.ezco-mde-settings-pane': {
         flex: '1 1 0',
         'min-width': 0,
+        'box-sizing': 'border-box',
+        padding: '32px 24px 48px',
+    },
+    '.ezco-mde-settings-column': {
+        'max-width': '640px',
+        margin: '0 auto',
         display: 'flex',
         'flex-direction': 'column',
         gap: '20px',
     },
+    // The title and the captions start where the cards' words do: a
+    // card's hairline (1px) and its rows' inset (16px) in.
     '.ezco-mde-settings-head': {
         display: 'flex',
         'align-items': 'center',
         'justify-content': 'space-between',
         gap: '16px',
         'min-height': '28px',
+        padding: '0 17px',
     },
     '.ezco-mde-settings-title': {
         margin: '0',
@@ -2608,7 +2661,7 @@ export const styleModule: StyleModule = new StyleModule({
         gap: '6px',
     },
     '.ezco-mde-settings-caption': {
-        padding: '0 16px',
+        padding: '0 17px',
         'font-size': '12px',
         'line-height': '16px',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
@@ -2631,6 +2684,14 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '12px 16px',
     },
     '.ezco-mde-settings-row[hidden]': { display: 'none' },
+    // A row with a line of its own under its two sides (the font's field).
+    '.ezco-mde-settings-row--under': {
+        'flex-wrap': 'wrap',
+        'row-gap': '10px',
+    },
+    '.ezco-mde-settings-under': { flex: '0 0 100%' },
+    '.ezco-mde-settings-under[hidden]': { display: 'none' },
+    '.ezco-mde-settings-under > .ezco-mde-settings-field': { width: '100%' },
     '.ezco-mde-settings-row + .ezco-mde-settings-row::before': {
         content: '""',
         position: 'absolute',
@@ -2649,7 +2710,7 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-settings-label': {
         color: 'var(--ezco-mde-context-menu-color)',
     },
-    '.ezco-mde-settings-hint, .ezco-mde-settings-status, .ezco-mde-settings-note': {
+    '.ezco-mde-settings-hint, .ezco-mde-settings-status': {
         'font-size': '12px',
         'line-height': '16px',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
@@ -2664,9 +2725,12 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-danger)',
     },
     '.ezco-mde-settings-status[hidden]': { display: 'none' },
-    '.ezco-mde-settings-note': {
-        margin: '0',
-        padding: '0 16px',
+    // What a person types, or sees typed, in a quiet line: the code's
+    // face, in the ink (grey 12px quotes and dots were not readable).
+    '.ezco-mde-settings-code': {
+        'font-family': 'var(--cm-font-family, ui-monospace, monospace)',
+        'font-size': '13px',
+        color: 'var(--ezco-mde-context-menu-color)',
     },
     '.ezco-mde-settings-path': {
         display: 'block',
@@ -2772,6 +2836,9 @@ export const styleModule: StyleModule = new StyleModule({
         appearance: 'none',
         '-webkit-appearance': 'none',
         height: '24px',
+        // No narrower than this; the pop-ups of one section are then
+        // made one width (settings-page.ts `level`).
+        'min-width': '148px',
         margin: '0',
         padding: '0 26px 0 8px',
         border: '1px solid var(--ezco-mde-context-menu-border)',
@@ -2833,11 +2900,6 @@ export const styleModule: StyleModule = new StyleModule({
         width: '140px',
         'min-width': '48px',
     },
-    '.ezco-mde-slider-value': {
-        'min-width': '3ch',
-        'text-align': 'right',
-        'font-variant-numeric': 'tabular-nums',
-    },
     '.ezco-mde-settings-button': {
         height: '24px',
         margin: '0',
@@ -2887,33 +2949,37 @@ export const styleModule: StyleModule = new StyleModule({
     '@container (max-width: 719.98px)': {
         '.ezco-mde-settings': {
             'flex-direction': 'column',
-            'align-items': 'stretch',
-            gap: '16px',
+        },
+        // No column to tint: the pills stand on the page's ground.
+        '.ezco-mde-settings-side': {
+            width: 'auto',
+            border: '0',
+            background: 'transparent',
+            // (16px to the pills: 2px of it is the scroller's own, room
+            // for a pill's focus ring inside its clip.)
+            padding: '14px 14px 0',
         },
         '.ezco-mde-settings-sidebar': {
             position: 'static',
-            width: 'auto',
             'flex-direction': 'row',
             gap: '4px',
             'overflow-x': 'auto',
             'scrollbar-width': 'none',
-            // Room for the pills' focus ring inside the scroller's clip.
             padding: '2px',
-            margin: '-2px',
         },
         '.ezco-mde-settings-tab': {
             flex: 'none',
             'border-radius': '14px',
             padding: '0 12px 0 10px',
         },
+        '.ezco-mde-settings-pane': {
+            padding: '14px 16px 32px',
+        },
         '.ezco-mde-settings-control': {
             'max-width': '70%',
         },
         '.ezco-mde-slider > input': {
             width: '96px',
-        },
-        '.ezco-mde-slider-end': {
-            display: 'none',
         },
     },
     // About 260px: no narrower, and as wide as its longest row with its

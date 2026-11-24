@@ -6,8 +6,10 @@
 //
 // The demo's workspace, drawn as eznote draws it (6-lib.mjs). Light and
 // dark, 1400 and 700 (and the menu at 480). Driven as a person does: the
-// button pointed at, reached by Tab, pressed; the menu's rows by the
-// arrows; the settings page by the menu's row, its sections by a press.
+// button pointed at, reached by Tab, pressed; the menu opened both ways
+// (the pointer: nothing chosen; the keys: the first row has them); the
+// settings page by the menu's row, its sections by a press (the chosen
+// one filled, no ring) and by the arrows (the ring).
 // On a tree from before the item only the first scene exists (the toggle
 // where the button stands now).
 //
@@ -58,8 +60,17 @@ await eachCondition(PLAN, async (page, condition, shoot) => {
     await shoot('1-button-{c}-focus', await endClip(page))
 
     // ---- The menu, opened from the keys (Enter): the Theme row has the
-    // keyboard. Then a row pointed at.
+    // keyboard, shown as the ring on its chosen segment.
     await page.keyboard.press('Enter')
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    await settle(page, 300)
+    await shoot('1-menu-{c}-open-keys', await menuClip(page))
+    await page.keyboard.press('Escape')
+    await page.locator(MENU).waitFor({ state: 'detached', timeout: 5000 })
+
+    // ---- Opened by the pointer, which then rests on the button: nothing
+    // chosen, no ring. Then a row pointed at.
+    await page.locator(BUTTON).click()
     await page.locator(MENU).waitFor({ timeout: 5000 })
     await settle(page, 300)
     await shoot('1-menu-{c}-open', await menuClip(page))
@@ -77,23 +88,58 @@ await eachCondition(PLAN, async (page, condition, shoot) => {
     await settle(page, 400)
     const narrow = condition.width < 1000
     const dark = condition.theme === 'dark'
-    /** The page's block and the bar over it (the Settings tab). */
+    /** The page (its sidebar and its pane) and the bar over it (the
+     *  Settings tab). */
     const pageClip = async () => {
-        const box = await boxAround(page, [`${PAGE} .ezco-mde-settings`], { l: 32, t: 0, r: 32, b: 32 })
+        const box = await boxAround(page, [PAGE], { l: 0, t: 0, r: 0, b: 0 })
         return box ? { x: box.x, y: 0, width: box.width, height: box.y + box.height } : undefined
     }
     const section = (name) => page.locator(`${PAGE} [role="tab"]`).filter({ hasText: name }).click()
+    // As it opens: the first section chosen (its fill), no ring anywhere.
     await shoot('1-window-{c}-settings')
-    // Every section in light at 1400; three of them in dark; the first at
-    // 700 (the sections as pills).
+    // Every section in light at 1400; four of them in dark; three at 700
+    // (the sections as pills: the first, one from the middle, the last, so
+    // the row's fade is seen at each edge).
     const names = await page.locator(`${PAGE} [role="tab"]`).allTextContents()
     for (const name of names) {
         const id = name.toLowerCase().replace(/[^a-z]+/g, '-')
-        if (narrow ? id !== 'appearance' && id !== 'typing' : dark && !['appearance', 'typing', 'shortcuts'].includes(id)) continue
+        if (narrow ? !['appearance', 'typing', 'advanced'].includes(id) : dark && !['appearance', 'layout', 'typing', 'shortcuts'].includes(id)) continue
         await section(name)
         await page.mouse.move(4, 400)
         await settle(page, 250)
         await shoot(`1-settings-{c}-${id}`, await pageClip())
+    }
+
+    // ---- The keyboard on the sidebar: the page opened again from the
+    // menu (the focus is the page's own), then ↓: the next section chosen
+    // and ringed.
+    await page.locator(BUTTON).click()
+    await page.locator(`${MENU} [role="menuitem"]`).filter({ hasText: 'Settings…' }).click()
+    await page.locator(MENU).waitFor({ state: 'detached', timeout: 5000 })
+    await page.waitForFunction((sel) => document.activeElement?.matches(sel), PAGE, { timeout: 5000 })
+    await section('Appearance')
+    await page.locator(BUTTON).click()
+    await page.locator(`${MENU} [role="menuitem"]`).filter({ hasText: 'Settings…' }).click()
+    await page.waitForFunction((sel) => document.activeElement?.matches(sel), PAGE, { timeout: 5000 })
+    await page.keyboard.press('ArrowDown')
+    await page.mouse.move(4, 400)
+    await settle(page, 250)
+    await shoot('1-settings-{c}-sidebar-keys', await pageClip())
+
+    // ---- The note's font as Custom…: the field under the row, typed in.
+    if (!narrow) {
+        await section('Appearance')
+        const font = page.locator(`${PAGE} .ezco-mde-settings-row[data-path="editor.font"]`)
+        await font.locator('select').selectOption({ label: 'Custom…' })
+        await page.keyboard.type('Georgia')
+        await page.keyboard.press('Enter')
+        await page.mouse.move(4, 400)
+        await settle(page, 400)
+        await shoot('1-settings-{c}-font-custom', await pageClip())
+        await font.locator('select').selectOption({ label: 'Default (Source Serif 4)' })
+        await font.hover()
+        await font.locator('.ezco-mde-settings-reset').click()
+        await settle(page, 300)
     }
 
     // ---- A switch with the keyboard's focus (Typing: Tab from the
@@ -129,8 +175,7 @@ await eachCondition(PLAN, async (page, condition, shoot) => {
 if (SUFFIX !== 'before' && phone.length) {
     await eachCondition(PLAN, async (page, _condition, shoot) => {
         if (!(await page.locator(BUTTON).count())) return
-        await tabTo(page)
-        await page.keyboard.press('Enter')
+        await page.locator(BUTTON).click()
         await page.locator(MENU).waitFor({ timeout: 5000 })
         await settle(page, 300)
         await shoot('1-menu-{c}-open')

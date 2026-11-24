@@ -45,7 +45,7 @@ afterEach(() => {
     document.documentElement.removeAttribute('data-theme')
 })
 
-async function open(width = 1200) {
+async function open(width = 1200, extra: Record<string, unknown> = {}) {
     const vault = await Vault.open(memoryVfs(FILES), { watch: false })
     const bar = document.createElement('div')
     Object.assign(bar.style, { width: `${width}px`, height: '40px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end' })
@@ -55,7 +55,7 @@ async function open(width = 1200) {
     const workspace = createWorkspace({
         element,
         open: 'a.md',
-        editor: () => ({ fs: { fs: vault.fs, autoSave: true }, toolbar: { fs: vault.fs }, search: vault.search, files: vault.files }),
+        editor: () => ({ fs: { fs: vault.fs, autoSave: true }, toolbar: { fs: vault.fs }, search: vault.search, files: vault.files, ...extra }),
     })
     const menu = createAppMenu({ workspace: () => workspace, about: 'demo 1.2.3' })
     bar.appendChild(menu.element)
@@ -87,6 +87,16 @@ const tabsOf = (page: HTMLElement) => [...page.querySelectorAll<HTMLElement>('[r
 const sectionOf = (page: HTMLElement) => page.querySelector('.ezco-mde-settings-title')!.textContent
 const rowAt = (page: HTMLElement, path: string) => page.querySelector<HTMLElement>(`.ezco-mde-settings-row[data-path="${path}"]`)!
 const switchAt = (page: HTMLElement, path: string) => rowAt(page, path).querySelector<HTMLElement>('[role="switch"]')!
+/** Where an element's words start (its text, not its box). */
+const textLeft = (el: Element) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    return range.getBoundingClientRect().left
+}
+const ringOn = (el: Element) => getComputedStyle(el).outlineStyle !== 'none' && parseFloat(getComputedStyle(el).outlineWidth) > 0
+const chosenTab = (page: HTMLElement) => tabsOf(page).find((tab) => tab.getAttribute('aria-selected') === 'true')!
+/** The editor whose page is shown in `element`. */
+const pageEditor = (element: HTMLElement) => made.find((each) => each.element === element)!.workspace.focused().editor
 const titles = (workspace: Workspace) => workspace.state().groups[0].tabs.map((tab) => tab.title)
 /** The page shown, at `section` (pressed in the sidebar). */
 async function settingsAt(button: HTMLElement, element: HTMLElement, section?: string): Promise<HTMLElement> {
@@ -123,7 +133,11 @@ describe('The settings page, as a tab', () => {
         const field = element.querySelector<HTMLInputElement>('.ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input')!
         await waitFor(() => field.value === 'Settings', 2000)
         expect(element.querySelector('.ezco-mde-pane-bar:not([hidden]) .cm-search-result')).toBeNull()
-        expect(document.activeElement).toBe(tabsOf(page)[0])
+        // The focus is the page's own (S2): the chosen section is filled,
+        // and nothing wears a ring it was not given by a key.
+        expect(document.activeElement).toBe(page)
+        expect(ringOn(page)).toBe(false)
+        expect(ringOn(chosenTab(page))).toBe(false)
         expect(sectionOf(page)).toBe('Appearance')
 
         // Back on the note, the key: the same tab, not a second.
@@ -134,6 +148,12 @@ describe('The settings page, as a tab', () => {
         await userEvent.keyboard(mod(','))
         await waitFor(() => !!pageOf(element), 2000)
         expect(titles(workspace)).toEqual(['a.md', 'Settings'])
+        // Opened by a key: still no ring on the sidebar (the key was not
+        // pressed on it).
+        await waitFor(() => document.activeElement === pageOf(element), 2000)
+        await frames(3)
+        expect(document.activeElement).toBe(pageOf(element))
+        expect(ringOn(chosenTab(pageOf(element)!))).toBe(false)
         // "Keyboard shortcuts": the same tab again, at that section.
         pane.tabs.activate(pane.tabs.tabs()[0].id)
         await waitFor(() => !pageOf(element), 2000)
@@ -170,7 +190,7 @@ describe('The settings page, as a tab', () => {
         expect(getComputedStyle(element.querySelector('.ezco-mde-pane-body:not([hidden]) .ezco-mde-body-host')!).display).not.toBe('none')
     })
 
-    it('lists its sections by name in one Tab stop; ↑/↓ move between them', async () => {
+    it('lists its sections by name in one Tab stop: the chosen one filled, with no ring until a key moves the focus there; ↑/↓ move between them', async () => {
         const { element, button } = await open()
         const page = await settingsAt(button, element)
         // What this editor offers: comments (on in the tests), no link
@@ -178,7 +198,31 @@ describe('The settings page, as a tab', () => {
         expect(tabsOf(page).map((tab) => tab.textContent)).toEqual(['Appearance', 'Layout', 'Typing', 'Notes', 'Comments', 'Links and media', 'Shortcuts', 'Advanced'])
         expect(page.querySelector('[role="tablist"]')!.getAttribute('aria-orientation')).toBe('vertical')
         expect(tabsOf(page).filter((tab) => tab.tabIndex === 0).length).toBe(1)
-        expect(document.activeElement).toBe(tabsOf(page)[0])
+        // At rest: the chosen section's row is filled (the menus' whole
+        // hover fill), its label at 600, its icon in the accent; no ring.
+        const first = tabsOf(page)[0]
+        expect(document.activeElement).toBe(page)
+        expect(ringOn(first)).toBe(false)
+        const probe = document.createElement('i')
+        probe.style.background = 'var(--ezco-mde-context-menu-item-bg-hover)'
+        page.appendChild(probe)
+        expect(getComputedStyle(first).backgroundColor).toBe(getComputedStyle(probe).backgroundColor)
+        probe.remove()
+        expect(getComputedStyle(first).fontWeight).toBe('600')
+        expect(getComputedStyle(tabsOf(page)[1]).fontWeight).toBe('400')
+        // Pressed with the pointer: chosen, still no ring.
+        await userEvent.click(tabsOf(page)[2])
+        expect(sectionOf(page)).toBe('Typing')
+        expect(ringOn(tabsOf(page)[2])).toBe(false)
+        await userEvent.click(first)
+        // Tab from the page: the chosen section's row, ringed now.
+        settingsPageOf(pageEditor(element))!.focus()
+        expect(document.activeElement).toBe(page)
+        await userEvent.keyboard('{Tab}')
+        expect(document.activeElement).toBe(first)
+        expect(ringOn(first)).toBe(true)
+        // The arrows work from the page itself too (nothing to Tab to first).
+        settingsPageOf(pageEditor(element))!.focus()
         await userEvent.keyboard('{ArrowDown}')
         expect(sectionOf(page)).toBe('Layout')
         expect(document.activeElement).toBe(tabsOf(page)[1])
@@ -229,10 +273,12 @@ describe('The settings page’s controls', () => {
         await waitFor(() => !!pageOf(element), 2000)
         const again = pageOf(element)!
         // (The tab shown takes the focus a frame after the switch.)
-        await waitFor(() => document.activeElement === tabsOf(again).find((tab) => tab.getAttribute('aria-selected') === 'true'), 2000)
+        await waitFor(() => document.activeElement === again, 2000)
         await frames(3)
-        // The row's Reset is there now (a choice was made): the switch
-        // is the stop after it.
+        // The sidebar's one stop, then the row's Reset (there now: a
+        // choice was made), then the switch.
+        await userEvent.keyboard('{Tab}')
+        expect(document.activeElement).toBe(chosenTab(again))
         await userEvent.keyboard('{Tab}')
         expect(document.activeElement).toBe(rowAt(again, 'typography.emDash').querySelector('.ezco-mde-settings-reset'))
         await userEvent.keyboard('{Tab}')
@@ -286,7 +332,7 @@ describe('The settings page’s controls', () => {
         await workspace.settings.unset('appearance.theme')
     })
 
-    it('shows a value set in the file, and writes a pop-up, a number and a field', async () => {
+    it('shows a value set in the file, and writes a pop-up and a number; the slider says Narrow and Wide and no bare number', async () => {
         const { element, button, note, vault, pane } = await open()
         const settings = settingsOf(note)!
         const page = await settingsAt(button, element, 'Typing')
@@ -300,7 +346,7 @@ describe('The settings page’s controls', () => {
         await userEvent.click(tabsOf(page).find((tab) => tab.textContent === 'Notes')!)
         const select = rowAt(page, 'frontMatter.summary').querySelector('select')!
         expect(select.value).toBe('count')
-        expect([...select.options].map((o) => o.textContent)).toEqual(['Nothing', 'The values', 'A count', 'No line'])
+        expect([...select.options].map((o) => o.textContent)).toEqual(['A blank line', 'The values', 'How many', 'No line at all'])
         await userEvent.selectOptions(select, 'none')
         await waitFor(() => settings.get('frontMatter.summary') === 'none', 3000)
         const gap = rowAt(page, 'history.gap').querySelector<HTMLInputElement>('input[type="number"]')!
@@ -310,13 +356,61 @@ describe('The settings page’s controls', () => {
         gap.blur()
         await waitFor(() => settings.get('history.gap') === 12, 3000)
         await userEvent.click(tabsOf(page).find((tab) => tab.textContent === 'Appearance')!)
-        const font = rowAt(page, 'editor.font').querySelector<HTMLInputElement>('input[type="text"]')!
-        expect(font.placeholder).toBe('Source Serif 4')
-        await userEvent.fill(font, 'Georgia')
-        font.blur()
-        await waitFor(() => settings.get('editor.font') === 'Georgia', 3000)
         const width = rowAt(page, 'editor.measure').querySelector<HTMLInputElement>('input[type="range"]')!
         expect([width.min, width.max, width.value]).toEqual(['20', '120', '38'])
+        // One slider look (ui/range.ts), its ends in words, no number.
+        expect(width.classList.contains('ezco-mde-range')).toBe(true)
+        expect(rowAt(page, 'editor.measure').querySelector('.ezco-mde-settings-control')!.textContent).toBe('NarrowWide')
+    })
+
+    it('the note’s font is a pop-up: each choice written as a font-family list, Custom… a field under the row, and another value in the file shown as Custom', async () => {
+        const { element, button, note } = await open()
+        const settings = settingsOf(note)!
+        const page = await settingsAt(button, element, 'Appearance')
+        const row = rowAt(page, 'editor.font')
+        const select = row.querySelector('select')!
+        const field = row.querySelector<HTMLInputElement>('input[type="text"]')!
+        const option = (label: string) => [...select.options].find((o) => o.textContent === label)!
+        const shown = () => select.selectedOptions[0].textContent
+        const root = note.view.dom.closest<HTMLElement>('.ezco-mde')!
+        expect([...select.options].map((o) => o.textContent)).toEqual(['Default (Source Serif 4)', 'Serif', 'Sans-serif', 'Monospace', 'Custom…'])
+        expect(shown()).toBe('Default (Source Serif 4)')
+        expect(field.getClientRects().length).toBe(0)
+        for (const [label, value] of [
+            ['Serif', 'ui-serif, Georgia, serif'],
+            ['Sans-serif', 'ui-sans-serif, system-ui, sans-serif'],
+            ['Monospace', 'ui-monospace, Menlo, monospace'],
+        ]) {
+            await userEvent.selectOptions(select, option(label))
+            await waitFor(() => settings.get('editor.font') === value, 3000)
+            // The note is set in it (the token on its editor's root).
+            await waitFor(() => root.style.getPropertyValue('--ezco-mde-font') === value, 2000)
+            expect(shown()).toBe(label)
+            expect(field.getClientRects().length).toBe(0)
+        }
+        // Custom…: a field under the row's label and pop-up, the focus in
+        // it, its text in the ink (not a placeholder's grey).
+        await userEvent.selectOptions(select, option('Custom…'))
+        await waitFor(() => field.getClientRects().length > 0 && document.activeElement === field, 2000)
+        expect(box(field).top).toBeGreaterThanOrEqual(box(select).bottom)
+        expect(box(field).left).toBeCloseTo(box(row.querySelector('.ezco-mde-settings-label')!).left, 0)
+        await userEvent.fill(field, 'Georgia')
+        field.blur()
+        await waitFor(() => settings.get('editor.font') === 'Georgia', 3000)
+        expect(shown()).toBe('Custom…')
+        expect(field.value).toBe('Georgia')
+        expect(getComputedStyle(field).color).toBe(getComputedStyle(row.querySelector('.ezco-mde-settings-label')!).color)
+        // Default: the editor's own face again, the field gone.
+        await userEvent.selectOptions(select, option('Default (Source Serif 4)'))
+        await waitFor(() => settings.get('editor.font') === '', 3000)
+        await waitFor(() => field.getClientRects().length === 0, 2000)
+        // A value the file holds that is none of the four: Custom, shown.
+        await settings.set('editor.font', 'Iowan Old Style, serif', 'device')
+        await waitFor(() => shown() === 'Custom…' && field.value === 'Iowan Old Style, serif' && field.getClientRects().length > 0, 3000)
+        // And one of the four from the file: its name.
+        await settings.set('editor.font', 'ui-serif, Georgia, serif', 'device')
+        await waitFor(() => shown() === 'Serif' && field.getClientRects().length === 0, 3000)
+        await settings.unset('editor.font', 'device')
     })
 
     it('shows the shortcuts as keycaps, the keys in effect, and opens the settings file as code in a tab of its own', async () => {
@@ -355,38 +449,110 @@ describe('The settings page’s controls', () => {
 })
 
 describe('The settings page’s layout', () => {
-    it('is a block of at most 860px, a 200px sidebar and a pane of cards: labels on one left edge, controls on one right edge', async () => {
-        const { element, button } = await open(1300)
-        const page = await settingsAt(button, element, 'Notes')
-        const block = box(page.querySelector('.ezco-mde-settings')!)
-        const host = box(page)
-        expect(block.width).toBeCloseTo(860, 0)
-        expect(Math.abs(block.left - host.left - (host.right - block.right))).toBeLessThanOrEqual(1)
-        expect(block.top - host.top).toBeCloseTo(32, 0)
-        const sidebar = box(page.querySelector('.ezco-mde-settings-sidebar')!)
-        const pane = box(page.querySelector('.ezco-mde-settings-pane')!)
-        expect(sidebar.width).toBeCloseTo(200, 0)
-        expect(pane.left - sidebar.right).toBeCloseTo(32, 0)
-        for (const tab of tabsOf(page)) expect(box(tab).height).toBe(28)
-        const cards = [...page.querySelectorAll('.ezco-mde-settings-card')].map(box)
-        expect(cards.length).toBe(3)
-        expect(new Set(cards.map((c) => Math.round(c.width))).size).toBe(1)
-        expect(new Set(cards.map((c) => Math.round(c.left))).size).toBe(1)
-        const rows = [...page.querySelectorAll<HTMLElement>('.ezco-mde-settings-row:not([hidden])')]
-        for (const row of rows) expect(box(row).height).toBeGreaterThanOrEqual(44)
-        const lefts = rows.map((row) => Math.round(box(row.querySelector('.ezco-mde-settings-label')!).left))
-        expect(new Set(lefts).size).toBe(1)
-        const rights = rows.map((row) => Math.round(box(row.querySelector('.ezco-mde-settings-control')!.lastElementChild!).right))
-        expect(new Set(rights).size).toBe(1)
-        // A switch is level with its label's line; the type is the chrome's.
-        const row = rowAt(page, 'files.autosave')
-        const label = box(row.querySelector('.ezco-mde-settings-label')!)
-        const control = box(row.querySelector('[role="switch"]')!)
-        expect(Math.abs(label.top + label.height / 2 - (control.top + control.height / 2))).toBeLessThanOrEqual(1)
-        expect([control.width, control.height]).toEqual([36, 20])
-        expect(getComputedStyle(row.querySelector('.ezco-mde-settings-label')!).fontSize).toBe('13px')
-        expect(getComputedStyle(page.querySelector('.ezco-mde-settings-title')!).fontSize).toBe('20px')
-        expect(getComputedStyle(page).fontFamily).not.toContain('Source Serif')
+    for (const width of [1400, 1000]) {
+        it(`is a settings window at ${width}px: a tinted sidebar the height of the page at its left edge, the cards a centred column of at most 640px`, async () => {
+            const { element, button } = await open(width)
+            const page = await settingsAt(button, element, 'Notes')
+            const host = box(page)
+            const body = box(element.querySelector('.ezco-mde-pane-body:not([hidden])')!)
+            const sideEl = page.querySelector<HTMLElement>('.ezco-mde-settings-side')!
+            const side = box(sideEl)
+            const pane = box(page.querySelector('.ezco-mde-settings-pane')!)
+            const column = box(page.querySelector('.ezco-mde-settings-column')!)
+            // The sidebar: on the page's left edge (the workspace's here:
+            // these editors have no side panel), 220px, top to bottom.
+            expect(host.left).toBeCloseTo(box(element).left, 0)
+            expect(side.left).toBeCloseTo(host.left, 0)
+            expect(side.width).toBeCloseTo(220, 0)
+            expect(side.top).toBeCloseTo(body.top, 0)
+            expect(side.bottom).toBeGreaterThanOrEqual(body.bottom - 1)
+            // Three grounds: the sidebar's, the page's, the cards'; a
+            // hairline at the sidebar's inner edge.
+            const ground = (el: Element) => getComputedStyle(el).backgroundColor
+            const card = page.querySelector('.ezco-mde-settings-card')!
+            expect(ground(sideEl)).not.toBe('rgba(0, 0, 0, 0)')
+            expect(ground(card)).not.toBe('rgba(0, 0, 0, 0)')
+            expect(new Set([ground(sideEl), ground(page), ground(card)]).size).toBe(3)
+            expect(getComputedStyle(sideEl).borderRightWidth).toBe('1px')
+            for (const tab of tabsOf(page)) {
+                expect(box(tab).height).toBe(28)
+                expect(box(tab).left - side.left).toBeCloseTo(8, 0)
+                expect(side.right - box(tab).right).toBeCloseTo(9, 0)
+            }
+            // The pane fills the rest; its column is centred in it, 32px down.
+            expect(pane.left).toBeCloseTo(side.right, 0)
+            expect(pane.right).toBeCloseTo(host.right, 0)
+            expect(column.width).toBeLessThanOrEqual(640.5)
+            if (width === 1400) expect(column.width).toBeCloseTo(640, 0)
+            expect(Math.abs(column.left - pane.left - (pane.right - column.right))).toBeLessThanOrEqual(1)
+            expect(column.top - pane.top).toBeCloseTo(32, 0)
+            const cards = [...page.querySelectorAll('.ezco-mde-settings-card')].map(box)
+            expect(cards.length).toBe(3)
+            expect(new Set(cards.map((c) => Math.round(c.width))).size).toBe(1)
+            expect(new Set(cards.map((c) => Math.round(c.left))).size).toBe(1)
+            expect(cards[0].left).toBeCloseTo(column.left, 0)
+            const rows = [...page.querySelectorAll<HTMLElement>('.ezco-mde-settings-row:not([hidden])')]
+            for (const row of rows) expect(box(row).height).toBeGreaterThanOrEqual(44)
+            // One left edge for every word of the pane (S8): the title's,
+            // the captions', the labels'.
+            const lefts = [page.querySelector('.ezco-mde-settings-title')!, ...page.querySelectorAll('.ezco-mde-settings-caption'), ...rows.map((row) => row.querySelector('.ezco-mde-settings-label')!)].map((el) => Math.round(textLeft(el)))
+            expect(new Set(lefts).size, String(lefts)).toBe(1)
+            const rights = rows.map((row) => Math.round(box(row.querySelector('.ezco-mde-settings-control')!.lastElementChild!).right))
+            expect(new Set(rights).size).toBe(1)
+            // A pop-up is 148px at least (one width in a section).
+            expect(box(rowAt(page, 'frontMatter.summary').querySelector('select')!).width).toBeGreaterThanOrEqual(148)
+            // A switch is level with its label's line; the type is the chrome's.
+            const row = rowAt(page, 'files.autosave')
+            const label = box(row.querySelector('.ezco-mde-settings-label')!)
+            const control = box(row.querySelector('[role="switch"]')!)
+            expect(Math.abs(label.top + label.height / 2 - (control.top + control.height / 2))).toBeLessThanOrEqual(1)
+            expect([control.width, control.height]).toEqual([36, 20])
+            expect(getComputedStyle(row.querySelector('.ezco-mde-settings-label')!).fontSize).toBe('13px')
+            expect(getComputedStyle(page.querySelector('.ezco-mde-settings-title')!).fontSize).toBe('20px')
+            expect(getComputedStyle(page).fontFamily).not.toContain('Source Serif')
+        })
+    }
+
+    it('stands at the editor’s left edge beside a side panel that has nothing to show (a settings page has no outline), and beside the tabs’ list where the tabs are kept there', async () => {
+        const { workspace, element, button, note } = await open(1300, { sidebar: {}, fileTree: {} })
+        // The note has an outline: its side panel is drawn.
+        await waitFor(() => !!element.querySelector('.ezco-mde-pane-body:not([hidden]) .ezco-mde-rail .ezco-mde-sidebar-item'), 5000)
+        const page = await settingsAt(button, element)
+        const side = () => box(page.querySelector('.ezco-mde-settings-side')!)
+        const body = () => box(element.querySelector('.ezco-mde-pane-body:not([hidden])')!)
+        expect(side().left).toBeCloseTo(body().left, 0)
+        expect(box(page).right).toBeCloseTo(body().right, 0)
+        // The tabs kept in the side panel: their list is there, the page
+        // beside it.
+        await settingsOf(note)!.set('layout.tabs', 'side', 'device')
+        const list = () => element.querySelector<HTMLElement>('.ezco-mde-pane-body:not([hidden]) .ezco-mde-rail .ezco-mde-side-tabs')
+        await waitFor(() => !!list() && list()!.getClientRects().length > 0, 3000)
+        await waitFor(() => Math.abs(side().left - box(list()!).right) <= 1, 2000)
+        expect(side().left - body().left).toBeGreaterThan(200)
+        expect(workspace.state().groups[0].tabs.map((tab) => tab.title)).toEqual(['a.md', 'Settings'])
+        await settingsOf(note)!.unset('layout.tabs', 'device')
+    })
+
+    it('says its examples in the monospace face with an arrow, and its hints in a reader’s words', async () => {
+        const { element, button } = await open()
+        const page = await settingsAt(button, element, 'Typing')
+        const hint = (path: string) => rowAt(page, path).querySelector<HTMLElement>('.ezco-mde-settings-hint')!
+        expect(hint('typography.emDash').textContent).toBe('-- → —')
+        expect(hint('typography.ellipsis').textContent).toBe('... → …')
+        expect(hint('typography.doubleQuotes').textContent).toBe('"x" → “x”')
+        expect(hint('typography.singleQuotes').textContent).toBe('it\'s → it’s')
+        const codes = [...hint('typography.ellipsis').querySelectorAll('code')]
+        expect(codes.map((code) => code.textContent)).toEqual(['...', '…'])
+        expect(getComputedStyle(codes[0]).fontFamily).toMatch(/mono/i)
+        expect(getComputedStyle(codes[0]).color).toBe(getComputedStyle(rowAt(page, 'typography.ellipsis').querySelector('.ezco-mde-settings-label')!).color)
+        await userEvent.click(tabsOf(page).find((tab) => tab.textContent === 'Comments')!)
+        expect(rowAt(page, 'comments.beside').querySelector('.ezco-mde-settings-label')!.textContent).toBe('Open a comment beside its paragraph')
+        expect(hint('comments.beside').textContent).toBe('Off: under the paragraph.')
+        await userEvent.click(tabsOf(page).find((tab) => tab.textContent === 'Advanced')!)
+        const text = page.querySelector('.ezco-mde-settings-pane')!.textContent!
+        expect(text).toContain('This device: only here. Everywhere: on every device that opens this vault.')
+        expect(text).toContain('A few settings have no control here: a custom style sheet, which properties stay hidden, and the keys themselves. They are in the settings file.')
+        expect(text).not.toContain('brush')
     })
 
     it('puts the sections in one row of pills over the pane where the page is under 720px wide, and no control leaves its card', async () => {
@@ -404,6 +570,8 @@ describe('The settings page’s layout', () => {
         for (const control of page.querySelectorAll('.ezco-mde-settings-control > :last-child')) expect(box(control).right).toBeLessThanOrEqual(box(control.closest('.ezco-mde-settings-card')!).right - 15)
         expect(getComputedStyle(sidebar).flexDirection).toBe('row')
         expect(box(sidebar).bottom).toBeLessThanOrEqual(box(pane).top)
+        // Narrow and Wide stay beside the slider at every width.
+        expect([...rowAt(page, 'editor.measure').querySelectorAll<HTMLElement>('.ezco-mde-slider-end')].map((end) => (end.getClientRects().length ? end.textContent : ''))).toEqual(['Narrow', 'Wide'])
         const tabs = tabsOf(page).map(box)
         expect(new Set(tabs.map((t) => Math.round(t.top))).size).toBe(1)
         // Never wider than the page (at 700px they fit; narrower, the row
@@ -414,14 +582,27 @@ describe('The settings page’s layout', () => {
         const row = small.querySelector<HTMLElement>('.ezco-mde-settings-sidebar')!
         expect(row.scrollWidth).toBeGreaterThan(row.clientWidth)
         expect(small.scrollWidth).toBeLessThanOrEqual(small.clientWidth + 1)
+        // More pills past the right edge: the row fades there, and only
+        // there (it is at its start).
+        await waitFor(() => row.dataset.more === 'end', 2000)
+        expect(getComputedStyle(row).maskImage).toContain('linear-gradient')
         for (const control of small.querySelectorAll('.ezco-mde-settings-control > :last-child')) expect(box(control).right).toBeLessThanOrEqual(box(control.closest('.ezco-mde-settings-card')!).right - 15)
         // ←/→ move along the row, the pill shown brought into view.
         await userEvent.keyboard('{End}')
         expect(sectionOf(small)).toBe('Advanced')
         const lastPill = box(tabsOf(small).at(-1)!)
         expect(lastPill.right).toBeLessThanOrEqual(box(row).right + 1)
+        expect(lastPill.left).toBeGreaterThanOrEqual(box(row).left)
+        await waitFor(() => row.dataset.more === 'start', 2000)
         await userEvent.keyboard('{ArrowLeft}')
         expect(sectionOf(small)).toBe('Shortcuts')
+        // A pill in the middle, chosen: in view, more at both edges.
+        await userEvent.keyboard('{ArrowLeft}{ArrowLeft}{ArrowLeft}')
+        expect(sectionOf(small)).toBe('Notes')
+        const mid = box(chosenTab(small))
+        expect(mid.left).toBeGreaterThanOrEqual(box(row).left)
+        expect(mid.right).toBeLessThanOrEqual(box(row).right)
+        await waitFor(() => row.dataset.more === 'both', 2000)
     })
 })
 
