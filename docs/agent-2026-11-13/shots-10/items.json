@@ -1,0 +1,44 @@
+[
+  {
+    "id": 1,
+    "short": "menu, settings",
+    "title": "The theme toggle becomes a menu; a settings page",
+    "words": "“Move the theme toggle (top-right in <code>markdown-editor</code> and <code>eznote</code>) into a chevron dropdown menu in the same location. Consider (and add, if confident) other settings/actions which should exist in this menu. This should likely contain a Settings item which opens a separate tab/pane to a less technical settings page (with similar design styling to your typical macOS settings page).”",
+    "subjects": { "menu": "The menu", "settings": "The settings page", "eznote": "eznote’s title rows", "toggle": "The toggle (today)" }
+  },
+  {
+    "id": 2,
+    "short": "composer",
+    "title": "The new-comment composer",
+    "words": "“Remove the <code>ezco-mde-comment-head</code> portion. At most, include the current author’s icon (not their full name, or @) in a separate column to the (top) left of the composer input. Remove the “Cancel” button. Turn “Comment” into a simple icon button. Remove its colored border (if it has one). Pressing delete/backspace in the input should delete the draft (and close the component).”",
+    "subjects": { "composer": "A new comment", "reply": "A reply in a thread", "edit": "A comment being edited", "panel": "In the comments panel", "inline": "Inside the note (comments.inline)" }
+  },
+  {
+    "id": 3,
+    "short": "side panel",
+    "title": "Hiding the side panel",
+    "words": "“Come up with an alternative placement/UI action for hiding the side panel. It does not have to be placed directly in the side panel itself (or could include changes to the side panel).”",
+    "subjects": { "sidepanel": "The control: today, and as built", "proposal": "The three candidates (the real app, the control put in by the capture script; A was picked and built)" }
+  },
+  {
+    "id": 4,
+    "short": "side tabs",
+    "title": "Tabs in the side panel",
+    "words": "“Add horizontal tabs support (as a configurable setting), moving <code>markdown-editor</code> tabs from the top panel to a section within the side panel.”",
+    "subjects": {}
+  },
+  {
+    "id": 5,
+    "short": "demo defaults",
+    "title": "The demo’s defaults",
+    "words": "“<code>markdown-editor</code> demo: peer support, and tabs and splits should be enabled by default. (?peer can still be a place to see multiple editors at once).”",
+    "subjects": {}
+  },
+  {
+    "id": 6,
+    "short": "doodle, selection menu",
+    "title": "Of mission 9’s proposals, only these two",
+    "words": "“The doodle surface changes. The selection menu, but only: its new styling for the icons, its inclusion of shortcuts for items, and its folding of “Turn into heading” and “Turn into list” into a nested list item. Not its horizontal layout or repositioning.”",
+    "subjects": { "doodle": "The doodle surface", "selection": "The selection menu", "block": "The block menu (not asked for: only what the shared rows and icons forced)" }
+  }
+]
