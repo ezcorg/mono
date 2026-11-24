@@ -2474,9 +2474,12 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-context-menu-color)',
         'box-shadow': '0 0 0 1px var(--ezco-mde-context-menu-border)',
     },
+    // The ring on the segment's own edge: 2px, which is the track's
+    // padding, so it stays inside the track (1px out, it poked past the
+    // track's end).
     '.ezco-mde-segment:focus-visible': {
         outline: '2px solid var(--ezco-mde-accent)',
-        'outline-offset': '1px',
+        'outline-offset': '0px',
     },
     // ─────────────────────────────────────────────────────────────
     // The app's menu (ui/app-menu.ts): a chevron at a title bar's end, a
@@ -2497,13 +2500,13 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '0',
         border: '0',
         'border-radius': '6px',
-        // A shape at rest (m10's reader: a bare chevron at a tab strip's
+        // A shape at rest (m10's readers: a bare chevron at a tab strip's
         // end read as "more tabs", and beside a window's controls as a
-        // fourth one): the pill always drawn, at half the menus' row
-        // tint; the chevron in the ink of the bar's other buttons (the
-        // side panel's: 70%).
-        background: 'color-mix(in srgb, var(--ezco-mde-context-menu-item-bg-hover) 50%, transparent)',
-        color: 'color-mix(in srgb, var(--ezco-mde-fg) 70%, transparent)',
+        // fourth one; at half the row tint it was still a stray chevron
+        // on white): the pill always drawn, a step under the menus' row
+        // tint, the chevron in the full ink.
+        background: 'color-mix(in srgb, var(--ezco-mde-context-menu-item-bg-hover) 85%, transparent)',
+        color: 'var(--ezco-mde-fg)',
         cursor: 'pointer',
         outline: 'none',
         transition: 'background-color 120ms ease, color 120ms ease',

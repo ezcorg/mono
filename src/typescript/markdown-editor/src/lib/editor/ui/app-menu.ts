@@ -132,7 +132,7 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
             rows.push({
                 type: 'choice',
                 label: 'Theme',
-                icon: MENU_ICONS.brush,
+                icon: MENU_ICONS.swatches,
                 options: THEME_CHOICES,
                 value: (store.get('appearance.theme') as ThemeChoice | undefined) ?? 'auto',
                 // Written, not applied: the host hears it. The menu stays.
@@ -244,11 +244,17 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
         })
         menu.dom.setAttribute('aria-label', 'Menu')
         button.setAttribute('aria-expanded', 'true')
+        // Where the button stands in a pane's head (the window's title row,
+        // `chrome: 'window'`), the menu hangs from the row, 6px clear of
+        // its rule: hung from the button, its top border ran 1 to 2px
+        // under that rule, two hairlines side by side.
+        const at = button.getBoundingClientRect()
+        const row = [...(workspace()?.element.querySelectorAll('.ezco-mde-pane-head') ?? [])].map((head) => head.getBoundingClientRect()).find((head) => head.top <= at.top && head.bottom >= at.bottom && head.left <= at.left && head.right >= at.right)
         popup = menuPopover(button, menu, {
             // Under the button, their right edges together; kept inside
             // the window by the popover (a narrow window moves it left).
             placement: 'bottom-end',
-            offset: [0, MENU_GAP],
+            offset: [0, MENU_GAP + (row ? Math.max(0, row.bottom - at.bottom) : 0)],
             focus: keyboard ? 'first' : 'none',
             onHide: () => {
                 popup = null

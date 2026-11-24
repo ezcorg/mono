@@ -120,17 +120,21 @@ describe('The app menu’s button', () => {
         const style = getComputedStyle(button)
         expect(style.borderRadius).toBe('6px')
         expect(style.borderTopWidth).toBe('0px')
-        // A shape at rest: the pill drawn, faintly (half the row tint).
+        // A shape at rest: the pill drawn, a step under the row tint (85%
+        // of it), the chevron in the full ink.
         const atRest = style.backgroundColor
         expect(atRest).not.toBe('rgba(0, 0, 0, 0)')
         const alpha = (colour: string) => Number(/[\d.]+(?=\)$)/.exec(colour.replace(/\s/g, ''))?.[0] ?? 1)
-        expect(alpha(atRest)).toBeGreaterThan(0)
-        expect(alpha(atRest)).toBeLessThan(0.06)
-        // Pointed at: the menus' full row tint, the ink full.
-        const muted = style.color
+        const probe = document.createElement('i')
+        probe.style.cssText = 'background: var(--ezco-mde-context-menu-item-bg-hover); color: var(--ezco-mde-fg)'
+        button.parentElement!.appendChild(probe)
+        const [tint, ink] = [getComputedStyle(probe).backgroundColor, getComputedStyle(probe).color]
+        probe.remove()
+        expect(alpha(atRest) / alpha(tint)).toBeCloseTo(0.85, 1)
+        expect(style.color).toBe(ink)
+        // Pointed at: the menus' full row tint.
         await userEvent.hover(button)
-        await waitFor(() => alpha(getComputedStyle(button).backgroundColor) > alpha(atRest) * 1.5, 2000)
-        expect(getComputedStyle(button).color).not.toBe(muted)
+        await waitFor(() => getComputedStyle(button).backgroundColor === tint, 2000)
         // Its box is as it was, at rest and pointed at.
         expect([box(button).width, box(button).height]).toEqual([28, 20])
         await userEvent.unhover(button)
@@ -186,10 +190,27 @@ describe('The app menu', () => {
         expect(menu.getAttribute('role')).toBe('menu')
         // A line between the theme, the layout, the ways on, and the build.
         expect(menu.querySelectorAll('.ezco-mde-context-menu-separator').length).toBe(3)
+        // The icon column: one box, one weight, one ink, and one size of
+        // drawing in it (each glyph's lines 10.5 to 12.5 units wide in the
+        // 16-unit box: a 14px drawing with its stroke).
+        const inks = new Set<string>()
         for (const r of rows()) {
-            const icon = r.querySelector('.ezco-mde-context-menu-item-icon > svg')!
+            const icon = r.querySelector<SVGSVGElement>('.ezco-mde-context-menu-item-icon > svg')!
             expect([box(icon).width, box(icon).height], itemLabel(r)).toEqual([16, 16])
+            const drawn = icon.getBBox()
+            expect(drawn.width, `${itemLabel(r)}: ${drawn.width} wide`).toBeGreaterThanOrEqual(10.5)
+            expect(drawn.width, `${itemLabel(r)}: ${drawn.width} wide`).toBeLessThanOrEqual(12.5)
+            expect(drawn.height, itemLabel(r)).toBeLessThanOrEqual(12.5)
+            for (const part of icon.querySelectorAll('[stroke]')) expect(part.getAttribute('stroke-width'), itemLabel(r)).toBe('1.5')
+            inks.add(getComputedStyle(icon).color)
         }
+        expect(inks.size).toBe(1)
+        // The keyboard's ring on the chosen segment stays inside the track.
+        const ring = ringed()[0]
+        const reach = parseFloat(getComputedStyle(ring).outlineWidth) + parseFloat(getComputedStyle(ring).outlineOffset)
+        const track = box(ring.closest('.ezco-mde-segmented')!)
+        expect(box(ring).right + reach).toBeLessThanOrEqual(track.right + 0.01)
+        expect(box(ring).left - reach).toBeGreaterThanOrEqual(track.left - 0.01)
         // The theme: three radios of the menu, named, with a title each.
         const radios = [...menu.querySelectorAll<HTMLElement>('.ezco-mde-segment')]
         expect(radios.map((r) => [r.getAttribute('role'), r.getAttribute('aria-label'), r.title])).toEqual([

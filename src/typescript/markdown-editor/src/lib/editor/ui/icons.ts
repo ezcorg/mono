@@ -60,7 +60,9 @@ export const SIDE_PANEL_ICON = svg(`<path class="fill" fill="currentColor" strok
 // The tabs in the side panel (mission 10, item 4; workspace/side-tabs.ts):
 // a row's marks and the menu's two rows, in the menus' 16px box drawn at
 // 1:1 with the one `stroke`, so they are of a weight with the side
-// panel's button and the menus' icons.
+// panel's button and the menus' icons. The two windows are the side
+// panel's own (`MENU_ICONS.sidebar`: 11 by 10 in the box), so the menu's
+// icon column is one size down its length.
 const tabMark = (body: string) => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">${body}</svg>`
 /** ×, a row's close. */
 export const TAB_CLOSE_ICON = tabMark(`<path ${stroke} d="M4.75 4.75l6.5 6.5M11.25 4.75l-6.5 6.5"/>`)
@@ -70,9 +72,9 @@ export const TAB_DIRTY_ICON = tabMark('<circle cx="8" cy="8" r="3" fill="current
 export const TAB_NEW_ICON = tabMark(`<path ${stroke} d="M8 3.75v8.5M3.75 8h8.5"/>`)
 /** A window with its tabs as rows in its side column: "Show tabs in side
  *  panel" (the side panel's window, the rows in place of its fill). */
-export const TABS_SIDE_ICON = tabMark(`<rect x="1" y="2.25" width="14" height="11.5" rx="2.5" ${stroke}/><path ${stroke} d="M6.75 2.5v11M3.5 5.75h.75M3.5 8h.75M3.5 10.25h.75"/>`)
+export const TABS_SIDE_ICON = tabMark(`<rect x="2.5" y="3" width="11" height="10" rx="2" ${stroke}/><path ${stroke} d="M6.75 3v10M4.6 5.75h.01M4.6 8h.01M4.6 10.25h.01"/>`)
 /** The same window with its tabs across its top: "Show tabs in top bar". */
-export const TABS_TOP_ICON = tabMark(`<rect x="1" y="2.25" width="14" height="11.5" rx="2.5" ${stroke}/><path ${stroke} d="M1.25 6.5h13.5M5.75 2.5v4M10.25 2.5v4"/>`)
+export const TABS_TOP_ICON = tabMark(`<rect x="2.5" y="3" width="11" height="10" rx="2" ${stroke}/><path ${stroke} d="M2.5 6.5h11M6.25 3v3.5M9.75 3v3.5"/>`)
 
 /** A pencil: the doodle's brush, and a doodle's mark in the gutter. */
 export const PENCIL_ICON = svg(`<path ${stroke} d="M3 13l.7-2.7 7.2-7.2a1.41 1.41 0 0 1 2 2L5.7 12.3 3 13zM9.6 4.4l2 2"/>`)
@@ -159,15 +161,16 @@ export const MENU_ICONS = {
     sun: menu(`<circle cx="8" cy="8" r="3" ${stroke}/>` + line('M8 1.9v.9M8 13.2v.9M1.9 8h.9M13.2 8h.9M3.7 3.7l.6.6M11.7 11.7l.6.6M3.7 12.3l.6-.6M11.7 4.3l.6-.6')),
     /** A crescent: the dark theme. */
     moon: menu(line('M13 9.5A5.5 5.5 0 1 1 6.5 3a4.25 4.25 0 0 0 6.5 6.5z')),
-    /** A brush: how the app looks (the menu's Theme row; the Auto
-     *  segment in it is the half-disc, which the row no longer repeats). */
-    brush: menu(line('M13.25 2.75 7.5 8.5M6.75 8.6c-1.5 0-2.3 1-2.3 2.2 0 1-.8 1.6-1.7 1.8.9.8 2.2 1.1 3.3.9 1.5-.3 2.5-1.4 2.5-2.8 0-1.2-.8-2.1-1.8-2.1z')),
+    /** Three swatches: how the app looks (the menu's Theme row). Not the
+     *  half-disc (the Auto segment beside it is that), and not a brush
+     *  (at this size it read as a pen). */
+    swatches: menu(`<circle cx="8" cy="5.5" r="3.25" ${stroke}/><circle cx="5.25" cy="10.25" r="3.25" ${stroke}/><circle cx="10.75" cy="10.25" r="3.25" ${stroke}/>`),
     /** A disc, half of it filled: the system's theme, and Appearance. */
     auto: menu(`<circle cx="8" cy="8" r="5.5" ${stroke}/><path fill="currentColor" d="M8 2.5a5.5 5.5 0 0 1 0 11z"/>`),
     /** A window with a column down its side: the side panel, and Layout. */
     sidebar: menu(`<rect x="2.5" y="3" width="11" height="10" rx="2" ${stroke}/>` + line('M6.25 3v10')),
     /** A prompt: the command palette. */
-    command: menu(line('M3.5 5l3 3-3 3M8.5 11.5h4')),
+    command: menu(line('M2.75 4.25 6.75 8l-4 3.75M8.5 12h4.75')),
     /** A keyboard: the shortcuts. */
     keyboard: menu(`<rect x="1.75" y="4" width="12.5" height="8" rx="1.5" ${stroke}/>` + line('M4.5 6.75h.01M7 6.75h.01M9.5 6.75h.01M11.75 6.75h.01M5.5 9.5h5')),
     /** A cog: the settings. */

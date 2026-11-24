@@ -593,7 +593,11 @@ describe("eznote's title row", () => {
     expect(menu()!.querySelector(".ezco-mde-context-menu-note")!.textContent).toBe(ABOUT);
     // Under the button, inside the window.
     const [m, b, w] = [menu()!.getBoundingClientRect(), button.getBoundingClientRect(), app.getBoundingClientRect()];
-    expect(m.top - b.bottom).toBeCloseTo(6, 0);
+    // It hangs from the row, 6px clear of the row's rule (from the button
+    // its top border ran a pixel or two under that rule: two hairlines).
+    const row = app.querySelector(".ezco-mde-pane-head")!.getBoundingClientRect();
+    expect(row.bottom).toBeGreaterThan(b.bottom);
+    expect(m.top - row.bottom).toBeCloseTo(6, 0);
     expect(m.right).toBeLessThanOrEqual(w.right);
     // The theme: written to the settings (the app applies it), the menu staying.
     menu()!.querySelector<HTMLElement>('.ezco-mde-segment[aria-label="Dark"]')!.click();
