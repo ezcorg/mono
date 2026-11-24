@@ -631,6 +631,17 @@ demo. So, for any change that shows:
   a row or a line there. Its controls and the menu's button reset a
   page's own `button:focus` outline (the demo's Vite sheet rings every
   focused button) with `:focus:not(:focus-visible)`.
+- The settings page takes the focus on its own element (`tabindex=-1`,
+  no outline), not on a sidebar row: a script's focus after a key press
+  is `:focus-visible`, and the page opened by ⌘, wore a ring nobody
+  asked for. A test that Tabs through the page starts from the page
+  (Tab: the chosen section's row; Tab again: the pane's first control).
+- The app menu's button stands outside the workspace's element (a title
+  bar). The workspace hears its keys there because the button is
+  registered (`registerOutsideChrome` in `ui/chrome-end.ts`); chrome a
+  host adds outside the workspace needs the same, or its keys die there.
+  A menu row that leaves the focus nowhere useful closes with
+  `close('before')` (back to where it was before the menu opened).
 - A tab's field does not select its text when pressed: a test that types
   a name into a field holding one selects it first (`mod('a')`).
 - The selection menu alone has the drawn icons (`MENU_ICONS`), the keys

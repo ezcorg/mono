@@ -108,18 +108,22 @@ await eachCondition(PLAN, async (page, condition, shoot) => {
         await page.mouse.move(4, 400)
         await settle(page, 250)
         await shoot(`1-settings-{c}-${id}`, await pageClip())
+        // The Shortcuts section is longer than the window: its end too
+        // (where a key is changed), once.
+        if (id === 'shortcuts' && !narrow && !dark) {
+            await page.locator(`${PAGE} .ezco-mde-settings-group`).last().scrollIntoViewIfNeeded()
+            await settle(page, 250)
+            await shoot('1-settings-{c}-shortcuts-end', await pageClip())
+        }
     }
 
     // ---- The keyboard on the sidebar: the page opened again from the
     // menu (the focus is the page's own), then ↓: the next section chosen
     // and ringed.
-    await page.locator(BUTTON).click()
-    await page.locator(`${MENU} [role="menuitem"]`).filter({ hasText: 'Settings…' }).click()
-    await page.locator(MENU).waitFor({ state: 'detached', timeout: 5000 })
-    await page.waitForFunction((sel) => document.activeElement?.matches(sel), PAGE, { timeout: 5000 })
     await section('Appearance')
     await page.locator(BUTTON).click()
     await page.locator(`${MENU} [role="menuitem"]`).filter({ hasText: 'Settings…' }).click()
+    await page.locator(MENU).waitFor({ state: 'detached', timeout: 5000 })
     await page.waitForFunction((sel) => document.activeElement?.matches(sel), PAGE, { timeout: 5000 })
     await page.keyboard.press('ArrowDown')
     await page.mouse.move(4, 400)

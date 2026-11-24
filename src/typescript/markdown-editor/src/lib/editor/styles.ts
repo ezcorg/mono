@@ -2731,6 +2731,8 @@ export const styleModule: StyleModule = new StyleModule({
         'font-family': 'var(--cm-font-family, ui-monospace, monospace)',
         'font-size': '13px',
         color: 'var(--ezco-mde-context-menu-color)',
+        // What is typed is read whole: never broken at its hyphens.
+        'white-space': 'nowrap',
     },
     '.ezco-mde-settings-path': {
         display: 'block',

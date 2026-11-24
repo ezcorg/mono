@@ -3117,3 +3117,40 @@ Store busy (`store-busy`), found while fixing:
   shown tab", its second step, Enter on a code file in the field): 1 run
   in 12 against the base's server and 1 in 12 against this branch's,
   run alternately on a loaded machine; never seen in Firefox.
+
+## Mission 10, item 1's fix round (found on the way)
+
+- A host that opens a file into an empty tab while that tab's field has
+  the focus (`workspace.open(path)` right after the workspace is made)
+  left the field empty with its list open over the note. Fixed in
+  `follow()` (the field is rested, the note takes the focus); found
+  because item 1's "rest" shots were taken that way.
+- The settings page's ground is tinted in light only. In dark the ink
+  at 2.5% over the note's ground lands within two levels of the cards'
+  surface (#232323 against #252525) and the cards stop reading as
+  cards, so dark keeps the note's ground under them.
+- The settings tab's editor has no note, so its outline is always empty;
+  the row still kept the side panel's 220px for it (the reserve that
+  stops a note jumping when its headings come and go). The outline's
+  panel is not drawn beside the page now. In a single editor (no tabs)
+  the page stands over a note that has an outline: that outline is
+  hidden with the note while the page is shown.
+- `editor.font` is a CSS font-family list, and the page's four named
+  faces are written as lists (`ui-serif, Georgia, serif`). A list that
+  differs by a space or a quote from a named one shows as Custom: the
+  match is by the exact string.
+- The settings page's pop-ups are the platform's `<select>`: their open
+  list is the browser's own window and is in no page's shot, and in
+  dark Chromium on Linux draws that list with its own colours.
+- The Shortcuts section is still read-only (a key recorder is a TODO in
+  settings-page.ts); its one row sends the reader to the settings file
+  with an example line.
+- The menu's Escape gives the focus to the menu's button (as a menu
+  button should), and a script's focus after a key is `:focus-visible`:
+  the button wears its ring until the next press elsewhere. Intended,
+  but eznote's shots had to blur it to show the row at rest.
+- A menu row chosen with the pointer returns the focus to where it was
+  before the menu opened only for the rows that change what is around
+  the note (the side panel, the tabs' place). When nothing held the
+  focus before (a fresh window, nothing clicked yet) it goes to the
+  button, which the workspace now counts as its own for its keys.

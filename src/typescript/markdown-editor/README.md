@@ -1278,11 +1278,18 @@ eznote keeps a copy of the theme in `localStorage` only to paint from
 before its vault is read, and gives it to the settings as the host's
 default (`setHostDefault`); the demo keeps nothing of its own.
 
-**The settings page** is the settings as a person changes them: a sidebar
-of sections and a pane of cards, each row a label in plain words, one
-quiet line and a control (a switch, a segmented control, a pop-up, a
-slider with its number, a field), as a macOS settings window has. A
-change applies at once (no Save); a value that is a choice has a Reset
+**The settings page** is the settings as a person changes them, laid out
+as a macOS settings window: a sidebar of sections (a tinted column the
+height of the page at its left edge, 220px) and a pane whose cards stand
+in one centred column of at most 640px, each row a label in plain words,
+one quiet line and a control (a switch, a segmented control, a pop-up, a
+slider between two words, a field). Under 720px the sections are a row
+of pills over the pane, which scrolls and fades at an edge with more
+past it. The page takes the focus itself when it opens and draws no
+ring: the chosen section is marked by its fill, and a ring is the
+keyboard's (Tab, or an arrow, moves to the sidebar). A settings page has
+no outline, so the outline's panel is not drawn beside it; the files and
+the tabs' list stay. A change applies at once (no Save); a value that is a choice has a Reset
 (↺, on the row's hover and focus) that takes it out of the scope being
 edited; a write that failed is said on the row, with "Repair the settings
 file" when that is the cure. It opens as a tab titled Settings with a cog
@@ -1303,8 +1310,8 @@ no Sharing without `share` or `live`, the store only with
 
 | section | settings |
 |---|---|
-| Appearance | `appearance.theme`, `editor.font`, `editor.measure` |
-| Layout | `layout.sidePanel` |
+| Appearance | `appearance.theme`, `editor.font` (a pop-up: Default, Serif, Sans-serif, Monospace, each written as a CSS font-family list, and Custom… with a field; any other value in the file shows as Custom), `editor.measure` |
+| Layout | `layout.sidePanel`, `layout.tabs` (in a workspace) |
 | Typing | `typography.emDash`, `.ellipsis`, `.doubleQuotes`, `.singleQuotes` |
 | Notes | `files.autosave`, `frontMatter.collapsed`, `frontMatter.summary`, `history.gap` |
 | Comments | `comments.panel`, `.anchored`, `.showResolved`, `.openOnClick`, `.inline`, `.beside` |
@@ -1313,11 +1320,10 @@ no Sharing without `share` or `live`, the store only with
 | Shortcuts | every `keys.*`, read-only, as keycaps (the key in effect); "Change in the settings file" |
 | Advanced | which scope the page writes (This device, Everywhere, This app), `storage.backend`, the settings file's path and "Open settings file" (as code, in a tab of its own), "Repair the settings file" |
 
-**Left to the files** (said on the page under Advanced): `editor.css`,
-`frontMatter.quiet`, `comments.step`, `layout.tabs` (until the tabs can
-stand in the side panel), the keys' own values (a key recorder is a
-TODO), and what the editor keeps there for itself (`doodle.colours`,
-`doodle.customTip`). The page is one table (`SECTIONS` in
+**Left to the files** (said on the page under Advanced, in one
+sentence): `editor.css`, `frontMatter.quiet`, `comments.step`, the keys'
+own values (a key recorder is a TODO), and what the editor keeps there
+for itself (`doodle.colours`, `doodle.customTip`). The page is one table (`SECTIONS` in
 `extensions/settings-page.ts`: path, label, hint, control); a setting
 added to the schema is given a row there or added to `LEFT_TO_FILES`,
 and a test holds the two against the schema. The toolbar's settings mode
