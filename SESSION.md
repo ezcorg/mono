@@ -3227,10 +3227,10 @@ Store busy (`store-busy`), found while fixing:
   walked with the arrow keys" (the chevron pressed right after the card
   is looked at opens no menu within 3 s): 5 of 10 against the base's
   server and 6 of 10 against this branch's, run alternately. In the
-  whole `--grep comments` run it failed once in four. Not traced.
-- Across four whole `--grep comments` runs on a machine with a load of
-  7 to 30, one to four scenarios failed each time and never the same
-  set: `cm2-critic-nested-by-keyboard` (Chromium, twice; above),
+  whole `--grep comments` run it failed once in five. Not traced.
+- Across five whole `--grep comments` runs (218 scenarios, both
+  engines) on a machine with a load of 7 to 30, none to four scenarios
+  failed each time and never the same set: `cm2-critic-nested-by-keyboard` (Chromium, twice; above),
   `accept-cm-2-reply-markdown-react-keys` (Firefox, twice; above),
   and once each `accept-c2-1-reply-react-nested`,
   `c1-critic-unshared-note-comment-stays-home`,
