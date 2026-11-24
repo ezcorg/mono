@@ -80,6 +80,55 @@ added as items land.
 | 0 | **The settings the items share**, declared before the code that reads them, so items built side by side meet in one contract: `appearance.theme` (`auto`, `light`, `dark`), `layout.sidePanel` (on), `layout.tabs` (`top`, `side`), `keys.sidePanel` (`Mod-Alt-b`), `keys.settings` (`Mod-,`). | `2e58eeac` | `docs/settings.md`, "Appearance and layout"; the toolbar's settings mode (`settings/` in the field) lists them | landed |
 | 3 | **Hiding the side panel.** *Today* it was a 22px chevron inside the panel's top corner, drawn only while the pointer was over the panel and standing over the outline's first row; folded, a faint chevron at the note's corner; under 720px, no control at all (`3-sidepanel-*-before.png`). *Three placements* were shot in the running demo, each control put into the live page by the capture script and wired to the editor's own command (`3-proposals.mjs`; not mock-ups, and not product code): **A** a sidebar button at the start of the tab bar, **B** a row at the panel's foot with a tab in the pane's corner when hidden, **C** a handle on the panel's edge (`3-proposal-{A,B,C}-*.png`). **A is built**: it stands in one place whether the panel is shown or hidden, covers no row of the outline, is where Safari, Notes and Finder put it, and the bar is there at every width. In a workspace it is at the start of each pane's bar, before its first tab; in a single editor, left of the field. The wish is the setting `layout.sidePanel`, one for every tab and pane; the key is `keys.sidePanel` (⌥⌘B, now a setting). A pane under 720px draws no panel at rest, as before; there the same button and key open it **over the note** as a drawer (Escape, a press on the note, or choosing a section or a file closes it), which is the pane's own state and is never written to the setting. The old chevron is gone. | `5803044a` (the candidates’ capture: `4a6cd0f4`, `3536f807`) | the demo (`pnpm dev` in `src/typescript/markdown-editor`, then `/?tabs`): the button left of the first tab; ⌥⌘B (Ctrl+Alt+B); narrow the window under 720px and press it; `CHROMIUM_BIN=… ./node_modules/.bin/vitest run src/lib/editor/extensions/rail.test.ts`; the shots: `node docs/agent-2026-11-13/shots-10/3-sidepanel.mjs --base http://127.0.0.1:5173` | landed; built by the lead; 7 tests written for it (three mutations each failed one or two: a narrow press writing the setting, the settings' changes not heard, the literal key); the 12 suites that share the surface 121 passed; eznote 3 + 21; scenarios `chrome-2` 35 of 35, `tabs` 67 of 68 (the one, `accept-ts-tabs-same-file-again`, fails 5 of 12 runs on the base too) |
 
+| 2 | **The new-comment composer.** As he asked: no head row and no "@name"; the writer's disc alone in its own column at the input's top left; no Cancel; "Comment" is one icon button with no border (an arrow; the edit's is a check); Backspace or Delete in an **empty** input deletes the draft and closes. The card for a one-line comment is one row, 42px (it was about 117px). The reply field and the edit share the component and got the same button; no composer keeps an accent border. | `8921c306`, `a43216aa`, `171e70ea`, `5289bc98` | the demo: drag over "This editor", Ctrl+Alt+M; Backspace (closes, no tag left); type and click in the note (the dashed tag stays; press it and the text is back); Ctrl+A, Backspace, Backspace (gone); Tab then Enter (posts). `vitest run src/lib/editor/extensions/comment-margin.test.ts -t "mission 10, item 2"`; `pnpm scenarios --grep composer`; the shots: `node docs/agent-2026-11-13/shots-10/2-composer.mjs --base … --suffix after` | landed; Fable-built; six new test cases, all failing on the old code; four mutations each caught (Cancel back; Backspace closing a non-empty field; the press outside removed; an accent border on the reply field); comment suites 112 passed; whole `test:run` 1,387 passed, 3 failed (two are `codeblock-shadow`'s stand-in write, failing on the base too; `emoji-picker` passes alone); scenarios `comments` 104 of 107 in Chromium (the 3 pass alone); eznote 3 + 21. A fresh reader's findings are being answered in one fix round (below) |
+| 6 | **Of mission 9's proposals, only two.** **6a, the doodle surface** (the page's 2.9): a doodle is framed as a drawing, not a code window: no tab, no ×, no "+", no `</>`; one rounded frame, the sheet with a faint dot grid (CSS only: never in the file), and one 36px row of tools (round swatches with the chosen one ringed, "+" for another colour, three widths as dots, the brush as a pencil, Undo), the file's name at the row's end. **6b, the selection menu**, and only what he named: its icons are one family of line drawings (in place of "B", "I", "H1", "1.", "a." and font glyphs); each row shows its key at its end, read from the settings in effect; "Heading 1" and "Heading 2" fold into **Turn into heading ›**, the four "Nested list to …" into **Turn into list ›** (a submenu beside the row, flipped when there is no room; → or Enter opens, ← or Escape goes back). Vertical, where it opened before. | `c048f081`, `2ac391ed` (6a); `5cec478f`, `f436f4f5`, `394e1fae` (6b) | the demo: `/doodle` in a note, Tab from the sheet through the tools; select text, Shift+F10, ↓ to "Turn into list", →, Enter. `vitest run src/lib/editor/extensions/{selection-menu,block-actions,doodle}.test.ts src/lib/editor/ui/context-menu.test.ts`; `pnpm scenarios --grep doodle`; the shots: `6-doodle.mjs`, `6-menus.mjs` | landed; Fable-built; whole `test:run` 1,405 passed, 2 failed (`codeblock-shadow`, on the base too); scenarios `accept-doodle` 52 of 52 in both engines, `accept-text-and-chrome` 42 of 46 (the four are two cases in each engine that ask the *block* menu for nested-list rows, stale since mission 8's C3; not rerun on the base); eznote 3 + 21. **A regression, known**: renaming a doodle's file (below) |
+
+**Readings and decisions, item 2.** The operator's: Backspace and
+Delete close only an *empty* input. The lead's and the builder's:
+"its colored border" is read as both the button's and the card's (the
+card keeps the menu surface's hairline and shadow; nothing takes the
+accent). Escape does what it did (closes; text typed is kept as a
+draft, nothing typed keeps nothing), and now also from the button.
+**A click outside** did nothing before (the composer stayed until
+Cancel or Escape); now an empty composer closes and nothing is kept,
+and one with text closes and **the text is kept as a draft** (its
+dashed tag in the line brings it back): never thrown away without a
+word. The ways to throw a draft away: Escape then leave the tag, or
+select all and Backspace twice. In a **reply**, the empty Backspace
+puts the field back to "Reply…"; in an **edit** it does nothing (an
+empty edit never deletes the comment; Save is disabled while empty).
+Tab goes from the field to the button and back. What the builder took
+from Google Docs (a plain card, an action inert until something is
+typed), Notion (one row: avatar, growing input, a round arrow that
+fills), Linear (the arrow anchored bottom right, no Cancel, the draft
+kept on a click away) and Figma (the avatar on the first line). A bare
+accent arrow with no disc was built first and rejected as too weak
+(`2-composer-light-short-rejected-bare-glyph.png`).
+
+**Readings and decisions, item 6.** The lead first read 6b as both
+menus of the proposal's section 2.10 (its "Turn into heading" rows are
+drawn in the *block* menu); **the operator corrected it (m114): the
+selection menu only**, before any menu code was written. So the block
+menu is untouched: a test holds its rows, order and glyphs, and its
+eight before and after shots are byte-identical. What changed for
+every menu built on the shared component: rows take the pointer's
+focus on a move, not on entering (a submenu opened by a key under a
+resting pointer gave the focus to whatever row landed under it).
+"Follows the setting in effect" needed settings to follow, so
+**`keys.bold`, `keys.italic`, `keys.strike`, `keys.code`** are new
+(Tiptap's defaults; a moved key retires its default): more than the
+three things asked, kept because without them the Bold row would show
+a fixed key. Quote stays a row of its own (not a heading; a toggle
+with a check) and shows no key: Tiptap's ⇧⌘B makes bold, on the base
+too. In the doodle the gutter keeps **a faint pencil** where `</>`
+was, because the block menu (Comment, Fold, Delete) hangs from it:
+the mock-up drew none. Two doodles in a row are two frames (they were
+one window with two tabs). **Not right yet: renaming a doodle's
+file.** The tab's "Rename to …" moved the file and renamed the fence
+together; with the tab gone nothing does both (the file tree's and
+the palette's rename leave the fence on the old name, and the next
+stroke writes the drawing there again). It is in item 6's fix round.
+
 **Readings and decisions, item 3** (the lead's): "findable when the
 panel is hidden" is answered by a control that is not in the panel;
 "work at narrow widths" is read as *the panel can be had at narrow
@@ -94,6 +143,15 @@ not asked: ⌘⇧E in a pane under 720px opens the files in the drawer,
 not beside the note. Not built: a focus trap in the drawer; a button
 for an editor made with `toolbar: false` (the key and the command
 only).
+
+**The fresh readers** (one a visual item, shown the shots only, asked
+"is this good-looking, and what is ugly?"; one bounded fix round each;
+a second reader after it for items 1 and 2):
+
+| item | verdict | findings, and where each went |
+|---|---|---|
+| 3 | "Mostly yes, and clearly better than before"; the narrow drawer looked unfinished and the single editor's button was somewhere else entirely | ten. **Fixed in `fd2ce73b`**: the drawer's rows ran to its edge (1, must); the drawer did not read as a layer: the note is dimmed under it now and the button stays filled (2, must; 5 in part); the single editor's button stood beside the centred field, 430px from the lights: a host now says where its chrome starts, `toolbar: { start: { mount } }` (3, must); the glyph too small and faint: redrawn 14px in the "+" ink (4); the second button of a split tight against the divider (6, in part); the centre line a pixel low (7). **Not changed**: one button a pane in a split (each pane has its own panel); the focus ring's height (8, follows 7); outline rows a pixel lower in one shot (9: sub-pixel row heights, older, not chased); the outline title's doubled highlight, the divider's hard line, the blank column when hidden (10: older, the last is mission 5's fixed column) |
+| 2 | the new composer "a clear step up"; the reply field leaves him indifferent, the edit state puts him off, and the avatar and the send button are twin blue discs | eleven, all taken into one fix round (`/work/wt/briefs/m10-fix2.md` has the decision on each): the edit state rebuilt as a field with its button inside (1, must); the send button an ink disc, not a second blue one (2, must); an idle disc, no growth on hover, contrast measured (5, 6); the reply's ring clear of its field (3); one face for placeholder and text (4); a neutral focus border (7); heavier strokes on the pixel grid (8); the text's room given back (9); one right inset (10); one shot retaken (11). **State: queued behind item 5 with the builder who built it** |
 
 ## Mission 9 (2026-11-18): measure the model, close the list, sketch the panes
 
