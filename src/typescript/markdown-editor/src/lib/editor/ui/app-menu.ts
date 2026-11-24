@@ -44,6 +44,7 @@ import { ContextMenu, type ContextMenuEntry } from './context-menu'
 import { MENU_ICONS, TABS_SIDE_ICON, TABS_TOP_ICON } from './icons'
 import { setTabsPlacement, tabsPlacement } from './tabs-placement'
 import { menuPopover, type Popover } from './popover'
+import { registerOutsideChrome } from './chrome-end'
 
 /** The theme's three choices, in the order the control shows them. */
 export type ThemeChoice = 'light' | 'dark' | 'auto'
@@ -99,6 +100,12 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
 
     let popup: Popover | null = null
     let menu: ContextMenu | null = null
+    /** What held the focus when the menu opened (the note, mostly: a
+     *  press on the button does not take it). */
+    let before: HTMLElement | null = null
+    // The button stands outside the workspace it is for (a title bar):
+    // keys pressed on it are the workspace's all the same.
+    const unregister = registerOutsideChrome(button, () => options.workspace?.() ?? null)
 
     const workspace = () => options.workspace?.() ?? null
     /** The editor the rows act on: the focused pane's shown one. */
@@ -140,7 +147,7 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
                 icon: MENU_ICONS.sidebar,
                 shortcut: key('keys.sidePanel'),
                 onSelect: () => {
-                    close()
+                    close('before')
                     current.commands.toggleSidePanel()
                 },
             })
@@ -152,7 +159,7 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
                     label: tabs === 'side' ? 'Show tabs in top bar' : 'Show tabs in side panel',
                     icon: tabs === 'side' ? TABS_TOP_ICON : TABS_SIDE_ICON,
                     onSelect: () => {
-                        close()
+                        close('before')
                         setTabsPlacement(current, tabs === 'side' ? 'top' : 'side')
                     },
                 })
@@ -226,12 +233,14 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
         if (popup) return
         const rows = entries()
         if (!rows.length) return
+        const active = document.activeElement
+        before = active instanceof HTMLElement && active !== button && active !== document.body ? active : null
         menu = new ContextMenu({
             className: 'ezco-mde-app-menu',
             items: rows,
             // Escape, and Tab: the menu goes and the button has the focus
             // (from where Tab moves on).
-            onClose: () => close(true),
+            onClose: () => close('button'),
         })
         menu.dom.setAttribute('aria-label', 'Menu')
         button.setAttribute('aria-expanded', 'true')
@@ -249,12 +258,28 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
         })
     }
 
-    function close(refocus = false) {
+    /**
+     * Close the menu, the focus going somewhere a key still works (K1: it
+     * must never be left on a row that is going, which drops it on the
+     * page's body, nor anywhere the host's keys are not heard):
+     *
+     * - `button` (Escape, Tab, a second press): the button, which the
+     *   workspace counts as its own chrome (`registerOutsideChrome`), so
+     *   its keys (⌘,, the tabs') work from there.
+     * - `before` (a row that changes what is around the note: the side
+     *   panel, the tabs' place): back where it was before the menu opened
+     *   (the note's caret), so the reader goes on as they were; the
+     *   button when that is gone or was the button.
+     * - `leave` (a row that takes the focus itself: the palette, the
+     *   settings page): the button for the moment, the row's action next.
+     */
+    function close(to: 'button' | 'before' | 'leave' = 'leave') {
         const had = popup
         if (!had) return
-        // The focus back to the button before the menu's rows go (a focus
-        // left on a removed row falls to the page's body).
-        if (refocus || had.dom.contains(document.activeElement)) button.focus()
+        const held = had.dom.contains(document.activeElement)
+        if (to === 'before' && before?.isConnected && before.getClientRects().length) before.focus({ preventScroll: true })
+        else if (to !== 'leave' || held) button.focus()
+        before = null
         had.hide()
     }
 
@@ -266,7 +291,7 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
     button.addEventListener('dblclick', (event) => event.stopPropagation())
     // (A click made by Enter or Space has no `detail`; a pointer's has.)
     button.addEventListener('click', (event) => {
-        if (popup) close(true)
+        if (popup) close('button')
         else open(event.detail === 0)
     })
     button.addEventListener('keydown', (event) => {
@@ -278,8 +303,9 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
     return {
         element: button,
         open: () => open(true),
-        close: () => close(),
+        close: () => close('leave'),
         destroy() {
+            unregister()
             popup?.destroy()
             popup = null
             menu = null

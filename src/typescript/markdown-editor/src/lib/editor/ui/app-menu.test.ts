@@ -368,6 +368,42 @@ describe('The app menu', () => {
         expect(document.activeElement).toBe(button)
     })
 
+    it('leaves the keys working after it: a row chosen gives the focus back to the note, Escape to the button, and the workspace hears both', async () => {
+        const { button, workspace, editor, element } = await open()
+        const tabs = () => workspace.state().groups[0].tabs.map((tab) => tab.title)
+        // The caret in the note; the menu opened by the pointer (the
+        // button takes no focus), a row chosen: the caret is the note's
+        // again, and ⌘, opens the settings tab.
+        editor.commands.focus('end')
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        await userEvent.click(button)
+        await opened()
+        await userEvent.click(row('Hide side panel'))
+        await closed()
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        await userEvent.keyboard('{Control>},{/Control}')
+        await waitFor(() => tabs().includes('Settings'), 3000)
+        expect(tabs()).toEqual(['a.md', 'Settings'])
+        workspace.closeTab()
+        await waitFor(() => tabs().length === 1, 2000)
+        // Opened and put away by Escape: the focus is the button's, which
+        // stands outside the workspace's element; its keys are still the
+        // workspace's (a new tab by its key).
+        await userEvent.click(button)
+        await opened()
+        await userEvent.keyboard('{Escape}')
+        await closed()
+        expect(document.activeElement).toBe(button)
+        expect(element.contains(button)).toBe(false)
+        await userEvent.keyboard('{Control>}{Alt>}n{/Alt}{/Control}')
+        await waitFor(() => tabs().length === 2, 3000)
+        // And ⌘, from the button.
+        button.focus()
+        await userEvent.keyboard('{Control>},{/Control}')
+        await waitFor(() => tabs().includes('Settings'), 3000)
+        await settingsOf(editor)!.unset('layout.sidePanel')
+    })
+
     for (const width of [1400, 700, 480]) {
         it(`hangs under the button, about 260px wide, inside a ${width}px window`, async () => {
             await page.viewport(width, 720)

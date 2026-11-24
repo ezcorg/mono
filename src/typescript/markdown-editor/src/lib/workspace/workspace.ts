@@ -31,6 +31,7 @@ import { KEY_PATTERN, keyFor, keyLabel, runKeys, nativeTabKeys, type KeyPath } f
 import { settingsOf, type SettingPath, type SettingsStorage } from '../editor/settings'
 import { bindWorkspace, type WorkspaceTestState } from '../editor/testing'
 import { dismissPopoversWithin } from '../editor/ui/popover'
+import { inOutsideChrome } from '../editor/ui/chrome-end'
 import { railFor, sidePanelBeside, watchSidePanel } from '../editor/extensions/rail'
 import { bindTabsPlacement, type TabsPlacement } from '../editor/ui/tabs-placement'
 import { createSideTabs, type SideTabs } from './side-tabs'
@@ -844,7 +845,9 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         // it on <body>): the focused pane's.
         const target = event.target as Node | null
         const nowhere = target === document.body || target === document.documentElement || target === document
-        if (!nowhere && !(target && root.contains(target))) return
+        // (Or on the host's own control for this workspace outside it: the
+        // app's menu button keeps the focus after it is used, K1.)
+        if (!nowhere && !(target && root.contains(target)) && !inOutsideChrome(api, target)) return
         const pane = paneOf(event.target)
         // Matched together (`runKeys`): one at a time, `Mod-\\` took
         // Ctrl+Shift+\\ (a Shift-held key is tried without its Shift).
@@ -1082,7 +1085,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
 
     focus(makePane(options.open ?? null))
 
-    return {
+    const api: Workspace = {
         element: root,
         settings,
         panes: () => panes,
@@ -1116,4 +1119,5 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             root.classList.remove('ezco-mde-workspace', 'ezco-mde-workspace--window')
         },
     }
+    return api
 }

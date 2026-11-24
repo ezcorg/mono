@@ -134,3 +134,30 @@ export function placeAtChromeEnd(editor: Editor, part: HTMLElement, order: numbe
     // A corner left behind when the toolbar arrived goes.
     for (const corner of document.querySelectorAll<HTMLElement>('.ezco-mde-chrome-end.is-corner')) if (corner !== slot && corner.childElementCount === 0) corner.remove()
 }
+
+// ==============================================================================
+// A host's chrome outside a workspace (the app's menu button)
+// ==============================================================================
+//
+// A workspace takes its keys (the tabs', the splits', the settings page's)
+// only from inside its own element, or with the focus nowhere. A host's
+// control for it that stands outside (the app's menu button, in a title
+// bar) holds the focus right after it is used: registered here, a key
+// pressed on it is the workspace's too. Kept apart from the workspace's
+// module so the control's (ui/app-menu.ts) need not import it.
+
+const outside = new Map<Element, () => object | null | undefined>()
+
+/** `element` is chrome of whatever `owner()` gives (a workspace), though
+ *  it stands outside it. The removal. */
+export function registerOutsideChrome(element: Element, owner: () => object | null | undefined): () => void {
+    outside.set(element, owner)
+    return () => void outside.delete(element)
+}
+
+/** Whether `target` is in chrome registered as `owner`'s. */
+export function inOutsideChrome(owner: object, target: Node | null): boolean {
+    if (!target) return false
+    for (const [element, of] of outside) if (element.contains(target) && of() === owner) return true
+    return false
+}
