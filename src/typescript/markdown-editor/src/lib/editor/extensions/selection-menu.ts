@@ -2,10 +2,11 @@
 import { Editor, Extension } from '@tiptap/core'
 import { Plugin, PluginKey, TextSelection, AllSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
-import { ContextMenu, sectioned } from '../ui/context-menu'
+import { ContextMenu, sectioned, type ContextMenuItem } from '../ui/context-menu'
 import { button, pressable } from '../ui/dom'
-import { COMMENT_ICON, LINK_ICON } from '../ui/icons'
+import { MENU_ICONS } from '../ui/icons'
 import { menuPopover, type Popover } from '../ui/popover'
+import { FIXED_KEYS, keyFor, keyLabel, type KeyPath } from '../keys'
 import { nestedListActions } from './block-actions'
 
 /**
@@ -26,6 +27,20 @@ import { nestedListActions } from './block-actions'
  * the text itself (its marks, a link, clearing them), the block the
  * selection is in (what it can become), the list it is in (its depth, and
  * a nested list's kind), and the rest (a comment, a model's rewrite).
+ *
+ * Mission 10 (item 6b), of mission 9's proposal for this menu, and only
+ * these three things (not its horizontal bar, nor where it stands):
+ *
+ * - every row's icon is a line drawing of one family (`MENU_ICONS`), where
+ *   letters ("B", "I", "H1", "1.") and glyphs stood mixed;
+ * - a row whose action has a key shows it at its end, the key in effect
+ *   (`keyFor`, so a reader's own key is the one shown), or the keymap's
+ *   fixed one (`FIXED_KEYS`); a row with no key shows nothing;
+ * - the heading levels fold into one row, "Turn into heading", and a
+ *   nested list's kinds into another, "Turn into list": each opens a
+ *   nested list beside it (`ContextMenuItem.submenu`). Quote stays a row
+ *   of its own: a quote is not a heading, and its row is a switch (it
+ *   shows a check and takes the quote off again).
  */
 
 /** The sections of the selection menu. */
@@ -36,13 +51,27 @@ const MORE = 'More'
 
 interface SelectionAction {
     label: string
+    /** An icon of the menu's family (`MENU_ICONS`). */
     icon: string
     /** The section it stands in, under a heading. */
     section: string
+    /** The key that does the same: a setting's path (the key in effect is
+     *  shown), or a binding the keymaps fix (`FIXED_KEYS`). */
+    key?: { path: KeyPath } | { fixed: string }
     isActive?: (editor: Editor) => boolean
     /** Hide the action entirely when it can't apply to this selection. */
     isAvailable?: (editor: Editor) => boolean
-    run: (editor: Editor) => void
+    /** What it does. A row that only folds others (`children`) does nothing. */
+    run?: (editor: Editor) => void
+    /** The actions folded behind this row, offered in a nested list beside
+     *  it: the row is shown when any of them is available. */
+    children?: SelectionAction[]
+}
+
+/** The key of `action` as a person reads it, or nothing. */
+function shortcutOf(editor: Editor, action: SelectionAction): string | undefined {
+    if (!action.key) return undefined
+    return keyLabel('path' in action.key ? keyFor(editor, action.key.path) : action.key.fixed) || undefined
 }
 
 // A compact "open contextual actions" affordance. A horizontal three-dot
@@ -77,8 +106,9 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
     if (marks.bold) {
         actions.push({
             label: 'Bold',
-            icon: 'B',
+            icon: MENU_ICONS.bold,
             section: TEXT,
+            key: { path: 'keys.bold' },
             isActive: (e) => e.isActive('bold'),
             run: (e) => e.chain().focus().toggleBold().run(),
         })
@@ -86,8 +116,9 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
     if (marks.italic) {
         actions.push({
             label: 'Italic',
-            icon: 'I',
+            icon: MENU_ICONS.italic,
             section: TEXT,
+            key: { path: 'keys.italic' },
             isActive: (e) => e.isActive('italic'),
             run: (e) => e.chain().focus().toggleItalic().run(),
         })
@@ -95,8 +126,9 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
     if (marks.strike) {
         actions.push({
             label: 'Strikethrough',
-            icon: 'S',
+            icon: MENU_ICONS.strike,
             section: TEXT,
+            key: { path: 'keys.strike' },
             isActive: (e) => e.isActive('strike'),
             run: (e) => e.chain().focus().toggleStrike().run(),
         })
@@ -104,8 +136,9 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
     if (marks.code) {
         actions.push({
             label: 'Inline code',
-            icon: '</>',
+            icon: MENU_ICONS.code,
             section: TEXT,
+            key: { path: 'keys.code' },
             isActive: (e) => e.isActive('code'),
             run: (e) => e.chain().focus().toggleCode().run(),
         })
@@ -113,8 +146,9 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
     if (marks.link) {
         actions.push({
             label: 'Link',
-            icon: LINK_ICON,
+            icon: MENU_ICONS.link,
             section: TEXT,
+            // No key: nothing binds one for a link today.
             isActive: (e) => e.isActive('link'),
             // A selection that is all link: the link taken off it (and off
             // it alone: the rest of a link that reaches past the selection
@@ -136,40 +170,46 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
     // The marks taken off what is selected: the text's, as the marks are.
     actions.push({
         label: 'Clear formatting',
-        icon: '⌫',
+        icon: MENU_ICONS.clear,
         section: TEXT,
         run: (e) => e.chain().focus().unsetAllMarks().run(),
     })
 
+    // The heading levels, folded into one row (they were two rows of the
+    // menu). Each shows Tiptap's own key for its level.
     actions.push({
-        label: 'Heading 1',
-        icon: 'H1',
+        label: 'Turn into heading',
+        icon: MENU_ICONS.heading,
         section: BLOCK,
-        isAvailable: (e) => e.can().setHeading({ level: 1 }),
-        run: (e) => e.chain().focus().setHeading({ level: 1 }).run(),
-    })
-    actions.push({
-        label: 'Heading 2',
-        icon: 'H2',
-        section: BLOCK,
-        isAvailable: (e) => e.can().setHeading({ level: 2 }),
-        run: (e) => e.chain().focus().setHeading({ level: 2 }).run(),
+        children: ([1, 2] as const).map((level) => ({
+            label: `Heading ${level}`,
+            icon: level === 1 ? MENU_ICONS.heading1 : MENU_ICONS.heading2,
+            section: BLOCK,
+            key: { fixed: FIXED_KEYS.heading(level) },
+            isAvailable: (e) => e.can().setHeading({ level }),
+            run: (e) => e.chain().focus().setHeading({ level }).run(),
+        })),
     })
     actions.push({
         label: 'Quote',
-        icon: '“',
+        icon: MENU_ICONS.quote,
         section: BLOCK,
+        // No key shown: Tiptap's ⇧⌘B for a quote is taken by its bold
+        // (keys.ts, `FIXED_KEYS`), so it would be a key that does not act.
         isAvailable: (e) => e.can().toggleBlockquote(),
         isActive: (e) => e.isActive('blockquote'),
         run: (e) => e.chain().focus().toggleBlockquote().run(),
     })
     // Indent / outdent for list selections — a discoverable, pointer-friendly
     // way to bulk-indent the selected items (Tab/Shift+Tab still work too).
-    // Only shown inside a list. `⇥` = ⇥ (tab-to-bar), `⇤` = ⇤.
+    // Only shown inside a list. Their keys are the lists' own: with a
+    // selection in a list, Tab indents it (the Tab handler below stands
+    // aside there) and Shift-Tab lifts it.
     actions.push({
         label: 'Indent',
-        icon: '⇥',
+        icon: MENU_ICONS.indent,
         section: LIST,
+        key: { fixed: FIXED_KEYS.indent },
         isAvailable: (e) => {
             const t = listItemTypeAt(e)
             return !!t && e.can().sinkListItem(t)
@@ -181,8 +221,9 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
     })
     actions.push({
         label: 'Outdent',
-        icon: '⇤',
+        icon: MENU_ICONS.outdent,
         section: LIST,
+        key: { fixed: FIXED_KEYS.outdent },
         isAvailable: (e) => {
             const t = listItemTypeAt(e)
             return !!t && e.can().liftListItem(t)
@@ -196,8 +237,15 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
     // The nested list the selection is in or over, made another kind
     // (block-actions.ts, `nestedListActions`): its own items' markers, the
     // list around it and its own sub-lists kept. Here and not in the block
-    // menu (m8 C3): the block menu is the top-level block's.
-    for (const action of nestedListActions(editor)) actions.push({ ...action, section: LIST })
+    // menu (m8 C3): the block menu is the top-level block's. One row,
+    // "Turn into list", folds the kinds (they were up to five rows); each
+    // still says what it does ("Nested list to numbers").
+    actions.push({
+        label: 'Turn into list',
+        icon: MENU_ICONS.list,
+        section: LIST,
+        children: nestedListActions(editor).map((action) => ({ label: action.label, icon: MENU_ICONS[action.kind], section: LIST, run: action.run })),
+    })
 
     // The selected text made a footnote: moved into a numbered definition
     // at the note's end, a reference in its place (footnote.ts,
@@ -207,7 +255,7 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
     if (editor.schema.nodes.footnoteReference && editor.schema.nodes.footnoteDefinition) {
         actions.push({
             label: 'Footnote',
-            icon: '¹',
+            icon: MENU_ICONS.footnote,
             section: MORE,
             isAvailable: (e) => e.can().footnoteFromSelection(),
             run: (e) => e.chain().focus().footnoteFromSelection().run(),
@@ -217,18 +265,24 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
     // A comment on the selection, when the host says who is writing.
     const comments = (editor.storage as any).comments as { author?: () => string | null } | undefined
     if (comments?.author?.()) {
-        actions.push({ label: 'Comment', icon: COMMENT_ICON, section: MORE, run: (e) => void e.commands.startComment() })
+        actions.push({ label: 'Comment', icon: MENU_ICONS.comment, section: MORE, key: { path: 'keys.comment' }, run: (e) => void e.commands.startComment() })
     }
 
     // Prose actions, when the host gave the editor a model.
     const ai = (editor.storage as any).proseAI as { inference?: unknown; actions: { id: string; label: string }[] } | undefined
     if (ai?.inference) {
         for (const action of ai.actions) {
-            actions.push({ label: action.label, icon: '✦', section: MORE, run: (e) => void e.commands.runProseAction(action.id) })
+            actions.push({ label: action.label, icon: MENU_ICONS.spark, section: MORE, run: (e) => void e.commands.runProseAction(action.id) })
         }
     }
 
-    return actions.filter((a) => !a.isAvailable || a.isAvailable(editor))
+    // What applies to this selection: a folding row keeps the children
+    // that do, and goes when none does.
+    const available = (list: SelectionAction[]): SelectionAction[] =>
+        list
+            .map((a) => (a.children ? { ...a, children: available(a.children) } : a))
+            .filter((a) => (a.children ? a.children.length > 0 : !a.isAvailable || a.isAvailable(editor)))
+    return available(actions)
 }
 
 class SelectionMenuView {
@@ -442,18 +496,26 @@ class SelectionMenuView {
         if (actions.length === 0) return
         this.isOpen = true
 
+        // A row: its icon, its label (checked when its mark or block is the
+        // selection's), its key at the end; a folding row its nested list.
+        const row = (action: SelectionAction): ContextMenuItem => ({
+            label: action.isActive?.(this.editor)
+                ? `${action.label} ✓`
+                : action.label,
+            icon: action.icon,
+            shortcut: shortcutOf(this.editor, action),
+            ...(action.children
+                ? { submenu: action.children.map(row) }
+                : {
+                      onSelect: () => {
+                          this.closeMenu()
+                          action.run?.(this.editor)
+                      },
+                  }),
+        })
         const menu = new ContextMenu({
             className: 'ezco-mde-selection-menu',
-            items: sectioned(actions, (action) => ({
-                label: action.isActive?.(this.editor)
-                    ? `${action.label} ✓`
-                    : action.label,
-                icon: action.icon,
-                onSelect: () => {
-                    this.closeMenu()
-                    action.run(this.editor)
-                },
-            })),
+            items: sectioned(actions, row),
             onClose: () => this.closeMenu({ restoreEditorFocus: true }),
         })
         this.activeMenu = menu

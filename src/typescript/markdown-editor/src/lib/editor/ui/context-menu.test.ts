@@ -4,7 +4,8 @@ import { userEvent } from '@vitest/browser/context'
 import { StyleModule } from 'style-mod'
 import { ContextMenu, sectioned, type ContextMenuEntry } from './context-menu'
 import { styleModule } from '../styles'
-import { focusedLabel, menuItem, menuLabels } from '../../../test/utils'
+import { focusedLabel, menuItem, menuLabels, waitFor } from '../../../test/utils'
+import { MENU_ICONS } from './icons'
 
 /**
  * The menu component on its own, driven by real keys and presses: what it
@@ -271,5 +272,275 @@ describe('ContextMenu, in sections', () => {
         } finally {
             menu.destroy()
         }
+    })
+})
+
+/**
+ * Mission 10, item 6b: an item may show the key that does the same at its
+ * end, and may open a nested list beside itself. Keys: → or Enter opens it
+ * with its first item chosen, ← or Escape goes back to the item, ↑/↓ move
+ * within, Enter runs. Pointer: a press opens it at once, pointing after a
+ * pause, leaving closes it after one. Placed beside its item, on the other
+ * side where there is no room, inside the window.
+ */
+describe('ContextMenu, shortcuts and submenus', () => {
+    const made: ContextMenu[] = []
+    afterEach(() => {
+        made.forEach((m) => m.destroy())
+        made.length = 0
+    })
+    beforeEach(async () => {
+        StyleModule.mount(document, styleModule)
+        const corner = document.createElement('div')
+        corner.style.cssText = 'position: fixed; right: 0; bottom: 0; width: 8px; height: 8px;'
+        document.body.append(corner)
+        await userEvent.hover(corner)
+        corner.remove()
+    })
+
+    /** A menu with a key on one item and a nested list behind another,
+     *  standing at `place` in the window, keys live, its first item focused. */
+    function open(place = 'left: 40px; top: 40px;') {
+        const ran: string[] = []
+        const closed: string[] = []
+        const entries: ContextMenuEntry[] = [
+            { label: 'Bold', icon: MENU_ICONS.bold, shortcut: 'Ctrl+B', onSelect: () => ran.push('Bold') },
+            {
+                label: 'Turn into list',
+                icon: MENU_ICONS.list,
+                onSelect: () => ran.push('Turn into list'),
+                submenu: [
+                    { label: 'Bullets', icon: MENU_ICONS.bullets, onSelect: () => ran.push('Bullets') },
+                    { label: 'Numbers', icon: MENU_ICONS.numbers, shortcut: 'Ctrl+7', onSelect: () => ran.push('Numbers') },
+                    { label: 'Letters', icon: MENU_ICONS.letters, disabled: true, onSelect: () => ran.push('Letters') },
+                    { label: 'Tasks', icon: MENU_ICONS.tasks, onSelect: () => ran.push('Tasks') },
+                ],
+            },
+            { type: 'separator' },
+            { label: 'Comment', icon: MENU_ICONS.comment, onSelect: () => ran.push('Comment') },
+        ]
+        const menu = new ContextMenu({ items: entries, className: 'test-menu', onClose: (reason) => closed.push(reason) })
+        menu.dom.style.cssText = `position: fixed; ${place}`
+        document.body.append(menu.dom)
+        menu.enable()
+        menu.focus()
+        made.push(menu)
+        return { menu, ran, closed }
+    }
+    const focused = focusedLabel
+    const sub = (menu: ContextMenu) => menu.dom.querySelector<HTMLElement>('.ezco-mde-context-submenu')
+    const fold = (menu: ContextMenu) => menuItem('Turn into list', menu.dom)!
+    const box = (el: Element) => el.getBoundingClientRect()
+
+    it('shows an item’s key at its end, muted, apart from its label; an item without one shows nothing', () => {
+        const { menu } = open()
+        const bold = menuItem('Bold', menu.dom)!
+        const key = bold.querySelector<HTMLElement>('.ezco-mde-context-menu-shortcut')!
+        expect(key.textContent).toBe('Ctrl+B')
+        // The label is still the item's bare text, the key an element
+        // after it (read with the item's name).
+        expect(menuLabels(menu.dom)).toEqual(['Bold', 'Turn into list', 'Comment'])
+        expect(bold.lastElementChild).toBe(key)
+        expect(key.hasAttribute('aria-hidden')).toBe(false)
+        // At the item's end, its padding in; quieter and a size down.
+        expect(box(bold).right - box(key).right).toBeCloseTo(10, 0)
+        expect(getComputedStyle(key).fontSize).toBe('12px')
+        const comment = menuItem('Comment', menu.dom)!
+        expect(getComputedStyle(key).color).not.toBe(getComputedStyle(comment).color)
+        expect(comment.querySelector('.ezco-mde-context-menu-shortcut')).toBeNull()
+        // The rows are no taller for it.
+        for (const item of menu.dom.querySelectorAll('.ezco-mde-context-menu-item')) expect(box(item).height).toBeCloseTo(30.9, 0)
+    })
+
+    it('marks an item that opens a nested list: a popup said, a chevron drawn, nothing nested in the document until it opens', () => {
+        const { menu } = open()
+        expect(fold(menu).getAttribute('aria-haspopup')).toBe('menu')
+        expect(fold(menu).getAttribute('aria-expanded')).toBe('false')
+        const chevron = fold(menu).querySelector('.ezco-mde-context-menu-chevron svg')!
+        expect([box(chevron).width, box(chevron).height]).toEqual([16, 16])
+        expect(sub(menu)).toBeNull()
+        expect(menuItem('Bold', menu.dom)!.hasAttribute('aria-haspopup')).toBe(false)
+        // The icons: one 16px box each, one column.
+        const icons = [...menu.dom.querySelectorAll('.ezco-mde-context-menu-item-icon > svg')].map(box)
+        expect(icons.map((i) => [i.width, i.height])).toEqual([[16, 16], [16, 16], [16, 16]])
+        expect(new Set(icons.map((i) => i.left)).size).toBe(1)
+    })
+
+    it('→ opens the nested list with its first item chosen, ↑/↓ move within it, ← returns to the item', async () => {
+        const { menu, ran, closed } = open()
+        await userEvent.keyboard('{ArrowDown}')
+        expect(focused()).toBe('Turn into list')
+        await userEvent.keyboard('{ArrowRight}')
+        expect(focused()).toBe('Bullets')
+        expect(fold(menu).getAttribute('aria-expanded')).toBe('true')
+        expect(sub(menu)!.getAttribute('role')).toBe('menu')
+        expect(sub(menu)!.getAttribute('aria-label')).toBe('Turn into list')
+        expect(menuLabels(sub(menu)!)).toEqual(['Bullets', 'Numbers', 'Letters', 'Tasks'])
+        // Within it: over the disabled item, round the ends, Home and End.
+        await userEvent.keyboard('{ArrowDown}')
+        expect(focused()).toBe('Numbers')
+        await userEvent.keyboard('{ArrowDown}')
+        expect(focused()).toBe('Tasks')
+        await userEvent.keyboard('{ArrowDown}')
+        expect(focused()).toBe('Bullets')
+        await userEvent.keyboard('{ArrowUp}')
+        expect(focused()).toBe('Tasks')
+        await userEvent.keyboard('{Home}')
+        expect(focused()).toBe('Bullets')
+        // → on an item with nothing behind it does nothing.
+        await userEvent.keyboard('{ArrowRight}')
+        expect(focused()).toBe('Bullets')
+        // ← back to the item: the list gone, the item not expanded.
+        await userEvent.keyboard('{ArrowLeft}')
+        expect(focused()).toBe('Turn into list')
+        expect(sub(menu)).toBeNull()
+        expect(fold(menu).getAttribute('aria-expanded')).toBe('false')
+        // ← at the top does nothing; nothing ran, nothing closed.
+        await userEvent.keyboard('{ArrowLeft}')
+        expect(focused()).toBe('Turn into list')
+        expect(ran).toEqual([])
+        expect(closed).toEqual([])
+    })
+
+    it('Enter and Space open it too, Enter in it runs the item chosen; the folding item itself never runs', async () => {
+        const { menu, ran } = open()
+        await userEvent.keyboard('{ArrowDown}{Enter}')
+        expect(focused()).toBe('Bullets')
+        await userEvent.keyboard('{ArrowLeft}')
+        await userEvent.keyboard(' ')
+        expect(focused()).toBe('Bullets')
+        await userEvent.keyboard('{ArrowDown}{Enter}')
+        expect(ran).toEqual(['Numbers'])
+        expect(sub(menu)).not.toBeNull()
+    })
+
+    it('Escape steps back to the item, then closes the menu; Tab closes it from inside the nested list', async () => {
+        const { menu, closed } = open()
+        await userEvent.keyboard('{ArrowDown}{ArrowRight}')
+        expect(focused()).toBe('Bullets')
+        await userEvent.keyboard('{Escape}')
+        expect(focused()).toBe('Turn into list')
+        expect(sub(menu)).toBeNull()
+        expect(closed).toEqual([])
+        await userEvent.keyboard('{Escape}')
+        expect(closed).toEqual(['escape'])
+        await userEvent.keyboard('{ArrowRight}')
+        expect(focused()).toBe('Bullets')
+        await userEvent.keyboard('{Tab}')
+        expect(closed).toEqual(['escape', 'tab'])
+    })
+
+    it('a press opens it at once, the focus staying on the item; pointing at it opens it after a pause, and leaving closes it after one', async () => {
+        const { menu, ran } = open()
+        await userEvent.click(fold(menu))
+        // At once: no wait.
+        expect(sub(menu)).not.toBeNull()
+        expect(focused()).toBe('Turn into list')
+        expect(ran).toEqual([])
+        // The pointer into the list: the item pointed at is the chosen
+        // one, the list stays, and its item stays marked, quietly.
+        await userEvent.hover(menuItem('Numbers', sub(menu)!)!)
+        expect(focused()).toBe('Numbers')
+        await userEvent.hover(menuItem('Tasks', sub(menu)!)!)
+        expect(focused()).toBe('Tasks')
+        expect(sub(menu)).not.toBeNull()
+        expect(fold(menu).getAttribute('aria-expanded')).toBe('true')
+        expect(getComputedStyle(fold(menu)).backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
+        expect(getComputedStyle(fold(menu)).backgroundColor).not.toBe(getComputedStyle(menuItem('Tasks', sub(menu)!)!).backgroundColor)
+        // Leaving for another item: it closes, after its pause.
+        await userEvent.hover(menuItem('Comment', menu.dom)!)
+        expect(focused()).toBe('Comment')
+        await waitFor(() => !sub(menu), 3000)
+        expect(fold(menu).getAttribute('aria-expanded')).toBe('false')
+        // Pointing at the item: it opens, with no press; the focus is the item's.
+        await userEvent.hover(fold(menu))
+        await waitFor(() => !!sub(menu), 3000)
+        expect(focused()).toBe('Turn into list')
+        // A press on an item of it runs that item.
+        await userEvent.click(menuItem('Tasks', sub(menu)!)!)
+        expect(ran).toEqual(['Tasks'])
+    })
+
+    it('with the list opened by the pointer, → goes into it and ↓ leaves it behind', async () => {
+        const { menu } = open()
+        await userEvent.click(fold(menu))
+        expect(focused()).toBe('Turn into list')
+        await userEvent.keyboard('{ArrowRight}')
+        expect(focused()).toBe('Bullets')
+        await userEvent.keyboard('{ArrowLeft}')
+        await userEvent.click(fold(menu))
+        expect(sub(menu)).not.toBeNull()
+        await userEvent.keyboard('{ArrowDown}')
+        expect(focused()).toBe('Comment')
+        expect(sub(menu)).toBeNull()
+    })
+
+    it('stands beside its item: to the right, level with it; to the left where the right has no room; never past the window', async () => {
+        const width = document.documentElement.clientWidth
+        const height = document.documentElement.clientHeight
+        const inside = (el: Element) => {
+            const r = box(el)
+            // (Half a pixel's grace: a rect's edges are fractions of one.)
+            return r.left >= 7.5 && r.top >= 7.5 && r.right <= width - 7.5 && r.bottom <= height - 7.5
+        }
+        const apart = (a: DOMRect, b: DOMRect) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top
+
+        const left = open('left: 40px; top: 40px;')
+        await userEvent.keyboard('{ArrowDown}{ArrowRight}')
+        let s = sub(left.menu)!
+        expect(s.dataset.side).toBe('right')
+        expect(box(s).left - box(left.menu.dom).right).toBeCloseTo(4, 0)
+        expect(box(menuItem('Bullets', s)!).top).toBeCloseTo(box(fold(left.menu)).top, 0)
+        expect(inside(s)).toBe(true)
+        expect(apart(box(s), box(fold(left.menu)))).toBe(true)
+        left.menu.destroy()
+
+        // By the window's right edge: flipped.
+        const right = open('right: 12px; top: 40px;')
+        await userEvent.keyboard('{ArrowDown}{ArrowRight}')
+        s = sub(right.menu)!
+        expect(s.dataset.side).toBe('left')
+        expect(box(right.menu.dom).left - box(s).right).toBeCloseTo(4, 0)
+        expect(box(menuItem('Bullets', s)!).top).toBeCloseTo(box(fold(right.menu)).top, 0)
+        expect(inside(s)).toBe(true)
+        expect(apart(box(s), box(fold(right.menu)))).toBe(true)
+        right.menu.destroy()
+
+        // By the window's foot: moved up to stay in, still beside its item.
+        const foot = open('left: 40px; bottom: 12px;')
+        await userEvent.keyboard('{ArrowDown}{ArrowRight}')
+        s = sub(foot.menu)!
+        expect(box(s).top).toBeLessThan(box(fold(foot.menu)).top - 4)
+        expect(inside(s)).toBe(true)
+        expect(apart(box(s), box(fold(foot.menu)))).toBe(true)
+    })
+
+    it('a nested list opened by the keys under a pointer at rest keeps the keys’ choice', async () => {
+        // The pointer parked where the nested list's second item will
+        // stand: the list arriving under it is not the pointer moving.
+        const probe = open()
+        await userEvent.keyboard('{ArrowDown}{ArrowRight}')
+        const spot = box(menuItem('Numbers', sub(probe.menu)!)!)
+        probe.menu.destroy()
+        const park = document.createElement('div')
+        park.style.cssText = `position: fixed; left: ${spot.left + 20}px; top: ${spot.top + 10}px; width: 4px; height: 4px;`
+        document.body.append(park)
+        await userEvent.hover(park)
+        park.remove()
+        const { menu } = open()
+        await userEvent.keyboard('{ArrowDown}{ArrowRight}')
+        expect(sub(menu)).not.toBeNull()
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        expect(focused()).toBe('Bullets')
+    })
+
+    it('goes with the menu: destroyed with it, and no key is heard after', async () => {
+        const { menu, ran } = open()
+        await userEvent.keyboard('{ArrowDown}{ArrowRight}')
+        const nested = sub(menu)!
+        menu.destroy()
+        expect(nested.isConnected).toBe(false)
+        await userEvent.keyboard('{Enter}')
+        expect(ran).toEqual([])
     })
 })

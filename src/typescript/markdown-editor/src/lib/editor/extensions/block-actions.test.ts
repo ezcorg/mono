@@ -841,3 +841,78 @@ describe('A nested list’s kind is not the block menu’s (m8 C3: the selection
         expect((await labelsHere()).some((l) => l.startsWith('Nested'))).toBe(false)
     })
 })
+
+/**
+ * Mission 10, item 6b gave the *selection* menu new icons, shortcuts and
+ * two folds, and the shared menu (ui/context-menu.ts) the rows for them.
+ * The block menu was to stay as it was: its entries, their order, their
+ * glyphs, its plain rows. Held here as it stood on the base.
+ */
+describe('The block menu is as it was before the selection menu’s folds (m10 item 6b)', () => {
+    const { created } = trackEditors()
+    const menu = () => document.querySelector<HTMLElement>('.ezco-mde-block-action-menu')
+    /** Each row as [its glyph's text, its label], in order. */
+    const rows = (open: HTMLElement) => [...open.querySelectorAll<HTMLElement>('.ezco-mde-context-menu-item')].map((row) => [row.querySelector('.ezco-mde-context-menu-item-icon')?.textContent ?? null, menuLabels(row.parentElement!)[[...row.parentElement!.querySelectorAll('.ezco-mde-context-menu-item')].indexOf(row)]])
+    /** The menu of the block the caret is put in, by its key. */
+    async function menuAt(content: string, text: string): Promise<HTMLElement> {
+        const container = createTestContainer(`ba-same-${created.length}`)
+        const editor = await createTestEditor(container, { content, comments: { author: 'theo' } })
+        created.push({ editor, container })
+        await frames()
+        let pos = -1
+        editor.state.doc.descendants((node, p) => {
+            if (pos < 0 && node.isText && node.text?.includes(text)) pos = p
+        })
+        editor.chain().focus().setTextSelection(pos + 1).run()
+        await frames()
+        await userEvent.keyboard('{Control>}/{/Control}')
+        await waitFor(() => !!menu() && focusedLabel() !== null, 2000)
+        return menu()!
+    }
+    const close = async () => {
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !menu(), 2000)
+    }
+
+    it('a paragraph’s, a heading’s and a list’s: the same rows, in the same order, with the same glyphs', async () => {
+        expect(rows(await menuAt('One.\n\nTwo.', 'One.'))).toEqual([
+            ['H1', 'Heading 1'], ['H2', 'Heading 2'], ['H3', 'Heading 3'],
+            ['•', 'Bullet list'], ['–', 'Dashed list'], ['1.', 'Numbered list'], ['a.', 'Lettered list'], ['☐', 'Task list'],
+            ['"', 'Quote'], ['!', 'Callout'],
+            ['❝', 'Comment'], ['▸', 'Fold'], ['✕', 'Delete'],
+        ])
+        await close()
+        expect(rows(await menuAt('## Title\n\nTwo.', 'Title'))).toEqual([
+            ['H1', 'Heading 1'], ['H3', 'Heading 3'], ['H4', 'Heading 4'], ['H5', 'Heading 5'], ['H6', 'Heading 6'], ['¶', 'Paragraph'],
+            ['❝', 'Comment'], ['▸', 'Fold'], ['✕', 'Delete'],
+        ])
+        await close()
+        expect(rows(await menuAt('* one\n* two', 'one'))).toEqual([
+            ['1.', 'Numbered list'], ['a.', 'Lettered list'], ['☐', 'Task list'],
+            ['–', 'Dashed list'], ['¶', 'Lift to paragraphs'],
+            ['❝', 'Comment'], ['▸', 'Fold'], ['✕', 'Delete'],
+        ])
+    })
+
+    it('has no nested list, no "Turn into" row, no key at a row’s end, and Delete in the rows’ own colour', async () => {
+        const open = await menuAt('One.\n\nTwo.', 'One.')
+        expect(open.querySelectorAll('[aria-haspopup]').length).toBe(0)
+        expect(open.querySelectorAll('.ezco-mde-context-menu-chevron, .ezco-mde-context-menu-shortcut, .ezco-mde-context-submenu').length).toBe(0)
+        expect(menuLabels(open).filter((l) => l.startsWith('Turn into'))).toEqual([])
+        // Two lines between three sections, as before.
+        expect(open.querySelectorAll('.ezco-mde-context-menu-separator').length).toBe(1)
+        expect(open.querySelector('.ezco-mde-context-menu-separator')?.nextElementSibling).toBe(menuItem('Comment', open))
+        // → on a row opens nothing (no row folds anything).
+        await userEvent.keyboard('{ArrowRight}')
+        expect(focusedLabel()).toBe('Heading 1')
+        expect(open.querySelector('.ezco-mde-context-submenu')).toBeNull()
+        expect(getComputedStyle(menuItem('Delete', open)!).color).toBe(getComputedStyle(menuItem('Fold', open)!).color)
+        // The rows' height and the glyph column's place, as measured
+        // before: 30.9px rows, a 20px column 10px in.
+        const first = menuItem('Heading 2', open)!
+        expect(first.getBoundingClientRect().height).toBeCloseTo(30.9, 0)
+        const column = first.querySelector('.ezco-mde-context-menu-item-icon')!.getBoundingClientRect()
+        expect(column.width).toBeCloseTo(20, 0)
+        expect(column.left - first.getBoundingClientRect().left).toBeCloseTo(10, 0)
+    })
+})

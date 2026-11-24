@@ -575,7 +575,27 @@ demo. So, for any change that shows:
   label element: the maintainer asked for `ezco-mde-context-menu-item-label`
   to go); a switch or check is pushed to the item's end by its own
   `margin-left: auto`. Tests read a label with `itemLabel`/`focusedLabel`
-  (`src/test/utils/dom.ts`).
+  (`src/test/utils/dom.ts`). An item's key (`shortcut`) and the chevron of
+  one that opens a nested list (`submenu`) are elements at its end, so a
+  row's `textContent` is its label *and* its key: never match a row by
+  its whole text (m10 item 6b).
+- A submenu (`ui/context-menu.ts`, "Submenus") is another `ContextMenu`
+  made when it opens, its element a child of its parent menu's, placed
+  by script relative to it (`position: absolute`; the tippy holding the
+  menu is moved by a transform, so `fixed` would not be the window's).
+  Only the outermost menu listens for keys and hands each to the
+  submenu holding the focus. So `querySelectorAll('.ezco-mde-context-menu-item')`
+  on an open menu takes the submenu's rows too: a test reads the menu's
+  own rows with `:scope >`. Rows take the focus on `mousemove`, not
+  `mouseenter`: a submenu opened by → under a pointer at rest handed
+  the focus to whichever row landed under it.
+- The selection menu alone has the drawn icons (`MENU_ICONS`), the keys
+  and the folds ("Turn into heading", "Turn into list"); the maintainer
+  asked that the block menu stay as it was (`block-actions.test.ts`
+  holds its rows and glyphs). A key shown in a menu must be one that
+  acts: `keyFor` for a setting, `FIXED_KEYS` for a keymap's own, and a
+  test that presses it (Tiptap's ⇧⌘B for a quote is taken by its bold's
+  `Mod-B`, so Quote shows none).
 - The palette's Commands are actions, the `/` menu insertions:
   `SlashCommand.kind` (`insert` is dropped by `matchCommands`, `action` by
   the slash menu). The editor's own actions are `commands/palette.ts`.

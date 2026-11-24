@@ -41,6 +41,9 @@ export type KeyPath =
     // The window's: the side panel beside the note, and the settings page.
     | 'keys.sidePanel' | 'keys.settings'
 
+    // The marks a selection's menu shows a key for (extensions/mark-keys.ts).
+    | 'keys.bold' | 'keys.italic' | 'keys.strike' | 'keys.code'
+
 /** The schema's defaults (a browser's own default may stand in: `browserKeyDefault`). */
 export const KEY_DEFAULTS: Record<KeyPath, string> = {
     'keys.palette': 'Mod-p',
@@ -80,7 +83,33 @@ export const KEY_DEFAULTS: Record<KeyPath, string> = {
     'keys.sidePanel': 'Mod-Alt-b',
     // ⌘, is every Mac app's Settings; no browser keeps Ctrl+, from a page.
     'keys.settings': 'Mod-,',
+
+    // The marks' keys, Tiptap's own until mission 10 (every editor's:
+    // ⌘B, ⌘I, ⇧⌘S, ⌘E), now settings so that the key the selection menu
+    // shows beside a mark is the key in effect.
+    'keys.bold': 'Mod-b',
+    'keys.italic': 'Mod-i',
+    'keys.strike': 'Mod-Shift-s',
+    'keys.code': 'Mod-e',
 }
+
+/**
+ * Keys the editor's keymaps bind that are not settings, named so a menu
+ * can show them beside the item that does the same (`keyLabel`): Tiptap's
+ * own for a heading (`Mod-Alt-<level>`), and the lists' Tab and Shift-Tab.
+ * A menu showing one of these shows a fixed key: if one becomes a setting,
+ * it moves to `KEY_DEFAULTS` and the menu to `keyFor`.
+ *
+ * Not here: a quote. Tiptap binds `Mod-Shift-b` for it, but its bold also
+ * binds `Mod-B` (for Caps Lock), which prosemirror-keymap matches for a
+ * Shift-held B first: ⇧⌘B makes the selection bold, never a quote
+ * (selection-menu.test.ts holds this), so no menu may show it.
+ */
+export const FIXED_KEYS = {
+    heading: (level: number) => `Mod-Alt-${level}`,
+    indent: 'Tab',
+    outdent: 'Shift-Tab',
+} as const
 
 /** A native host's tab keys (the keys reach the page there): the ones a
  *  browser keeps for its own tabs. ⌘⇧] and ⌘⇧[ on a Mac; elsewhere
@@ -208,9 +237,17 @@ const handlers = new Map<string, { runs: (() => boolean)[]; handler: Handler }>(
 /** A ProseMirror plugin running `bindings` on their keys as they are now
  *  (`keyFor` at every keydown). A command returning false lets the key go
  *  on to what comes after. Placed where the extension's own keymap would
- *  be (Tiptap orders an extension's plugins after its keymap). */
-export function keysPlugin(editor: Editor, name: string, bindings: Partial<Record<KeyPath, () => boolean>>): Plugin {
+ *  be (Tiptap orders an extension's plugins after its keymap).
+ *
+ *  `builtIn` names, per path, the keys a keymap further down binds for
+ *  the same thing (Tiptap's own for a mark, which cannot be configured
+ *  away). While the path is on one of them nothing changes; once the
+ *  reader has moved the path to another key, a built-in key no binding
+ *  here has is taken and does nothing, or that keymap would still answer
+ *  it and the old key would go on working beside the new. */
+export function keysPlugin(editor: Editor, name: string, bindings: Partial<Record<KeyPath, () => boolean>>, builtIn: Partial<Record<KeyPath, readonly string[]>> = {}): Plugin {
     const entries = Object.entries(bindings) as [KeyPath, () => boolean][]
+    const own = Object.entries(builtIn) as [KeyPath, readonly string[]][]
     let made: { signature: string; handler: Handler } | null = null
     return new Plugin({
         key: new PluginKey(name),
@@ -218,6 +255,22 @@ export function keysPlugin(editor: Editor, name: string, bindings: Partial<Recor
             handleKeyDown(view, event) {
                 if (altGraph(event)) return false
                 const keys = entries.map(([path, run]): [string, () => boolean] => [keyFor(editor, path), run])
+                for (const [path, built] of own) {
+                    const now = keyFor(editor, path)
+                    if (built.includes(now)) continue
+                    for (const key of built) if (!keys.some(([binding]) => binding === key)) keys.push([key, () => true])
+                }
+                // A plugin standing ahead of other keymaps (one with
+                // `builtIn`) takes a key only with the Shift its binding
+                // names. prosemirror-keymap tries a Shift-held letter
+                // without its Shift too, which is right for one keymap
+                // and wrong for the first of several: `Mod-e` here took
+                // ⇧⌘E from the file tree's own keymap further down.
+                if (own.length) {
+                    const shifted = (binding: string) => /(^|-)Shift-/i.test(binding)
+                    for (let i = keys.length - 1; i >= 0; i--) if (shifted(keys[i][0]) !== event.shiftKey) keys.splice(i, 1)
+                    if (!keys.length) return false
+                }
                 const signature = keys.map(([binding]) => binding).join('\n')
                 if (made?.signature !== signature) made = { signature, handler: handlerFor(keys) }
                 return made.handler(view, event)

@@ -2082,6 +2082,57 @@ export const styleModule: StyleModule = new StyleModule({
         opacity: 0.4,
         cursor: 'default',
     },
+    // The key that does what the item does, at the item's end: quieter
+    // than the label and a size down, 24px clear of the longest label.
+    // (Pushed there by its own margin, as the switch and the check are:
+    // the label is the item's bare text.)
+    '.ezco-mde-context-menu-shortcut': {
+        flex: 'none',
+        'margin-left': 'auto',
+        'padding-left': '24px',
+        'font-size': '12px',
+        'white-space': 'nowrap',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    // A nested list behind the item: a chevron at its end, in the icons'
+    // box and weight.
+    '.ezco-mde-context-menu-chevron': {
+        flex: 'none',
+        display: 'inline-flex',
+        'align-items': 'center',
+        'margin-left': 'auto',
+        'padding-left': '16px',
+        // The chevron's own 16px box has air on its right: 4px back, so
+        // its point stands where a shortcut's last letter does.
+        'margin-right': '-4px',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-context-menu-chevron > svg': {
+        display: 'block',
+    },
+    '.ezco-mde-context-menu-item:focus .ezco-mde-context-menu-shortcut, .ezco-mde-context-menu-item:focus .ezco-mde-context-menu-chevron': {
+        color: 'var(--ezco-mde-accent-fg)',
+    },
+    '.ezco-mde-context-menu-item:focus .ezco-mde-context-menu-shortcut': {
+        opacity: 0.85,
+    },
+    // A submenu (ui/context-menu.ts): a menu of its own surface beside the
+    // item it hangs from, placed by script relative to its parent menu.
+    // The item stays marked while its submenu is open and the focus is in
+    // it: the menus' quiet row tint, the accent being the focused row's.
+    '.ezco-mde-context-menu:has(> .ezco-mde-context-submenu)': {
+        position: 'relative',
+    },
+    '.ezco-mde-context-submenu': {
+        position: 'absolute',
+        // Over the parent menu's own rows where the two overlap (a window
+        // too narrow for both).
+        'z-index': 1,
+        width: 'max-content',
+    },
+    '.ezco-mde-context-menu-item[aria-expanded="true"]:not(:focus)': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+    },
     '.ezco-mde-context-menu-item-icon > svg': {
         display: 'block',
     },

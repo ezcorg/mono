@@ -430,13 +430,38 @@ selection spanning blocks folds, or is commented on, together. The
 selection menu (the button at a selection's end, Tab outside a list, or
 ⇧F10 / the menu key anywhere there is a selection) is
 divided the same way: the text's (its marks, a link, clearing them), the
-block's (what it can become), the list's (its depth; with the selection
-in or over a nested list, or a list inside a quote or a callout, "Nested
-list to bullets / dashes / numbers / letters / tasks", which retypes that
+block's (what it can become: "Turn into heading", which opens Heading 1
+and Heading 2 in a nested list beside it, and Quote), the list's (its
+depth; with the selection in or over a nested list, or a list inside a
+quote or a callout, "Turn into list", whose nested list holds "Nested
+list to bullets / dashes / numbers / letters / tasks": each retypes that
 list alone, its parent and its own sub-lists kept (a selection from a
 parent's item to a later one retypes every nested list it covers); the palette's Commands
 list them too while the selection is in such a list), the rest (a footnote
 of it, a comment, a model's rewrite).
+
+The selection menu's rows (mission 10; of mission 9's proposal for it,
+these three things and not its bar nor its place: it is the same vertical
+list, opening where it did). Every row's icon is a line drawing of one
+family (`MENU_ICONS` in `ui/icons.ts`: one 16px box, one 1.5px stroke, the
+current colour), where letters and glyphs stood mixed. A row whose action
+has a key shows it at its end, muted: the key in effect for Bold, Italic,
+Strikethrough, Inline code and Comment (the settings `keys.bold`,
+`keys.italic`, `keys.strike`, `keys.code`, `keys.comment`, so a reader's own
+key is the one shown; ⌘B on a Mac, Ctrl+B elsewhere), and the keymap's own
+for Indent (Tab), Outdent (Shift+Tab) and the heading levels (⌥⌘1, ⌥⌘2);
+Link, Clear formatting, Quote and Footnote have no key and show none
+(Tiptap's ⇧⌘B for a quote is taken by its bold, so it is not offered).
+"Turn into heading" and "Turn into list" each fold their rows into a
+nested list beside the row (a `›` at its end): → or Enter opens it with
+its first row chosen, ← or Escape goes back to the row, ↑/↓ move within
+it, Enter runs; Escape at the top closes the menu with the selection
+kept. A press opens it at once, pointing at the row opens it after a
+short pause and leaving closes it after one. It stands to the menu's
+right, its first row level with its own, and to the left where the right
+has no room (a narrow window), always inside the window. Nested lists and
+shortcuts are the shared menu's (`ContextMenuItem.submenu`, `.shortcut`
+in `ui/context-menu.ts`); the block menu uses neither and is as it was.
 
 The outline lights the section being read as the note scrolls, and scrolls
 itself to keep that entry in view when it is longer than its column.
@@ -1010,7 +1035,8 @@ what the page sends, a slow peer made without loading the machine
   ⇧⌘P without telling the page, so there, and in Safari, the commands'
   key is ⌥⌘P / Ctrl+Alt+P. Every key here is a setting (`keys.palette`,
   `keys.commands`, `keys.blockMenu` for ⌘/, `keys.comment` for ⌥⌘M,
-  `keys.history` for ⌥⌘Y, the history panel), a
+  `keys.history` for ⌥⌘Y, the history panel; and the marks' keys,
+  `keys.bold`, `keys.italic`, `keys.strike`, `keys.code`), a
   ProseMirror key name (`Mod-Shift-p`) read at each press; a key the
   reader chose is used in every browser. The field's tooltip names the
   keys in effect.

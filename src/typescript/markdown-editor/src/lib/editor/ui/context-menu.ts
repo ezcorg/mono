@@ -12,9 +12,13 @@
  * - `focus()` puts focus on the first item; subsequent ArrowUp/Down
  *   moves focus through items with wraparound; Home/End jump to the
  *   ends; Enter/Space activates; Escape calls `onClose`.
+ * - An item may show the key that does the same at its end (`shortcut`),
+ *   and may open a nested list beside itself instead of acting
+ *   (`submenu`; "Submenus" below).
  * - The component owns its DOM; pass `el.dom` as the content of
  *   whatever popover host you're using (Tippy, native popover, etc.).
  */
+import { CHEVRON_RIGHT_ICON } from './icons'
 
 export interface ContextMenuItem {
     label: string
@@ -26,7 +30,15 @@ export interface ContextMenuItem {
     /** One of a set of choices (a callout's kind): the chosen one has a
      *  check at its end (`role="menuitemradio"`); `onSelect` chooses it. */
     selected?: boolean
-    onSelect: () => void
+    /** The key that does what the item does, as a person reads it
+     *  (`keyLabel` of the binding in effect), shown muted at the item's
+     *  end. The menu only shows it: the key is bound elsewhere. */
+    shortcut?: string
+    /** A nested list: the item opens it beside itself (a `›` at its end)
+     *  and does nothing else; its own `onSelect` is never called. */
+    submenu?: ContextMenuEntry[]
+    /** What the item does. Not needed by an item that opens a `submenu`. */
+    onSelect?: () => void
 }
 
 /** A line between groups of items. */
@@ -74,16 +86,37 @@ export interface ContextMenuOptions {
     onClose?: (reason: ContextMenuCloseReason) => void
 }
 
+/** How long the pointer rests on an item before its submenu opens, and
+ *  how long after it has left before the submenu closes: long enough to
+ *  cross the rows between without opening each, and to travel from the
+ *  item to its submenu without losing it. */
+const SUBMENU_OPEN_DELAY = 150
+const SUBMENU_CLOSE_DELAY = 250
+/** The space between a menu and its submenu, and how far inside the
+ *  window a submenu is kept (the popovers' own 8px, ui/popover.ts). */
+const SUBMENU_GAP = 4
+const SUBMENU_PADDING = 8
+
 export class ContextMenu {
     public readonly dom: HTMLDivElement
     private readonly options: ContextMenuOptions
+    private readonly items: ContextMenuItem[] = []
     private readonly itemButtons: HTMLButtonElement[] = []
     private focusedIndex = 0
     private readonly onKeyDown: (e: KeyboardEvent) => void
     private docListenerAttached = false
+    /** The menu this one is the submenu of, if any. */
+    private readonly parent: ContextMenu | null
+    /** The submenu standing open, and the item it belongs to. */
+    private sub: { index: number; menu: ContextMenu } | null = null
+    /** The item the pointer last moved onto and has not left (-1: none). */
+    private pointedAt = -1
+    private openTimer: ReturnType<typeof setTimeout> | null = null
+    private closeTimer: ReturnType<typeof setTimeout> | null = null
 
-    constructor(options: ContextMenuOptions) {
+    constructor(options: ContextMenuOptions, parent: ContextMenu | null = null) {
         this.options = options
+        this.parent = parent
         this.dom = this.buildDom()
         this.onKeyDown = (e) => this.handleKeyDown(e)
     }
@@ -119,6 +152,7 @@ export class ContextMenu {
 
     /** Detach the keydown listener. Call from the host's `onHide`. */
     disable(): void {
+        this.clearTimers()
         if (!this.docListenerAttached) return
         document.removeEventListener('keydown', this.onKeyDown, true)
         this.docListenerAttached = false
@@ -126,6 +160,8 @@ export class ContextMenu {
 
     destroy(): void {
         this.disable()
+        this.sub?.menu.destroy()
+        this.sub = null
         this.dom.remove()
     }
 
@@ -151,6 +187,7 @@ export class ContextMenu {
             }
             const item = entry
             const index = this.itemButtons.length
+            this.items.push(item)
             const btn = document.createElement('button')
             btn.type = 'button'
             btn.className = 'ezco-mde-context-menu-item'
@@ -190,13 +227,57 @@ export class ContextMenu {
                 check.textContent = '✓'
                 btn.appendChild(check)
             }
+            // The key that does the same, at the item's end. An element of
+            // its own (the label stays the item's only bare text), and
+            // part of the item's name for a screen reader, which reads
+            // "Bold, Ctrl+B" as a sighted reader does.
+            // TODO: `aria-keyshortcuts` instead, once a binding can be
+            // said in ARIA's form (`Control+B`, `Meta+B`): `shortcut` is
+            // the form a person reads (`⌘B`), which is not it.
+            if (item.shortcut) {
+                const key = document.createElement('span')
+                key.className = 'ezco-mde-context-menu-shortcut'
+                key.textContent = item.shortcut
+                btn.appendChild(key)
+            }
+            // A nested list behind the item: said to a screen reader, and
+            // drawn as a chevron at the item's end.
+            if (item.submenu) {
+                btn.setAttribute('aria-haspopup', 'menu')
+                btn.setAttribute('aria-expanded', 'false')
+                const chevron = document.createElement('span')
+                chevron.className = 'ezco-mde-context-menu-chevron'
+                chevron.setAttribute('aria-hidden', 'true')
+                chevron.innerHTML = CHEVRON_RIGHT_ICON
+                btn.appendChild(chevron)
+            }
 
             // macOS-style single highlight: pointing at a row *selects* it
             // (moves DOM focus to it) rather than lighting up a second row
             // via `:hover`. Keyboard nav then continues from the pointed-at
             // item, so there's only ever one highlighted row.
-            btn.addEventListener('mouseenter', () => {
-                if (!item.disabled) this.setFocus(index)
+            //
+            // Pointing also opens the item's submenu after a pause, and
+            // starts the pause after which another item's submenu closes.
+            //
+            // Pointing is the pointer *moving* onto the row (`mousemove`,
+            // once per visit), not the row arriving under a pointer at
+            // rest (`mouseenter` fires for that too): a submenu opened by
+            // → next to where the pointer happens to lie must not hand the
+            // focus to whichever of its rows landed under it.
+            btn.addEventListener('mousemove', () => {
+                if (item.disabled || this.pointedAt === index) return
+                this.pointedAt = index
+                this.setFocus(index)
+                if (item.submenu) this.openSoon(index)
+                else this.closeSoon()
+            })
+            // Leaving an item whose submenu is open, for anywhere but the
+            // submenu (entering it cancels this), closes it after the pause.
+            btn.addEventListener('mouseleave', () => {
+                if (this.pointedAt === index) this.pointedAt = -1
+                this.cancelOpen()
+                if (this.sub?.index === index) this.closeSoon()
             })
 
             // Prevent the parent editor from receiving the mousedown and
@@ -206,48 +287,242 @@ export class ContextMenu {
             btn.addEventListener('click', (e) => {
                 e.preventDefault()
                 if (item.disabled) return
-                item.onSelect()
+                // A press opens a submenu at once. The focus stays on the
+                // item pressed (the pointer is on it): nothing in the
+                // submenu is chosen until pointed at or arrowed to.
+                if (item.submenu) {
+                    this.openSubmenu(index)
+                    return
+                }
+                item.onSelect?.()
             })
 
             this.itemButtons.push(btn)
             root.appendChild(btn)
         })
 
+        // The pointer inside a submenu keeps it open: the pause its
+        // parent started when the pointer left the item is called off.
+        // Leaving the submenu (for anything but its item, whose own
+        // `mouseenter` calls it off again) starts it.
+        if (this.parent) {
+            root.addEventListener('mouseenter', () => this.parent?.cancelClose())
+            root.addEventListener('mouseleave', () => this.parent?.closeSoon())
+        }
+
         return root
     }
 
+    // ==========================================================================
+    // Submenus
+    // ==========================================================================
+    //
+    // An item with a `submenu` opens a nested list beside itself: another
+    // `ContextMenu`, made when it opens and destroyed when it closes, its
+    // element a child of this menu's (so a press in it is a press inside
+    // the popover, and it goes when the menu goes), placed by hand.
+    //
+    // Keys: → or Enter (or Space) on the item opens it with its first item
+    // focused; ← or Escape in it goes back to the item; ↑/↓, Home/End and
+    // Enter work in it as in any menu. Only the outermost menu listens for
+    // keys: it hands each key to the innermost submenu holding the focus.
+    //
+    // Pointer: a press opens it at once, pointing opens it after a short
+    // pause, and leaving the item or the submenu (for anywhere but the
+    // other) closes it after one. The item stays marked while its submenu
+    // is open (`aria-expanded`, styles.ts), the one accented row being
+    // wherever the focus is.
+
+    /** Open the submenu of the item at `index`, closing any other; with
+     *  `focus`, its first item takes the focus (the keys' way in). */
+    private openSubmenu(index: number, focus = false): void {
+        this.clearTimers()
+        const item = this.items[index]
+        if (!item?.submenu || item.disabled) return
+        if (this.sub?.index !== index) {
+            this.closeSubmenu()
+            const menu = new ContextMenu(
+                {
+                    items: item.submenu,
+                    className: 'ezco-mde-context-submenu',
+                    // Escape in the submenu steps back to its item; Tab
+                    // closes the whole menu, as it does at the top.
+                    onClose: (reason) => {
+                        if (reason === 'tab') this.options.onClose?.('tab')
+                        else this.closeSubmenu(true)
+                    },
+                },
+                this,
+            )
+            menu.dom.setAttribute('aria-label', item.label)
+            this.dom.appendChild(menu.dom)
+            this.sub = { index, menu }
+            this.itemButtons[index].setAttribute('aria-expanded', 'true')
+            this.placeSubmenu()
+        }
+        if (focus) this.sub?.menu.focus()
+    }
+
+    /** Close the open submenu (and its own); with `refocus`, or when the
+     *  focus was inside it, the focus goes back to its item. */
+    private closeSubmenu(refocus = false): void {
+        this.clearTimers()
+        const sub = this.sub
+        if (!sub) return
+        const held = sub.menu.dom.contains(document.activeElement)
+        this.sub = null
+        sub.menu.destroy()
+        this.itemButtons[sub.index]?.setAttribute('aria-expanded', 'false')
+        if (refocus || held) this.setFocus(sub.index)
+    }
+
+    /**
+     * Stand the open submenu beside its item: to the menu's right, its
+     * first item level with the item; to the left when the right has no
+     * room (a menu by the window's edge, a narrow window); and never past
+     * the window's edges, 8px inside them. Coordinates are worked out in
+     * the window's and written relative to this menu, which is the
+     * submenu's containing block (`position: relative`, styles.ts): the
+     * popover holding the menu is moved by a transform, so `fixed` would
+     * not be the window's.
+     */
+    private placeSubmenu(): void {
+        const sub = this.sub
+        if (!sub) return
+        const el = sub.menu.dom
+        const menu = this.dom.getBoundingClientRect()
+        const item = this.itemButtons[sub.index].getBoundingClientRect()
+        const size = el.getBoundingClientRect()
+        const width = document.documentElement.clientWidth
+        const height = document.documentElement.clientHeight
+
+        let side: 'right' | 'left' = 'right'
+        let left = menu.right + SUBMENU_GAP
+        if (left + size.width > width - SUBMENU_PADDING) {
+            const other = menu.left - SUBMENU_GAP - size.width
+            if (other >= SUBMENU_PADDING) {
+                side = 'left'
+                left = other
+            } else {
+                // No room on either side (a window narrower than the two
+                // lists): the roomier one, held inside the window. It
+                // then lies over part of its parent.
+                side = menu.left > width - menu.right ? 'left' : 'right'
+                left = side === 'left' ? SUBMENU_PADDING : Math.max(SUBMENU_PADDING, width - SUBMENU_PADDING - size.width)
+            }
+        }
+        // Its first item level with the item it hangs from: up by its own
+        // inset (border and padding), which is this menu's too.
+        const first = el.querySelector('.ezco-mde-context-menu-item')?.getBoundingClientRect()
+        const inset = first ? first.top - size.top : 0
+        let top = item.top - inset
+        top = Math.max(SUBMENU_PADDING, Math.min(top, height - SUBMENU_PADDING - size.height))
+
+        // Relative to this menu's padding box (inside its border).
+        el.style.left = `${(left - menu.left - this.dom.clientLeft).toFixed(2)}px`
+        el.style.top = `${(top - menu.top - this.dom.clientTop).toFixed(2)}px`
+        el.dataset.side = side
+    }
+
+    private openSoon(index: number): void {
+        this.cancelClose()
+        if (this.sub?.index === index) return
+        this.cancelOpen()
+        this.openTimer = setTimeout(() => {
+            this.openTimer = null
+            this.openSubmenu(index)
+        }, SUBMENU_OPEN_DELAY)
+    }
+
+    private closeSoon(): void {
+        this.cancelOpen()
+        if (!this.sub || this.closeTimer) return
+        this.closeTimer = setTimeout(() => {
+            this.closeTimer = null
+            this.closeSubmenu()
+        }, SUBMENU_CLOSE_DELAY)
+    }
+
+    private cancelOpen(): void {
+        if (this.openTimer) clearTimeout(this.openTimer)
+        this.openTimer = null
+    }
+
+    private cancelClose(): void {
+        if (this.closeTimer) clearTimeout(this.closeTimer)
+        this.closeTimer = null
+    }
+
+    private clearTimers(): void {
+        this.cancelOpen()
+        this.cancelClose()
+    }
+
     private handleKeyDown(e: KeyboardEvent): void {
+        // A submenu holding the focus takes the key (and hands it on to
+        // its own, if that holds it).
+        if (this.sub?.menu.dom.contains(document.activeElement)) {
+            this.sub.menu.handleKeyDown(e)
+            return
+        }
+        const focused = this.items[this.focusedIndex]
         switch (e.key) {
             case 'ArrowDown':
                 e.preventDefault()
                 e.stopPropagation()
+                this.closeSubmenu()
                 this.moveFocus(1)
                 break
             case 'ArrowUp':
                 e.preventDefault()
                 e.stopPropagation()
+                this.closeSubmenu()
                 this.moveFocus(-1)
+                break
+            case 'ArrowRight':
+                // Into the item's submenu, its first item focused.
+                if (focused?.submenu && document.activeElement === this.itemButtons[this.focusedIndex]) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    this.openSubmenu(this.focusedIndex, true)
+                }
+                break
+            case 'ArrowLeft':
+                // Back to the item this submenu hangs from.
+                if (this.parent) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    this.parent.closeSubmenu(true)
+                }
                 break
             case 'Home':
                 e.preventDefault()
                 e.stopPropagation()
+                this.closeSubmenu()
                 this.setFocus(this.firstEnabledIndex())
                 break
             case 'End':
                 e.preventDefault()
                 e.stopPropagation()
+                this.closeSubmenu()
                 this.setFocus(this.lastEnabledIndex())
                 break
             case 'Enter':
             case ' ':
                 e.preventDefault()
                 e.stopPropagation()
-                this.itemButtons[this.focusedIndex]?.click()
+                // The keys' way into a submenu: its first item focused
+                // (a press leaves the focus on the item pressed).
+                if (focused?.submenu) this.openSubmenu(this.focusedIndex, true)
+                else this.itemButtons[this.focusedIndex]?.click()
                 break
             case 'Escape':
                 e.preventDefault()
                 e.stopPropagation()
-                this.options.onClose?.('escape')
+                // A submenu standing open without the focus (opened by the
+                // pointer) goes first: Escape steps back one list at a time.
+                if (this.sub) this.closeSubmenu(true)
+                else this.options.onClose?.('escape')
                 break
             case 'Tab':
                 // Close on Tab so focus returns to the page rather than

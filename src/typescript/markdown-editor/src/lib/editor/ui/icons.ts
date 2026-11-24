@@ -12,6 +12,9 @@ export const stroke = 'fill="none" stroke="currentColor" stroke-width="1.5" stro
 export const CLOSE_ICON = svg(`<path ${stroke} stroke-width="1.6" d="M4 4l8 8M12 4l-8 8"/>`)
 /** A document. */
 export const FILE_ICON = svg(`<path ${stroke} d="M4 2.5h5l3 3v8H4zM9 2.5v3h3"/><path ${stroke} d="M6 8.5h4M6 11h4"/>`)
+/** A chevron pointing right: a nested list behind a menu's item, in the
+ *  menus' 16px box (below). */
+export const CHEVRON_RIGHT_ICON = `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path ${stroke} d="M6 3.5 10.5 8 6 12.5"/></svg>`
 /** A chevron pointing down: a menu behind the control. */
 export const CHEVRON_DOWN_ICON = svg(`<path ${stroke} stroke-width="1.6" d="M4 6.5 8 10.5l4-4"/>`)
 /** A face: reactions, and the way to more of them. */
@@ -24,10 +27,12 @@ export const SEND_ICON = svg(`<path ${stroke} d="M8 12.5v-9M4 7.5l4-4 4 4"/>`)
 export const CHECK_ICON = svg(`<path ${stroke} stroke-width="1.7" d="M3.5 8.5 6.5 11.5 12.5 4.5"/>`)
 /** A pushpin: put something back where it stood (a link's card into the note). */
 export const PIN_ICON = svg(`<path ${stroke} d="M6 2.5h4M7 2.5v4l-2.5 2.5h7L9 6.5v-4M8 9v4.5"/>`)
-/** Two links of a chain: a link (the selection menu's Link). */
-export const LINK_ICON = svg(`<path ${stroke} d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.3-2.3a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.2 9.1a2.6 2.6 0 0 0 3.7 3.7l.9-.9"/>`)
+/** Two links of a chain: a link. */
+const LINK_BODY = `<path ${stroke} d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.3-2.3a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.2 9.1a2.6 2.6 0 0 0 3.7 3.7l.9-.9"/>`
+export const LINK_ICON = svg(LINK_BODY)
 /** A speech bubble: a comment (the comment mark's shape, outlined). */
-export const COMMENT_ICON = svg(`<path ${stroke} d="M2.5 3h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H8l-3.5 2.75V11.5h-2a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/>`)
+const COMMENT_BODY = `<path ${stroke} d="M2.5 3h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H8l-3.5 2.75V11.5h-2a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/>`
+export const COMMENT_ICON = svg(COMMENT_BODY)
 /** A framed picture: an image. */
 export const IMAGE_ICON = svg(`<rect x="2" y="3" width="12" height="10" rx="1.5" ${stroke}/><circle cx="6" cy="6.5" r="1.2" fill="currentColor"/><path ${stroke} d="m2.5 11.5 3.5-3 2.5 2 2-1.5 3 2.5"/>`)
 /** A screen with a play mark: a player (put back into the note). */
@@ -44,3 +49,71 @@ export const SIDE_PANEL_ICON = svg(`<path class="fill" fill="currentColor" strok
 export const PENCIL_ICON = svg(`<path ${stroke} d="M3 13l.7-2.7 7.2-7.2a1.41 1.41 0 0 1 2 2L5.7 12.3 3 13zM9.6 4.4l2 2"/>`)
 /** A plus: another one (the doodle's "another colour"). */
 export const PLUS_ICON = svg(`<path ${stroke} d="M8 3.5v9M3.5 8h9"/>`)
+
+// ==============================================================================
+// The selection menu's icons (mission 10, item 6b)
+// ==============================================================================
+//
+// One family for a menu's icon column, where letters ("B", "I", "H1",
+// "1.", "a."), font glyphs and marks stood mixed: every icon a line
+// drawing in one 16px box, drawn at 1:1 (a unit is a pixel) with the one
+// `stroke` above (1.5px, round ends and joins) in the current colour, so
+// the column has one weight and the focused row's icons turn with its
+// text. A dot (a bullet, a letter's bowl) is a filled circle or a small
+// stroked one; nothing is text, so nothing depends on a face.
+//
+// TODO: the block menu, the comment menus and the file tree's row menu
+// still pass characters for most of their rows (`ContextMenuItem.icon`
+// takes either). Mission 10 asked for the selection menu alone.
+
+/** An icon of the menus' family: the 16-unit box at 16px. */
+const menu = (body: string) => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">${body}</svg>`
+const line = (d: string) => `<path ${stroke} d="${d}"/>`
+const dot = (cx: number, cy: number, r = 0.9) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="currentColor"/>`
+/** The three lines of a list's text, right of its markers. */
+const LIST_LINES = line('M7 4h6.5M7 8h6.5M7 12h6.5')
+/** The same lines, shorter, where the marker before them is a letter or a
+ *  figure and needs the room. */
+const LIST_LINES_SHORT = line('M9.5 4h4M9.5 8h4M9.5 12h4')
+
+export const MENU_ICONS = {
+    /** A capital B. */
+    bold: menu(line('M4.5 3h4a2.5 2.5 0 0 1 0 5h-4zM4.5 8h4.75a2.5 2.5 0 0 1 0 5H4.5z')),
+    /** A slanted stem with its serifs. */
+    italic: menu(line('M6.5 3h5M4.5 13h5M9.5 3l-3 10')),
+    /** An S struck through. */
+    strike: menu(line('M11 3.5H6.75a2.25 2.25 0 0 0-2.1 3M9.25 8a2.5 2.5 0 0 1 0 5H4.5M2.5 8h11')),
+    /** Angle brackets: code in the line. */
+    code: menu(line('M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5')),
+    link: menu(LINK_BODY),
+    /** A T crossed out at its foot: the marks taken off. */
+    clear: menu(line('M3 3.5h8.5M7.25 3.5 5.5 12.5M10 9.5l3.5 3.5M13.5 9.5 10 13')),
+    /** A capital H: a heading of some level. */
+    heading: menu(line('M4 3v10M12 3v10M4 8h8')),
+    /** H and a 1. */
+    heading1: menu(line('M2.5 3.5v9M8.5 3.5v9M2.5 8h6M11.5 8.25l2-1.5v5.75')),
+    /** H and a 2. */
+    heading2: menu(line('M2.5 3.5v9M8.5 3.5v9M2.5 8h6M14 12.5h-3c0-2.7 3-2 3-4.2 0-1-1.5-1.7-3-.8')),
+    /** A rule down the side of some lines: a quote. */
+    quote: menu(line('M3 3v10M6.5 5h7M6.5 8h7M6.5 11h4.5')),
+    /** Lines, the middle one pushed in by an arrow. */
+    indent: menu(line('M2.5 3.5h11M8 8h5.5M2.5 12.5h11M2.5 6l2 2-2 2')),
+    /** Lines, the middle one pulled out. */
+    outdent: menu(line('M2.5 3.5h11M8 8h5.5M2.5 12.5h11M4.5 6l-2 2 2 2')),
+    /** A list of some kind (the row that folds the kinds): bullets. */
+    list: menu(dot(3.25, 4) + dot(3.25, 8) + dot(3.25, 12) + LIST_LINES),
+    bullets: menu(dot(3.25, 4) + dot(3.25, 8) + dot(3.25, 12) + LIST_LINES),
+    dashes: menu(line('M2.25 4h2M2.25 8h2M2.25 12h2') + LIST_LINES),
+    /** A 1 standing before the lines. One marker, drawn large: a 1 and a
+     *  2 small enough for a line each are two blots at this size. */
+    numbers: menu(line('M2.75 6 4.75 4.5v7') + LIST_LINES_SHORT),
+    /** An a standing before the lines, as the 1 does. */
+    letters: menu(`<circle cx="4.25" cy="8.75" r="2.5" ${stroke}/>` + line('M6.75 5.25v6.5') + LIST_LINES_SHORT),
+    /** A ticked box. */
+    tasks: menu(`<rect x="2.5" y="2.5" width="11" height="11" rx="2.5" ${stroke}/>` + line('M5.5 8.2l1.8 1.8 3.4-3.8')),
+    /** A letter with a raised 1 after it. */
+    footnote: menu(line('M2.5 13 5.75 5 9 13M3.75 10.25h4M11.5 3.5l1.75-1.25V7')),
+    comment: menu(COMMENT_BODY),
+    /** A four-pointed star: a model's rewrite. */
+    spark: menu(line('M8 2.5 9.4 6.6 13.5 8 9.4 9.4 8 13.5 6.6 9.4 2.5 8 6.6 6.6z')),
+} as const

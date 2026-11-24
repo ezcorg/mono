@@ -139,6 +139,16 @@ ProseMirror key name: modifiers `Mod` (⌘ on a Mac, Ctrl elsewhere),
 character or a key's name, `F1`); empty for none. The schema checks the
 form; the toolbar refuses one it cannot read.
 
+The marks' keys are settings too (mission 10): `keys.bold` (`Mod-b`),
+`keys.italic` (`Mod-i`), `keys.strike` (`Mod-Shift-s`) and `keys.code`
+(`Mod-e`), Tiptap's own defaults, so that the key the selection menu shows
+beside a mark is the key in effect. They are bound by `MarkKeys`
+(`extensions/mark-keys.ts`) ahead of the marks' own keymaps; once a key is
+moved, its default is taken there and does nothing (`keysPlugin`'s
+`builtIn`), since Tiptap's binding cannot be turned off and the browser
+would otherwise make an editable's selection bold itself. A heading's, a
+quote's and the lists' keys are still fixed (`FIXED_KEYS` in `keys.ts`).
+
 The defaults depend on the browser where a browser keeps a key: Firefox
 (and Zen, which says Firefox in its user agent) opens a private window on
 ⇧⌘P and never lets the page see it, so where `navigator.userAgent` says

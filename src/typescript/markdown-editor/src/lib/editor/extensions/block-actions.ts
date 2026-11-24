@@ -512,15 +512,18 @@ function nestedListsOfSelection(editor: Editor): { pos: number; node: PMNode }[]
     return covered
 }
 
+/** A kind of list, by its markers: what a menu draws its icon from. */
+export type ListKind = 'bullets' | 'dashes' | 'numbers' | 'letters' | 'tasks'
+
 /** The kinds a nested list may be turned into, less its own. */
-function listKinds(node: PMNode): Array<{ label: string; icon: string; type: ListTypeName; attrs: Record<string, unknown> }> {
+function listKinds(node: PMNode): Array<{ label: string; icon: string; kind: ListKind; type: ListTypeName; attrs: Record<string, unknown> }> {
     const attrs = node.attrs as { marker?: string; type?: string | null }
     const kinds = [
-        { label: 'Nested list to bullets', icon: '•', type: 'bulletList' as const, attrs: { marker: 'bullet' }, is: node.type.name === 'bulletList' && attrs.marker !== 'dash' },
-        { label: 'Nested list to dashes', icon: '–', type: 'bulletList' as const, attrs: { marker: 'dash' }, is: node.type.name === 'bulletList' && attrs.marker === 'dash' },
-        { label: 'Nested list to numbers', icon: '1.', type: 'orderedList' as const, attrs: {}, is: node.type.name === 'orderedList' && attrs.type !== 'a' && attrs.type !== 'A' },
-        { label: 'Nested list to letters', icon: 'a.', type: 'orderedList' as const, attrs: { type: 'a' }, is: node.type.name === 'orderedList' && (attrs.type === 'a' || attrs.type === 'A') },
-        { label: 'Nested list to tasks', icon: '☐', type: 'taskList' as const, attrs: {}, is: node.type.name === 'taskList' },
+        { label: 'Nested list to bullets', icon: '•', kind: 'bullets' as const, type: 'bulletList' as const, attrs: { marker: 'bullet' }, is: node.type.name === 'bulletList' && attrs.marker !== 'dash' },
+        { label: 'Nested list to dashes', icon: '–', kind: 'dashes' as const, type: 'bulletList' as const, attrs: { marker: 'dash' }, is: node.type.name === 'bulletList' && attrs.marker === 'dash' },
+        { label: 'Nested list to numbers', icon: '1.', kind: 'numbers' as const, type: 'orderedList' as const, attrs: {}, is: node.type.name === 'orderedList' && attrs.type !== 'a' && attrs.type !== 'A' },
+        { label: 'Nested list to letters', icon: 'a.', kind: 'letters' as const, type: 'orderedList' as const, attrs: { type: 'a' }, is: node.type.name === 'orderedList' && (attrs.type === 'a' || attrs.type === 'A') },
+        { label: 'Nested list to tasks', icon: '☐', kind: 'tasks' as const, type: 'taskList' as const, attrs: {}, is: node.type.name === 'taskList' },
     ]
     return kinds.filter((k) => !k.is)
 }
@@ -528,7 +531,7 @@ function listKinds(node: PMNode): Array<{ label: string; icon: string; type: Lis
 /** What the selection menu offers for the nested list the selection is in
  *  or over (none when it is in none): the other kinds, each found again at
  *  the press (the menu may stand a while). */
-export function nestedListActions(editor: Editor): Array<{ label: string; icon: string; run: (editor: Editor) => void }> {
+export function nestedListActions(editor: Editor): Array<{ label: string; icon: string; kind: ListKind; run: (editor: Editor) => void }> {
     const lists = nestedListsOfSelection(editor)
     if (!lists.length) return []
     // The kinds none of them already is (over two of one kind, not that).
@@ -536,6 +539,9 @@ export function nestedListActions(editor: Editor): Array<{ label: string; icon: 
     return listKinds(lists[0].node).filter((kind) => offered.has(kind.label)).map((kind) => ({
         label: kind.label,
         icon: kind.icon,
+        // The kind by name, for a menu that draws its own icon for it
+        // (the selection menu's family; `icon` is the character).
+        kind: kind.kind,
         run: (editor: Editor) => {
             // Found again at the press, and converted from the last back,
             // so each one's position holds while the ones after it change.

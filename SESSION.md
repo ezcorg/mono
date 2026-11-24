@@ -2982,3 +2982,28 @@ Store busy (`store-busy`), found while fixing:
   a Tab stop per radio, not one stop with the arrows moving inside, as
   the ARIA pattern has it. Left so: the item asks that Tab reach every
   tool.
+- ⇧⌘B never makes a quote: Tiptap's blockquote binds `Mod-Shift-b`, but
+  its bold also binds `Mod-B` (for Caps Lock), and prosemirror-keymap
+  tries a Shift-held letter without its Shift, so bold's keymap (earlier
+  in the order) takes it and the selection goes bold. So the selection
+  menu shows no key for Quote (`FIXED_KEYS` in keys.ts;
+  selection-menu.test.ts presses it). Making the quote's key a setting
+  bound ahead of the marks (as `MarkKeys` binds them) would fix it.
+- The marks' keys with Caps Lock on: a reader's own `keys.bold` (say
+  `Mod-j`) is not matched with Caps Lock held (the key arrives as `J`);
+  Tiptap's own `Mod-B` covered that for the default only. The other
+  `keys.*` have the same gap.
+- A menu row arriving under a pointer at rest took the focus
+  (`mouseenter` fires for it): a menu opened by ⇧F10 where the pointer
+  lay started on the wrong row. Rows now take the focus on `mousemove`
+  (ui/context-menu.ts); the suggestion menus (`ui/suggestion-menu.ts`)
+  and the toolbar's list were not looked at for the same.
+- The block menu, the comment menus and the file tree's row menu still
+  pass characters for their rows' icons ("H1", "•", "✕", "❝"): the drawn
+  family (`MENU_ICONS`) is the selection menu's alone, as asked.
+- `codeblock-shadow.test.ts`, "keeps the fence's code when its stand-in's
+  write fails once / always": both fail on the base
+  (`agent/icanhaz-2026-11-13` at 8b29074c, run alone): the stand-in is
+  not written again after the failed write (the store never takes the
+  save; `failed` stays 1). Not this item's; `pnpm test:run` stops before
+  its node suite because of them (`&&`).

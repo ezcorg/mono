@@ -282,7 +282,7 @@ function openPane(editor: Editor, anchor: HTMLElement, onClose: (chosen: boolean
     const close = () => popup?.hide()
     const menu = new ContextMenu({
         className: 'ezco-mde-live-pane',
-        items: items.map((item) => (isItem(item) ? { ...item, onSelect: () => { chosen = true; close(); item.onSelect() } } : item)),
+        items: items.map((item) => (isItem(item) ? { ...item, onSelect: () => { chosen = true; close(); item.onSelect?.() } } : item)),
         onClose: close,
     })
     menu.dom.prepend(info)

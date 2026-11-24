@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { AnyExtension, Editor, EditorOptions, Extension } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
+import { MarkKeys } from './extensions/mark-keys';
 import { TableKit } from '@tiptap/extension-table'
 import { MarkdownTable, MarkdownTableRow } from './extensions/table'
 import { Markdown, MarkdownStorage } from 'tiptap-markdown';
@@ -564,6 +565,8 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
             // (WebKit's smart dashes, autocorrect) and spellcheck to.
             code: { HTMLAttributes: { spellcheck: 'false', autocorrect: 'off' } },
         }),
+        // The marks' keys, read from the settings at each press (`keys.bold`…).
+        MarkKeys,
         Paragraph,
         ExtendedHorizontalRule,
         BulletList,

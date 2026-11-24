@@ -263,15 +263,20 @@ export const scenarios = [
             const menu = page.locator('.ezco-mde-selection-menu').last()
             await menu.waitFor({ timeout: 3000 })
             await stillOf(page, '.ezco-mde-selection-menu')
+            // One row folds the kinds (m10 item 6b): "Turn into list",
+            // its nested list opened by → with the keys.
+            const focusedLabel = () => page.evaluate(() => [...(document.activeElement?.childNodes ?? [])].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(''))
             const labels = await menu.evaluate(itemLabels)
-            t.eq(labels.filter((l) => l.startsWith('Nested list to')), ['Nested list to bullets', 'Nested list to dashes', 'Nested list to letters', 'Nested list to tasks'], 'the nested list’s kinds, less its own')
+            t.eq(labels.filter((l) => l.startsWith('Nested list to')), [], 'no kind is a row of the menu itself')
+            t.eq(labels.filter((l) => l === 'Turn into list').length, 1, 'one row for the nested list’s kinds')
+            for (let i = 0; i < 20 && (await focusedLabel()) !== 'Turn into list'; i++) await page.keyboard.press('ArrowDown')
+            await page.keyboard.press('ArrowRight')
+            const kinds = page.locator('.ezco-mde-selection-menu .ezco-mde-context-submenu')
+            await kinds.waitFor({ timeout: 3000 })
+            t.eq(await kinds.evaluate(itemLabels), ['Nested list to bullets', 'Nested list to dashes', 'Nested list to letters', 'Nested list to tasks'], 'the nested list’s kinds, less its own')
             await t.shot(page, 'menu')
             t.step('to tasks, by the keyboard')
-            for (let i = 0; i < 20; i++) {
-                const focused = await page.evaluate(() => [...(document.activeElement?.childNodes ?? [])].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(''))
-                if (focused === 'Nested list to tasks') break
-                await page.keyboard.press('ArrowDown')
-            }
+            for (let i = 0; i < 20 && (await focusedLabel()) !== 'Nested list to tasks'; i++) await page.keyboard.press('ArrowDown')
             await page.keyboard.press('Enter')
             await waitFor(page, () => page.evaluate(() => !document.querySelector('.ezco-mde-selection-menu')), 3000, 'the menu to close')
             await idle(page)

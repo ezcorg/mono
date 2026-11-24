@@ -240,7 +240,7 @@ function openMenu(anchor: HTMLElement, items: ContextMenuEntry[], onClose: () =>
                       ...item,
                       onSelect: () => {
                           close()
-                          item.onSelect()
+                          item.onSelect?.()
                       },
                   }
                 : item,

@@ -158,6 +158,11 @@ export const EditorSettingsSchema = z.object({
             previousPane: key('keys.previousPane', 'In a workspace: the focus to the pane before.'),
             sidePanel: key('keys.sidePanel', 'Shows the side panel beside the note, or hides it.'),
             settings: key('keys.settings', 'Opens the settings page (in a tab, where there are tabs).'),
+
+            bold: key('keys.bold', 'Makes the selection bold, or takes the bold off it. The selection menu shows this key beside Bold.'),
+            italic: key('keys.italic', 'Makes the selection italic, or takes the italic off it.'),
+            strike: key('keys.strike', 'Strikes the selection through, or takes the strike off it.'),
+            code: key('keys.code', 'Makes the selection inline code, or plain text again.'),
         })
         .meta({ title: 'Keys' }),
 })
