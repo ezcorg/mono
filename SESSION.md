@@ -3205,3 +3205,20 @@ Store busy (`store-busy`), found while fixing:
   keeps its history.") has under 28px to spare on its one line, so in
   `2-edit-*` its last word is on a second line beside Save: the one
   place an edit's text does not wrap as the comment did.
+- A held key in a vitest browser test: `userEvent.keyboard('{Backspace>8/}')`
+  is eight `keyboard.down` with no release, which Chromium delivers as
+  trusted keydowns with `repeat` set on all but the first. Two calls
+  with `{Backspace>}` are not a hold: the driver releases a key that is
+  down before pressing it again (`@vitest/browser-playwright`,
+  `keyboardImplementation`), so the second is a press of its own. The
+  driver's repeats arrive back to back, faster than a frame: what a
+  repeat does after a focus change that lands a frame later (the note
+  taking the focus from a closed composer) is not reached by them.
+- In a composer (and the note) a list marker becomes its block only
+  once a character follows it: "- " alone stays a paragraph reading
+  "- ", "- a" is a bullet. An empty bullet is reached by typing a
+  character and taking it back. "# " alone does make a heading.
+- Taking a marker back in a composer leaves two blank paragraphs (the
+  item's line and the trailing line the editor keeps after a list or a
+  heading): the field is two lines tall with no placeholder until the
+  next Backspace clears them.
