@@ -1211,7 +1211,8 @@ demo. So, for any change that shows:
   (the disc grew to 24px on hover). It is `position: absolute` in each
   composer; what keeps text from under it is `p:last-child::after` in
   the composer's text: a word joiner (U+2060) in an inline box with 28px
-  of padding, so the room cannot be broken from the last word and the
+  of padding at its *end* (at its start Firefox breaks the line at the
+  box's edge), so the room cannot be broken from the last word and the
   word comes down with it (an inline-block wrapped alone and left the
   button a line to itself). None for an empty last paragraph (its
   trailing `<br>` would put the room on a second line). A test that asks where a composer's text is measures its

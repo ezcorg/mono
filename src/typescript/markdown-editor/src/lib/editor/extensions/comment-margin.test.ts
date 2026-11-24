@@ -1888,7 +1888,7 @@ describe('The composers (mission 10, item 2)', () => {
     /** The lines `el`'s text is laid out in: each line's left and right
      *  edge, top to bottom (a Range's rects, grouped by their tops). */
     const linesOf = (el: HTMLElement) => {
-        const rows: { top: number; left: number; right: number }[] = []
+        const rows: { top: number; bottom: number; left: number; right: number }[] = []
         // (Text node by text node: a range over the element also gives
         // the boxes of the blocks it holds whole.)
         const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
@@ -1901,7 +1901,7 @@ describe('The composers (mission 10, item 2)', () => {
                 if (row) {
                     row.left = Math.min(row.left, r.left)
                     row.right = Math.max(row.right, r.right)
-                } else rows.push({ top: r.top, left: r.left, right: r.right })
+                } else rows.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right })
             }
         }
         return rows.sort((a, b) => a.top - b.top)
@@ -2452,15 +2452,19 @@ describe('The composers (mission 10, item 2)', () => {
         const disc = discOf(save)
         expect(disc.left).toBeGreaterThanOrEqual(f.left)
         expect(disc.top).toBeGreaterThanOrEqual(f.top)
-        const inset = { right: f.right - 1 - disc.right, bottom: f.bottom - 1 - disc.bottom }
+        // (To a hundredth of a pixel: Firefox lays the field out a hair
+        // off the whole pixel.)
+        const px = (n: number) => Math.round(n * 100) / 100
+        const inset = { right: px(f.right - 1 - disc.right), bottom: px(f.bottom - 1 - disc.bottom) }
         expect(inset).toEqual({ right: 5, bottom: 5 })
         // No line of the text runs under it, and it has no line to
         // itself: the text's last line is beside it.
-        const lineHeight = parseFloat(getComputedStyle(composerIn(message())!).lineHeight)
-        const besideLast = (rows: { top: number; right: number }[], button: HTMLElement) => {
+        // (A line's middle is its glyphs' box's: the engines differ in
+        // where a text's rect starts within its line.)
+        const besideLast = (rows: { top: number; bottom: number; right: number }[], button: HTMLElement) => {
             const last = rows[rows.length - 1]
             const d = discOf(button)
-            return last.right <= button.getBoundingClientRect().left && Math.abs((d.top + d.bottom) / 2 - (last.top + lineHeight / 2)) <= 1.5
+            return last.right <= button.getBoundingClientRect().left && Math.abs((d.top + d.bottom) / 2 - (last.top + last.bottom) / 2) <= 2
         }
         expect(besideLast(after, save)).toBe(true)
         // A text of one line: Save beside it, on its line, the field one
@@ -2471,9 +2475,9 @@ describe('The composers (mission 10, item 2)', () => {
         const one = linesOf(composerIn(message())!)[0]
         const beside = discOf(tool(bubble(), 'Save'))
         expect(one.right).toBeLessThanOrEqual(beside.left)
-        expect(Math.abs((beside.top + beside.bottom) / 2 - (one.top + lineHeight / 2))).toBeLessThanOrEqual(1.5)
+        expect(Math.abs((beside.top + beside.bottom) / 2 - (one.top + one.bottom) / 2)).toBeLessThanOrEqual(2)
         expect(field.getBoundingClientRect().height).toBeLessThanOrEqual(34)
-        expect({ right: field.getBoundingClientRect().right - 1 - beside.right, bottom: field.getBoundingClientRect().bottom - 1 - beside.bottom }).toEqual(inset)
+        expect({ right: px(field.getBoundingClientRect().right - 1 - beside.right), bottom: px(field.getBoundingClientRect().bottom - 1 - beside.bottom) }).toEqual(inset)
         // Typed on to the line's end: the word that no longer fits beside
         // Save comes down with it, so Save is never alone on a line.
         for (let i = 0; i < 40 && linesOf(composerIn(message())!).length === 1; i++) {
@@ -2494,6 +2498,6 @@ describe('The composers (mission 10, item 2)', () => {
         await waitFor(() => !!top().querySelector(':scope > .ezco-mde-comment-reply .ezco-mde-comment-reply-field.is-composing button'), 2000)
         const rf = top().querySelector(':scope > .ezco-mde-comment-reply .ezco-mde-comment-reply-field.is-composing') as HTMLElement
         const rd = discOf(rf.querySelector('button') as HTMLElement)
-        expect({ right: rf.getBoundingClientRect().right - 1 - rd.right, bottom: rf.getBoundingClientRect().bottom - 1 - rd.bottom }).toEqual(inset)
+        expect({ right: px(rf.getBoundingClientRect().right - 1 - rd.right), bottom: px(rf.getBoundingClientRect().bottom - 1 - rd.bottom) }).toEqual(inset)
     })
 })

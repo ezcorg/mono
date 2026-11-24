@@ -5618,7 +5618,9 @@ export const styleModule: StyleModule = new StyleModule({
     // (out of the flow, in every composer), so the text's last line keeps
     // clear of it by room at its end: 28px, the button's box and 4px.
     // The room is glued to the last word (a word joiner in an inline box
-    // with padding: no place to break before it), so where the last line
+    // with padding after it: no place to break before the joiner; with
+    // the padding before it Firefox broke the line at the box's edge),
+    // so where the last line
     // has that much to spare nothing moves, and where it has not, the
     // last word comes down beside the button. An atomic spacer wrapped
     // alone there and left the button a line to itself, which is the
@@ -5630,7 +5632,7 @@ export const styleModule: StyleModule = new StyleModule({
     // gets the room under it instead.)
     '.ezco-mde-comment-input .ezco-mde-comment-text > p:last-child::after': {
         content: '"\\2060"',
-        'padding-inline-start': '28px',
+        'padding-inline-end': '28px',
     },
     '.ezco-mde-comment-input .ezco-mde-comment-text > p:last-child:has(> br.ProseMirror-trailingBreak)::after': {
         content: 'none',
