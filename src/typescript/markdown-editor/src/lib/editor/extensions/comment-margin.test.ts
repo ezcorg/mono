@@ -2420,11 +2420,20 @@ describe('The composers (mission 10, item 2)', () => {
         expect(before.length).toBeGreaterThanOrEqual(3)
         await viaMenu(message(), 'Edit')
         await waitFor(() => document.activeElement === composerIn(message()), 2000)
-        // The same lines: as many, each from the same left edge to the
-        // same right edge (the field stands out past the text; the text
-        // keeps its column).
+        // The same lines, each from the same left edge to the same right
+        // edge (the field stands out past the text; the text keeps its
+        // column). Only a last line with no room to spare for Save (28px)
+        // differs: its last word comes down to a line beside Save.
         const after = linesOf(composerIn(message())!)
-        expect(after.map((row) => [Math.round(row.left * 2) / 2, Math.round(row.right * 2) / 2])).toEqual(before.map((row) => [Math.round(row.left * 2) / 2, Math.round(row.right * 2) / 2]))
+        const edges = (rows: { left: number; right: number }[]) => rows.map((row) => [Math.round(row.left * 2) / 2, Math.round(row.right * 2) / 2])
+        const column = composerIn(message())!.getBoundingClientRect().right - parseFloat(getComputedStyle(composerIn(message())!).paddingRight)
+        const roomy = column - before[before.length - 1].right >= 28
+        if (roomy) expect(edges(after)).toEqual(edges(before))
+        else {
+            expect(edges(after.slice(0, before.length - 1))).toEqual(edges(before.slice(0, -1)))
+            expect(after.length).toBe(before.length + 1)
+            expect(after[after.length - 1].right - after[after.length - 1].left).toBeGreaterThan(8)
+        }
         // A field: the reply field's hairline and corner, on its surface.
         const field = bubble().querySelector(':scope > .ezco-mde-comment-content.is-editing') as HTMLElement
         const replyField = card(container, second).querySelector('.ezco-mde-comment-reply > .ezco-mde-comment-reply-field') as HTMLElement
@@ -2445,11 +2454,15 @@ describe('The composers (mission 10, item 2)', () => {
         expect(disc.top).toBeGreaterThanOrEqual(f.top)
         const inset = { right: f.right - 1 - disc.right, bottom: f.bottom - 1 - disc.bottom }
         expect(inset).toEqual({ right: 5, bottom: 5 })
-        // No line of the text runs under it (a last line with no room to
-        // spare leaves it a line of its own, under the text).
+        // No line of the text runs under it, and it has no line to
+        // itself: the text's last line is beside it.
         const lineHeight = parseFloat(getComputedStyle(composerIn(message())!).lineHeight)
-        const clearOf = (rows: { top: number; right: number }[], button: DOMRect) => rows.every((row) => row.top + lineHeight <= button.top + 1 || row.right <= button.left)
-        expect(clearOf(after, save.getBoundingClientRect())).toBe(true)
+        const besideLast = (rows: { top: number; right: number }[], button: HTMLElement) => {
+            const last = rows[rows.length - 1]
+            const d = discOf(button)
+            return last.right <= button.getBoundingClientRect().left && Math.abs((d.top + d.bottom) / 2 - (last.top + lineHeight / 2)) <= 1.5
+        }
+        expect(besideLast(after, save)).toBe(true)
         // A text of one line: Save beside it, on its line, the field one
         // row (32px) tall.
         await userEvent.keyboard(mod('a'))
@@ -2461,6 +2474,17 @@ describe('The composers (mission 10, item 2)', () => {
         expect(Math.abs((beside.top + beside.bottom) / 2 - (one.top + lineHeight / 2))).toBeLessThanOrEqual(1.5)
         expect(field.getBoundingClientRect().height).toBeLessThanOrEqual(34)
         expect({ right: field.getBoundingClientRect().right - 1 - beside.right, bottom: field.getBoundingClientRect().bottom - 1 - beside.bottom }).toEqual(inset)
+        // Typed on to the line's end: the word that no longer fits beside
+        // Save comes down with it, so Save is never alone on a line.
+        for (let i = 0; i < 40 && linesOf(composerIn(message())!).length === 1; i++) {
+            expect(besideLast(linesOf(composerIn(message())!), tool(bubble(), 'Save'))).toBe(true)
+            await userEvent.keyboard(' word')
+            await raf(1)
+        }
+        const wrapped = linesOf(composerIn(message())!)
+        expect(wrapped.length).toBe(2)
+        expect(wrapped[1].right - wrapped[1].left).toBeGreaterThan(8)
+        expect(besideLast(wrapped, tool(bubble(), 'Save'))).toBe(true)
         // One inset for the composers that are fields: the reply's too.
         await userEvent.keyboard('{Escape}')
         await waitFor(() => !composerIn(message()), 2000)

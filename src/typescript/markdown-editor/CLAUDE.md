@@ -83,8 +83,14 @@ demo. So, for any change that shows:
   icon button inside its bubble (`comment-composer.ts`; m10 item 2: no
   Cancel, no head on the new comment's, only the writer's disc in its
   own column, no coloured border or accent outline while writing; the
-  button a 24px target drawing a 20px disc, quiet and disabled while
-  empty; Escape puts a composer away with its draft kept, Backspace or
+  button a 24px target drawing a 20px disc in every state, the ink once
+  there is text and never the accent, faint and disabled while empty,
+  out of the flow over the field's bottom right corner with the text's
+  last line kept clear of it by room glued to its last word, so no other
+  line is shortened;
+  an edit is the text in a field of the reply field's make with Save
+  inside it, no foot; a field written in takes a stronger neutral
+  hairline; Escape puts a composer away with its draft kept, Backspace or
   Delete in the *empty* field gives the draft up, an edit excepted, and
   a press outside the new comment's composer closes it, its text kept),
   a floating card stays under its text (the note scrolls for it),
@@ -1199,3 +1205,15 @@ demo. So, for any change that shows:
   first frame. eznote's browser suite runs a pre-bundled editor: `rm -rf
   node_modules/.vite` there after `pnpm build` here, or it tests the
   editor as it was.
+- The composer's button (`.ezco-mde-comment-send`) draws its disc by
+  `background-clip: content-box` in a 24px box: set `background-color`
+  in its states, never the `background` shorthand, which resets the clip
+  (the disc grew to 24px on hover). It is `position: absolute` in each
+  composer; what keeps text from under it is `p:last-child::after` in
+  the composer's text: a word joiner (U+2060) in an inline box with 28px
+  of padding, so the room cannot be broken from the last word and the
+  word comes down with it (an inline-block wrapped alone and left the
+  button a line to itself). None for an empty last paragraph (its
+  trailing `<br>` would put the room on a second line). A test that asks where a composer's text is measures its
+  lines (`linesOf`, text node by text node), not the input's box, which
+  now runs under the button.

@@ -5616,23 +5616,24 @@ export const styleModule: StyleModule = new StyleModule({
     },
     // The button stands over the bottom right corner of what is written
     // (out of the flow, in every composer), so the text's last line keeps
-    // clear of it by a spacer of no height at its end: room for the
-    // button's box and 4px. Where the last line has that much to spare
-    // nothing moves; where it has not, the spacer wraps and the button
-    // has a line under the text. No line is ever shortened but the last,
-    // so a comment's text wraps in its edit's field exactly as it did.
-    // (A last paragraph that is empty has nothing to keep clear, and its
-    // line break would put the spacer on a second line. A last block
-    // that is no paragraph, a list or a code block, gets the room under
-    // it instead.)
+    // clear of it by room at its end: 28px, the button's box and 4px.
+    // The room is glued to the last word (a word joiner in an inline box
+    // with padding: no place to break before it), so where the last line
+    // has that much to spare nothing moves, and where it has not, the
+    // last word comes down beside the button. An atomic spacer wrapped
+    // alone there and left the button a line to itself, which is the
+    // stray badge the fix round's 1 is about. No line is shortened but
+    // the last, so a comment's text wraps in its edit's field as it did,
+    // but for that word. (A last paragraph that is empty has nothing to
+    // keep clear, and its line break would put the room on a second
+    // line. A last block that is no paragraph, a list or a code block,
+    // gets the room under it instead.)
     '.ezco-mde-comment-input .ezco-mde-comment-text > p:last-child::after': {
-        content: '""',
-        display: 'inline-block',
-        width: '28px',
-        height: 0,
+        content: '"\\2060"',
+        'padding-inline-start': '28px',
     },
     '.ezco-mde-comment-input .ezco-mde-comment-text > p:last-child:has(> br.ProseMirror-trailingBreak)::after': {
-        display: 'none',
+        content: 'none',
     },
     '.ezco-mde-comment-input:has(> .ezco-mde-comment-text > :last-child:not(p))': {
         'padding-bottom': '26px',

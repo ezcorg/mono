@@ -3187,3 +3187,21 @@ Store busy (`store-busy`), found while fixing:
 - With the link index wired, a code block's rename goes through
   `index.rename`, not the file system's `rename`: a test that patches
   `fs.rename` to watch a move sees nothing.
+
+## Mission 10, item 2's fix round (found on the way)
+
+- `2-composer.mjs` (and any capture script that pressed the demo's theme
+  switch) stopped at its first page once item 1 took the switch out of
+  the title bar: `getByRole('radio', { name: 'Dark' })` waits for ever.
+  It now follows the context's colour scheme, as `6-lib.mjs` does.
+- A composer's text taller than its `max-height` (40vh; 30vh in a reply)
+  scrolls inside the field, and the button stays at the field's corner:
+  scrolled up from its end, a line of the text passes under the button
+  (the room that keeps text clear of it is at the last line's end).
+- At two device pixels a pixel the avatar's initials sit high in their
+  disc (seen in a `--scale 2` shot of the composer and of a thread; at
+  1x they are centred). Not measured, not this round's.
+- The floating card's edit of the demo's own reply ("And the version log
+  keeps its history.") has under 28px to spare on its one line, so in
+  `2-edit-*` its last word is on a second line beside Save: the one
+  place an edit's text does not wrap as the comment did.

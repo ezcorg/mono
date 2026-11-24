@@ -286,15 +286,26 @@ beside the note shows the comments, never the composer). A comment, a reply (rig
 answers) or an edit is typed in a bubble, in the editor's own syntax.
 
 A composer is a field and one icon button, named for what it does
-(Comment, Reply, Save; an arrow, and a check for Save): quiet and
-disabled while the field is empty, a disc in the accent once there is
-text. It has no Cancel, no border of any colour, and no accent outline
-while it is written in. The new comment's is one row: the writer's disc
-in a column of its own at the field's top left (no name), the field, the
-button at its bottom right; a one-line comment is a one-line card, and a
-long one grows the field with the button staying at the card's bottom
-right. An edit keeps Save under the text, so the text does not wrap anew
-as the edit starts. The ways out of a composer:
+(Comment, Reply, Save; an arrow, and a check for Save). The button is a
+20px disc in every state: faint and disabled while the field is empty,
+the ink once there is text (the text's colour as its fill, the card's
+surface as its mark: black with a white arrow in light, the reverse in
+dark), a step weaker while pointed at. It is never the accent: on a
+card the accent is the writer's disc alone. A composer has no Cancel,
+no border of any colour on its button, and no accent outline while it
+is written in; a reply's or an edit's field takes a stronger neutral
+hairline then. The button stands over the field's bottom right corner
+and the text's last line stops short of it, so every other line has the
+field's whole width; where the last line has no room to spare (28px),
+its last word comes down beside the button. The new comment's is one row: the
+writer's disc in a column of its own at the field's top left (no name),
+then the field; a one-line comment is a one-line card, and a long one
+grows the field with the button staying at the card's bottom right. A
+reply is written in the reply field itself ("Reply…" in the face a
+reply is typed in, 32px while its text is one line). An edit is the
+comment's text in a field of the same make, Save inside it: the field
+stands out past the text on either side, so the text wraps as it did
+before the edit (but for that last word). The ways out of a composer:
 
 | | a new comment | a reply | an edit |
 |---|---|---|---|

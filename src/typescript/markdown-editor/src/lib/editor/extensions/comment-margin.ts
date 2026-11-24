@@ -668,7 +668,8 @@ class Card {
             // row of its own under the text, where it read as a stray
             // badge (mission 10, item 2's fix round). The field stands
             // out past the text on both sides (styles.ts), so the text
-            // keeps its width and wraps as it did before the edit.
+            // keeps its width and wraps as it did before the edit (but
+            // for a last word that has no room beside Save).
             content.classList.add('is-editing')
             content.append(this.editing!.composer.field, this.editing!.composer.post)
         } else if (deleted) {
