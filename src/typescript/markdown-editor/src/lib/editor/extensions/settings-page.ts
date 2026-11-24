@@ -743,8 +743,14 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
             input.step = String(control.step)
             input.setAttribute('aria-labelledby', label.id)
             input.addEventListener('change', () => {
-                const next = Number(input.value)
+                // The field's number, not its text: emptied or half typed
+                // ("1e") its text is '', and `Number('')` is 0, which was
+                // written (host review m118, finding 7). No number, or
+                // one under the least: nothing written, the setting shown
+                // again.
+                const next = input.valueAsNumber
                 if (Number.isFinite(next) && next >= control.min) write(spec.path, next)
+                else input.value = String(value())
             })
             wrap.append(input, el('span', 'ezco-mde-number-unit', control.unit))
             end.appendChild(wrap)

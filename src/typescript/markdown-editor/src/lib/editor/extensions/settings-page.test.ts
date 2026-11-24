@@ -508,6 +508,41 @@ describe('The settings page’s controls', () => {
         await settings.unset('typography.ellipsis', 'global')
     })
 
+    it('writes nothing for a number field left empty or half typed, and shows the setting again (host review m118, 7)', async () => {
+        const { element, button, note } = await open()
+        const settings = settingsOf(note)!
+        const page = await settingsAt(button, element, 'Notes')
+        const gap = rowAt(page, 'history.gap').querySelector<HTMLInputElement>('input[type="number"]')!
+        expect(gap.value).toBe('5')
+        const title = page.querySelector<HTMLElement>('.ezco-mde-settings-title')!
+        // Emptied, then left (a press elsewhere on the page).
+        await userEvent.click(gap)
+        await userEvent.keyboard(mod('a'))
+        await userEvent.keyboard('{Backspace}')
+        expect(gap.value).toBe('')
+        await userEvent.click(title)
+        await waitFor(() => document.activeElement !== gap && settings.writing === 0, 2000)
+        await frames(3)
+        expect(settings.chosen('history.gap')).toBeUndefined()
+        expect(settings.get('history.gap')).toBe(5)
+        expect(gap.value).toBe('5')
+        // Half a number ("1e": the field holds no number), Enter.
+        await userEvent.click(gap)
+        await userEvent.keyboard(mod('a'))
+        await userEvent.keyboard('1e{Enter}')
+        await frames(3)
+        await waitFor(() => settings.writing === 0, 2000)
+        expect(settings.chosen('history.gap')).toBeUndefined()
+        expect(settings.get('history.gap')).toBe(5)
+        expect(gap.value).toBe('5')
+        // A number is written as before; zero is one (typed, not read
+        // from an empty field).
+        await userEvent.keyboard(mod('a'))
+        await userEvent.keyboard('0{Enter}')
+        await waitFor(() => settings.get('history.gap') === 0 && settings.chosen('history.gap') === 0, 3000)
+        await settings.unset('history.gap', 'device')
+    })
+
     it('shows the shortcuts as keycaps, the keys in effect, and opens the settings file as code in a tab of its own', async () => {
         const { workspace, element, button, note } = await open()
         const settings = settingsOf(note)!
