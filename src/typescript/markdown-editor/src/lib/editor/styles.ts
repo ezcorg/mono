@@ -2480,9 +2480,13 @@ export const styleModule: StyleModule = new StyleModule({
     // a switch sits level with the label; taller controls (a field, a
     // pop-up: 24px) are lifted 2px to share its middle.
     '.ezco-mde-settings-control': {
-        flex: 'none',
+        // Its own width, and no more than 60% of the row: a control that
+        // can give (the slider) gives before it would leave the card.
+        flex: '0 1 auto',
+        'min-width': 0,
         display: 'flex',
         'align-items': 'center',
+        'justify-content': 'flex-end',
         gap: '8px',
         'min-height': '20px',
         'max-width': '60%',
@@ -2620,9 +2624,13 @@ export const styleModule: StyleModule = new StyleModule({
         'align-items': 'center',
         gap: '8px',
         height: '24px',
+        'min-width': 0,
     },
+    '.ezco-mde-slider > :not(input)': { flex: 'none' },
     '.ezco-mde-slider > input': {
+        flex: '0 1 140px',
         width: '140px',
+        'min-width': '48px',
         margin: '0',
         'accent-color': 'var(--ezco-mde-accent)',
         outline: 'none',
@@ -2673,10 +2681,13 @@ export const styleModule: StyleModule = new StyleModule({
         'font-size': '12px',
         'line-height': 1,
     },
-    // Under 620px of page (the pane it is in, not the window): the
-    // sidebar is one row over the pane, the sections pills that scroll
-    // sideways.
-    '@container (max-width: 619.98px)': {
+    // Where the page (the pane it is in, not the window) is under 720px
+    // wide, the sidebar is one row over the pane, the sections pills that
+    // scroll sideways. (The design said 620px; a 700px window, the
+    // narrowest the hosts are shot at, left the pane of cards 420px
+    // beside a 200px sidebar, and its rows wrapped: the row of pills
+    // gives it the width.)
+    '@container (max-width: 719.98px)': {
         '.ezco-mde-settings': {
             'flex-direction': 'column',
             'align-items': 'stretch',

@@ -589,6 +589,38 @@ demo. So, for any change that shows:
   own rows with `:scope >`. Rows take the focus on `mousemove`, not
   `mouseenter`: a submenu opened by → under a pointer at rest handed
   the focus to whichever row landed under it.
+- The app's menu (`ui/app-menu.ts`, `createAppMenu`; m10 item 1) is the
+  one both hosts mount where their theme switch stood. The theme is a
+  setting (`appearance.theme`) the menu and the settings page *write*
+  and the **host applies** (`workspace.settings.subscribe`, or
+  `settingsOf(editor)`): the library sets no `data-theme`. Its rows are
+  `ContextMenu` entries: `choice` (a segmented control in a row, its
+  segments `menuitemradio`s, the focus on the chosen one; ←/→ choose,
+  nothing closes) and `note` (a line that is not an item). A row that
+  opens something focusable (the palette's field) does it a tick after
+  the press: the toolbar takes a click outside its field for "put the
+  field back", and the press is still on its way up.
+- `workspace.settings` is one face over the editors' settings (each a
+  store of its own over the same files, which they watch): it writes
+  through the focused pane's shown editor, answers `get` from what it
+  wrote until the write lands, then has the other editors `reload()`.
+  Read a workspace's settings through it, not through whichever editor
+  is at hand, or a tab switch reads the old value for a moment.
+- The settings page (`extensions/settings-page.ts`) is drawn in the
+  note's place: a child of `.ezco-mde-content`, with `ezco-mde--settings`
+  on the root hiding the note's column, gutter and comments. In a
+  workspace it is a tab whose path is the reserved `SETTINGS_TAB`
+  (tabs.ts): the workspace makes that tab's editor with no file, shows
+  the page in it, and titles its field (`titleToolbarField`, codeblock's
+  `setFilePath(null, title, glyph)`). Anything that reads `tab.path` as a
+  file must skip it (`follow`, `makeView`, the load/save subscriber do).
+  The page is one table (`SECTIONS`; `LEFT_TO_FILES` for what it leaves
+  out on purpose) held against the schema by a test: a new setting needs
+  a row or a line there. Its controls and the menu's button reset a
+  page's own `button:focus` outline (the demo's Vite sheet rings every
+  focused button) with `:focus:not(:focus-visible)`.
+- A tab's field does not select its text when pressed: a test that types
+  a name into a field holding one selects it first (`mod('a')`).
 - The selection menu alone has the drawn icons (`MENU_ICONS`), the keys
   and the folds ("Turn into heading", "Turn into list"); the maintainer
   asked that the block menu stay as it was (`block-actions.test.ts`
@@ -611,7 +643,7 @@ demo. So, for any change that shows:
   trouble the toolbar field's status line) stand at the chrome's
   end (`ui/chrome-end.ts`): a slot beside the toolbar, never inside it:
   in the host's `toolbar.indicators.mount()` (the demo's title bar,
-  before its theme switch), else right after the toolbar's panel (the
+  before the app's menu button), else right after the toolbar's panel (the
   editor's own toolbar place lays them in a row); with no toolbar,
   `.is-corner` at the top right of the note's column.
   Each is placed by `placeAtChromeEnd(editor, part, order)` when it draws

@@ -388,24 +388,39 @@ describe('The settings page’s layout', () => {
         expect(getComputedStyle(page).fontFamily).not.toContain('Source Serif')
     })
 
-    it('puts the sections in one row of pills over the pane where the page is under 620px wide', async () => {
-        const { element, button } = await open(560)
+    it('puts the sections in one row of pills over the pane where the page is under 720px wide, and no control leaves its card', async () => {
+        // (A sidebar still, in a page of 720px or more.)
+        const wide = await open(820)
+        const beside = await settingsAt(wide.button, wide.element)
+        expect(box(beside).width).toBeGreaterThanOrEqual(720)
+        expect(getComputedStyle(beside.querySelector('.ezco-mde-settings-sidebar')!).flexDirection, `a page of ${box(beside).width}px`).toBe('column')
+        for (const control of beside.querySelectorAll('.ezco-mde-settings-control > :last-child')) expect(box(control).right).toBeLessThanOrEqual(box(control.closest('.ezco-mde-settings-card')!).right - 15)
+        const { element, button } = await open(700)
         const page = await settingsAt(button, element)
         const sidebar = page.querySelector<HTMLElement>('.ezco-mde-settings-sidebar')!
         const pane = page.querySelector<HTMLElement>('.ezco-mde-settings-pane')!
-        expect(box(page).width).toBeLessThan(620)
+        expect(box(page).width).toBeLessThan(720)
+        for (const control of page.querySelectorAll('.ezco-mde-settings-control > :last-child')) expect(box(control).right).toBeLessThanOrEqual(box(control.closest('.ezco-mde-settings-card')!).right - 15)
         expect(getComputedStyle(sidebar).flexDirection).toBe('row')
         expect(box(sidebar).bottom).toBeLessThanOrEqual(box(pane).top)
         const tabs = tabsOf(page).map(box)
         expect(new Set(tabs.map((t) => Math.round(t.top))).size).toBe(1)
-        // More pills than fit: the row scrolls sideways, the page does not.
-        expect(sidebar.scrollWidth).toBeGreaterThan(sidebar.clientWidth)
+        // Never wider than the page (at 700px they fit; narrower, the row
+        // scrolls sideways and the page does not).
         expect(page.scrollWidth).toBeLessThanOrEqual(page.clientWidth + 1)
+        const narrow = await open(420)
+        const small = await settingsAt(narrow.button, narrow.element)
+        const row = small.querySelector<HTMLElement>('.ezco-mde-settings-sidebar')!
+        expect(row.scrollWidth).toBeGreaterThan(row.clientWidth)
+        expect(small.scrollWidth).toBeLessThanOrEqual(small.clientWidth + 1)
+        for (const control of small.querySelectorAll('.ezco-mde-settings-control > :last-child')) expect(box(control).right).toBeLessThanOrEqual(box(control.closest('.ezco-mde-settings-card')!).right - 15)
         // ←/→ move along the row, the pill shown brought into view.
         await userEvent.keyboard('{End}')
-        expect(sectionOf(page)).toBe('Advanced')
-        const lastPill = box(tabsOf(page).at(-1)!)
-        expect(lastPill.right).toBeLessThanOrEqual(box(sidebar).right + 1)
+        expect(sectionOf(small)).toBe('Advanced')
+        const lastPill = box(tabsOf(small).at(-1)!)
+        expect(lastPill.right).toBeLessThanOrEqual(box(row).right + 1)
+        await userEvent.keyboard('{ArrowLeft}')
+        expect(sectionOf(small)).toBe('Shortcuts')
     })
 })
 

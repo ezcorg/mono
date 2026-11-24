@@ -906,7 +906,7 @@ const workspace = createWorkspace({
 - A pane says which edges of the workspace it stands on (`data-edges`:
   `top`, `bottom`, `start`, `end`), for a host whose chrome meets the
   panes there (the demo's title bar: the traffic lights before the tabs
-  of the top-start pane, the theme switch after the top-end pane's). A
+  of the top-start pane, the app's menu button after the top-end pane's). A
   host keeps room there with two custom properties on any ancestor,
   `--ezco-mde-head-inset-start` and `--ezco-mde-head-inset-end` (0 by
   default), added to the head's own 8px at the start of the top-start
@@ -917,7 +917,7 @@ const workspace = createWorkspace({
   bottom edge: a host whose own controls are centred C px down its bar
   sets the height to C + 15px, and the names, the controls and the tabs
   are one line. The demo sets the insets from its lights (72px) and
-  theme switch (98px) and the height (35px, for controls centred 20px
+  the menu's button (46px) and the height (35px, for controls centred 20px
   down its 40px bar), nothing else of the heads.
 - The demo shows a workspace under `?tabs` (the header's "tabs and
   splits" link), its title bar the top panes' heads; eznote's window is
@@ -1131,7 +1131,9 @@ whether a note's properties fold and what their line shows. Those are
 settings, kept as files in the vault (`.settings/<user>/`, YAML; [docs/settings.md](docs/settings.md)
 has the design), in scopes: everywhere, this device, this editor
 instance (`settings: { instance: 'notes-pane' }`); a more specific scope
-wins. Type `settings` in the toolbar for them as switches and values (the
+wins. The settings page ("The menu and the settings page", below) is
+where a person changes them. For every one of them, technically: type
+`settings` in the toolbar for them as switches and values (the
 scope a change goes to first, the file to open last); or open the file
 as code, with completion, checking, hover and colour from the schema
 (read and written as a plain file of the filesystem even where the editor
@@ -1142,6 +1144,111 @@ switches write the same files. A file edited by hand, or by a sync from
 another device, reaches the editor as it changes. `settings: false`
 leaves every choice the editor's own, and the panel's choices in this
 browser as before.
+
+## The menu and the settings page
+
+A host's title bar ends in a chevron: the app's menu (mission 10; where
+the light / system / dark switch stood). One implementation, plain DOM,
+which a host mounts where it wants it:
+
+```ts
+import { createAppMenu } from '@joinezco/markdown-editor'
+
+const menu = createAppMenu({
+    workspace: () => workspace,       // or `editor: () => editor` without one
+    about: `${pkg.name} ${pkg.version}`, // the last line: which build
+})
+titleBarEnd.appendChild(menu.element) // a 28×20px button; `menu.destroy()`
+```
+
+What is in it, and why:
+
+| row | does | why it is there |
+|---|---|---|
+| **Theme** (light, dark, auto) | a segmented control in the row: ←/→ or a press, applied at once, the menu staying open | it is what the button replaced |
+| **Hide side panel** / **Show side panel** (⌥⌘B) | `toggleSidePanel` on the focused pane's shown editor; its words follow `sidePanelShown`; no row in an editor without side panels | the panel must be findable when it is hidden |
+| **Command palette…** (⇧⌘P) | the toolbar's field at its commands | the palette is the way to everything else and nothing on screen says it exists |
+| **Keyboard shortcuts** | the settings page at its Shortcuts section | the keys are settings nobody could discover |
+| **Settings…** (⌘,) | the settings page | asked for |
+| *eznote 0.1.0* | a quiet line, not an item | which build is the first question of a report |
+
+Left out on purpose: a new note or tab (the "+"), splits, the comments
+panel, export and import (the palette's), help links, updates. (The row
+"Show tabs in side panel" belongs under the side panel's, once the tabs
+can stand there.) Each key shown is the key in effect (`keyFor`). The
+button opens by a press, Enter, Space or ↓ with the first row chosen;
+Escape gives the focus back to it.
+
+**The theme is a setting**, `appearance.theme` (`auto`, `light`, `dark`),
+written by the menu and the settings page to the device's scope. The
+editor applies nothing: **the host does**, hearing the setting:
+
+```ts
+const apply = () => {
+    const theme = workspace.settings.get('appearance.theme') ?? 'auto'
+    if (theme === 'auto') delete document.documentElement.dataset.theme
+    else document.documentElement.dataset.theme = theme
+    // …and `setCodeblockTheme({ dark })` on every editor, the window's own theme
+}
+workspace.settings.subscribe(apply)
+apply()
+```
+
+`workspace.settings` (`get`, `set`, `unset`, `subscribe`, `current()`) is
+one face for the settings of a workspace's editors, which are a store
+each over the same files: it follows the focused pane's shown editor, and
+a choice written through it reaches the other editors at once (they read
+the files again when the write lands, without waiting for the files'
+watch). A single editor's host uses `settingsOf(editor)` the same way.
+eznote keeps a copy of the theme in `localStorage` only to paint from
+before its vault is read, and gives it to the settings as the host's
+default (`setHostDefault`); the demo keeps nothing of its own.
+
+**The settings page** is the settings as a person changes them: a sidebar
+of sections and a pane of cards, each row a label in plain words, one
+quiet line and a control (a switch, a segmented control, a pop-up, a
+slider with its number, a field), as a macOS settings window has. A
+change applies at once (no Save); a value that is a choice has a Reset
+(↺, on the row's hover and focus) that takes it out of the scope being
+edited; a write that failed is said on the row, with "Repair the settings
+file" when that is the cure. It opens as a tab titled Settings with a cog
+(`workspace.openSettings(section?)`: one per workspace, shown again when
+asked for again, closed like any tab; a file opened in the tab takes it
+over as it would a note's), from the menu, by `keys.settings` (⌘,) and by
+the palette's "Open settings" (the editor's `openSettings` command). An
+editor without a workspace shows it in its note's place
+(`showSettingsPage(section?)`, `hideSettingsPage()`), with a Done button.
+The tab is no file: its path is the reserved `SETTINGS_TAB`, for which
+the workspace gives the tab's editor no file and shows the page; the
+persistence layer never hears the name.
+
+What it covers (a section only where the editor offers its settings: no
+Comments while comments are off, no link previews without `linkPreview`,
+no Sharing without `share` or `live`, the store only with
+`browserStorage`):
+
+| section | settings |
+|---|---|
+| Appearance | `appearance.theme`, `editor.font`, `editor.measure` |
+| Layout | `layout.sidePanel` |
+| Typing | `typography.emDash`, `.ellipsis`, `.doubleQuotes`, `.singleQuotes` |
+| Notes | `files.autosave`, `frontMatter.collapsed`, `frontMatter.summary`, `history.gap` |
+| Comments | `comments.panel`, `.anchored`, `.showResolved`, `.openOnClick`, `.inline`, `.beside` |
+| Links and media | `linkPreviews.cards`, `.hover`, `.popover`, `embeds.players`, `embeds.media` |
+| Sharing | `live.auto`, `.showAuthors`, `.presence`, `.bridge` |
+| Shortcuts | every `keys.*`, read-only, as keycaps (the key in effect); "Change in the settings file" |
+| Advanced | which scope the page writes (This device, Everywhere, This app), `storage.backend`, the settings file's path and "Open settings file" (as code, in a tab of its own), "Repair the settings file" |
+
+**Left to the files** (said on the page under Advanced): `editor.css`,
+`frontMatter.quiet`, `comments.step`, `layout.tabs` (until the tabs can
+stand in the side panel), the keys' own values (a key recorder is a
+TODO), and what the editor keeps there for itself (`doodle.colours`,
+`doodle.customTip`). The page is one table (`SECTIONS` in
+`extensions/settings-page.ts`: path, label, hint, control); a setting
+added to the schema is given a row there or added to `LEFT_TO_FILES`,
+and a test holds the two against the schema. The toolbar's settings mode
+(`settings/` in the field) and the files opened as code stay as they
+were: the technical editor, one press from the page.
 
 ## The whole vault: export, import, clear
 

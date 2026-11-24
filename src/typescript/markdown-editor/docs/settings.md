@@ -125,6 +125,29 @@ words, over what follows; on, within the note, its text moving aside,
 `comments.beside` choosing beside or under the block as before).
 `comments.openOnClick` and `comments.step` are unchanged.
 
+## Three ways in
+
+The same files, three editors of them:
+
+- **The settings page** (mission 10; `extensions/settings-page.ts`, the
+  README's "The menu and the settings page"): the less technical one. A
+  tab titled Settings (the app's menu, ⌘,, the palette's "Open
+  settings"), a sidebar of sections and a pane of controls in plain
+  words. It covers what a person changes (the README's table) and says
+  what it leaves to the file. It writes the scope picked under Advanced
+  (the device by default, as the chrome's own choices do).
+- **The toolbar's settings mode** (`settings/` in the field): every
+  setting of the schema as a row, by its schema name, with the scope to
+  write first and the file to open last. Unchanged.
+- **The file as code**: with completion, checking and hover from the
+  schema. "Open settings file" on the page opens it (in a tab of its own
+  in a workspace).
+
+A setting added to the schema appears in the last two by itself. On the
+page it needs a row in `SECTIONS` (a label and a hint in plain words, a
+control), or a line in `LEFT_TO_FILES` saying it is left to the file on
+purpose: `settings-page.test.ts` fails until it has one or the other.
+
 ## Keys
 
 The palette's keys and two others are settings (`keys.*`): `keys.palette`

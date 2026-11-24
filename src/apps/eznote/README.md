@@ -7,25 +7,36 @@ The editor fills the window. Its top row is the title bar: the top
 panes' heads of tabs (the markdown editor's workspace with
 `chrome: 'window'`, as in its demo), the shown tab being the search field
 (⌘P: files by name, notes by what they say, and the editor's commands),
-with the light/system/dark theme toggle at its end and, on macOS, the
+with the app's menu at its end (a chevron: the theme, the side panel,
+the command palette, the settings page and which build this is; the
+markdown editor's `createAppMenu`, where the light/system/dark toggle
+stood) and, on macOS, the
 system's traffic lights at its start (`src/lib/window-chrome.tsx`). The
 room those take is given to the heads as the library's insets
 (`--ezco-mde-head-inset-start/-end`, measured), so tabs shrink, then
 scroll, before they would stand under either. A press on the row where
 there is no control (the heads' insets, the strip's and the bar's empty
 part) moves the window and a double press maximizes it; a tab, the field,
-"+" and the toggle are never handles. The notes folder shows as a tree
+"+" and the menu's button are never handles. The notes folder shows as a tree
 beside the note.
 
-The theme toggle and the window controls stand on the tabs' names'
+The theme is a setting of the vault (`appearance.theme`: light, dark or
+auto), chosen in the menu or on the settings page (⌘,: a tab titled
+Settings) and applied by the app (`data-theme`, the code blocks, the
+window's own theme so GTK's frame follows). A copy in `localStorage`
+(`eznote-theme`) is what the window is painted from before the vault is
+read, and the settings' default in this install, so a theme chosen
+before the menu existed stays until one is chosen again.
+
+The menu's button and the window controls stand on the tabs' names'
 line, 20px down the 35px row, and are sized from the row: 20px tall, 4px
 clear of the row's bottom border (10px under its top, the line being
 below the row's middle), each taking a press over 24px of height. The
 browser suite measures it.
 
 `pnpm test:browser` lays the row out in Chromium
-(`src/title-row.browser.tsx`: no overlap, the toggle's line, the insets,
-the handles, at 900, 700 and 480 px; the toggle's gap of 4px or more
+(`src/title-row.browser.tsx`: no overlap, the button's line, the insets,
+the handles, at 900, 700 and 480 px; the menu opened from the row; the button's gap of 4px or more
 over and under it in every title-bar mode, both themes, with a larger
 root font, a taller UI font and at 125%, 150% and 200% scale); `pnpm test` runs the unit tests;
 `pnpm test:all` runs both, and is what CI's `eznote` job runs
@@ -38,7 +49,7 @@ its front matter the first time it is opened.
 
 ## The title bar on Linux
 
-On Linux the row of tabs and the theme toggle is the window's title bar,
+On Linux the row of tabs and the app's menu button is the window's title bar,
 and no mode shows title text unless asked to. The mode is chosen once,
 when the app starts (`src-tauri/src/decorations.rs`):
 

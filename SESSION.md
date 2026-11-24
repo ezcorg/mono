@@ -3019,3 +3019,37 @@ Store busy (`store-busy`), found while fixing:
   Shift-held letter without its Shift. It prevents the default, and
   ProseMirror ignores a prevented key, so strikethrough's key does
   nothing then. With the letter as `S` (a keyboard's) it strikes.
+
+## Mission 10, item 1 (found on the way)
+
+- A tab's field (the toolbar's, in a workspace) does not select its text
+  when pressed: typing after a press lands in the middle of the name
+  ("Setb.mdtings"). A browser's address bar selects all on the first
+  press; the field could.
+- Tab in a `ContextMenu` prevents the key's default (context-menu.ts), so
+  "Tab closes the menu and moves on" is two presses: the first closes it
+  (the app's menu puts the focus on its button), the second moves on.
+- The demo's `src/index.css` is Vite's template: `button:focus { outline:
+  4px auto -webkit-focus-ring-color }` rings every focused button of the
+  page, the chrome's included unless a rule says otherwise (the menu's
+  button and the settings page's controls now do). Other chrome buttons
+  in the demo still take that ring on a pointer press.
+- The Commands list an editor's actions before the toolbar's own, so
+  "Open settings" (the page) now comes before "Settings" (the field's
+  settings mode) for the query `settings` (palette.test.ts follows).
+- Reset on the settings page shows for a value chosen in *any* scope and
+  unsets it in the scope being edited: a choice made in another scope
+  stays, and so does the arrow. The config has no "chosen in this scope".
+- `docs/agent-2026-11-13/designs-9/capture/lib.mjs` (mission 9's capture)
+  still presses `.theme-toggle` to set the theme: it cannot be run again
+  as it is. `pane-bar.test.ts` draws a `.theme-toggle` of its own as a
+  stand-in for a host's control (a fixture, left).
+- A workspace's editors each keep a `Config` over the same files; a
+  write through one reaches the others only by the files' watch (none in
+  a vault opened with `watch: false`). `workspace.settings` reloads them
+  after its own writes; a write made straight through `settingsOf(editor)`
+  (the panel's switches, the toolbar's settings mode) still waits for the
+  watch.
+- `codeblock`'s `ToolbarCore.setFilePath` gained a third argument (a
+  title's glyph): its `dist` must be rebuilt (`npx tsc` there) before the
+  editor is.
