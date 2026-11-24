@@ -101,7 +101,10 @@ export async function eachCondition(note, scene, conditions = CONDITIONS) {
             await context.addInitScript(() => localStorage.setItem('ezco-demo-cleared', '1'))
             const page = await context.newPage()
             page.on('pageerror', (e) => console.error('page error:', e.message))
-            await page.goto(`${BASE}?tabs`, { waitUntil: 'domcontentloaded' })
+            // (`nopeer`: the page the befores were taken on; since item 5
+            // the plain workspace shares, and a shared note is given an id
+            // in its front matter, a faint line over its first heading.)
+            await page.goto(`${BASE}?tabs&nopeer`, { waitUntil: 'domcontentloaded' })
             await page.waitForFunction(() => !!window.editor && !!window.workspace && !!document.querySelector('.ezco-mde-body'), null, { timeout: 120_000 })
             await page.addStyleTag({ content: AS_EZNOTE })
             // The theme: the context's colour scheme is the condition's, and

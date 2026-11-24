@@ -27,7 +27,10 @@ const TOGGLE = '.ezco-mde-side-toggle:visible'
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN ?? '/work/bin/pw-chromium' })
 try {
-  const open = async (width, height, theme, query = '?tabs') => {
+  // (`nopeer`: the page the befores were taken on. Since item 5 the plain
+  // workspace shares, which gives a note an id in its front matter: a
+  // faint line over its first heading that is no part of this item.)
+  const open = async (width, height, theme, query = '?tabs&nopeer') => {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
     await page.goto(`${base}/${query}`, { waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => !!window.editor && window.editor.getText().length > 0, null, { timeout: 20000 })
