@@ -3013,3 +3013,9 @@ Store busy (`store-busy`), found while fixing:
   selection menu: they fail in both engines (the menus they log are the
   block menu's, which this item did not change). Stale since m8; not
   rewritten here.
+- The save key's handler (`matchesKey(keys.save)`, filesystem.ts, on the
+  document in capture) also takes ⇧⌘S when the letter arrives as `s`
+  (Caps Lock with Shift, or a synthetic key): prosemirror-keymap tries a
+  Shift-held letter without its Shift. It prevents the default, and
+  ProseMirror ignores a prevented key, so strikethrough's key does
+  nothing then. With the letter as `S` (a keyboard's) it strikes.

@@ -652,6 +652,15 @@ describe('Selection menu', () => {
             expect(getMarkdownContent(editor)).toContain('Hello **world** paragraph.')
             await userEvent.keyboard(mod('b'))
             expect(getMarkdownContent(editor)).toContain(PARA)
+            // And the other marks' keys, each on and off again. (A
+            // Shift-held letter arrives as its capital, as a keyboard
+            // sends it: sent as `s`, the save key's handler takes it.)
+            for (const [keys, marked] of [[mod('i'), 'Hello *world* paragraph.'], [mod('{Shift>}S{/Shift}'), 'Hello ~~world~~ paragraph.'], [mod('e'), 'Hello `world` paragraph.']]) {
+                await userEvent.keyboard(keys)
+                expect(getMarkdownContent(editor)).toContain(marked)
+                await userEvent.keyboard(keys)
+                expect(getMarkdownContent(editor)).toContain(PARA)
+            }
 
             // A key of the reader's own: shown in the menu, and the one
             // that acts; the old one no longer does.
@@ -664,7 +673,7 @@ describe('Selection menu', () => {
                 await waitFor(() => !menu() && editor.isFocused, 2000)
                 await userEvent.keyboard(mod('b'))
                 expect(getMarkdownContent(editor)).toContain(PARA)
-                await userEvent.keyboard(mod('{Shift>}y{/Shift}'))
+                await userEvent.keyboard(mod('{Shift>}Y{/Shift}'))
                 expect(getMarkdownContent(editor)).toContain('Hello **world** paragraph.')
                 // No key at all: nothing shown.
                 await settings.set('keys.bold', '' as never, 'global')
@@ -698,7 +707,7 @@ describe('Selection menu', () => {
             // a quote. (If this starts making a quote, show the key.)
             const quoted = await make(PARA)
             await select(quoted.editor, quoted.container, WORLD.from, WORLD.to)
-            await userEvent.keyboard(mod('{Shift>}b{/Shift}'))
+            await userEvent.keyboard(mod('{Shift>}B{/Shift}'))
             expect(getMarkdownContent(quoted.editor)).toBe('Hello **world** paragraph.')
             const list = await make('* one\n* two')
             await select(list.editor, list.container, at(list.editor, 'two'), at(list.editor, 'two') + 3)
