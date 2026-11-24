@@ -503,7 +503,22 @@ describe('A doodle framed as a drawing', () => {
         const order = ['Ink', 'Blue', 'Red', 'Amber', 'Pick a colour', 'Fine line', 'Medium line', 'Bold line', 'Brush', 'Undo your last stroke']
         const ringed = () => {
             // The focused tool's own ring, or its swatch's (the picker's input is unseen).
-            const el = document.activeElement!.closest('.ezco-mde-doodle-picker') ?? document.activeElement!
+            const active = document.activeElement as HTMLElement
+            const el = active.closest('.ezco-mde-doodle-picker') ?? active
+            // A swatch is round, and so is its ring: drawn round its dot
+            // (in the accent, outside the chosen swatch's own ring), not
+            // as a square outline on its box.
+            if (el.classList.contains('ezco-mde-doodle-ink')) {
+                const dot = getComputedStyle(el, '::before')
+                const accent = getComputedStyle(el).getPropertyValue('--ezco-mde-accent').trim()
+                const probe = document.createElement('i')
+                probe.style.color = accent
+                document.body.append(probe)
+                const rgb = getComputedStyle(probe).color
+                probe.remove()
+                const rings = dot.boxShadow.split(rgb).length - 1
+                return getComputedStyle(el).outlineStyle === 'none' && dot.borderRadius === '50%' && rings === (el.getAttribute('aria-checked') === 'true' ? 2 : 1)
+            }
             const s = getComputedStyle(el)
             return s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2
         }

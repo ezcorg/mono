@@ -1555,6 +1555,19 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[aria-checked="true"]::before': {
         'box-shadow': '0 0 0 2px var(--cm-background), 0 0 0 3.5px var(--ezco-mde-accent)',
     },
+    // The keyboard's focus on a swatch is round, as the swatch is: a square
+    // ring beside the chosen swatch's round one read as two selections of
+    // different shapes (m10's reader, A2). On the chosen swatch it is a
+    // second ring outside the first.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button.ezco-mde-doodle-ink:focus-visible': {
+        outline: 'none',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink:focus-visible::before': {
+        'box-shadow': '0 0 0 2px var(--cm-background), 0 0 0 4px var(--ezco-mde-accent)',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-ink[aria-checked="true"]:focus-visible::before': {
+        'box-shadow': '0 0 0 2px var(--cm-background), 0 0 0 3.5px var(--ezco-mde-accent), 0 0 0 4.5px var(--cm-background), 0 0 0 6px var(--ezco-mde-accent)',
+    },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-ink[data-ink="ink"]': { color: 'var(--ezco-mde-doodle-ink)' },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-ink[data-ink="blue"]': { color: 'var(--ezco-mde-doodle-blue)' },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-ink[data-ink="red"]': { color: 'var(--ezco-mde-doodle-red)' },
@@ -1578,12 +1591,15 @@ export const styleModule: StyleModule = new StyleModule({
         cursor: 'pointer',
     },
     // A width's sample: a dot as wide as the line is thick, more or less
-    // (3, 6 and 12 units of the sheet, drawn at 4, 6 and 10 px). The chosen
-    // one stands on the tint.
+    // (3, 6 and 12 units of the sheet, drawn at 3, 6 and 10 px: at 4 the
+    // thin and the middle one were hard to tell apart). The chosen one
+    // stands on the tint inside a hairline of the ink, so that the tool
+    // pointed at (a fainter fill, no line) is never taken for a second
+    // chosen one (m10's reader, A1).
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-width::before': {
         content: '""',
-        width: '4px',
-        height: '4px',
+        width: '3px',
+        height: '3px',
         'border-radius': '50%',
         background: 'var(--ezco-mde-fg)',
     },
@@ -1592,6 +1608,7 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-width[aria-checked="true"], .ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-brush-button[aria-expanded="true"]': {
         background: 'var(--ezco-mde-doodle-chosen)',
         color: 'var(--ezco-mde-fg)',
+        'box-shadow': 'inset 0 0 0 1.5px color-mix(in srgb, var(--ezco-mde-fg) 42%, transparent)',
     },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button:disabled': {
         opacity: '0.4',
