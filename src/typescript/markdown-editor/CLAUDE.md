@@ -1169,10 +1169,22 @@ demo. So, for any change that shows:
   default until its files are read. A pane's first view can be made
   before its list is (`pane.editor` asked while the list is built), so
   the strip looks the pane's list up at each draw, never once.
-- While the list is in effect the rail has `margin-inline-end: auto` and
-  the row's `::after` `margin-inline-start: auto`: the two share the
-  spare room the row's centring shared, so the rail is at the pane's
-  start edge and the note where it was. Take one away and the other
-  takes all of it (the note moves). A pointer's drag of a row is tested
-  with `commands.pointerHold(points)` and `pointerRelease()`
+- While the list is in effect the gutter (the note's column in an editor
+  without one) and the row's `::after` have `margin-inline-start: auto`:
+  the two share the spare room the row's centring shared, so the rail is
+  at the pane's start edge and the note where it was. Take one away and
+  the other takes all of it (the note moves). The first is not on the
+  rail: a tab that is not shown has no list in its rail, which may then
+  draw nothing, and its note must still stand where it will when shown.
+  The bar's start slot is as wide as the panel then and takes no pointer
+  (its button does): a host's title bar is moved by a press on the head.
+  The outline's `keepInView` takes the pinned list's height off the
+  rail's view. A pointer's drag of a row is tested with
+  `commands.pointerHold(points)` and `pointerRelease()`
   (vitest.config.ts): the button left down, for a key or a look mid-drag.
+- A window opens with its tabs where they were left only if the host
+  gives its own copy of the choice (`createWorkspace({ tabsPlacement })`,
+  kept from the `tabs` event): `layout.tabs` is read some 450ms after the
+  first frame. eznote's browser suite runs a pre-bundled editor: `rm -rf
+  node_modules/.vite` there after `pnpm build` here, or it tests the
+  editor as it was.

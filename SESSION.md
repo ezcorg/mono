@@ -3112,3 +3112,8 @@ Store busy (`store-busy`), found while fixing:
   editor as it was when the bundle was made (a workspace option added
   since was ignored, with no error). `rm -rf node_modules/.vite` in
   `src/apps/eznote` before `test:all` after any change to the editor.
+- The scenario `tabs-mod-enter-opens-in-a-new-tab` (accept-tabs-splits)
+  fails now and then in Chromium ("waited 10000 ms for example.ts in the
+  shown tab", its second step, Enter on a code file in the field): 1 run
+  in 12 against the base's server and 1 in 12 against this branch's,
+  run alternately on a loaded machine; never seen in Firefox.
