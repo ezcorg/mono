@@ -133,7 +133,9 @@ export function paletteCommands(): SlashCommand[] {
             command: ({ editor }) => void (editor as Editor).commands.newFolderInFileTree(),
         },
         panel('Toggle files panel', 'Show or hide the vault’s files beside the note (⇧⌘E)', 'toggleFileTree'),
-        panel('Toggle side panel', 'Show or hide the side panel beside the note: the outline, the files (⌥⌘B)', 'toggleSidePanel'),
+        // (No key in its words: `keys.sidePanel` is a setting, and the
+        // button's title and the window's menu say the one in effect.)
+        panel('Toggle side panel', 'Show or hide the side panel beside the note: the outline, the files', 'toggleSidePanel'),
         // Where a workspace's tabs are (`layout.tabs`, m10 item 4): the one
         // of the two that would change something, only in a workspace.
         {

@@ -10,6 +10,7 @@ import { liveOf } from '../live/live'
 import { settingsOf } from '../settings'
 import { persistenceOf } from './filesystem'
 import { defaultSlashCommands } from '../commands'
+import { paletteCommands } from '../commands/palette'
 import { reservingBrowser } from '../keys'
 import { foldsOf } from './folding'
 import { createTestContainer, focusNote, frames, getMarkdownContent, mod, trackEditors, waitFor } from '../../../test/utils'
@@ -107,6 +108,19 @@ describe('The command mode', () => {
         await waitFor(() => input(container).placeholder === 'Commands', 2000)
         expect(input(container).value).toBe('Save')
         await waitFor(() => labels(container)[0] === 'Save', 2000)
+    })
+})
+
+describe('A command whose key is a setting', () => {
+    // Host review m118 ("Smaller"): the side panel's command said "(⌥⌘B)"
+    // in its words, a Mac's spelling of a key that is now a setting
+    // (`keys.sidePanel`): wrong off a Mac and wrong once changed. The
+    // button's title and the window's menu say the key in effect; the
+    // palette's words say none.
+    it('names no key in its words: the side panel’s', () => {
+        const command = paletteCommands().find((each) => each.title === 'Toggle side panel')!
+        expect(command).toBeDefined()
+        expect(command.description).not.toMatch(/[⌘⌥⇧⌃]|Ctrl|Alt\+/)
     })
 })
 
