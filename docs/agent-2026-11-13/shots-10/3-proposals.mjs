@@ -117,16 +117,16 @@ try {
     const page = await open(1400, 500, theme)
     await page.mouse.move(180, 300)
     await page.waitForTimeout(300)
-    await clip(page, `3-sidepanel-${theme}-today-shown-hover.png`, 780)
+    await clip(page, `3-sidepanel-${theme}-shown-hover-before.png`, 780)
     await page.keyboard.press('Control+Alt+b')
     await page.mouse.move(700, 300)
     await page.waitForTimeout(300)
-    await clip(page, `3-sidepanel-${theme}-today-hidden.png`, 780)
+    await clip(page, `3-sidepanel-${theme}-hidden-before.png`, 780)
     await page.close()
   }
   {
     const page = await open(700, 500, "light")
-    await clip(page, '3-sidepanel-light-narrow-today.png', 716)
+    await clip(page, '3-sidepanel-light-narrow-rest-before.png', 716)
     await page.close()
   }
 
