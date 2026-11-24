@@ -970,8 +970,16 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
     surface.addEventListener('pointerdown', (event) => {
         if (event.button !== 0 || points) return
         event.preventDefault()
+        // The name's field open: this press leaves it (the focus, next
+        // line), which asks for the name typed. It draws nothing: a stroke
+        // begun with the press would end while the file moves.
+        const naming = !nameField.hidden && !renaming
         surface.focus({ preventScroll: true })
-        const refused = host.refusal()
+        // No stroke while the file is being moved (host review m118,
+        // finding 4): taken into the text now, it was saved to the old
+        // name (the file made again there) and the drawing then read from
+        // the new name without it.
+        const refused = renaming && !naming ? 'The file is being renamed' : host.refusal()
         if (refused) {
             // Said where the tools are, and kept a while after the last press.
             say(refused)
@@ -982,6 +990,7 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
             }, 4000)
             return
         }
+        if (naming || renaming) return
         const p = at(event)
         if (!p || host.reading()) return
         points = [p]
@@ -1011,6 +1020,15 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
     let lastT = 0
     const finish = (event: PointerEvent) => {
         if (!points || event.pointerId !== pointer) return
+        // A stroke still being drawn when a move of the file began (a
+        // second pointer, the keyboard): let go, as none is taken then.
+        if (renaming) {
+            points = null
+            pointer = null
+            delete box.dataset.drawing
+            pending.removeAttribute('d')
+            return
+        }
         const tip = stamping()
         const stroke: Stroke = {
             author: host.author(),
@@ -1085,7 +1103,7 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
     pad.addEventListener('lostpointercapture', padFinish)
 
     const undoOwn = () => {
-        if (host.refusal()) return
+        if (host.refusal() || renaming) return
         const change = removeLastStroke(host.text(), host.author())
         if (change) host.change(change)
         redraw()

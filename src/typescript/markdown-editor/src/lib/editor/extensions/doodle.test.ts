@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest'
 import { commands, userEvent } from '@vitest/browser/context'
 import { addStroke, cleanDoodle, customTip, customTipOf, emptyDoodle, hull, outlineData, parseDoodle, parseTips, pressureScale, removeLastStroke, strokeKey, strokeMarkup, TIPS, type Stroke } from './doodle'
-import { mergeDoodle } from '@joinezco/storage'
+import { fileOperations, mergeDoodle, type FileOperations, type VfsInterface } from '@joinezco/storage'
 import { getMarkdownContent, trackEditors, waitFor } from '../../../test/utils'
 import { settingsOf } from '../settings'
 import { persistenceOf } from './filesystem'
@@ -572,6 +572,123 @@ describe('A doodle framed as a drawing', () => {
         await waitFor(async () => parseDoodle(String(await fs.readFile(NEW))).length === 3, 5000)
         await waitFor(() => editor.storage.testing.state().busy === false, 5000).catch(() => {})
         expect(await fs.exists(SKETCH)).toBe(false)
+    })
+
+    /** The host's file operations with a `rename` held until `release()`:
+     *  a move that takes a while (a real disk, the links to the file
+     *  rewritten). `over(fs)` once the vault is open. */
+    const slowRename = () => {
+        let ops: FileOperations | null = null
+        const gate = { asked: 0, release: () => {}, over: (fs: VfsInterface) => void (ops = fileOperations(fs)) }
+        let held = new Promise<void>((resolve) => (gate.release = resolve))
+        const files: FileOperations = {
+            create: (...args) => ops!.create(...args),
+            mkdir: (...args) => ops!.mkdir(...args),
+            remove: (...args) => ops!.remove(...args),
+            rename: async (from, to) => {
+                gate.asked++
+                await held
+                held = new Promise<void>((resolve) => (gate.release = resolve))
+                return ops!.rename(from, to)
+            },
+        }
+        return { files, gate }
+    }
+
+    it('takes no stroke while its file is being renamed, and the press that leaves the name’s field draws nothing: no stroke lost, none written to the old name (host review m118, 4)', async () => {
+        let svg = emptyDoodle()
+        svg = apply(svg, addStroke(svg, stroke('ann', 1, 'M100 100L300 200 500 100')))
+        const NOTE = `Sketch:\n\n\`\`\`doodle ${SKETCH}\n${svg}\`\`\``
+        const NEW = 'attachments/orchard-map.svg'
+        const { files, gate } = slowRename()
+        const { editor, container, fs } = await openVault({ 'plan.md': NOTE, [SKETCH]: svg }, { autoSave: true, files, services: ['resolver', 'index', 'search'], size: { width: 900, height: 700, scroll: true } })
+        gate.over(fs)
+        await waitFor(() => strokesOf(container).length === 1 && read(editor), 5000)
+        const row = tools(container)
+        const name = row.querySelector<HTMLButtonElement>('button.ezco-mde-doodle-name')!
+        const field = row.querySelector<HTMLInputElement>('.ezco-mde-doodle-name-field')!
+        const notice = row.querySelector<HTMLElement>('.ezco-mde-doodle-notice')!
+        const fence = () => editor.state.doc.child(1)
+        const onDisk = async (path: string) => parseDoodle(String(await fs.readFile(path))).length
+        // Nothing loading, no save scheduled or under way: none is coming.
+        const quiet = () => editor.storage.testing.whenIdle({ timeout: 5000 })
+
+        // Enter on a new name: the move under way. A stroke drawn now is
+        // not taken, and the row says why.
+        await userEvent.click(name)
+        await waitFor(() => document.activeElement === field, 2000)
+        await userEvent.fill(field, 'orchard-map')
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => gate.asked === 1, 3000)
+        await commands.pointerStroke(across(sheetOf(container)!, [0.7, 0.2], [0.9, 0.9]))
+        expect(strokesOf(container).length).toBe(1)
+        expect(notice.hidden).toBe(false)
+        expect(notice.textContent).toBe('The file is being renamed')
+        gate.release()
+        await waitFor(() => fence().attrs.file === NEW, 5000)
+        await waitFor(() => strokesOf(container).length === 1 && read(editor), 5000)
+        await quiet()
+        expect(await fs.exists(SKETCH)).toBe(false)
+        expect(await onDisk(NEW)).toBe(1)
+        // Renamed, a stroke is taken again, into the file under its new name.
+        await commands.pointerStroke(across(sheetOf(container)!, [0.7, 0.2], [0.9, 0.9]))
+        await waitFor(() => strokesOf(container).length === 2, 3000)
+        await waitFor(async () => (await onDisk(NEW)) === 2, 5000)
+
+        // A name typed and the sheet pressed: the press leaves the field
+        // (which asks for the name) and draws nothing, whatever the move
+        // takes; the drawing is whole under the name after.
+        await userEvent.click(name)
+        await waitFor(() => document.activeElement === field, 2000)
+        await userEvent.fill(field, 'back-again')
+        await commands.pointerStroke(across(sheetOf(container)!, [0.2, 0.7], [0.5, 0.9]))
+        await waitFor(() => gate.asked === 2, 3000)
+        expect(strokesOf(container).length).toBe(2)
+        gate.release()
+        await waitFor(() => fence().attrs.file === 'attachments/back-again.svg', 5000)
+        await waitFor(() => strokesOf(container).length === 2 && read(editor), 5000)
+        await quiet()
+        expect(await onDisk('attachments/back-again.svg')).toBe(2)
+        expect(await fs.exists(NEW)).toBe(false)
+        expect(await fs.exists(SKETCH)).toBe(false)
+    }, 20_000)
+
+    it('renames the fence through the note when the block’s view went while its file was being moved (host review m118, 4)', async () => {
+        let svg = emptyDoodle()
+        svg = apply(svg, addStroke(svg, stroke('ann', 1, 'M100 100L300 200 500 100')))
+        const NOTE = `Sketch:\n\n\`\`\`doodle ${SKETCH}\n${svg}\`\`\``
+        const NEW = 'attachments/orchard-map.svg'
+        const { files, gate } = slowRename()
+        const { editor, container, fs } = await openVault({ 'plan.md': NOTE, [SKETCH]: svg }, { autoSave: true, files, services: ['resolver', 'index', 'search'], size: { width: 900, height: 700, scroll: true } })
+        gate.over(fs)
+        await waitFor(() => strokesOf(container).length === 1 && read(editor), 5000)
+        const row = tools(container)
+        const field = row.querySelector<HTMLInputElement>('.ezco-mde-doodle-name-field')!
+        const fence = () => editor.state.doc.child(1)
+        await userEvent.click(row.querySelector<HTMLButtonElement>('button.ezco-mde-doodle-name')!)
+        await waitFor(() => document.activeElement === field, 2000)
+        await userEvent.fill(field, 'orchard-map')
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => gate.asked === 1, 3000)
+        // The block cut and put back while the file moves (an undo, a
+        // paste): the view that asked for the move is gone, another draws
+        // the fence.
+        const at = editor.state.doc.child(0).nodeSize
+        const block = fence()
+        const asked = sheetOf(container)
+        editor.view.dispatch(editor.state.tr.delete(at, at + block.nodeSize))
+        editor.view.dispatch(editor.state.tr.insert(at, block))
+        await waitFor(() => !!sheetOf(container) && sheetOf(container) !== asked, 5000)
+        gate.release()
+        // The file is under its new name: the fence names it, and draws it.
+        await waitFor(() => fence().attrs.file === NEW, 5000)
+        expect(fence().attrs.language).toBe('doodle')
+        await waitFor(() => strokesOf(container).length === 1 && read(editor), 5000)
+        await editor.storage.testing.whenIdle({ timeout: 5000 })
+        expect(await fs.exists(NEW)).toBe(true)
+        expect(parseDoodle(String(await fs.readFile(NEW))).length).toBe(1)
+        expect(await fs.exists(SKETCH)).toBe(false)
+        expect(getMarkdownContent(editor)).toContain('```doodle ' + NEW + '\n<svg')
     })
 
     it('leaves the name as words for a reader who may not draw', async () => {

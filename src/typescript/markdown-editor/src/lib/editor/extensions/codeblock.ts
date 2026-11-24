@@ -1848,7 +1848,26 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             } catch (error) {
                                 return `Not renamed: ${error instanceof Error ? error.message : String(error)}`;
                             }
-                            if (destroyed) return null;
+                            // This view gone while the file moved (the
+                            // block cut and put back, an undo): the file
+                            // is under its new name all the same, and a
+                            // fence still naming the old one names a file
+                            // that is gone (host review m118, finding 4).
+                            // Renamed through the note, where another
+                            // view draws it.
+                            // TODO: the editor showing another note by
+                            // now: the note it left keeps the old name on
+                            // disk (the vault's own rename rewrites links
+                            // to the file, not fences).
+                            if (destroyed) {
+                                if (editor.isDestroyed) return null;
+                                const tr = editor.state.tr;
+                                editor.state.doc.descendants((child: PMNode, pos: number) => {
+                                    if (child.type === node.type && (child.attrs.file === from || child.attrs.file === node.attrs.file)) tr.setNodeMarkup(pos, undefined, { ...child.attrs, file: to });
+                                });
+                                if (tr.docChanged) editor.view.dispatch(tr);
+                                return null;
+                            }
                             cm.dispatch({ effects: openFileEffect.of({ path: to, skipSave: true }) });
                             return null;
                         },
