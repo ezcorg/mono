@@ -3154,3 +3154,36 @@ Store busy (`store-busy`), found while fixing:
   the note (the side panel, the tabs' place). When nothing held the
   focus before (a fresh window, nothing clicked yet) it goes to the
   button, which the workspace now counts as its own for its keys.
+
+## Mission 10, the host review m118 (found on the way)
+
+- A workspace's settings write went through the focused pane's shown
+  editor whatever tab had the settings file open as code (finding 3).
+  Fixed for one such tab; the same file open as code in two tabs still
+  has the second take the write in by the files' watch, unchecked
+  against its own unsaved lines (a TODO in `writerFor`, workspace.ts).
+- The toolbar's settings mode (`settings/` in the field) has its own
+  Reset per row; it was not looked at for finding 5's fault (a value
+  held in another scope than the one edited).
+- A write to a scope under one that already holds the setting is still
+  made, and the row says the more particular scope's choice is the one
+  used. The control shows the merged value, so on a page set to
+  "Everywhere" a switch pressed goes back by itself: explained by the
+  row's line, but still odd to see.
+- eznote's theme migration is once per install, into the first vault
+  opened after the upgrade; any other vault of that install starts at
+  Auto. A vault opened read-only migrates nothing and leaves the marker
+  unset. The app's own logic for it (`src/lib/theme.ts`) is tested over
+  a workspace in the browser, not in the Tauri window.
+- The first paint is still the app-wide copy: a vault whose theme
+  differs from the last one painted shows the other for the moment its
+  settings take to read.
+- The doodle's rename with the editor showing another note by the time
+  the move ends leaves the note it left naming the old file (a TODO in
+  codeblock.ts); renaming while live is still refused.
+- `openVault`'s `services` wins over a `files` option given beside it
+  (test/utils/editors.ts spreads the service after `rest`): a test that
+  gives its own file operations must leave `files` out of `services`.
+- With the link index wired, a code block's rename goes through
+  `index.rename`, not the file system's `rename`: a test that patches
+  `fs.rename` to watch a move sees nothing.

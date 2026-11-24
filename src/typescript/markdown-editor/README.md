@@ -1290,8 +1290,13 @@ ring: the chosen section is marked by its fill, and a ring is the
 keyboard's (Tab, or an arrow, moves to the sidebar). A settings page has
 no outline, so the outline's panel is not drawn beside it; the files and
 the tabs' list stay. A change applies at once (no Save); a value that is a choice has a Reset
-(↺, on the row's hover and focus) that takes it out of the scope being
-edited; a write that failed is said on the row, with "Repair the settings
+(↺, on the row's hover and focus) that takes it out of every scope
+holding it (the default again); a row says when a more particular scope
+than the one being edited has its own choice, which hides what is
+written; a number field left empty or half typed writes nothing; a
+choice made while the settings file is open as code in another tab goes
+through that tab's editor (refused, with words, while its unsaved text
+does not parse); a write that failed is said on the row, with "Repair the settings
 file" when that is the cure. It opens as a tab titled Settings with a cog
 (`workspace.openSettings(section?)`: one per workspace, shown again when
 asked for again, closed like any tab; a file opened in the tab takes it
