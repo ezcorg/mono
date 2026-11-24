@@ -253,6 +253,10 @@ function App() {
       open: filepath,
       // A native window: ⌘T, ⌘W, ⌘⇧] and ⌘⇧[ reach the page here.
       keys: "native",
+      // Where the tabs were when the window was last used (the vault's
+      // `layout.tabs`, read a moment after the first frame): drawn so
+      // from the start, as the theme is from its own copy.
+      tabsPlacement: localStorage.getItem("eznote-tabs") === "side" ? "side" : "top",
       editor: () => ({
         // `--read-only`: the notes are shown, not edited, and nothing is
         // written to them (no autosave, no ids given, no version log, no
@@ -308,6 +312,8 @@ function App() {
     const keepStored = (tabEditor: MarkdownEditor) => settingsOf(tabEditor)?.setHostDefault("appearance.theme", stored);
     for (const pane of workspace.panes()) pane.editors().forEach(keepStored);
     workspace.subscribe((event) => {
+      // The copy the next launch draws from (`tabsPlacement` above).
+      if (event.type === "tabs") localStorage.setItem("eznote-tabs", event.placement);
       if (event.type === "focus") editor = event.pane.editor;
       // The focused pane showing another tab: that tab's editor.
       if (event.type === "show" && workspace?.focused() === event.pane) editor = event.editor;

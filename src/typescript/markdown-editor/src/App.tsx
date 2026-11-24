@@ -420,6 +420,9 @@ const notes: Note[] = [];
 
 /** Where the demo notes which seeds it wrote last. */
 const SEEDS_KEY = 'ezco-demo-seeds';
+/** The page's copy of where the workspace's tabs are (`layout.tabs`), for
+ *  the first frame of the next load. */
+const TABS_PLACE_KEY = 'ezco-demo-tabs';
 /** Set by Clear vault, taken away by Import vault: while set, the demo puts
  *  neither its snapshot nor its seed files into the vault as it opens, so a
  *  cleared vault (or the other store, switched to) stays empty for an
@@ -760,6 +763,10 @@ function App() {
           // the room the lights and the theme switch keep).
           chrome: 'window',
           open: filepath ?? null,
+          // Where the tabs were left (`layout.tabs`, in the vault, read a
+          // moment after the first frame): the page's own copy, so the
+          // window opens as it was instead of moving its tabs.
+          tabsPlacement: localStorage.getItem(TABS_PLACE_KEY) === 'side' ? 'side' : 'top',
           editor: () => optionsFor(false),
         });
         workspaceRef.current = ws;
@@ -774,6 +781,7 @@ function App() {
           (window as unknown as { editor?: MarkdownEditor }).editor = editor;
         };
         ws.subscribe((event) => {
+          if (event.type === 'tabs') localStorage.setItem(TABS_PLACE_KEY, event.placement);
           if (event.type === 'editor') adopt(event.editor);
           // The page's `editor` is the focused pane's shown tab's.
           if (event.type === 'focus') front(event.pane.editor);

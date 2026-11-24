@@ -393,7 +393,12 @@ class SidebarView {
         if (!scroller || scroller === this.scroller || scroller.scrollHeight <= scroller.clientHeight) return
         const frame = scroller.getBoundingClientRect()
         const box = row.getBoundingClientRect()
-        if (box.top < frame.top) scroller.scrollTo({ top: scroller.scrollTop + (box.top - frame.top) - 8, behavior: 'smooth' })
+        // What is pinned at the rail's top (a workspace's list of tabs,
+        // `layout.tabs: side`) covers that much of the view: an entry
+        // brought to the rail's own top edge would be under it.
+        const pinned = scroller.querySelector<HTMLElement>(':scope > .ezco-mde-side-tabs')
+        const top = frame.top + (pinned ? pinned.getBoundingClientRect().height : 0)
+        if (box.top < top) scroller.scrollTo({ top: scroller.scrollTop + (box.top - top) - 8, behavior: 'smooth' })
         else if (box.bottom > frame.bottom) scroller.scrollTo({ top: scroller.scrollTop + (box.bottom - frame.bottom) + 8, behavior: 'smooth' })
     }
 

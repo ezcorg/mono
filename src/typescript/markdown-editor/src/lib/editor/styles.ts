@@ -2051,9 +2051,13 @@ export const styleModule: StyleModule = new StyleModule({
     // note stays exactly where it was). Beside a file shown as code the
     // rail is at the pane's edge already, so the list is in one place
     // whichever tab is shown; centred with the note, it stepped sideways
-    // between a note's tab and a code file's.
-    '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs .ezco-mde-content > .ezco-mde-rail': {
-        'margin-inline-end': 'auto',
+    // between a note's tab and a code file's. The first margin is on what
+    // follows the rail (the gutter; the note's column in an editor
+    // without one), not on the rail: a tab that is not shown has no list
+    // in its rail, and one with no outline then has no rail drawn, only
+    // its reserve; its note must stand where it will when it is shown.
+    '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs .ezco-mde-content > .ezco-mde-gutter, .ezco-mde-workspace .ezco-mde-pane.is-side-tabs .ezco-mde-content:not(:has(> .ezco-mde-gutter)) > .ezco-mde-body-host': {
+        'margin-inline-start': 'auto',
     },
     '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs .ezco-mde-content::after': {
         'margin-inline-start': 'auto',

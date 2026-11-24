@@ -3068,3 +3068,40 @@ Store busy (`store-busy`), found while fixing:
   dispatches it): its `dist` must be rebuilt before the editor.
 - The lettered list's icon is a capital A (a small a's bowl closes into
   a blob at 16px), though the lists are lettered a, b, c.
+
+## Mission 10, item 4 (found on the way)
+
+- The rail stands at the pane's start edge beside a file shown as code
+  (its row has no centring spacers) and centred with the note beside a
+  note. With the tabs in the bar and the file tree open, the tree steps
+  sideways between a note's tab and a code file's (40px in a 1400px
+  window, more in a wider one). Item 4 pins the rail only while it lists
+  the tabs.
+- `WorkspacePane.editor` makes the pane's first view when read before
+  the pane has shown a tab (`keyOf(pane, …)` reads it): asking for a key
+  makes an editor. Nothing breaks today; it cost item 4 a round (a
+  toolbar made before its pane's side list was registered).
+- A new tab's field opens its list at once, at the tab's place in the
+  strip: with the tabs in the bar it covers the top of the side panel
+  (the outline's first rows) until a file is chosen or Escape.
+- `layout.sidePanel` has the launch artefact `layout.tabs` had: the
+  settings are read about 450ms after the first frame (the demo), so a
+  window left with its panel hidden opens with it shown, then hides it.
+  The tabs now take a host's copy (`WorkspaceOptions.tabsPlacement`);
+  the panel's wish has none.
+- The outline keeps its lit entry in view by scrolling the rail
+  (`keepInView`, sidebar.ts) and counts the rail's whole box as the
+  view: anything pinned at the rail's top (the tabs' list) covers the
+  entry it has just brought to the top edge. Item 4 takes the list's
+  height off the frame there.
+- Inter is not installed on this VM: every shot of the chrome's 13px
+  face is the system's sans-serif (DejaVu), wider than Inter. Names are
+  cut a little earlier in the shots than on a machine with the face.
+- The strip's tabs cannot be reordered by drag (README's TODO stands);
+  only the side list can.
+- The outline's `keepInView` loses a race with itself: the note jumped
+  (a link followed, a search hit) while the rail is still scrolling
+  smoothly to an earlier lit entry leaves the rail where that scroll was
+  going, the new lit entry out of view (measured in a 420px pane: the
+  note sent from its end to its twelfth section, the rail stayed at its
+  end). With the tabs in the bar too.

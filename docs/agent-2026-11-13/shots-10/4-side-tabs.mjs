@@ -243,6 +243,7 @@ try {
       const page = await open(1400, 620, 'light')
       await scene(page, { dirty: false })
       await page.locator('.ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input').click()
+      await page.keyboard.press('ControlOrMeta+a')
       await page.keyboard.type('>tabs in')
       await page.waitForTimeout(500)
       await shoot(page, '4-tabs-palette-light', await corner(page, 760, 300))

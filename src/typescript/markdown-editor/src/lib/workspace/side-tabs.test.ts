@@ -33,6 +33,9 @@ const FILES: Record<string, string> = {
     'home/notes.md': NOTE('Home'),
     [LONG]: NOTE('Long'),
     'code.ts': 'export const text = "text of code"\n',
+    // No heading: no outline, so its rail draws nothing of its own.
+    'plain.md': 'text of plain, a note without a heading\n',
+    'sections.md': `# Sections\n\ntext of sections\n\n${Array.from({ length: 40 }, (_, i) => `## Part ${i + 1}\n\n${'A paragraph of the part. '.repeat(12)}\n`).join('\n')}`,
     ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`many/n${String(i + 1).padStart(2, '0')}.md`, NOTE(`N${i + 1}`)])),
 }
 
@@ -55,7 +58,7 @@ afterEach(async () => {
     }
 })
 
-async function open(options: { width?: number; height?: number; tabs?: string[]; side?: boolean; host?: 'side'; made?: (element: HTMLElement) => void; vault?: Vault } = {}) {
+async function open(options: { width?: number; height?: number; tabs?: string[]; side?: boolean; host?: 'side'; made?: (element: HTMLElement) => void; vault?: Vault; outline?: boolean } = {}) {
     const vault = options.vault ?? (await Vault.open(memoryVfs(FILES), { watch: false }))
     const element = document.createElement('div')
     Object.assign(element.style, { width: `${options.width ?? 1200}px`, height: `${options.height ?? 600}px` })
@@ -65,7 +68,7 @@ async function open(options: { width?: number; height?: number; tabs?: string[];
         element,
         open: 'a.md',
         tabsPlacement: options.host,
-        editor: () => ({ fs: { fs: vault.fs, autoSave: true }, links: { resolver: vault.links, index: vault.links }, search: vault.search, files: vault.files, sidebar: {}, fileTree: {} }),
+        editor: () => ({ fs: { fs: vault.fs, autoSave: true }, links: { resolver: vault.links, index: vault.links }, search: vault.search, files: vault.files, ...(options.outline === false ? {} : { sidebar: {} }), fileTree: {} }),
     })
     made.push({ workspace, element, vault })
     const pane = workspace.panes()[0]
@@ -211,6 +214,63 @@ describe('Tabs in the side panel: the list', () => {
         const after = row.getBoundingClientRect()
         expect([after.left, after.top, after.width]).toEqual([before.left, before.top, before.width])
         expect(section(pane)!.getBoundingClientRect().left).toBe(code.left)
+    })
+
+    it('a tab not shown keeps its note where it will stand when shown, with an outline or without', async () => {
+        const { pane } = await open({ tabs: ['plain.md'], width: 1600 })
+        const hosts = () => [...pane.element.querySelectorAll<HTMLElement>(':scope > .ezco-mde-pane-body .ezco-mde-body-host')]
+        expect(hosts().length).toBe(2)
+        const shownLeft = () => body(pane).querySelector<HTMLElement>('.ezco-mde-body-host')!.getBoundingClientRect().left
+        const plain = shownLeft()
+        // Both bodies are laid out (the one not shown is only hidden):
+        // their notes' columns start at one place.
+        expect(hosts().map((host) => host.getBoundingClientRect().left)).toEqual([plain, plain])
+        await userEvent.click(rows(pane)[0])
+        await waitFor(() => pane.tabs.active()?.path === 'a.md' && pane.editor.getText().includes('text of A'), 3000)
+        expect(shownLeft()).toBe(plain)
+        expect(hosts().map((host) => host.getBoundingClientRect().left)).toEqual([plain, plain])
+    })
+
+    it('a host with the file tree alone (no outline): the list makes the panel, and a tab not shown still keeps its note’s place', async () => {
+        // (Its rails hold only the closed tree: nothing is drawn in one
+        // until the list is moved into it.)
+        const { pane } = await open({ tabs: ['b.md'], width: 1600, outline: false })
+        expect(names(pane)).toEqual(['a.md', 'b.md'])
+        expect(drawn(section(pane))).toBe(true)
+        expect(stripTabs(pane).length).toBe(0)
+        const hosts = () => [...pane.element.querySelectorAll<HTMLElement>(':scope > .ezco-mde-pane-body .ezco-mde-body-host')].map((host) => host.getBoundingClientRect().left)
+        const [first, second] = hosts()
+        expect(first).toBe(second)
+        // The note is centred as with the tabs in the bar, not pushed
+        // against the panel.
+        expect(first).toBeGreaterThan(section(pane)!.getBoundingClientRect().right + 60)
+        await userEvent.click(rows(pane)[0])
+        await waitFor(() => pane.tabs.active()?.path === 'a.md' && rows(pane)[0].getAttribute('aria-selected') === 'true', 3000)
+        expect(hosts()).toEqual([first, first])
+    })
+
+    it('the outline’s lit entry is kept clear of the list pinned over it', async () => {
+        const { pane } = await open({ tabs: ['sections.md'], height: 420 })
+        const scroller = body(pane)
+        const lit = () => rail(pane).querySelector<HTMLElement>('.ezco-mde-sidebar-link.is-active')
+        const partTop = (n: number) => [...scroller.querySelectorAll('h2')][n - 1].getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
+        // Read to the end, then back up to an earlier part: the outline
+        // scrolls its lit entry back into view from above.
+        scroller.scrollTop = scroller.scrollHeight
+        await waitFor(() => lit()?.textContent === 'Part 40', 5000)
+        // (The rail's own smooth scroll to its end over first: a jump of
+        // the note in the middle of it leaves the rail where that scroll
+        // was going, with or without the list. SESSION.md.)
+        await waitFor(() => rail(pane).scrollTop >= rail(pane).scrollHeight - rail(pane).clientHeight - 2, 5000)
+        scroller.scrollTop = partTop(12) + 4
+        await waitFor(() => lit()?.textContent === 'Part 12', 5000)
+        const pinned = () => section(pane)!.getBoundingClientRect().bottom
+        await waitFor(() => lit()!.getBoundingClientRect().top >= pinned() - 0.5 && lit()!.getBoundingClientRect().bottom <= rail(pane).getBoundingClientRect().bottom + 0.5, 5000)
+        // And it stays there once the scroll has come to rest.
+        await frames(20)
+        expect(lit()!.getBoundingClientRect().top).toBeGreaterThanOrEqual(pinned() - 0.5)
+        // The list itself has not moved: pinned at the panel's top.
+        expect(section(pane)!.getBoundingClientRect().top).toBe(rail(pane).getBoundingClientRect().top)
     })
 
     it('× closes a tab, a middle click too; "New tab" opens one', async () => {

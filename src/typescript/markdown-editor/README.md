@@ -844,6 +844,7 @@ const workspace = createWorkspace({
     editor: () => ({ fs: { fs: vault.fs, autoSave: true }, search: vault.search, files: vault.files, links: { resolver: vault.links, index: vault.links } }),
     keys: 'native',          // a host whose keys reach the page (eznote): ⌘T, ⌘W, ⌘⇧], ⌘⇧[
     chrome: 'window',        // the top panes' heads are the window's title bar (below)
+    // tabsPlacement: 'side',   // where the tabs were left, until `layout.tabs` is read (below)
     // tabs: (init) => myTabGroup(init),       // the tab model (`TabGroup`), `createTabGroup` by default
     // splits: (container) => myLayout(container), // the layout (`Splits`), `createSplits` by default
 })
@@ -987,6 +988,13 @@ workspace.
   while it is open; choosing one closes it.
 - **Splits**: each pane lists its own tabs in its own panel; nothing is
   shared between panes.
+- **At launch** the setting is read a moment after the first frame (it
+  is in the vault's files). A host that keeps its own copy of the last
+  choice gives it as `createWorkspace({ tabsPlacement })` and hears a
+  change as the `tabs` event of `workspace.subscribe`, so the window
+  opens as it was left instead of moving its tabs once the files answer
+  (the demo and eznote keep it in localStorage, as eznote keeps its
+  theme). The settings have the last word once read.
 
 ## The test surface
 
