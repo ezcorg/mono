@@ -34,7 +34,21 @@ backlinks (⌘⇧L) and a note's properties (one small line at its top opens
 them) all keep out of the way until then. A host that wants a panel in view
 from the start says so (`fileTree: { open: true }`,
 `links: { panel: { open: true } }`). The column the outline and the file tree
-share folds away on the chevron in its corner, or ⌘⌥B. No panel draws a
+share is **the side panel**. It is shown and hidden by one button at the
+toolbar's start (in a workspace, the start of each pane's tab bar, before
+its first tab; in a single editor, left of the field), by ⌘⌥B
+(`keys.sidePanel`), and by the window's menu; the button stands outside the
+panel, in one place in both states. The wish is a setting,
+`layout.sidePanel`, one for every tab and pane, kept for this device. Hidden,
+the note keeps its column where there is room for both. A pane under 720px
+wide draws no panel at rest: there the same button and key open it **over
+the note** as a drawer (Escape, a press on the note, or choosing a section
+or a file closes it), and that is the pane's own state, never written to
+the setting. Showing the panel when it would have nothing in it (a note
+without headings, the files closed) opens the files; a panel asked for
+while it is hidden (⌘⇧E) shows it. An editor without a toolbar has no
+button (the key and the command `toggleSidePanel` remain; `toggleRail` is
+its older name). No panel draws a
 heading (the outline, the file tree, the backlinks, the history, the
 comments): each is named for assistive technology (`aria-label`), and its
 controls are its rows' and cards' menus, keys and settings (the file
@@ -1045,8 +1059,9 @@ what the page sends, a slow peer made without loading the machine
   is left to what else binds it; AltGr (Ctrl+Alt on Windows) never acts.
   All are settings (`keys.newTab`, `closeTab`, `nextTab`, `previousTab`,
   `splitRight`, `splitDown`).
-- ⌘⌥B / Ctrl+Alt+B: fold the column beside the note (the outline, the file
-  tree) away, or bring it back.
+- ⌘⌥B / Ctrl+Alt+B (`keys.sidePanel`): the side panel beside the note (the
+  outline, the file tree) hidden or shown; in a pane under 720px, its
+  drawer over the note opened or closed.
 - ⌘⇧M / Ctrl+Shift+M: every comment in a panel beside the note, or the
   panel put away.
 

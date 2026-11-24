@@ -33,3 +33,7 @@ export const PLAYER_ICON = svg(`<rect x="1.5" y="3" width="13" height="10" rx="2
 
 /** Undo: an arrow back and round (the doodle's "Undo your last stroke"). */
 export const UNDO_ICON = svg(`<path ${stroke} d="M5.5 3.5 2.5 6.5l3 3M2.5 6.5h7a3.5 3.5 0 0 1 0 7H7"/>`)
+
+/** A window with its side column: the side panel's button. The column's
+ *  fill (`.fill`) is drawn while the panel is shown (styles.ts). */
+export const SIDE_PANEL_ICON = svg(`<path class="fill" fill="currentColor" stroke="none" d="M3 3.5h3v9H3a.75.75 0 0 1-.75-.75v-7.5A.75.75 0 0 1 3 3.5z"/><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.25" ${stroke}/><path ${stroke} d="M6 3v10"/>`)

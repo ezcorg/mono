@@ -2909,3 +2909,21 @@ Store busy (`store-busy`), found while fixing:
   routes are written outside the declarations' lock, after the served
   hook awaits; re-checking at route time that the digest is kept is the
   small fix.
+
+## Mission 10, item 3 (found on the way)
+
+- The outline's `ezco-mde-sidebar--empty` is set only once the outline
+  has drawn a note without headings; before its first draw an empty
+  outline is not marked (the rail counts the outline's rows instead).
+- Seen again (mission 9, P): the tab's field opens its list on focus
+  and the list stays drawn after Tab or Shift+Tab moves the focus on.
+- An editor made with `toolbar: false` and side panels has no button
+  for the side panel (the chrome's start is beside the toolbar): the
+  key and `toggleSidePanel` only.
+- A side panel opened as a drawer in a narrow pane is not a focus trap
+  and its content is not moved after the button in the Tab order (the
+  rail stays where it is in the page: after the toolbar).
+- The scenario `accept-ts-tabs-same-file-again` (Chromium) is flaky on
+  the base while other suites run: 5 of 12 runs failed at `8b29074c`'s
+  code ("waited 5000 ms for a row for test.md in pane 0"), 2 of 11 with
+  item 3. Not looked into.

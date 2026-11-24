@@ -123,7 +123,7 @@ export function paletteCommands(): SlashCommand[] {
             command: ({ editor }) => void (editor as Editor).commands.newFolderInFileTree(),
         },
         panel('Toggle files panel', 'Show or hide the vault’s files beside the note (⇧⌘E)', 'toggleFileTree'),
-        panel('Toggle side panels', 'Fold or unfold the panels beside the note (⌥⌘B)', 'toggleRail'),
+        panel('Toggle side panel', 'Show or hide the side panel beside the note: the outline, the files (⌥⌘B)', 'toggleSidePanel'),
         panel('Toggle links panel', 'Show or hide the note’s links and backlinks (⇧⌘L)', 'toggleLinksPanel'),
         panel('Toggle comments panel', 'Show or hide the comments beside the note (⇧⌘M)', 'toggleCommentsPanel'),
         panel('Toggle history panel', 'Show or hide the note’s history beside it: who changed what and when; show, restore or undo a change (⌥⌘Y)', 'toggleHistoryPanel'),

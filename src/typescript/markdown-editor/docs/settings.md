@@ -254,7 +254,10 @@ menu, the page and the files all write the same three.
   the editor only keeps it.
 - `layout.sidePanel` (on): the side panel beside the note (the outline,
   the files, the tabs when they are kept there). `keys.sidePanel`
-  (`Mod-Alt-b`) turns it.
+  (`Mod-Alt-b`), the button at the toolbar's start and the menu turn it.
+  It is the wish for a pane with room: in a pane under 720px the panel
+  is a drawer over the note, opened by the same three and never written
+  here.
 - `layout.tabs` (`top`): a pane's tabs in the bar over the note, or
   `side`, as a list in the side panel.
 - `keys.settings` (`Mod-,`) opens the settings page.

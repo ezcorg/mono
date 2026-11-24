@@ -264,7 +264,8 @@ function App() {
         // the Tauri side (src-tauri/src/terminal.rs), in the note's folder.
         terminal: writable ? tauriTerminal(base) : undefined,
         // The notes folder as a tree, and the note's outline, in the editor's
-        // left column (⌘⌥B folds it away).
+        // left column, the side panel (the button at the bar's start, or
+        // ⌘⌥B, hides it).
         fileTree: {},
         sidebar: {},
         // Comments are documents written as the local user; reactions are

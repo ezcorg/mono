@@ -114,6 +114,17 @@ demo. So, for any change that shows:
   card; under the block where it cannot be narrowed, or `comments.beside`
   off). A click on commented text only places the caret unless the host
   sets `comments.openOnClick`. See the README.
+- The side panel (the rail: the outline, the file tree) is shown and
+  hidden from outside itself (m10 item 3): one button at the chrome's
+  start (`ui/chrome-end.ts` `placeAtChromeStart`: before the toolbar's
+  panel, so the start of a pane's bar), `keys.sidePanel`, the window's
+  menu. Nothing stands inside the panel to fold it, and nothing covers a
+  row of it. The wish is the setting `layout.sidePanel` (every tab's
+  editor follows it; the editor pressed tells the others of its vault
+  directly, the files a moment later); under 720px of pane width the
+  panel is a drawer over the note, the pane's own state
+  (`.is-peek`, never written). `sidePanelShown(editor)` is what a control
+  says; `toggleSidePanel` is what it runs.
 - No panel draws a heading (m8 C4: "Remove the title elements from every
   panel"): the outline, the file tree, the backlinks, the history and the
   comments are named by `aria-label` only, and a panel's controls are its

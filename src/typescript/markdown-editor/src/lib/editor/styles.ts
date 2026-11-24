@@ -193,7 +193,7 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-content:has(> .ezco-mde-rail)': {
         '--ezco-mde-rail-reserve': 'var(--ezco-mde-rail-width)',
     },
-    '.ezco-mde-content:has(> .ezco-mde-rail:not(.is-collapsed) > :not([hidden], .ezco-mde-rail-toggle, .ezco-mde-sidebar--empty))': {
+    '.ezco-mde-content:has(> .ezco-mde-rail:not(.is-collapsed) > :not([hidden], .ezco-mde-sidebar--empty))': {
         '--ezco-mde-rail-shown': 'var(--ezco-mde-rail-width)',
     },
     // A file shown as code takes the whole row: nothing to balance.
@@ -210,7 +210,7 @@ export const styleModule: StyleModule = new StyleModule({
     // The editor's own place for the toolbar holds the indicators too
     // (ui/chrome-end.ts, when the host names no place for them): in a row,
     // right of the pill and level with it, never inside it.
-    '.ezco-mde-toolbar-slot:has(> .ezco-mde-chrome-end)': {
+    '.ezco-mde-toolbar-slot:has(> .ezco-mde-chrome-end), .ezco-mde-toolbar-slot:has(> .ezco-mde-chrome-start)': {
         display: 'flex',
         'align-items': 'center',
         gap: '6px',
@@ -228,8 +228,7 @@ export const styleModule: StyleModule = new StyleModule({
         'align-self': 'flex-start',
         position: 'sticky',
         top: 0,
-        // Over the gutter beside it (its glyphs are at 4, the indicator at
-        // 5), so its fold's chevron can be reached when it hangs over them.
+        // Over the gutter beside it (its glyphs are at 4, the indicator at 5).
         'z-index': 6,
         'box-sizing': 'border-box',
         'max-height': 'var(--ezco-mde-rail-height, 100vh)',
@@ -247,57 +246,67 @@ export const styleModule: StyleModule = new StyleModule({
     },
     // A rail whose panels are all hidden (the tree closed, no outline) takes
     // no room: nothing shows until asked for.
-    '.ezco-mde-rail:not(:has(> :not([hidden], .ezco-mde-rail-toggle))), .ezco-mde-files[hidden], .ezco-mde-links[hidden]': {
+    '.ezco-mde-rail:not(:has(> :not([hidden]))), .ezco-mde-files[hidden], .ezco-mde-links[hidden]': {
         display: 'none',
     },
-    // The rail's fold (extensions/rail.ts): a chevron in its top corner, there
-    // while the pointer is over the rail; folded, the rail is nothing but the
-    // chevron at the note's edge, turned to point the other way.
-    '.ezco-mde-rail-toggle': {
-        position: 'absolute',
-        top: '6px',
-        right: '6px',
-        width: '22px',
+    // The side panel put away (extensions/rail.ts, `layout.sidePanel`): the
+    // rail takes no room and draws nothing. The note keeps its column (the
+    // reserve above), so nothing moves when the panel goes or comes.
+    '.ezco-mde-rail.is-collapsed': {
+        display: 'none',
+    },
+    // What shows and hides it: a button at the chrome's start
+    // (ui/chrome-end.ts), before the toolbar's field; in a workspace, at
+    // the start of the pane's bar before its first tab. Outside the panel,
+    // so it stands in one place in both states and covers no row of it.
+    '.ezco-mde-chrome-start': {
+        display: 'inline-flex',
+        'align-items': 'center',
+        flex: 'none',
+        'margin-inline-end': '6px',
+    },
+    '.ezco-mde-chrome-start:not(:has(> :not([hidden])))': {
+        display: 'none',
+    },
+    '.ezco-mde-side-toggle': {
+        'box-sizing': 'border-box',
+        width: '28px',
         height: '22px',
         display: 'inline-flex',
         'align-items': 'center',
         'justify-content': 'center',
         padding: 0,
-        border: '1px solid var(--ezco-mde-context-menu-border)',
-        'border-radius': '5px',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        border: 0,
+        'border-radius': '6px',
+        background: 'transparent',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         cursor: 'pointer',
-        opacity: 0,
-        'z-index': 2,
-        transition: 'opacity 120ms ease-out, background-color 120ms ease-out, color 120ms ease-out',
+        transition: 'background-color 120ms ease-out, color 120ms ease-out',
     },
-    '.ezco-mde-rail:hover > .ezco-mde-rail-toggle, .ezco-mde-rail-toggle:focus-visible': {
-        opacity: 1,
-    },
-    '.ezco-mde-rail-toggle:hover, .ezco-mde-rail-toggle:focus-visible': {
-        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
-        color: 'var(--ezco-mde-fg)',
-        outline: 'none',
-    },
-    '.ezco-mde-rail-toggle > svg': {
-        display: 'block',
-    },
-    '.ezco-mde-rail.is-collapsed': {
-        'min-width': 0,
-        overflow: 'visible',
-    },
-    '.ezco-mde-rail.is-collapsed > :not(.ezco-mde-rail-toggle)': {
+    '.ezco-mde-side-toggle[hidden]': {
         display: 'none',
     },
-    '.ezco-mde-rail.is-collapsed > .ezco-mde-rail-toggle': {
-        right: 'auto',
-        left: '6px',
-        transform: 'rotate(180deg)',
-        opacity: 0.55,
+    '.ezco-mde-side-toggle:hover': {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        color: 'var(--ezco-mde-fg)',
     },
-    '.ezco-mde-rail.is-collapsed > .ezco-mde-rail-toggle:hover, .ezco-mde-rail.is-collapsed > .ezco-mde-rail-toggle:focus-visible': {
-        opacity: 1,
+    '.ezco-mde-side-toggle:focus-visible': {
+        color: 'var(--ezco-mde-fg)',
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '-2px',
+    },
+    '.ezco-mde-side-toggle > svg': {
+        display: 'block',
+        width: '16px',
+        height: '16px',
+    },
+    // The glyph's side column is filled while the panel is shown.
+    '.ezco-mde-side-toggle .fill': {
+        opacity: 0,
+        transition: 'opacity 120ms ease-out',
+    },
+    '.ezco-mde-side-toggle[aria-pressed="true"] .fill': {
+        opacity: 0.3,
     },
     // The block-action indicator's column — a fixed width so the indicator never
     // overlaps the navbar or the prose; `position: relative` is the positioning
@@ -1854,6 +1863,14 @@ export const styleModule: StyleModule = new StyleModule({
     [`${PANE_HEAD} > .ezco-mde-pane-bar[hidden]`]: {
         display: 'none',
     },
+    // The side panel's button at the head's start, on the tab names' line
+    // (their centre is 15px above the head's bottom edge; the button is
+    // 22px tall: 4px over the edge).
+    [`${PANE_HEAD} > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
+        'align-self': 'flex-end',
+        // (The head's 1px floor line is under its content box.)
+        'margin-bottom': '3px',
+    },
     // The indicators (the live status) at the head's end.
     [`${PANE_HEAD} > .ezco-mde-pane-bar > .ezco-mde-chrome-end`]: {
         'align-self': 'center',
@@ -1877,12 +1894,33 @@ export const styleModule: StyleModule = new StyleModule({
     // column goes, and the rail with it unless the file tree was asked
     // for (⌘⇧E still shows it).
     '@container ezco-mde-pane (max-width: 720px)': {
-        '.ezco-mde-rail > .ezco-mde-sidebar': {
+        // (Read by rail.ts to know the pane is this narrow.)
+        '.ezco-mde-rail': {
+            '--ezco-mde-rail-narrow': '1',
+        },
+        '.ezco-mde-rail:not(.is-peek)': {
             display: 'none',
         },
-        '.ezco-mde-rail:not(:has(> .ezco-mde-files:not([hidden])))': {
-            display: 'none',
+        // Asked for there (the button at the bar's start, ⌥⌘B, ⌘⇧E), the
+        // panel opens over the note as a drawer at the pane's start: it
+        // takes no room in the row (the margin gives its width back), so
+        // the note does not move or narrow under it.
+        '.ezco-mde-rail.is-peek, .ezco-mde-rail.is-peek.is-collapsed': {
+            display: 'block',
+            'z-index': 30,
+            width: 'min(var(--ezco-mde-rail-width), calc(100cqi - 56px))',
+            'margin-inline-end': 'calc(-1 * min(var(--ezco-mde-rail-width), calc(100cqi - 56px)))',
+            height: 'var(--ezco-mde-rail-height, 100vh)',
+            background: 'var(--ezco-mde-context-menu-bg)',
+            'padding-inline-end': '8px',
+            'border-inline-end': '1px solid var(--ezco-mde-context-menu-border)',
+            'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+            animation: 'ezco-mde-rail-in 140ms ease-out',
         },
+    },
+    '@keyframes ezco-mde-rail-in': {
+        from: { transform: 'translateX(-16px)', opacity: 0 },
+        to: { transform: 'none', opacity: 1 },
     },
     '.ezco-mde-workspace .ezco-mde-pane-editor': {
         flex: '1 0 auto',
@@ -4439,6 +4477,10 @@ export const styleModule: StyleModule = new StyleModule({
     '@media (prefers-reduced-motion: reduce)': {
         '.ezco-mde-comment-margin.is-panel .ezco-mde-comment-card': {
             transform: 'none',
+        },
+        // The side panel's drawer comes without its slide.
+        '.ezco-mde-rail.is-peek': {
+            animation: 'none',
         },
     },
     // A reaction: a small pill, filled with the accent when it is the reader's.

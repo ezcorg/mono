@@ -24,6 +24,8 @@ interface ToolbarPlace {
 
 const toolbars = new WeakMap<object, ToolbarPlace>()
 const slots = new WeakMap<object, HTMLElement>()
+/** The slots at the chrome's start (the side panel's button), by editor. */
+const starts = new WeakMap<object, HTMLElement>()
 
 /** The toolbar's panel for `editor` (toolbar.ts) and the host's place for
  *  the indicators (`toolbar.indicators.mount`), or none. */
@@ -38,6 +40,9 @@ export function setToolbarPanel(editor: object, panel: HTMLElement | null, mount
     const slot = slots.get(editor)
     slots.delete(editor)
     slot?.remove()
+    const start = starts.get(editor)
+    starts.delete(editor)
+    start?.remove()
 }
 
 /** The editor's chrome outside its root: the toolbar's panel and the
@@ -45,7 +50,33 @@ export function setToolbarPanel(editor: object, panel: HTMLElement | null, mount
  *  its there too. */
 export function chromeOutside(editor: object): HTMLElement[] {
     const toolbar = toolbars.get(editor)
-    return [toolbar?.panel, slots.get(editor)].filter((el): el is HTMLElement => !!el)
+    return [starts.get(editor), toolbar?.panel, slots.get(editor)].filter((el): el is HTMLElement => !!el)
+}
+
+// ==============================================================================
+// The chrome's start: what stands before the toolbar (the side panel's button)
+// ==============================================================================
+//
+// The mirror of the end: a slot right before the toolbar's panel, in the
+// toolbar's own mount, so it is before the field (and a workspace's first
+// tab) in the page's order and Tab reaches it first. In a workspace that
+// is the start of the pane's bar. An editor without a toolbar has no
+// start: what would stand there keeps its key and its menu row.
+
+/** Put `part` at the chrome's start for `editor`. False before it can be
+ *  (no toolbar, or the toolbar not mounted yet): ask again later. */
+export function placeAtChromeStart(editor: Editor, part: HTMLElement): boolean {
+    const toolbar = toolbars.get(editor)
+    if (!toolbar?.panel.parentElement) return false
+    let slot = starts.get(editor)
+    if (!slot) {
+        slot = document.createElement('span')
+        slot.className = 'ezco-mde-chrome-start'
+        starts.set(editor, slot)
+    }
+    if (toolbar.panel.previousElementSibling !== slot) toolbar.panel.before(slot)
+    if (part.parentElement !== slot) slot.append(part)
+    return true
 }
 
 /** The slot at the chrome's end for `editor`, placed, or null before it

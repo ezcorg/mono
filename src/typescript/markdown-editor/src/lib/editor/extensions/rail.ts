@@ -8,15 +8,29 @@
  * It is kept no taller than the scroll area it is in, so all of it can be
  * reached, and scrolls inside itself when its panels are taller.
  *
- * It can be put away. A chevron in its top corner, shown while the pointer
- * is over the rail (or ⌘⌥B, `toggleRail`), folds the rail to nothing but
- * the chevron at the note's edge, which brings it back; so does a panel
- * asked for while it is folded (⌘⇧E for the file tree).
+ * It can be put away (mission 10, item 3). The reader's wish is a setting,
+ * `layout.sidePanel`, one for every pane and tab; what turns it is a
+ * button at the toolbar's start (in a workspace: the start of each pane's
+ * bar, before its first tab), `keys.sidePanel` (⌥⌘B) and the window's
+ * menu. The button stands outside the panel, so it is in one place whether
+ * the panel is shown or not and covers none of the outline. A panel asked
+ * for while the side panel is hidden (⌘⇧E for the file tree) brings it
+ * back.
+ *
+ * A pane too narrow to hold the panel beside the note (under 720px:
+ * styles.ts) draws none at rest; there the same button, key and menu row
+ * open it over the note as a drawer, which is that pane's own state and
+ * never written to the setting (the setting is the wish for a pane with
+ * room).
  */
 import { Extension, type Editor } from '@tiptap/core'
 import type { SidebarMount } from './sidebar'
-import { button, labelled } from '../ui/dom'
+import { glyph, labelled } from '../ui/dom'
+import { SIDE_PANEL_ICON } from '../ui/icons'
+import { placeAtChromeStart } from '../ui/chrome-end'
 import { observeResize, resolveMount, scrollerOf } from '../ui/layout'
+import { keyFor, keyLabel, keysPlugin, matchesKey } from '../keys'
+import { settingsOf } from '../settings'
 
 interface Joined {
     panels: number
@@ -26,9 +40,6 @@ interface Joined {
 const rails = new WeakMap<HTMLElement, Joined>()
 /** The rail an editor's panels went into, by the editor's root. */
 const railOf = new WeakMap<HTMLElement, HTMLElement>()
-
-const CHEVRON =
-    '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M10.25 3.5 5.75 8l4.5 4.5"/></svg>'
 
 /**
  * Put `panel` in its rail: the container `mount` names, or else a rail made
@@ -62,15 +73,7 @@ function join(rail: HTMLElement): () => void {
     let entry = rails.get(rail)
     if (!entry) {
         rail.classList.add('ezco-mde-rail')
-        const stopFit = fit(rail)
-        const stopToggle = toggle(rail)
-        entry = {
-            panels: 0,
-            stop: () => {
-                stopFit()
-                stopToggle()
-            },
-        }
+        entry = { panels: 0, stop: fit(rail) }
         rails.set(rail, entry)
     }
     entry.panels++
@@ -79,21 +82,17 @@ function join(rail: HTMLElement): () => void {
         if (--joined.panels > 0) return
         joined.stop()
         rails.delete(rail)
-        rail.classList.remove('ezco-mde-rail', 'is-collapsed')
+        rail.classList.remove('ezco-mde-rail', 'is-collapsed', 'is-peek')
         rail.style.removeProperty('--ezco-mde-rail-height')
     }
 }
 
-/** Whether `rail` is folded away. */
+/** Whether `rail` is folded away (the reader's wish, in a pane with room). */
 export const isCollapsed = (rail: HTMLElement) => rail.classList.contains('is-collapsed')
 
 /** Fold `rail` away, or bring it back. */
 export function setCollapsed(rail: HTMLElement, folded: boolean): void {
     rail.classList.toggle('is-collapsed', folded)
-    const chevron = rail.querySelector<HTMLButtonElement>(':scope > .ezco-mde-rail-toggle')
-    if (!chevron) return
-    labelled(chevron, folded ? 'Show the side panel (⌘⌥B)' : 'Hide the side panel (⌘⌥B)')
-    chevron.setAttribute('aria-expanded', String(!folded))
 }
 
 /** The rail the panels of `editor` are in, if any. */
@@ -103,31 +102,31 @@ export function railFor(editor: Editor): HTMLElement | null {
     return rail && rails.has(rail) ? rail : null
 }
 
-/** The chevron that folds the rail and brings it back. */
-function toggle(rail: HTMLElement): () => void {
-    const chevron = button('ezco-mde-rail-toggle')
-    chevron.innerHTML = CHEVRON
-    // The press keeps the note's selection; the click bubbles on (not `pressable`).
-    chevron.addEventListener('mousedown', (e) => e.preventDefault())
-    chevron.addEventListener('click', () => setCollapsed(rail, !isCollapsed(rail)))
-    rail.appendChild(chevron)
-    setCollapsed(rail, false)
-    // A panel shown while the rail is folded (⌘⇧E) brings the rail back.
-    let observer: MutationObserver | null = null
-    if (typeof MutationObserver !== 'undefined') {
-        observer = new MutationObserver((records) => {
-            if (!isCollapsed(rail)) return
-            for (const record of records) {
-                const target = record.target as HTMLElement
-                if (target.parentElement === rail && target !== chevron && !target.hidden) setCollapsed(rail, false)
-            }
-        })
-        observer.observe(rail, { attributes: true, attributeFilter: ['hidden'], subtree: true })
-    }
-    return () => {
-        observer?.disconnect()
-        chevron.remove()
-    }
+/** Whether `rail`'s pane is too narrow to hold it beside the note. The
+ *  container query that leaves the rail out sets the property, so the
+ *  script and the styles cannot disagree by a pixel. */
+const isNarrow = (rail: HTMLElement) => getComputedStyle(rail).getPropertyValue('--ezco-mde-rail-narrow').trim() === '1'
+
+/** Whether `rail` has anything to show (a note without headings has no
+ *  outline; the file tree is there only once asked for). */
+const hasContent = (rail: HTMLElement) =>
+    [...rail.children].some((panel) => {
+        if ((panel as HTMLElement).hidden) return false
+        // The outline counts by its rows (it is marked empty only once it
+        // has drawn a note without headings, not before its first draw).
+        if (panel.classList.contains('ezco-mde-sidebar')) return !!panel.querySelector('.ezco-mde-sidebar-item')
+        return true
+    })
+
+/**
+ * Whether the side panel of `editor` is shown, as the reader sees it: in
+ * a pane with room, the wish (`layout.sidePanel`); in a narrow pane,
+ * whether its drawer is open. What the button and the menu's words follow.
+ */
+export function sidePanelShown(editor: Editor): boolean {
+    const rail = railFor(editor)
+    if (!rail) return false
+    return isNarrow(rail) ? rail.classList.contains('is-peek') : !isCollapsed(rail)
 }
 
 /** Keep the rail's height to the scroll area it is in. */
@@ -151,30 +150,252 @@ export { scrollerOf }
 declare module '@tiptap/core' {
     interface Commands<ReturnType> {
         rail: {
-            /** Fold the rail (the outline, the file tree) away, or bring it back. */
+            /** Show the side panel (the outline, the file tree) or hide it:
+             *  the reader's wish in a pane with room, the drawer in a
+             *  narrow one. */
+            toggleSidePanel: () => ReturnType
+            /** `toggleSidePanel`, by its older name. */
             toggleRail: () => ReturnType
         }
     }
 }
 
-/** The way to the rail from the keyboard and the palette: ⌘⌥B. */
-export const RailToggle = Extension.create({
+interface RailStorage {
+    /** The wish as this editor has it: the setting's, but for a choice
+     *  made here whose write is still under way (the files answer a
+     *  moment later; read before then, they would undo the press). */
+    wish: boolean
+    /** Take a choice made here: drawn at once, written to the setting. */
+    setWish: (show: boolean) => void
+    /** Take a choice made in another editor over the same settings files
+     *  (another tab or pane) at once, ahead of the files' own word of it. */
+    follow: (show: boolean, landed: Promise<unknown>) => void
+    /** Draw the rail and the button as the wish and the pane's width have them. */
+    apply: () => void
+    stop: () => void
+}
+
+/** The side panel's button, key and state for one editor. */
+export const RailToggle = Extension.create<Record<string, never>, RailStorage>({
     name: 'rail',
+
+    addStorage() {
+        return { wish: true, setWish: () => {}, follow: () => {}, apply: () => {}, stop: () => {} }
+    },
 
     addCommands() {
         return {
-            toggleRail:
+            toggleSidePanel:
                 () =>
-                () => {
-                    const rail = railFor(this.editor)
+                ({ editor }) => {
+                    const rail = railFor(editor)
                     if (!rail) return false
-                    setCollapsed(rail, !isCollapsed(rail))
+                    const storage = this.storage
+                    // A narrow pane: its drawer, and nothing kept.
+                    if (isNarrow(rail)) {
+                        setPeek(editor, rail, !rail.classList.contains('is-peek'))
+                        storage.apply()
+                        return true
+                    }
+                    const show = isCollapsed(rail)
+                    // Drawn at once here; the setting carries it to the
+                    // other tabs' and panes' editors (and the next launch).
+                    storage.setWish(show)
+                    // Shown with nothing in it (no outline in this note, the
+                    // files closed): the files, so the press does something.
+                    if (show && !hasContent(rail)) (editor.commands as unknown as { toggleFileTree?: () => boolean }).toggleFileTree?.()
+                    storage.apply()
                     return true
                 },
+            toggleRail:
+                () =>
+                ({ commands }) =>
+                    commands.toggleSidePanel(),
         }
     },
 
-    addKeyboardShortcuts() {
-        return { 'Mod-Alt-b': () => this.editor.commands.toggleRail() }
+    addProseMirrorPlugins() {
+        return [keysPlugin(this.editor, 'railKeys', { 'keys.sidePanel': () => this.editor.commands.toggleSidePanel() })]
+    },
+
+    onCreate() {
+        const editor = this.editor
+        const storage = this.storage
+        const settings = settingsOf(editor)
+        const toggle = glyph(SIDE_PANEL_ICON, 'Side panel', 'ezco-mde-side-toggle', () => void editor.commands.toggleSidePanel())
+        const stops: (() => void)[] = []
+        toggles.set(editor, toggle)
+
+        /** Writes of the wish made here and not yet landed. */
+        let writing = 0
+        storage.setWish = (show) => {
+            storage.wish = show
+            const rail = railFor(editor)
+            if (rail) setCollapsed(rail, !show)
+            if (!settings) return
+            writing++
+            const landed = settings.set('layout.sidePanel', show).catch(() => {})
+            void landed.finally(() => {
+                writing--
+                storage.apply()
+            })
+            // The other tabs' and panes' editors read the same files, each
+            // through settings of its own, and hear of the write a moment
+            // after it lands (about 140ms, measured in the demo): two panes
+            // side by side would fold one after the other. They are told
+            // here instead, and the files then say the same.
+            for (const [other, theirs] of panels) if (other !== editor && filesOf(other) === filesOf(editor)) theirs.follow(show, landed)
+        }
+        storage.follow = (show, landed) => {
+            storage.wish = show
+            writing++
+            storage.apply()
+            // Until this editor's own settings say it too (or a second
+            // has passed: a write refused is the settings' to report).
+            const since = Date.now()
+            const settle = () => {
+                if (editor.isDestroyed) return
+                if (settings?.get('layout.sidePanel') === show || Date.now() - since > 1000) {
+                    writing--
+                    storage.apply()
+                } else setTimeout(settle, 20)
+            }
+            void landed.finally(settle)
+        }
+        panels.set(editor, storage)
+
+        storage.apply = () => {
+            if (editor.isDestroyed) return
+            const rail = railFor(editor)
+            // An editor whose panels are gone (or not yet in): no button.
+            toggle.hidden = !rail
+            if (!rail) return
+            if (settings && writing === 0) storage.wish = settings.get('layout.sidePanel') !== false
+            setCollapsed(rail, !storage.wish)
+            // A pane with room again: the drawer was the narrow pane's.
+            if (!isNarrow(rail) && rail.classList.contains('is-peek')) setPeek(editor, rail, false)
+            const shown = sidePanelShown(editor)
+            const key = keyLabel(keyFor(editor, 'keys.sidePanel'))
+            labelled(toggle, `${shown ? 'Hide' : 'Show'} the side panel${key ? ` (${key})` : ''}`)
+            toggle.setAttribute('aria-label', 'Side panel')
+            toggle.setAttribute('aria-pressed', String(shown))
+            // Beside the toolbar's start, once the toolbar stands somewhere.
+            if (!toggle.isConnected) placeAtChromeStart(editor, toggle)
+        }
+
+        // The key, with the focus on the button or in the drawer (the
+        // note's own keymap hears it only in the note).
+        const onKey = (event: KeyboardEvent) => {
+            if (matchesKey(keyFor(editor, 'keys.sidePanel'), event) && editor.commands.toggleSidePanel()) event.preventDefault()
+        }
+        toggle.addEventListener('keydown', onKey)
+
+        const rail = railFor(editor)
+        if (rail) {
+            rail.addEventListener('keydown', onKey)
+            stops.push(() => rail.removeEventListener('keydown', onKey))
+            // A panel asked for while the side panel is hidden (⌘⇧E)
+            // brings it back: the wish in a pane with room, the drawer in
+            // a narrow one.
+            if (typeof MutationObserver !== 'undefined') {
+                const observer = new MutationObserver((records) => {
+                    if (sidePanelShown(editor)) return
+                    if (!records.some((record) => (record.target as HTMLElement).parentElement === rail && !(record.target as HTMLElement).hidden)) return
+                    if (isNarrow(rail)) setPeek(editor, rail, true)
+                    else storage.setWish(true)
+                    storage.apply()
+                })
+                observer.observe(rail, { attributes: true, attributeFilter: ['hidden'], subtree: true })
+                stops.push(() => observer.disconnect())
+            }
+            // The pane's width crossing the line between the two states.
+            const scroller = scrollerOf(rail)
+            // (A frame later: drawing inside the observer's own callback
+            // is the "ResizeObserver loop" the browser complains of.)
+            stops.push(observeResize(scroller ?? document.documentElement, () => requestAnimationFrame(() => storage.apply())))
+        }
+        if (settings) {
+            stops.push(settings.subscribe(() => storage.apply()))
+            void settings.ready.then(() => storage.apply())
+        }
+        storage.apply()
+        // The toolbar mounts a moment after the editor: the button takes
+        // its place then.
+        let tries = 0
+        const place = () => {
+            if (editor.isDestroyed || toggle.isConnected || ++tries > 60) return
+            storage.apply()
+            if (!toggle.isConnected) requestAnimationFrame(place)
+        }
+        requestAnimationFrame(place)
+        storage.stop = () => {
+            panels.delete(editor)
+            for (const stop of stops.splice(0)) stop()
+            const rail = railFor(editor)
+            if (rail) setPeek(editor, rail, false)
+            toggle.remove()
+        }
+    },
+
+    onDestroy() {
+        this.storage.stop()
     },
 })
+
+// ==============================================================================
+// The drawer: the side panel over the note, in a pane too narrow for both
+// ==============================================================================
+
+/** Every editor with a side panel, to tell the others of a choice. */
+const panels = new Map<Editor, RailStorage>()
+/** The files an editor's settings are kept in (the same object for every
+ *  tab and pane of one vault; another vault on the page is another). */
+const filesOf = (editor: Editor): unknown => (editor.extensionManager.extensions.find((extension) => extension.name === 'settings')?.options as { fs?: unknown } | undefined)?.fs
+
+const peeks = new WeakMap<HTMLElement, () => void>()
+/** Each editor's button (the focus goes back to it when Escape closes the drawer). */
+const toggles = new WeakMap<Editor, HTMLElement>()
+
+/**
+ * Open `rail` over the note as a drawer, or put it away. Open, it closes
+ * on Escape (the focus back to the button), on a press outside it, and
+ * once an outline row or a file is chosen in it: it was opened to go
+ * somewhere.
+ */
+function setPeek(editor: Editor, rail: HTMLElement, open: boolean): void {
+    if (open === rail.classList.contains('is-peek')) return
+    rail.classList.toggle('is-peek', open)
+    peeks.get(rail)?.()
+    peeks.delete(rail)
+    if (!open) return
+    const storage = (editor.storage as unknown as { rail: RailStorage }).rail
+    const close = (refocus: boolean) => {
+        const toggle = refocus ? toggles.get(editor) : null
+        setPeek(editor, rail, false)
+        storage.apply()
+        toggle?.focus()
+    }
+    const onKey = (event: KeyboardEvent) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return
+        event.preventDefault()
+        event.stopPropagation()
+        close(true)
+    }
+    const onPress = (event: Event) => {
+        const target = event.target as Element | null
+        if (!target || rail.contains(target) || target.closest('.ezco-mde-side-toggle')) return
+        close(false)
+    }
+    const onChoose = (event: Event) => {
+        const target = event.target as Element | null
+        if (target?.closest('.ezco-mde-sidebar-link, .ezco-mde-files-item:not(.is-folder)')) close(false)
+    }
+    document.addEventListener('keydown', onKey, true)
+    document.addEventListener('pointerdown', onPress, true)
+    rail.addEventListener('click', onChoose)
+    peeks.set(rail, () => {
+        document.removeEventListener('keydown', onKey, true)
+        document.removeEventListener('pointerdown', onPress, true)
+        rail.removeEventListener('click', onChoose)
+    })
+}
