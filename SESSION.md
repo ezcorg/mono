@@ -3222,3 +3222,18 @@ Store busy (`store-busy`), found while fixing:
   item's line and the trailing line the editor keeps after a list or a
   heading): the field is two lines tall with no placeholder until the
   next Backspace clears them.
+- `comments-3-acc-4-menus` in Firefox fails about every other run alone
+  on a loaded machine, at "neighbour: the panel's card, its chevron,
+  walked with the arrow keys" (the chevron pressed right after the card
+  is looked at opens no menu within 3 s): 5 of 10 against the base's
+  server and 6 of 10 against this branch's, run alternately. In the
+  whole `--grep comments` run it failed once in four. Not traced.
+- Across four whole `--grep comments` runs on a machine with a load of
+  7 to 30, one to four scenarios failed each time and never the same
+  set: `cm2-critic-nested-by-keyboard` (Chromium, twice; above),
+  `accept-cm-2-reply-markdown-react-keys` (Firefox, twice; above),
+  and once each `accept-c2-1-reply-react-nested`,
+  `c1-critic-unshared-note-comment-stays-home`,
+  `c1-not-live-comment-replicates`, `comments-3-acc-7an-long` (Firefox)
+  and `final-m5-comments-3-7e-react` (Chromium). Each of the last five
+  passed twice alone.
