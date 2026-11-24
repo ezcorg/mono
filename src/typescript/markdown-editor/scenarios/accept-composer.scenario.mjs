@@ -123,6 +123,8 @@ scenarios.push({
         await t.shot(page, 'closed')
 
         t.step('typed, then a press elsewhere in the note: closed, the text kept as a draft')
+        // (The word selected again: giving the draft up left a caret.)
+        await selectWord(page, 'supports')
         await compose(page)
         await typeKeys(page, 'Kept')
         await t.within(page, async () => (await composerOf(page))?.buttons[0].disabled === false, 3000, 'the button armed by the text')
@@ -149,6 +151,7 @@ scenarios.push({
         t.eq((await keptDraft(page)).length, 0, 'nothing kept')
 
         t.step('Tab to the button and round; Enter on it posts')
+        await selectWord(page, 'supports')
         await compose(page)
         const words = `By the button ${Math.random().toString(36).slice(2, 7)}`
         await typeKeys(page, words)
