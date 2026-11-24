@@ -7,13 +7,13 @@ import { fileReadMeta, persistenceOf } from './filesystem';
 import { MARKDOWN_PASTE } from './markdown-paste';
 import { namesNote } from './self-fence';
 export { namesNote } from './self-fence';
-import { basicSetup, codeblock, collab, setCodeSuggestions, setPeerCarets, currentFileField, fileChangeBus, persistFile, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, syncFromHost, onUnsavedChange, type FileVersions } from '@joinezco/codeblock'
+import { basicSetup, codeblock, collab, setCodeSuggestions, setPeerCarets, currentFileField, fileChangeBus, openFileEffect, persistFile, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, syncFromHost, onUnsavedChange, type FileVersions } from '@joinezco/codeblock'
 import { codeTabsAt, keepApartFromCodeAbove, refreshCodeTabs } from './code-tabs';
 import { innerDrawings, NAMED_HERE } from './code-inner';
 import { isTerminal, mountTerminal, TERMINAL_ICON, TERMINAL_LANGUAGE, type MountedTerminal, type TerminalHost } from './terminal';
 import { settingsOf } from '../settings';
 import { cleanDoodle, DOODLE_LANGUAGE, isDoodle, mountDoodle, type MountedDoodle } from './doodle';
-import { basename, dirname, joinPath, FileType, type FileOperations, type FileSearch, type FileStat, type VfsInterface } from '@joinezco/storage'
+import { basename, dirname, fileOperations, joinPath, pathTaken, FileType, type FileOperations, type FileSearch, type FileStat, type VfsInterface } from '@joinezco/storage'
 import { browserVfs } from '@joinezco/storage/browser'
 import { EditorView, ViewUpdate, KeyBinding, keymap } from '@codemirror/view';
 import { Compartment, EditorState, Transaction } from "@codemirror/state";
@@ -1822,6 +1822,36 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                         refusal: () => doodleRefusal(editor, cm),
                         reading: () => !!cm.state.field(currentFileField, false)?.loading,
                         file: () => node.attrs.file,
+                        // The file renamed and the fence with it, as the
+                        // code window's tab did it (codeblock's toolbar,
+                        // "Rename to …": the drawing written, the file
+                        // moved by the host's file operations, which keep
+                        // its versions and the links to it, then opened
+                        // under its new name, from which the fence's own
+                        // name follows: `syncFileAttrs`). The words of a
+                        // refusal, or null once it is done.
+                        rename: async (to) => {
+                            const from = cm.state.field(currentFileField, false)?.path ?? node.attrs.file;
+                            const refused = doodleRefusal(editor, cm);
+                            if (refused) return refused;
+                            // Live, the note's document carries the name
+                            // and its writer writes the files: a move made
+                            // here would be undone by the next write.
+                            // TODO: renaming while live (the name through
+                            // the note, the move by the writer).
+                            if (live) return 'Rename it when the note is not live';
+                            if (!mayWrite || outside) return 'This file cannot be renamed from here';
+                            try {
+                                await persistFile(cm);
+                                if (await pathTaken(fs, to, from)) return `${to.split('/').pop()} is taken already`;
+                                await (files ?? fileOperations(fs)).rename(from, to);
+                            } catch (error) {
+                                return `Not renamed: ${error instanceof Error ? error.message : String(error)}`;
+                            }
+                            if (destroyed) return null;
+                            cm.dispatch({ effects: openFileEffect.of({ path: to, skipSave: true }) });
+                            return null;
+                        },
                         // The reader's picked colours and drawn tip: settings
                         // (`doodle.*`), written to the chrome's scope.
                         prefs: {

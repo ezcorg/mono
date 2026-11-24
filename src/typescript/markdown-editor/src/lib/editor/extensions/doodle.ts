@@ -20,7 +20,8 @@ import { chromeRange, rangeFill } from '../ui/range'
  * item 6a): no bar, no tab, no "+" or ×, never a tab of the fences beside
  * it (code-runs.ts keeps a doodle a run of its own), a drawn mark in the
  * gutter instead of `</>`. One rounded frame holds the sheet and, under
- * it, one row of tools with the file's name at its end.
+ * it, one row of tools with the file's name at its end: a button that
+ * renames the file and the fence together (what the window's tab did).
  *
  * The file is an SVG a person can read and any viewer renders: a `<path>`
  * per stroke, one per line, keyed by `data-author` and `data-t`, appended
@@ -445,6 +446,10 @@ export interface DoodleHost {
     /** The file the drawing is kept in (the fence's), shown at the end of
      *  the tools' row; without it, the box's own `data-file`. */
     file?(): string
+    /** Rename the file to `path` and the fence with it. Resolves to null
+     *  once done, else to why not, in words (a name taken, a reader who
+     *  may not). Without it the name is not a control. */
+    rename?(path: string): Promise<string | null>
     /** The reader's kept choices (the settings `doodle.colours` and
      *  `doodle.customTip`), read as the tools are drawn; none, and the
      *  tools keep nothing past the page. */
@@ -680,26 +685,109 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
     notice.hidden = true
     // The file's name, quiet, at the row's end: its last part (the folder
     // is `attachments/` for every doodle made here), the path whole in its
-    // title. It is not a control.
-    // TODO: renaming the file from here. The code window's tab offered it
-    // (codeblock's toolbar: its field's "Rename to …" moved the file and
-    // renamed the fence together). With no bar nothing does both: the
-    // file tree's and the palette's renames move the file, the vault
-    // rewrites links and a doodle's file is none (vault's parse.ts), so
-    // the fence keeps the old name and writes its drawing there again. A
-    // press on the name should open a field that moves the file (through
-    // the version log) and sets the fence's `file`; not done here because
-    // the toolbar's rename (its overwrite question, the share's coverage,
-    // live mode's detached files) is not callable from outside its field.
-    const name = document.createElement('span')
+    // title. Where the host can rename the file it is a button, the row's
+    // last Tab stop: pressed, it becomes a field holding the name. Enter
+    // renames the file and the fence together (as the code window's tab
+    // did, which a doodle no longer has); Escape, or leaving the field
+    // with the name as it was, puts the name back. A name that is taken
+    // or is no name is said in the row's notice, the field staying.
+    const renames = typeof host.rename === 'function'
+    const name = document.createElement(renames ? 'button' : 'span')
     name.className = 'ezco-mde-doodle-name'
+    if (renames) (name as HTMLButtonElement).type = 'button'
+    const nameField = document.createElement('input')
+    nameField.type = 'text'
+    nameField.className = 'ezco-mde-doodle-name-field'
+    nameField.spellcheck = false
+    nameField.setAttribute('aria-label', 'The drawing’s file name')
+    nameField.hidden = true
+    const fileNow = () => host.file?.() ?? box.dataset.file ?? ''
     const showName = () => {
-        const file = host.file?.() ?? box.dataset.file ?? ''
+        const file = fileNow()
         const last = file.split('/').pop() ?? ''
         if (name.textContent !== last) name.textContent = last
-        if (name.title !== file) name.title = file
+        const title = renames ? `Rename ${file}` : file
+        if (name.title !== title) name.title = title
+        if (renames && name.getAttribute('aria-label') !== title) name.setAttribute('aria-label', title)
+        if (box.dataset.file !== file) box.dataset.file = file
     }
     showName()
+    /** Whether the reader may rename now (not one who may not draw). */
+    const mayRename = () => renames && host.refusal() === null
+    let renaming = false
+    const editName = () => {
+        if (!mayRename() || !nameField.hidden) return
+        nameField.value = fileNow().split('/').pop() ?? ''
+        // As wide as the name it holds, and a little to type in.
+        nameField.style.width = `${Math.max(12, nameField.value.length + 2)}ch`
+        name.hidden = true
+        nameField.hidden = false
+        nameField.focus()
+        // The name without its extension selected: what a rename changes.
+        const dot = nameField.value.lastIndexOf('.')
+        nameField.setSelectionRange(0, dot > 0 ? dot : nameField.value.length)
+    }
+    const endName = (refocus: boolean) => {
+        nameField.hidden = true
+        name.hidden = false
+        say(null)
+        if (refocus) name.focus()
+    }
+    /** The path a typed name stands for: beside the file as it is (its
+     *  folder kept), an `.svg` (a doodle's file is one: a name typed
+     *  without it gets it). Null with why for what is no name. */
+    const pathFor = (typed: string): { path: string } | { why: string } => {
+        const wanted = typed.trim()
+        if (!wanted) return { why: 'A file needs a name' }
+        if (/[\\/:*?"<>|\u0000-\u001f]/.test(wanted) || wanted === '.' || wanted === '..') return { why: 'A name cannot hold / \\ : * ? " < > |' }
+        const dot = wanted.lastIndexOf('.')
+        if (dot > 0 && !/\.svg$/i.test(wanted)) return { why: 'A doodle’s file is an .svg' }
+        const folder = fileNow().split('/').slice(0, -1).join('/')
+        return { path: `${folder ? `${folder}/` : ''}${dot > 0 ? wanted : `${wanted.replace(/\.$/, '')}.svg`}` }
+    }
+    const commitName = async () => {
+        if (renaming) return
+        const wanted = pathFor(nameField.value)
+        if ('why' in wanted) return say(wanted.why)
+        if (wanted.path === fileNow()) return endName(true)
+        renaming = true
+        nameField.disabled = true
+        const refusal = await host.rename!(wanted.path).catch((error: unknown) => `Not renamed: ${error instanceof Error ? error.message : String(error)}`)
+        renaming = false
+        nameField.disabled = false
+        if (refusal) {
+            // Said, and the field kept for another name.
+            say(refusal)
+            nameField.focus()
+            return
+        }
+        // The fence's name follows the file a moment later (the host's
+        // doing): the name shown is the new one at once.
+        name.textContent = wanted.path.split('/').pop() ?? ''
+        endName(true)
+    }
+    if (renames) {
+        name.addEventListener('click', editName)
+        nameField.addEventListener('keydown', (event) => {
+            // The field's own keys: nothing of them reaches the note.
+            event.stopPropagation()
+            if (event.key === 'Enter') {
+                event.preventDefault()
+                void commitName()
+            } else if (event.key === 'Escape') {
+                event.preventDefault()
+                endName(true)
+            }
+        })
+        // Left with the name as it was (or a rename under way): put back.
+        // Left with another name typed: that name is asked for, as Enter.
+        nameField.addEventListener('blur', () => {
+            if (nameField.hidden || renaming) return
+            const wanted = pathFor(nameField.value)
+            if ('path' in wanted && wanted.path !== fileNow()) void commitName()
+            else endName(false)
+        })
+    }
     // Thin lines between the groups, as drawn; not for a reader of the
     // tools' names (the groups are named).
     const separator = () => {
@@ -708,7 +796,7 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
         line.setAttribute('aria-hidden', 'true')
         return line
     }
-    tools.append(group('Colour', [...inkButtons, ...recentButtons, picker]), separator(), group('Width', widthButtons), brushButton, separator(), undo, notice, name)
+    tools.append(group('Colour', [...inkButtons, ...recentButtons, picker]), separator(), group('Width', widthButtons), brushButton, separator(), undo, notice, name, nameField)
     box.replaceChildren(surface, tools, panel)
 
     /** The tips offered: the drawing's own, the tips the file declares

@@ -375,8 +375,9 @@ describe('A doodle in the note', () => {
  */
 describe('A doodle framed as a drawing', () => {
     const tools = (c: HTMLElement) => c.querySelector<HTMLElement>('.ezco-mde-doodle-tools')!
-    /** The tools a person can press: every button and the picker, drawn. */
-    const pressable = (c: HTMLElement) => [...tools(c).querySelectorAll<HTMLElement>('button, .ezco-mde-doodle-picker')].filter((b) => b.getClientRects().length > 0)
+    /** The tools a person can press: every button and the picker, drawn
+     *  (not the file's name at the row's end: a button too, of its own width). */
+    const pressable = (c: HTMLElement) => [...tools(c).querySelectorAll<HTMLElement>('button:not(.ezco-mde-doodle-name), .ezco-mde-doodle-picker')].filter((b) => b.getClientRects().length > 0)
     const brush = (c: HTMLElement) => JSON.parse(c.querySelector<HTMLElement>('.ezco-mde-doodle')!.dataset.brush!) as { ink: string; size: number }
     const drawn = (el: Element | null) => !!el && el.getClientRects().length > 0
 
@@ -476,7 +477,7 @@ describe('A doodle framed as a drawing', () => {
         // The name: the file's own, quiet, at the row's end; the path whole in its title.
         const name = tools(container).querySelector<HTMLElement>('.ezco-mde-doodle-name')!
         expect(name.textContent).toBe('plan-doodle-ab12c.svg')
-        expect(name.title).toBe(SKETCH)
+        expect(name.title).toBe(`Rename ${SKETCH}`)
         const nameBox = name.getBoundingClientRect()
         expect(row.right - nameBox.right).toBeLessThanOrEqual(13)
         expect(nameBox.left).toBeGreaterThan(boxes.at(-1)!.right)
@@ -488,6 +489,99 @@ describe('A doodle framed as a drawing', () => {
         expect(sizes[0]).toBeLessThan(sizes[1])
         expect(sizes[1]).toBeLessThan(sizes[2])
         expect(dots.map((d) => d.height)).toEqual(dots.map((d) => d.width))
+    })
+
+    it('renames the file and the fence together from the name in the row: Enter renames, Escape and an unchanged name do not, a taken or bad name is said', async () => {
+        let svg = emptyDoodle()
+        svg = apply(svg, addStroke(svg, stroke('ann', 1, 'M100 100L300 200 500 100')))
+        const NOTE = `Sketch:\n\n\`\`\`doodle ${SKETCH}\n${svg}\`\`\``
+        const TAKEN = 'attachments/taken.svg'
+        const NEW = 'attachments/orchard-map.svg'
+        const { editor, container, fs } = await openVault({ 'plan.md': NOTE, [SKETCH]: svg, [TAKEN]: emptyDoodle() }, { autoSave: true, size: { width: 900, height: 700, scroll: true } })
+        await waitFor(() => strokesOf(container).length === 1 && read(editor), 5000)
+        const row = tools(container)
+        const name = row.querySelector<HTMLButtonElement>('button.ezco-mde-doodle-name')!
+        const field = row.querySelector<HTMLInputElement>('.ezco-mde-doodle-name-field')!
+        const notice = row.querySelector<HTMLElement>('.ezco-mde-doodle-notice')!
+        const fence = () => editor.state.doc.child(1)
+        expect(name.title).toBe(`Rename ${SKETCH}`)
+        expect(field.hidden).toBe(true)
+        // A stroke of this reader's, so Undo is a stop: the name is the
+        // row's last, after it, with a ring.
+        await commands.pointerStroke(across(sheetOf(container)!, [0.1, 0.2], [0.6, 0.8]))
+        await waitFor(() => strokesOf(container).length === 2, 3000)
+        row.querySelector<HTMLButtonElement>('.ezco-mde-doodle-undo')!.focus()
+        await userEvent.keyboard('{Tab}')
+        expect(document.activeElement).toBe(name)
+        expect(getComputedStyle(name).outlineStyle).not.toBe('none')
+
+        // Enter: a field in the name's place, holding the name, its stem
+        // selected. Escape puts the name back and renames nothing.
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => document.activeElement === field, 2000)
+        expect(name.hidden).toBe(true)
+        expect(field.value).toBe('plan-doodle-ab12c.svg')
+        expect([field.selectionStart, field.selectionEnd]).toEqual([0, 'plan-doodle-ab12c'.length])
+        await userEvent.keyboard('elsewhere{Escape}')
+        expect(field.hidden).toBe(true)
+        expect(document.activeElement).toBe(name)
+        expect(name.textContent).toBe('plan-doodle-ab12c.svg')
+        expect(fence().attrs.file).toBe(SKETCH)
+        // Left with the name as it was: put back, nothing renamed.
+        await userEvent.click(name)
+        await waitFor(() => document.activeElement === field, 2000)
+        field.blur()
+        expect(field.hidden).toBe(true)
+        expect(await fs.exists(SKETCH)).toBe(true)
+
+        // A name that is no name, a file that is no drawing's, a name
+        // taken: each said in the row, the field kept, nothing moved.
+        await userEvent.click(name)
+        await waitFor(() => document.activeElement === field, 2000)
+        for (const [typed, said] of [['a/b', /cannot hold/], ['notes.md', /\.svg/], ['taken', /taken\.svg is taken already/]] as const) {
+            await userEvent.fill(field, typed)
+            await userEvent.keyboard('{Enter}')
+            await waitFor(() => !notice.hidden && said.test(notice.textContent ?? ''), 3000)
+            expect(field.hidden).toBe(false)
+            expect(fence().attrs.file).toBe(SKETCH)
+        }
+        expect(String(await fs.readFile(TAKEN))).toBe(emptyDoodle())
+
+        // A new name (typed without its .svg) and Enter: the file moved,
+        // the fence renamed, the name shown, the drawing as it was.
+        await userEvent.fill(field, 'orchard-map')
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => fence().attrs.file === NEW, 5000)
+        expect(fence().attrs.language).toBe('doodle')
+        expect(await fs.exists(NEW)).toBe(true)
+        expect(await fs.exists(SKETCH)).toBe(false)
+        expect(field.hidden).toBe(true)
+        expect(notice.hidden).toBe(true)
+        expect(name.textContent).toBe('orchard-map.svg')
+        expect(name.title).toBe(`Rename ${NEW}`)
+        expect(document.activeElement).toBe(name)
+        expect(getMarkdownContent(editor)).toContain('```doodle ' + NEW + '\n<svg')
+        expect(getMarkdownContent(editor)).not.toContain('plan-doodle-ab12c')
+        await waitFor(() => strokesOf(container).length === 2 && read(editor), 5000)
+        expect(parseDoodle(String(await fs.readFile(NEW))).map((s) => s.author)).toContain('ann')
+
+        // A stroke after: written to the file under its new name; the old
+        // name is not written again.
+        await commands.pointerStroke(across(sheetOf(container)!, [0.7, 0.2], [0.9, 0.9]))
+        await waitFor(() => strokesOf(container).length === 3, 3000)
+        await waitFor(async () => parseDoodle(String(await fs.readFile(NEW))).length === 3, 5000)
+        await waitFor(() => editor.storage.testing.state().busy === false, 5000).catch(() => {})
+        expect(await fs.exists(SKETCH)).toBe(false)
+    })
+
+    it('leaves the name as words for a reader who may not draw', async () => {
+        const svg = emptyDoodle()
+        const { container } = await openVault({ 'plan.md': `Shown:\n\n\`\`\`doodle ${SKETCH}\n${svg}\`\`\``, [SKETCH]: svg }, { editable: false, size: { width: 900, height: 700, scroll: true } })
+        await waitFor(() => !!sheetOf(container) && container.querySelector('.ezco-mde-doodle')!.hasAttribute('data-read-only'), 5000)
+        const name = tools(container).querySelector<HTMLElement>('.ezco-mde-doodle-name')!
+        await userEvent.click(name)
+        expect(tools(container).querySelector<HTMLInputElement>('.ezco-mde-doodle-name-field')!.hidden).toBe(true)
+        expect(getComputedStyle(name).cursor).toBe('default')
     })
 
     it('lays the brush’s panel out in one row at a 700px window’s width: two sliders of one look, and a pad that says it is to be drawn in', async () => {

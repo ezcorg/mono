@@ -2965,7 +2965,9 @@ Store busy (`store-busy`), found while fixing:
 
 ## Mission 10, item 6 (found on the way)
 
-- A doodle's file can no longer be renamed together with its fence: the
+- (Fixed in item 6's fix round for a note that is not live: the name in
+  the tools' row renames both. Still so while live, and for the file
+  tree's and the palette's renames.) A doodle's file can no longer be renamed together with its fence: the
   code window's tab did both (codeblock's toolbar, "Rename to …"), and the
   tab is gone (6a). The file tree's and the palette's renames move the
   file only: the vault rewrites links, and a doodle's file is none
@@ -3053,3 +3055,16 @@ Store busy (`store-busy`), found while fixing:
 - `codeblock`'s `ToolbarCore.setFilePath` gained a third argument (a
   title's glyph): its `dist` must be rebuilt (`npx tsc` there) before the
   editor is.
+
+## Mission 10, item 6's fix round (found on the way)
+
+- A doodle's file cannot be renamed while its note is live (refused, with
+  words): the name travels in the note's document and the writer writes
+  the files, so the rename would have to go through both.
+- The selection menu's rows are matched by their whole text in places
+  (`link-menu.test.ts` was; scenarios use `hasText` regexes): a row's text
+  now ends in its key ("Link ✓Ctrl+K").
+- `openFileEffect` is exported from codeblock (the doodle's rename
+  dispatches it): its `dist` must be rebuilt before the editor.
+- The lettered list's icon is a capital A (a small a's bowl closes into
+  a blob at 16px), though the lists are lettered a, b, c.

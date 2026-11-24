@@ -987,6 +987,12 @@ demo. So, for any change that shows:
   the indicator carries `data-doodle` to draw no line. The tools are one
   36px row of 28px boxes (styles.ts), the file's name at its end; the dot
   grid is the sheet element's CSS background, so it cannot reach the file.
+  The name is a button that becomes a field (`DoodleHost.rename`): the
+  rename is codeblock's own way (`persistFile`, the host's
+  `files.rename`, then `openFileEffect` on the hidden CodeMirror, from
+  which `syncFileAttrs` renames the fence), never a `setNodeMarkup` of
+  the `file` attribute by hand, which would leave codeblock on the old
+  file and write it again. Refused while live.
   Its code
   is hidden as a terminal's and its sheet appended to the `.cm-editor`; a
   stroke is a change dispatched to the hidden CodeMirror (forwarded to the

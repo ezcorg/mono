@@ -1636,6 +1636,53 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-notice:not([hidden]) + .ezco-mde-doodle-name': {
         'margin-left': '0',
     },
+    // The name as a button (where the host can rename the file): as quiet
+    // as the words it was, its box only on hover and for the keyboard. Not
+    // one of the tools' 28px boxes: it is as wide as the name.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button.ezco-mde-doodle-name': {
+        display: 'block',
+        flex: '0 1 auto',
+        width: 'auto',
+        'min-width': '0',
+        height: '24px',
+        padding: '0 4px',
+        'margin-left': 'auto',
+        color: 'inherit',
+        'line-height': '24px',
+        'text-align': 'right',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button.ezco-mde-doodle-name[hidden]': { display: 'none' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-notice:not([hidden]) ~ :is(button.ezco-mde-doodle-name, .ezco-mde-doodle-name-field)': {
+        'margin-left': '8px',
+    },
+    // A reader who may not draw may not rename: the name is words there.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle[data-read-only] .ezco-mde-doodle-tools button.ezco-mde-doodle-name': {
+        cursor: 'default',
+        background: 'transparent',
+        color: 'inherit',
+    },
+    // The field the name becomes: in its place, the chrome's type, the
+    // note's surface, the accent's ring while it is typed in.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-name-field': {
+        flex: '0 1 auto',
+        'min-width': '8ch',
+        'max-width': '50%',
+        'box-sizing': 'border-box',
+        height: '24px',
+        margin: '0 0 0 auto',
+        padding: '0 6px',
+        border: '1px solid var(--ezco-mde-cb-tab-border)',
+        'border-radius': '6px',
+        background: 'var(--ezco-mde-bg)',
+        color: 'var(--ezco-mde-fg)',
+        font: 'inherit',
+        outline: 'none',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-name-field[hidden]': { display: 'none' },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-name-field:focus': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '-1px',
+    },
     // The brush's panel: under the tools, on request, in the same type and
     // the same boxes.
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-brush': {
