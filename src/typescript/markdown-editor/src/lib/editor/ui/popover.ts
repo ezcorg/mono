@@ -210,7 +210,13 @@ export function popover(reference: Element, content: HTMLElement, opts: PopoverO
     }
 }
 
-export type MenuPopoverOptions = Omit<PopoverOptions, 'onPressOutside' | 'onShown' | 'keep'>
+export type MenuPopoverOptions = Omit<PopoverOptions, 'onPressOutside' | 'onShown' | 'keep'> & {
+    /** Where the focus goes once shown: the first item (the default: a
+     *  menu opened by a key, or one whose first item is what a press most
+     *  likely wants), or the menu with no item chosen (`none`: one opened
+     *  by the pointer, which has pointed at nothing yet). */
+    focus?: 'first' | 'none'
+}
 
 /**
  * A `ContextMenu` in a popover, shown at once: its keys are live before it
@@ -225,7 +231,7 @@ export function menuPopover(reference: Element, menu: ContextMenu, opts: MenuPop
     const inner = popover(reference, menu.dom, {
         ...opts,
         onPressOutside: () => inner.hide(),
-        onShown: () => menu.focus(),
+        onShown: () => (opts.focus === 'none' ? menu.focusNone() : menu.focus()),
         onHide: () => {
             menu.disable()
             opts.onHide?.()

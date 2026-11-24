@@ -2301,25 +2301,32 @@ export const styleModule: StyleModule = new StyleModule({
     },
     // A row that holds a choice (ui/context-menu.ts, `choice`: the app
     // menu's Theme): the label as an item's, a segmented control at its
-    // end. With the arrows on it the row is tinted, not accented (the
-    // control must stay readable), and the chosen segment has the ring.
+    // end.
     '.ezco-mde-context-menu-choice': {
         cursor: 'default',
+        // The label on the glyph's and the control's line: with the rows'
+        // 1.3 line the engine floors the odd half-leading and the words
+        // sat a pixel high beside a 24px control (m10's reader, M4). A
+        // line as tall as the type has none to floor; the control sets
+        // the row's height.
+        'line-height': 1,
         // The control is 24px tall in a row whose text line is 17px: the
         // row keeps the others' height (7px + 17px + 7px) by 3.5px less
         // above and below.
         'padding-top': 'calc(var(--ezco-mde-row-pad-y) - 3.5px)',
         'padding-bottom': 'calc(var(--ezco-mde-row-pad-y) - 3.5px)',
     },
-    '.ezco-mde-context-menu-choice:focus-within': {
-        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
-    },
+    // (No fill, pointed at or with the keys on it: the row is no thing to
+    // press. Its marks are the chosen segment's raised look and, for the
+    // keyboard, that segment's ring.)
     '.ezco-mde-context-menu-choice > .ezco-mde-segmented': {
         'margin-left': 'auto',
     },
     // A quiet line that is not an item (the app menu's foot: the build).
     '.ezco-mde-context-menu-note': {
-        padding: '4px var(--ezco-mde-row-pad-x) 3px',
+        // On the labels' left edge: the rows' inset, the icon column
+        // (20px) and its gap (10px).
+        padding: '4px var(--ezco-mde-row-pad-x) 3px calc(var(--ezco-mde-row-pad-x) + 30px)',
         'font-size': '12px',
         'line-height': 1.3,
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
@@ -2466,8 +2473,13 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '0',
         border: '0',
         'border-radius': '6px',
-        background: 'transparent',
-        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        // A shape at rest (m10's reader: a bare chevron at a tab strip's
+        // end read as "more tabs", and beside a window's controls as a
+        // fourth one): the pill always drawn, at half the menus' row
+        // tint; the chevron in the ink of the bar's other buttons (the
+        // side panel's: 70%).
+        background: 'color-mix(in srgb, var(--ezco-mde-context-menu-item-bg-hover) 50%, transparent)',
+        color: 'color-mix(in srgb, var(--ezco-mde-fg) 70%, transparent)',
         cursor: 'pointer',
         outline: 'none',
         transition: 'background-color 120ms ease, color 120ms ease',
@@ -2477,7 +2489,7 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde-app-menu-button:hover, .ezco-mde-app-menu-button[aria-expanded="true"]': {
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
-        color: 'var(--ezco-mde-context-menu-color)',
+        color: 'var(--ezco-mde-fg)',
     },
     '.ezco-mde-app-menu-button:focus-visible': {
         outline: '2px solid var(--ezco-mde-accent)',

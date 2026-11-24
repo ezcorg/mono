@@ -392,7 +392,9 @@ function isDark(mode: ThemeMode): boolean {
 function AppMenuButton({ workspace, editor }: { workspace: () => Workspace | null; editor: () => MarkdownEditor | null }) {
   const slot = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    const menu = createAppMenu({ workspace, editor, about: `${packageInfo.name} ${packageInfo.version}` });
+    // (Words a person reads, not the package's name; the version is the
+    // package's, read at build time.)
+    const menu = createAppMenu({ workspace, editor, about: `Markdown editor demo ${packageInfo.version}` });
     slot.current?.appendChild(menu.element);
     return () => menu.destroy();
     // Made once: the getters read refs.

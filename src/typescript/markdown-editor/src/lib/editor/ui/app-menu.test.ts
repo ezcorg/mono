@@ -85,10 +85,23 @@ const segment = (name: string) => menuOf()!.querySelector<HTMLButtonElement>(`.e
 const chosen = () => menuOf()!.querySelector<HTMLElement>('.ezco-mde-segment[aria-checked="true"]')!.getAttribute('aria-label')
 const shortcut = (label: string) => row(label).querySelector('.ezco-mde-context-menu-shortcut')?.textContent ?? null
 const box = (el: Element) => el.getBoundingClientRect()
+/** The menu shown and holding the focus (on a row, or on itself when the
+ *  pointer opened it). */
 const opened = async () => {
+    await waitFor(() => !!menuOf() && menuOf()!.contains(document.activeElement), 2000)
+    return menuOf()!
+}
+/** The button's menu opened from the keys (Enter): its first row chosen. */
+const openByKey = async (button: HTMLElement) => {
+    button.focus()
+    await userEvent.keyboard('{Enter}')
     await waitFor(() => !!menuOf() && focusedLabel() !== null, 2000)
     return menuOf()!
 }
+/** What draws a keyboard's ring in the menu now. */
+const ringed = () => [...menuOf()!.querySelectorAll<HTMLElement>('*')].filter((el) => getComputedStyle(el).outlineStyle !== 'none' && parseFloat(getComputedStyle(el).outlineWidth) > 0)
+/** The rows drawn with a fill (the menus' highlight). */
+const filled = () => rows().filter((r) => getComputedStyle(r).backgroundColor !== 'rgba(0, 0, 0, 0)').map(itemLabel)
 const closed = () => waitFor(() => !menuOf(), 2000)
 
 describe('The app menu’s button', () => {
@@ -107,12 +120,19 @@ describe('The app menu’s button', () => {
         const style = getComputedStyle(button)
         expect(style.borderRadius).toBe('6px')
         expect(style.borderTopWidth).toBe('0px')
-        expect(style.backgroundColor).toBe('rgba(0, 0, 0, 0)')
-        // Pointed at: the menus' row tint, the ink full.
+        // A shape at rest: the pill drawn, faintly (half the row tint).
+        const atRest = style.backgroundColor
+        expect(atRest).not.toBe('rgba(0, 0, 0, 0)')
+        const alpha = (colour: string) => Number(/[\d.]+(?=\)$)/.exec(colour.replace(/\s/g, ''))?.[0] ?? 1)
+        expect(alpha(atRest)).toBeGreaterThan(0)
+        expect(alpha(atRest)).toBeLessThan(0.06)
+        // Pointed at: the menus' full row tint, the ink full.
         const muted = style.color
         await userEvent.hover(button)
-        await waitFor(() => getComputedStyle(button).backgroundColor !== 'rgba(0, 0, 0, 0)', 2000)
+        await waitFor(() => alpha(getComputedStyle(button).backgroundColor) > alpha(atRest) * 1.5, 2000)
         expect(getComputedStyle(button).color).not.toBe(muted)
+        // Its box is as it was, at rest and pointed at.
+        expect([box(button).width, box(button).height]).toEqual([28, 20])
         await userEvent.unhover(button)
         // Reached by Tab (from the element before it): a 2px ring.
         const before = document.createElement('button')
@@ -124,12 +144,20 @@ describe('The app menu’s button', () => {
         expect(getComputedStyle(button).outlineWidth).toBe('2px')
     })
 
-    it('opens by a press, Enter, Space and ↓, the first row chosen; a second press closes', async () => {
+    it('opens by a press with nothing chosen and no ring; by Enter, Space and ↓ with the first row’s keys; a second press closes', async () => {
         const { button } = await open()
         await userEvent.click(button)
         await opened()
         expect(button.getAttribute('aria-expanded')).toBe('true')
-        expect(focusedLabel()).toBe('Theme')
+        // The pointer has pointed at nothing yet: no row lit, no ring, the
+        // focus on the menu itself (its keys still work).
+        expect(focusedLabel()).toBeNull()
+        expect(document.activeElement).toBe(menuOf())
+        expect(filled()).toEqual([])
+        expect(ringed()).toEqual([])
+        // ↓ from there goes to the first row, ↑ to the last.
+        await userEvent.keyboard('{ArrowUp}')
+        expect(focusedLabel()).toBe(ROWS.at(-1))
         await userEvent.click(button)
         await closed()
         expect(button.getAttribute('aria-expanded')).toBe('false')
@@ -137,7 +165,12 @@ describe('The app menu’s button', () => {
             button.focus()
             await userEvent.keyboard(key)
             await opened()
+            // The keyboard's opening: the Theme row has the keys, shown
+            // as the ring on its chosen segment; the row takes no fill.
             expect(focusedLabel(), key).toBe('Theme')
+            expect(document.activeElement, key).toBe(segment('Auto'))
+            expect(ringed(), key).toEqual([segment('Auto')])
+            expect(filled(), key).toEqual([])
             await userEvent.keyboard('{Escape}')
             await closed()
             expect(document.activeElement, key).toBe(button)
@@ -148,8 +181,7 @@ describe('The app menu’s button', () => {
 describe('The app menu', () => {
     it('lists its rows in order, each with a drawn icon, the build as a quiet last line', async () => {
         const { button } = await open()
-        await userEvent.click(button)
-        const menu = await opened()
+        const menu = await openByKey(button)
         expect(labels()).toEqual(ROWS)
         expect(menu.getAttribute('role')).toBe('menu')
         // A line between the theme, the layout, the ways on, and the build.
@@ -172,6 +204,31 @@ describe('The app menu', () => {
         expect(note.matches('button, [role^="menuitem"], [tabindex]')).toBe(false)
         expect(getComputedStyle(note).fontSize).toBe('12px')
         expect(menu.lastElementChild).toBe(note)
+        // On the labels' left edge.
+        const textLeft = (el: Element) => {
+            const range = document.createRange()
+            range.selectNodeContents([...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!)
+            return range.getBoundingClientRect().left
+        }
+        expect(textLeft(note)).toBeCloseTo(textLeft(row('Settings…')), 0)
+        // The Theme row: its glyph, its label and its control on one line.
+        const theme = row('Theme')
+        const middle = (r: DOMRect) => r.top + r.height / 2
+        const label = document.createRange()
+        label.selectNodeContents([...theme.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!)
+        const middles = [middle(box(theme.querySelector('.ezco-mde-context-menu-item-icon > svg')!)), middle(label.getBoundingClientRect()), middle(box(theme.querySelector('.ezco-mde-segmented')!))]
+        expect(Math.max(...middles) - Math.min(...middles), `glyph, label, control at ${middles.join(', ')} in a row at ${box(theme).top}..${box(theme).bottom}`).toBeLessThanOrEqual(0.75)
+        // A pointer on a row lights that row alone, the menus' one way;
+        // on the Theme row it lights nothing.
+        await userEvent.hover(row('Settings…'))
+        await waitFor(() => focusedLabel() === 'Settings…', 2000)
+        expect(filled()).toEqual(['Settings…'])
+        await userEvent.hover(theme)
+        await waitFor(() => focusedLabel() === null, 2000)
+        expect(filled()).toEqual([])
+        expect(ringed()).toEqual([])
+        await userEvent.unhover(theme)
+        theme.querySelector<HTMLElement>('[aria-checked="true"]')!.focus()
         await userEvent.keyboard('{ArrowUp}')
         expect(focusedLabel()).toBe(ROWS.at(-1))
         await userEvent.keyboard('{ArrowDown}')
@@ -180,8 +237,7 @@ describe('The app menu', () => {
 
     it('changes the theme by ←/→ and by a press, at once, and stays open; the host applies the setting', async () => {
         const { button, workspace, editor, vault } = await open()
-        await userEvent.click(button)
-        await opened()
+        await openByKey(button)
         expect(document.documentElement.hasAttribute('data-theme')).toBe(false)
         // Auto is the last of the three: ← to Dark, ← to Light.
         await userEvent.keyboard('{ArrowLeft}')
@@ -378,8 +434,7 @@ describe('The app menu with a single editor', () => {
         const menu = createAppMenu({ editor: () => editor, about: 'single 0.0.1' })
         container.prepend(menu.element)
         try {
-            await userEvent.click(menu.element)
-            await opened()
+            await openByKey(menu.element)
             expect(labels()).not.toContain('Hide side panel')
             // Nor a row about tabs: an editor alone has none.
             expect(labels().some((label) => label.startsWith('Show tabs in'))).toBe(false)

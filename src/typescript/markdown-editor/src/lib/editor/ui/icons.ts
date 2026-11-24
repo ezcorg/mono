@@ -142,10 +142,14 @@ export const MENU_ICONS = {
     // ── The app menu and the settings page (mission 10, item 1) ──────────
     /** A chevron pointing down: the menu's own button. */
     chevronDown: menu(line('M4 6.5 8 10.5l4-4')),
-    /** A sun: the light theme. */
-    sun: menu(`<circle cx="8" cy="8" r="2.75" ${stroke}/>` + line('M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05')),
+    /** A sun: the light theme. A full disc and short, round rays, so it
+     *  weighs what the moon beside it does (longer rays were spikes). */
+    sun: menu(`<circle cx="8" cy="8" r="3" ${stroke}/>` + line('M8 1.9v.9M8 13.2v.9M1.9 8h.9M13.2 8h.9M3.7 3.7l.6.6M11.7 11.7l.6.6M3.7 12.3l.6-.6M11.7 4.3l.6-.6')),
     /** A crescent: the dark theme. */
     moon: menu(line('M13 9.5A5.5 5.5 0 1 1 6.5 3a4.25 4.25 0 0 0 6.5 6.5z')),
+    /** A brush: how the app looks (the menu's Theme row; the Auto
+     *  segment in it is the half-disc, which the row no longer repeats). */
+    brush: menu(line('M13.25 2.75 7.5 8.5M6.75 8.6c-1.5 0-2.3 1-2.3 2.2 0 1-.8 1.6-1.7 1.8.9.8 2.2 1.1 3.3.9 1.5-.3 2.5-1.4 2.5-2.8 0-1.2-.8-2.1-1.8-2.1z')),
     /** A disc, half of it filled: the system's theme, and Appearance. */
     auto: menu(`<circle cx="8" cy="8" r="5.5" ${stroke}/><path fill="currentColor" d="M8 2.5a5.5 5.5 0 0 1 0 11z"/>`),
     /** A window with a column down its side: the side panel, and Layout. */

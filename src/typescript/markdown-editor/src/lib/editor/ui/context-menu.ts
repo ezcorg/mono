@@ -183,6 +183,16 @@ export class ContextMenu {
         }
     }
 
+    /** The focus on the menu itself, no item chosen: for a menu opened by
+     *  the pointer, which has pointed at nothing yet (a row lit before the
+     *  pointer reached it looked pre-hovered). The keys still work: ↓
+     *  goes to the first item, ↑ to the last. */
+    focusNone(): void {
+        if (!this.choices.has(this.focusedIndex)) this.itemButtons[this.focusedIndex]?.setAttribute('tabindex', '-1')
+        this.focusedIndex = -1
+        this.dom.focus({ preventScroll: true })
+    }
+
     /** Detach the keydown listener. Call from the host's `onHide`. */
     disable(): void {
         this.clearTimers()
@@ -384,12 +394,19 @@ export class ContextMenu {
         const control = segmented({ options: entry.options, value: entry.value, label: entry.label, role: 'menuitemradio', onChoose: entry.onChoose })
         row.appendChild(control.element)
         this.choices.set(index, control)
-        // Pointed at, the row is the arrows' place (as an item is); a
-        // press on a segment chooses and leaves the focus on it.
+        // Pointed at, the row is the arrows' place (as an item is), but
+        // it lights nothing: it is no thing to press as a row, and its
+        // control has its own marks (the chosen segment raised; a ring
+        // only for the keyboard). The focus leaves whichever item had it
+        // (so no other row stays lit) for the menu itself; ←/→ then still
+        // move the choice. A press on a segment chooses it.
         row.addEventListener('mousemove', () => {
             if (this.pointedAt === index) return
             this.pointedAt = index
-            if (!row.contains(document.activeElement)) this.setFocus(index)
+            if (!row.contains(document.activeElement)) {
+                this.focusNone()
+                this.focusedIndex = index
+            }
             this.closeSoon()
         })
         row.addEventListener('mouseleave', () => {
@@ -559,7 +576,7 @@ export class ContextMenu {
         // On a choice row ←/→ move the choice, applied at once; Enter and
         // Space have nothing more to do there (and must not reach the page).
         const choice = this.choices.get(this.focusedIndex)
-        if (choice && this.itemButtons[this.focusedIndex].contains(document.activeElement)) {
+        if (choice && (this.itemButtons[this.focusedIndex].contains(document.activeElement) || document.activeElement === this.dom)) {
             if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
                 e.preventDefault()
                 e.stopPropagation()
@@ -641,7 +658,9 @@ export class ContextMenu {
 
     private moveFocus(delta: number): void {
         if (this.itemButtons.length === 0) return
-        let index = this.focusedIndex
+        // From no item (a menu opened by the pointer): ↓ to the first, ↑
+        // to the last.
+        let index = this.focusedIndex < 0 ? (delta > 0 ? -1 : 0) : this.focusedIndex
         for (let step = 0; step < this.itemButtons.length; step++) {
             index = (index + delta + this.itemButtons.length) % this.itemButtons.length
             if (!this.disabledAt(index)) {

@@ -73,7 +73,8 @@ export interface AppMenuOptions {
 export interface AppMenu {
     /** The button: put it where the menu belongs (a title bar's end). */
     readonly element: HTMLButtonElement
-    /** Open the menu (its first row focused), as a press does. */
+    /** Open the menu, its first row with the keys (as Enter on the
+     *  button does). */
     open(): void
     close(): void
     destroy(): void
@@ -124,7 +125,7 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
             rows.push({
                 type: 'choice',
                 label: 'Theme',
-                icon: MENU_ICONS.auto,
+                icon: MENU_ICONS.brush,
                 options: THEME_CHOICES,
                 value: (store.get('appearance.theme') as ThemeChoice | undefined) ?? 'auto',
                 // Written, not applied: the host hears it. The menu stays.
@@ -218,7 +219,10 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
         return open ? (section) => void open(section) : null
     }
 
-    function open() {
+    /** Open the menu. From the keyboard its first row has the keys (the
+     *  theme's chosen segment, ringed); from the pointer nothing is chosen
+     *  and nothing ringed until a row is pointed at or a key pressed. */
+    function open(keyboard = true) {
         if (popup) return
         const rows = entries()
         if (!rows.length) return
@@ -236,6 +240,7 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
             // the window by the popover (a narrow window moves it left).
             placement: 'bottom-end',
             offset: [0, MENU_GAP],
+            focus: keyboard ? 'first' : 'none',
             onHide: () => {
                 popup = null
                 menu = null
@@ -259,9 +264,10 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
     button.addEventListener('mousedown', (event) => event.preventDefault())
     // Not a handle of the host's window, whatever it listens for.
     button.addEventListener('dblclick', (event) => event.stopPropagation())
-    button.addEventListener('click', () => {
+    // (A click made by Enter or Space has no `detail`; a pointer's has.)
+    button.addEventListener('click', (event) => {
         if (popup) close(true)
-        else open()
+        else open(event.detail === 0)
     })
     button.addEventListener('keydown', (event) => {
         if (event.key !== 'ArrowDown' || popup) return
@@ -271,7 +277,7 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
 
     return {
         element: button,
-        open,
+        open: () => open(true),
         close: () => close(),
         destroy() {
             popup?.destroy()
