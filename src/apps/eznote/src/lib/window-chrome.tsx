@@ -19,6 +19,11 @@
  */
 import { For, onCleanup, onMount, type JSX } from "solid-js";
 import { createAppMenu, type AppMenuOptions } from "@joinezco/markdown-editor";
+import packageInfo from "../../package.json";
+
+/** The last line of the app's menu: which app this is and which build
+ *  ("eznote 0.1.0"), from the package's own name and version. */
+export const ABOUT = `${packageInfo.name} ${packageInfo.version}`;
 
 /** The theme, as the settings hold it (`appearance.theme`): the app's menu
  *  and the settings page write it, and `App.tsx` applies it. ("system" in

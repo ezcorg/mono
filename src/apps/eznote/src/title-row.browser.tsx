@@ -14,6 +14,7 @@ import { Vault } from "@joinezco/vault";
 import { createWorkspace, type Workspace } from "@joinezco/markdown-editor";
 import { cdp as session } from "vitest/browser";
 import {
+  ABOUT,
   TitleRow,
   WindowControls,
   resizeEdge,
@@ -63,7 +64,7 @@ async function windowWith(width: number, panes: string[][], mac: boolean, decora
         layout={decorations?.layout ?? { start: [], end: [] }}
         maximized={false}
         actions={NO_ACTIONS}
-        menu={{ workspace: () => made, about: "eznote test" }}
+        menu={{ workspace: () => made, about: ABOUT }}
       />
     ),
     app,
@@ -286,6 +287,10 @@ describe("eznote's title row", () => {
       // At the end the controls come after the toggle.
       const toggle = app.querySelector(MENU_BUTTON)!.getBoundingClientRect();
       for (const control of app.querySelectorAll(".window-chrome-end .window-control")) expect(control.getBoundingClientRect().left).toBeGreaterThan(toggle.right);
+      // A clear 12px between the menu's button and the first of them
+      // (m10 M2: beside them at their weight it read as a fourth control).
+      const first = app.querySelector(".window-chrome-end .window-control");
+      if (first) expect(first.getBoundingClientRect().left - toggle.right).toBeCloseTo(12, 0);
       // 28px wide, as tall as the toggle: sized from the row (m100 H2).
       for (const control of app.querySelectorAll(".window-control")) {
         const r = control.getBoundingClientRect();
@@ -582,7 +587,10 @@ describe("eznote's title row", () => {
     await until(() => !!menu(), 5000);
     expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(labels()).toEqual(["Theme", "Command palette…", "Keyboard shortcuts", "Settings…"]);
-    expect(menu()!.querySelector(".ezco-mde-context-menu-note")!.textContent).toBe("eznote test");
+    // Its last line names the app and its build, as App.tsx gives it
+    // (the package's own name and version: no package's scope, no path).
+    expect(ABOUT).toMatch(/^eznote \d+\.\d+\.\d+$/);
+    expect(menu()!.querySelector(".ezco-mde-context-menu-note")!.textContent).toBe(ABOUT);
     // Under the button, inside the window.
     const [m, b, w] = [menu()!.getBoundingClientRect(), button.getBoundingClientRect(), app.getBoundingClientRect()];
     expect(m.top - b.bottom).toBeCloseTo(6, 0);

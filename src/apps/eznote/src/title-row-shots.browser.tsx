@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * eznote's title row, shot for the review (mission 10, item 1): the row in
- * each of Linux's four modes (`bare`, `plain`, `client`, `system`), light
- * and dark, at 900 and 700, as `title-row.browser.tsx` draws it. Nothing is
- * asserted. Taken only when asked:
+ * eznote's title row, shot for the review (mission 10, item 1): the row as
+ * Linux's four modes draw it, light and dark, at 900 and 700, as
+ * `title-row.browser.tsx` draws it, and the app's menu open from it (its
+ * last line: the app and its build). Nothing is asserted.
+ *
+ * Two rows, not four: in a browser the page draws the same row for `bare`
+ * and `system` (no controls of its own: the frame, where there is one, is
+ * the compositor's and no page's shot holds it), and the same for `client`
+ * and `plain` (the page's own controls). The files say so in their names.
+ * Taken only when asked:
  *
  *   VITE_EZNOTE_SHOTS=after CHROMIUM_BIN=… pnpm exec vitest run --config vitest.browser.config.ts src/title-row-shots.browser.tsx
  *
@@ -17,7 +23,7 @@ import { render } from "solid-js/web";
 import { createWorkspace, type Workspace } from "@joinezco/markdown-editor";
 import { memoryVfs } from "@joinezco/storage";
 import { Vault } from "@joinezco/vault";
-import { TitleRow, type DecorationMode, type Decorations } from "./lib/window-chrome";
+import { ABOUT, TitleRow, type DecorationMode, type Decorations } from "./lib/window-chrome";
 import "./App.css";
 
 const SUFFIX = (import.meta.env.VITE_EZNOTE_SHOTS as string | undefined) ?? "";
@@ -36,12 +42,16 @@ afterEach(() => {
 });
 
 (SUFFIX ? describe : describe.skip)("eznote's title row, shot", () => {
-  for (const mode of ["bare", "plain", "client", "system"] as DecorationMode[]) {
-    it(`in \`${mode}\`: light and dark, 900 and 700`, async () => {
+  const ROWS: [DecorationMode, string][] = [
+    ["bare", "bare-and-system"],
+    ["client", "client-and-plain"],
+  ];
+  for (const [mode, name] of ROWS) {
+    it(`in \`${name}\`: light and dark, 900 and 700, and the menu open`, async () => {
       const vault = await Vault.open(memoryVfs({ "Pruning plan.md": "# Tools and timing\n\nMost of the work waits.", "Orchard map.md": "# Orchard map\n" }), { watch: false });
       const app = document.createElement("div");
       app.className = `app is-linux-${mode}`;
-      Object.assign(app.style, { height: "260px", position: "relative" });
+      Object.assign(app.style, { height: "320px", position: "relative" });
       document.body.appendChild(app);
       document.body.style.margin = "0";
       let workspace: Workspace | null = null;
@@ -55,7 +65,7 @@ afterEach(() => {
             layout={UBUNTU}
             maximized={false}
             actions={NO_ACTIONS}
-            menu={{ workspace: () => workspace, about: "eznote 0.1.0" }}
+            menu={{ workspace: () => workspace, about: ABOUT }}
           />
         ),
         app,
@@ -85,8 +95,23 @@ afterEach(() => {
           await page.viewport(width, 300);
           app.style.width = `${width}px`;
           await frames(12);
-          await page.screenshot({ path: `${DIR}/1-eznote-${mode}-${theme}${width === 700 ? "-narrow" : ""}-${SUFFIX}.png` });
+          await page.screenshot({ path: `${DIR}/1-eznote-${name}-${theme}${width === 700 ? "-narrow" : ""}-${SUFFIX}.png` });
         }
+        // The menu, opened from the row's button as a pointer opens it
+        // (a row from before the item has no such button).
+        const button = app.querySelector<HTMLButtonElement>(".app-menu > .ezco-mde-app-menu-button");
+        if (!button) continue;
+        await page.viewport(900, 340);
+        app.style.width = "900px";
+        button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+        for (let i = 0; i < 120 && !document.querySelector(".ezco-mde-app-menu"); i++) await frames(1);
+        await frames(12);
+        await page.screenshot({ path: `${DIR}/1-eznote-${name}-${theme}-menu-${SUFFIX}.png` });
+        button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+        // (Put away, the menu gives the focus to its button: not a state
+        // of the row at rest, which the next theme's shots are of.)
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        await frames(6);
       }
       await page.viewport(1280, 720);
     }, 60_000);

@@ -15,6 +15,7 @@ import { tauriTerminal } from "./lib/terminal";
 import { type VfsInterface } from "@joinezco/storage";
 import { Vault, newNoteId } from "@joinezco/vault";
 import {
+  ABOUT,
   TitleRow,
   doublePressMaximizes,
   drawsControls,
@@ -25,7 +26,6 @@ import {
   type ThemeMode,
 } from "./lib/window-chrome";
 import "./App.css";
-import packageInfo from "../package.json";
 // The comments work is behind the library's switch until it ships
 // (comments-feature.ts): eznote turns it on, as the demo does (m8 D1:
 // "Enable every available markdown-editor feature"). Before any editor
@@ -376,7 +376,7 @@ function App() {
         layout={layout()}
         maximized={maximized()}
         actions={actions}
-        menu={{ workspace: () => workspace, about: `${packageInfo.name} ${packageInfo.version}` }}
+        menu={{ workspace: () => workspace, about: ABOUT }}
       />
       {/* The panes take the whole window; each scrolls on its own, under
           its head of tabs. */}
