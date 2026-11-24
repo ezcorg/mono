@@ -43,6 +43,7 @@ import { MENU_ICONS } from '../ui/icons'
 import { dismissPopoversWithin } from '../ui/popover'
 import { segmented, type Segmented } from '../ui/segmented'
 import { chromeRange, rangeFill } from '../ui/range'
+import { tabsPlacement } from '../ui/tabs-placement'
 
 // ==============================================================================
 // The table: sections, cards, rows
@@ -98,9 +99,21 @@ export const SECTIONS: readonly SectionSpec[] = [
         id: 'layout',
         title: 'Layout',
         icon: MENU_ICONS.sidebar,
-        // TODO (mission 10, item 4): "Tabs": Top bar / Side panel
-        // (`layout.tabs`), once the tabs can stand in the side panel.
-        cards: [{ rows: [toggle('layout.sidePanel', 'Side panel', 'The outline and the files, beside the note.')] }],
+        // "Tabs" (item 4) only where there are tabs: an editor in a
+        // workspace (`offered` below asks `tabsPlacement`).
+        cards: [
+            {
+                rows: [
+                    toggle('layout.sidePanel', 'Side panel', 'The outline and the files, beside the note.'),
+                    {
+                        path: 'layout.tabs',
+                        label: 'Tabs',
+                        hint: 'In the bar over the note, or as a list in the side panel.',
+                        control: { kind: 'segmented', options: [{ value: 'top', label: 'Top bar' }, { value: 'side', label: 'Side panel' }] },
+                    },
+                ],
+            },
+        ],
     },
     {
         id: 'typing',
@@ -223,8 +236,6 @@ export const LEFT_TO_FILES: readonly { path: SettingPath; what: string }[] = [
     { path: 'editor.css', what: 'a style sheet of your own for the note' },
     { path: 'frontMatter.quiet', what: 'which properties the folded line leaves out' },
     { path: 'comments.step', what: 'how far a comment steps out towards its text' },
-    // Until mission 10's item 4 lets the tabs stand in the side panel.
-    { path: 'layout.tabs', what: 'where a pane’s tabs stand' },
     // The editor's own notes to itself.
     { path: 'doodle.colours', what: 'the colours last picked for a doodle' },
     { path: 'doodle.customTip', what: 'the brush tip last drawn' },
@@ -460,6 +471,9 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
      *  link previews without a host that fetches them, no Sharing
      *  without a share), a section only with a row left. */
     const offered = (path: string): boolean => {
+        // Where a pane's tabs stand means nothing to an editor that is not
+        // in a workspace (it has no tabs).
+        if (path === 'layout.tabs' && tabsPlacement(editor) === null) return false
         const [group, key] = path.split('.')
         const properties = (settings.schema.properties ?? {}) as Record<string, { properties?: Record<string, unknown> }>
         return !!properties[group]?.properties && key in properties[group].properties!

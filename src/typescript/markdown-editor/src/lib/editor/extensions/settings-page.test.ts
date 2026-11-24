@@ -7,6 +7,7 @@ import { createWorkspace, SETTINGS_TAB, type Workspace } from '../../workspace'
 import { createAppMenu, type AppMenu } from '../ui/app-menu'
 import { editorSettingsJsonSchema, settingsOf } from '../settings'
 import { LEFT_TO_FILES, SECTIONS, keycaps, settingsPageOf } from './settings-page'
+import { tabsPlacement } from '../ui/tabs-placement'
 import { persistenceOf } from './filesystem'
 import { frames, itemLabel, mod, trackEditors, waitFor } from '../../../test/utils'
 
@@ -425,6 +426,24 @@ describe('The settings page’s layout', () => {
 })
 
 describe('The settings page in a single editor', () => {
+    it('has the tabs’ place under Layout in a workspace (item 4): a segmented control that moves them', async () => {
+        const { workspace, element, button } = await open()
+        const page = await settingsAt(button, element, 'Layout')
+        const row = rowAt(page, 'layout.tabs')
+        expect(row.querySelector('.ezco-mde-settings-label')?.textContent ?? row.textContent).toContain('Tabs')
+        const segment = (name: string) => row.querySelector<HTMLElement>(`.ezco-mde-segment[aria-label="${name}"]`)!
+        expect(segment('Top bar').getAttribute('aria-checked')).toBe('true')
+        const editor = workspace.focused().editor
+        await userEvent.click(segment('Side panel'))
+        await waitFor(() => tabsPlacement(editor) === 'side' && settingsOf(editor)!.get('layout.tabs') === 'side', 3000)
+        await waitFor(() => segment('Side panel').getAttribute('aria-checked') === 'true', 2000)
+        // (This workspace's editors have no side panel, so the bar keeps its
+        // strip: the list itself is app-menu.test.ts's and side-tabs.test.ts's.)
+        await userEvent.click(segment('Top bar'))
+        await waitFor(() => tabsPlacement(editor) === 'top' && settingsOf(editor)!.get('layout.tabs') === 'top', 3000)
+        await settingsOf(editor)!.unset('layout.tabs')
+    })
+
     it('stands in the note’s place, opened by its key, and Done brings the note back', async () => {
         const { editor, container } = await openVault({ 'index.md': '# Index\n\nStart here.\n' }, { path: 'index.md', settings: { instance: 'settings-page' }, until: (e) => e.getText().includes('Start here') })
         await settingsOf(editor)!.ready
@@ -434,6 +453,8 @@ describe('The settings page in a single editor', () => {
         await waitFor(() => !!container.querySelector('.ezco-mde-settings-page'), 2000)
         const page = container.querySelector<HTMLElement>('.ezco-mde-settings-page')!
         expect(settingsPageOf(editor)!.shown).toBe(true)
+        // (An editor alone has no tabs: its Layout has no row for their place.)
+        expect(page.ownerDocument.querySelector('.ezco-mde-settings-row[data-path="layout.tabs"]')).toBeNull()
         expect(editor.view.dom.getClientRects().length).toBe(0)
         // No workspace: no tabs' keys under Shortcuts, and a way back.
         const done = page.querySelector<HTMLElement>('.ezco-mde-settings-done')!

@@ -13,6 +13,9 @@
  *   Choosing does not close the menu (the change is seen behind it).
  * - **Hide side panel / Show side panel**: the panel must be findable
  *   when it is hidden; the row's words say what a press does.
+ * - **Show tabs in side panel / Show tabs in top bar** (in a workspace):
+ *   the setting `layout.tabs` where it is looked for, beside the panel's
+ *   own row.
  * - **Command palette…**: the palette is the way to everything else, and
  *   nothing on screen says it exists.
  * - **Keyboard shortcuts** and **Settings…**: the settings page (at its
@@ -38,7 +41,8 @@ import { railFor, sidePanelShown } from '../extensions/rail'
 import { openToolbarField } from '../extensions/toolbar'
 import type { Workspace } from '../../workspace/workspace'
 import { ContextMenu, type ContextMenuEntry } from './context-menu'
-import { MENU_ICONS } from './icons'
+import { MENU_ICONS, TABS_SIDE_ICON, TABS_TOP_ICON } from './icons'
+import { setTabsPlacement, tabsPlacement } from './tabs-placement'
 import { menuPopover, type Popover } from './popover'
 
 /** The theme's three choices, in the order the control shows them. */
@@ -139,10 +143,19 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
                     current.commands.toggleSidePanel()
                 },
             })
-            // TODO (mission 10, item 4): "Show tabs in side panel" / "Show
-            // tabs in top bar" here, writing `layout.tabs`, once the tabs
-            // can stand in the side panel. Not before: a row that does
-            // nothing is worse than none.
+            // Where the pane's tabs stand (item 4), only where there are
+            // tabs (a workspace): the row's words say what a press does.
+            const tabs = tabsPlacement(current)
+            if (tabs !== null) {
+                rows.push({
+                    label: tabs === 'side' ? 'Show tabs in top bar' : 'Show tabs in side panel',
+                    icon: tabs === 'side' ? TABS_TOP_ICON : TABS_SIDE_ICON,
+                    onSelect: () => {
+                        close()
+                        setTabsPlacement(current, tabs === 'side' ? 'top' : 'side')
+                    },
+                })
+            }
         }
         // ---- The ways on: the palette, the shortcuts, the settings.
         const ways: ContextMenuEntry[] = []

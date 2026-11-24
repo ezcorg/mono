@@ -7,6 +7,7 @@ import { createWorkspace, type Workspace } from '../../workspace'
 import { createAppMenu, type AppMenu } from './app-menu'
 import { settingsOf } from '../settings'
 import { sidePanelShown } from '../extensions/rail'
+import { tabsPlacement } from './tabs-placement'
 import { focusedLabel, itemLabel, trackEditors, waitFor } from '../../../test/utils'
 
 /**
@@ -334,6 +335,43 @@ describe('The app menu', () => {
 })
 
 describe('The app menu with a single editor', () => {
+    it('moves the tabs to the side panel and back, its row saying which (item 4), and writes `layout.tabs`', async () => {
+        const { button, editor, element } = await open()
+        const strip = () => [...element.querySelectorAll('.ezco-mde-pane-bar:not([hidden]) .cm-toolbar-tab:not(.cm-toolbar-tab-add)')].length
+        const list = () => element.querySelector<HTMLElement>('.ezco-mde-pane-body:not([hidden]) .ezco-mde-side-tabs-list')
+        expect(tabsPlacement(editor)).toBe('top')
+        await userEvent.click(button)
+        await opened()
+        // Under the side panel's own row, in the layout's group.
+        expect(labels().indexOf('Show tabs in side panel')).toBe(labels().indexOf('Hide side panel') + 1)
+        await userEvent.click(row('Show tabs in side panel'))
+        await closed()
+        await waitFor(() => tabsPlacement(editor) === 'side' && !!list() && list()!.querySelectorAll('[role="tab"]').length >= 1, 3000)
+        await waitFor(() => settingsOf(editor)!.get('layout.tabs') === 'side', 3000)
+        expect(strip()).toBe(0)
+        // The settings tab is a row of the list like any other, with its cog.
+        await userEvent.click(button)
+        await opened()
+        await userEvent.click(row('Settings…'))
+        await closed()
+        await waitFor(() => list()?.querySelector('.ezco-mde-side-tabs-row[aria-selected="true"]')?.textContent?.includes('Settings') ?? false, 3000)
+        expect(list()!.querySelector('.ezco-mde-side-tabs-row[aria-selected="true"] svg')).not.toBeNull()
+        expect(strip()).toBe(0)
+        // The row's words now say the way back; by the keys.
+        await userEvent.click(button)
+        await opened()
+        expect(labels()).toContain('Show tabs in top bar')
+        expect(labels()).not.toContain('Show tabs in side panel')
+        for (let i = 0; i < 10 && focusedLabel() !== 'Show tabs in top bar'; i++) await userEvent.keyboard('{ArrowDown}')
+        await userEvent.keyboard('{Enter}')
+        await closed()
+        await waitFor(() => tabsPlacement(editor) === 'top' && !list(), 3000)
+        await waitFor(() => settingsOf(editor)!.get('layout.tabs') === 'top', 3000)
+        // Back in the bar: the note's tab and the settings tab.
+        await waitFor(() => strip() === 2 || element.querySelectorAll('.ezco-mde-pane-bar:not([hidden]) .cm-toolbar-tab:not(.cm-toolbar-tab-add), .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input-container').length === 2, 3000)
+        await settingsOf(editor)!.unset('layout.tabs')
+    })
+
     it('acts on the editor it is given: the theme into its settings, no side panel row without a side panel', async () => {
         const { editor, container } = await openVault({ 'index.md': '# Index\n\nStart here.\n' }, { path: 'index.md', settings: { instance: 'app-menu' }, until: (e) => e.getText().includes('Start here') })
         await settingsOf(editor)!.ready
@@ -343,6 +381,8 @@ describe('The app menu with a single editor', () => {
             await userEvent.click(menu.element)
             await opened()
             expect(labels()).not.toContain('Hide side panel')
+            // Nor a row about tabs: an editor alone has none.
+            expect(labels().some((label) => label.startsWith('Show tabs in'))).toBe(false)
             expect(labels()).not.toContain('Show side panel')
             expect(labels()).toEqual(['Theme', 'Command palette…', 'Keyboard shortcuts', 'Settings…'])
             await userEvent.keyboard('{ArrowLeft}')
@@ -358,4 +398,4 @@ describe('The app menu with a single editor', () => {
 })
 
 /** The menu's rows in a workspace whose editors have a side panel. */
-const ROWS = ['Theme', 'Hide side panel', 'Command palette…', 'Keyboard shortcuts', 'Settings…']
+const ROWS = ['Theme', 'Hide side panel', 'Show tabs in side panel', 'Command palette…', 'Keyboard shortcuts', 'Settings…']
