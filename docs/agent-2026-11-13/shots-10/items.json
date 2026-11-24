@@ -4,21 +4,43 @@
     "short": "menu, settings",
     "title": "The theme toggle becomes a menu; a settings page",
     "words": "“Move the theme toggle (top-right in <code>markdown-editor</code> and <code>eznote</code>) into a chevron dropdown menu in the same location. Consider (and add, if confident) other settings/actions which should exist in this menu. This should likely contain a Settings item which opens a separate tab/pane to a less technical settings page (with similar design styling to your typical macOS settings page).”",
-    "subjects": { "menu": "The menu", "settings": "The settings page", "eznote": "eznote’s title rows", "toggle": "The toggle (today)" }
+    "subjects": {
+      "menu": "The menu",
+      "settings": "The settings page",
+      "eznote": "eznote’s title rows",
+      "toggle": "The toggle (today)"
+    }
   },
   {
     "id": 2,
     "short": "composer",
     "title": "The new-comment composer",
     "words": "“Remove the <code>ezco-mde-comment-head</code> portion. At most, include the current author’s icon (not their full name, or @) in a separate column to the (top) left of the composer input. Remove the “Cancel” button. Turn “Comment” into a simple icon button. Remove its colored border (if it has one). Pressing delete/backspace in the input should delete the draft (and close the component).”",
-    "subjects": { "composer": "A new comment", "reply": "A reply in a thread", "edit": "A comment being edited", "panel": "In the comments panel", "inline": "Inside the note (comments.inline)" }
+    "subjects": {
+      "composer": "A new comment",
+      "reply": "A reply in a thread",
+      "edit": "A comment being edited",
+      "panel": "In the comments panel",
+      "inline": "Inside the note (comments.inline)"
+    },
+    "built": "<b>Built.</b> No head row and no “@name”: the writer’s disc alone at the input’s top left; no Cancel; one borderless icon button; Backspace or Delete in an <em>empty</em> input deletes the draft and closes (the operator’s reading). The one-line card is 42px (it was about 117px). A click outside closes it: an empty one is gone, one with text is kept as a draft (the dashed tag in the line brings it back). The reply field and the edit got the same button.",
+    "notes": {
+      "composer": "One file ends <code>-rejected-bare-glyph</code>: the bare accent arrow the builder tried first and rejected as too weak."
+    }
   },
   {
     "id": 3,
     "short": "side panel",
     "title": "Hiding the side panel",
     "words": "“Come up with an alternative placement/UI action for hiding the side panel. It does not have to be placed directly in the side panel itself (or could include changes to the side panel).”",
-    "subjects": { "sidepanel": "The control: today, and as built", "proposal": "The three candidates (the real app, the control put in by the capture script; A was picked and built)" }
+    "subjects": {
+      "sidepanel": "The control: today, and as built",
+      "proposal": "The three candidates (the real app, the control put in by the capture script; A was picked and built)"
+    },
+    "built": "<b>Built: candidate A.</b> One button at the start of the tab bar, before the first tab: in one place whether the panel is shown or hidden, covering no row of the outline. The wish is a setting (<code>layout.sidePanel</code>), the key ⌥⌘B (<code>keys.sidePanel</code>). In a pane under 720px, where no panel is drawn at rest, the same button opens it over the note as a drawer. The old chevron is gone.",
+    "notes": {
+      "proposal": "A: at the start of the tab bar · B: at the panel’s foot · C: on the panel’s edge. Each is the running demo with the control put into the live page by <code>3-proposals.mjs</code> and wired to the editor’s own command; none of the three is product code."
+    }
   },
   {
     "id": 4,
@@ -39,6 +61,11 @@
     "short": "doodle, selection menu",
     "title": "Of mission 9’s proposals, only these two",
     "words": "“The doodle surface changes. The selection menu, but only: its new styling for the icons, its inclusion of shortcuts for items, and its folding of “Turn into heading” and “Turn into list” into a nested list item. Not its horizontal layout or repositioning.”",
-    "subjects": { "doodle": "The doodle surface", "selection": "The selection menu", "block": "The block menu (not asked for: only what the shared rows and icons forced)" }
+    "subjects": {
+      "doodle": "The doodle surface",
+      "selection": "The selection menu",
+      "block": "The block menu (not asked for: only what the shared rows and icons forced)"
+    },
+    "built": "<b>Built.</b> The doodle is framed as a drawing: no tab, ×, “+” or <code>&lt;/&gt;</code>; a dot grid that is never in the file; one 36px row of tools with the file’s name at its end. The selection menu keeps its place and its vertical list and gains exactly the three things: one family of line icons, each row’s key at its end (the key in effect), and two rows that open a nested list, “Turn into heading” and “Turn into list”. The block menu is unchanged, byte for byte (operator’s correction m114)."
   }
 ]
