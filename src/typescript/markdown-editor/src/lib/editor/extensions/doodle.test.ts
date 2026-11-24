@@ -546,4 +546,3 @@ describe('A doodle framed as a drawing', () => {
         expect(editor.state.doc.child(0).textContent).toBe('Sketch:')
     })
 })
-
