@@ -149,10 +149,12 @@ describe('The Commands hold actions, the `/` menu the insertions', () => {
         await waitFor(() => labels(container).includes('Settings'), 2000)
         for (const name of ['Open file', 'Create new file', 'Import file(s)', 'Import folder', 'Settings', 'Fold this block']) expect(labels(container)).toContain(name)
         expect(labels(container)).not.toContain('Unfold all')
-        // Settings runs as in the plain palette: the settings mode.
+        // Settings runs as in the plain palette: the settings mode. It
+        // comes after "Open settings" (m10 item 1: the settings page, an
+        // editor's action, and those are listed first).
         await userEvent.keyboard('settings')
-        await waitFor(() => labels(container)[0] === 'Settings', 2000)
-        await userEvent.keyboard('{Enter}')
+        await waitFor(() => labels(container)[0] === 'Open settings' && labels(container)[1] === 'Settings', 2000)
+        await userEvent.keyboard('{ArrowDown}{Enter}')
         await waitFor(() => input(container).value.startsWith('settings/'), 2000)
         expect(glyph(container)).toBe(COG_ICON)
         await userEvent.keyboard('{Escape}')

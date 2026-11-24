@@ -54,7 +54,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { typeKeys, answered, drawn, frames, idle, markdownOf, pasteIntoNote, ready, selectionRead, sharedPair, stateOf, suggestedTextOf, suggestionBarsOf, textOf, typeAt, waitFor, warmPreview } from './lib.mjs'
+import { chooseTheme, typeKeys, answered, drawn, frames, idle, markdownOf, pasteIntoNote, ready, selectionRead, sharedPair, stateOf, suggestedTextOf, suggestionBarsOf, textOf, typeAt, waitFor, warmPreview } from './lib.mjs'
 
 const OUT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'tmp', 'accept')
 
@@ -344,7 +344,7 @@ async function openAndRead(t, page, name, label) {
 async function viewOf(host, peer, width, theme) {
     for (const page of [host, peer]) {
         await page.setViewportSize({ width, height: 900 })
-        if (theme === 'dark') await page.locator('.theme-toggle button[aria-label="Dark"]').click()
+        if (theme === 'dark') await chooseTheme(page, 'Dark')
         await frames(page)
     }
 }

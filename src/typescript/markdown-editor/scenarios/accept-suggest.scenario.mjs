@@ -11,7 +11,7 @@
 // Every wait is on exposed state (lib.mjs: `idle`, `settled`, `drawn`, the
 // test surface's `live`), never a sleep.
 
-import { clickOn, drawn, fileOpen, focusedFieldAnswered, idle, joinByToolbar, openPalette, pasteText, ready, stateOf, statusOf, textOf, typeAt, typeKeys, waitFor } from './lib.mjs'
+import { chooseTheme, clickOn, drawn, fileOpen, focusedFieldAnswered, idle, joinByToolbar, openPalette, pasteText, ready, stateOf, statusOf, textOf, typeAt, typeKeys, waitFor } from './lib.mjs'
 import { commentWithKey } from './accept-comments.scenario.mjs'
 
 // ------------------------------------------------------------------------------
@@ -1371,7 +1371,7 @@ const acceptColours = {
         })
         for (const theme of ['light', 'dark']) {
             if (theme === 'dark') {
-                for (const side of [pair.host, pair.peer]) await side.page.locator('.theme-toggle button[aria-label="Dark"]').click()
+                for (const side of [pair.host, pair.peer]) await chooseTheme(side.page, 'Dark')
                 for (const side of [pair.host, pair.peer]) await drawn(side.page)
             }
             const host = await colours(pair.host)

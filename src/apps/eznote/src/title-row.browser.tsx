@@ -43,7 +43,7 @@ afterEach(() => {
  *  (`mac`: the lights' room at the start; `decorations`: Linux's mode and
  *  GTK's layout, the controls drawn only where App.tsx draws them), a
  *  workspace with `tabs` open in one pane, or two side by side. */
-async function windowWith(width: number, panes: string[][], mac: boolean, decorations?: Decorations, text?: string) {
+async function windowWith(width: number, panes: string[][], mac: boolean, decorations?: Decorations, text?: string, settings = false) {
   const files: Record<string, string> = {};
   for (const set of panes) for (const name of set) files[name] = `# ${name}\n${text ?? ""}`;
   const vault = await Vault.open(memoryVfs(files), { watch: false });
@@ -75,7 +75,10 @@ async function windowWith(width: number, panes: string[][], mac: boolean, decora
     element: host,
     chrome: "window",
     open: panes[0][0],
-    editor: () => ({ fs: { fs: vault.fs, autoSave: false }, search: vault.search, files: vault.files, settings: false }),
+    // With `settings`, the editors keep theirs in the vault (the app's
+    // menu's theme, the settings page); without, as the layout cases need
+    // nothing of them.
+    editor: () => ({ fs: { fs: vault.fs, autoSave: false }, search: vault.search, files: vault.files, ...(settings ? {} : { settings: false as const }) }),
   });
   made = workspace;
   cleanups.push(() => {
@@ -565,6 +568,38 @@ describe("eznote's title row", () => {
       }
     }
     expect(found).toEqual([]);
+  });
+
+  // Mission 10, item 1: the button opens the app's menu (the markdown
+  // editor's own), in the row as the app draws it: the theme in it, the
+  // build as its last line, and Settings… as a tab of the row.
+  it("opens the app's menu from the row's button: the theme, the build, and the settings page as a tab", async () => {
+    const { app, workspace } = await windowWith(900, [["a.md"]], false, { mode: "client", layout: UBUNTU }, undefined, true);
+    const menu = () => document.querySelector<HTMLElement>(".ezco-mde-app-menu");
+    const labels = () => [...menu()!.querySelectorAll<HTMLElement>(":scope > .ezco-mde-context-menu-item")].map((row) => [...row.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("").trim());
+    const button = app.querySelector<HTMLButtonElement>(MENU_BUTTON)!;
+    button.click();
+    await until(() => !!menu(), 5000);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(labels()).toEqual(["Theme", "Command palette…", "Keyboard shortcuts", "Settings…"]);
+    expect(menu()!.querySelector(".ezco-mde-context-menu-note")!.textContent).toBe("eznote test");
+    // Under the button, inside the window.
+    const [m, b, w] = [menu()!.getBoundingClientRect(), button.getBoundingClientRect(), app.getBoundingClientRect()];
+    expect(m.top - b.bottom).toBeCloseTo(6, 0);
+    expect(m.right).toBeLessThanOrEqual(w.right);
+    // The theme: written to the settings (the app applies it), the menu staying.
+    menu()!.querySelector<HTMLElement>('.ezco-mde-segment[aria-label="Dark"]')!.click();
+    await until(() => workspace.settings.get("appearance.theme") === "dark", 5000);
+    expect(menu()).not.toBeNull();
+    // Settings…: a tab of the row, the page in the note's place.
+    const rows = [...menu()!.querySelectorAll<HTMLElement>(":scope > .ezco-mde-context-menu-item")];
+    rows[rows.length - 1].click();
+    await until(() => !menu() && !!app.querySelector(".ezco-mde-pane-body:not([hidden]) .ezco-mde-settings-page"), 5000);
+    expect(workspace.state().groups[0].tabs.map((tab) => tab.title)).toEqual(["a.md", "Settings"]);
+    await still(app);
+    // The row still holds: nothing over anything, the names on the button's line.
+    expect(problems(app, "client, with the settings tab")).toEqual([]);
+    await workspace.settings.unset("appearance.theme");
   });
 
   // m104 H7: maximized, Tauri's resize zone is off, so the panes'

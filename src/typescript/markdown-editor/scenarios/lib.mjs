@@ -544,10 +544,24 @@ export async function openPage(context, address, { withText = false, dark = fals
     onPage?.(page)
     await page.goto(address, { waitUntil: 'domcontentloaded' })
     await ready(page, { withText, timeout })
-    // Dark, by the title bar's toggle as a person picks it (Firefox ignores
+    // Dark, by the app's menu as a person picks it (Firefox ignores
     // Playwright's emulated colour scheme here).
-    if (dark) await page.locator('.theme-toggle button[aria-label="Dark"]').click()
+    if (dark) await chooseTheme(page, 'Dark')
     return page
+}
+
+/**
+ * The theme chosen as a person chooses it (mission 10, item 1: the title
+ * bar's toggle is the app's menu now): the chevron at the title bar's end
+ * pressed, `Light`, `Dark` or `Auto` pressed in the menu's Theme row, the
+ * menu (which a theme leaves open) put away, and the page painted so.
+ */
+export async function chooseTheme(page, which) {
+    await page.locator('.ezco-mde-app-menu-button').first().click()
+    await page.locator(`.ezco-mde-app-menu .ezco-mde-segment[aria-label="${which}"]`).click()
+    await page.keyboard.press('Escape')
+    await page.locator('.ezco-mde-app-menu').waitFor({ state: 'detached', timeout: 5000 })
+    if (which !== 'Auto') await page.waitForFunction((theme) => document.documentElement.getAttribute('data-theme') === theme, which.toLowerCase(), { timeout: 5000 })
 }
 
 /** After a load or a reload: until the editor is there (with text, for a

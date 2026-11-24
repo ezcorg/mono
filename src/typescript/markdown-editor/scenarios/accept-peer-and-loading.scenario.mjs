@@ -12,7 +12,7 @@
 //    120/240") while it lasts, then the note opens. A second open restores
 //    nothing and says nothing.
 
-import { clickOn, frames, idle, ready, sentence, stateOf, textOf, typeAt, waitFor } from './lib.mjs'
+import { chooseTheme, clickOn, frames, idle, ready, sentence, stateOf, textOf, typeAt, waitFor } from './lib.mjs'
 
 // ------------------------------------------------------------------------------
 // The loading state
@@ -45,7 +45,7 @@ const loading = (dark) => ({
         await page.setViewportSize({ width: 1400, height: 900 })
         t.step('a fresh context opens the demo')
         await page.goto(t.address(''), { waitUntil: 'domcontentloaded' })
-        if (dark) await page.locator('.theme-toggle button[aria-label="Dark"]').click()
+        if (dark) await chooseTheme(page, 'Dark')
         // The editor says the restore began (its count kept after the end).
         const began = await t.within(page, async () => (await stateOf(page))?.restore ?? null, 60_000, 'the editor to hear of the restore')
         t.log(`first count: ${JSON.stringify(began)}`)
@@ -145,7 +145,7 @@ const peers = (dark) => ({
         t.step('?peer=3 opens three editors, the room made')
         await page.goto(t.address('?peer=3'), { waitUntil: 'domcontentloaded' })
         await ready(page, { withText: true })
-        if (dark) await page.locator('.theme-toggle button[aria-label="Dark"]').click()
+        if (dark) await chooseTheme(page, 'Dark')
         t.eq(await windows(page).count(), 3, 'three windows')
         await roomSettled(page, 3)
         for (let i = 0; i < 3; i++) {

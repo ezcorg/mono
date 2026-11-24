@@ -382,7 +382,7 @@ export const scenarios = [
                         inPill: !!document.querySelector('.cm-toolbar-panel .ezco-mde-chrome-end, .cm-toolbar-panel .ezco-mde-live-status'),
                         pill: r(document.querySelector('.mac-titlebar .cm-toolbar-panel')),
                         bar: r(document.querySelector('.mac-titlebar')),
-                        toggle: r(document.querySelector('.mac-titlebar .theme-toggle')),
+                        toggle: r(document.querySelector('.mac-titlebar .ezco-mde-app-menu-button')),
                     }
                 })
 

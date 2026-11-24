@@ -15,7 +15,7 @@
 // (`state().doodles`: each doodle's strokes as drawn, a refusal said;
 // lib.mjs's `idle`, `settled`), never a sleep.
 
-import { fileOpen, idle, joinByToolbar, markdownOf, menuShown, openFile, ready, sharedPair, shareNote, slash, stateOf, statusOf, typeAt, typeKeys, waitFor } from './lib.mjs'
+import { chooseTheme, fileOpen, idle, joinByToolbar, markdownOf, menuShown, openFile, ready, sharedPair, shareNote, slash, stateOf, statusOf, typeAt, typeKeys, waitFor } from './lib.mjs'
 
 // ------------------------------------------------------------------------------
 // Helpers
@@ -902,7 +902,7 @@ scenarios.push({
         await stroke(host, [0.1, 0.7], [0.9, 0.7])
         await strokesShown(t, host, 2, 'two strokes')
         t.step('the theme turned dark by the title bar’s ☾')
-        await host.locator('.theme-toggle button[aria-label="Dark"]').click()
+        await chooseTheme(host, 'Dark')
         await t.within(host, async () => luminance(await cssColour(host, '--ezco-mde-fg')) > 0.5, 5000, 'the chrome’s ink is light')
         await host.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
         const look = await host.evaluate(() => {

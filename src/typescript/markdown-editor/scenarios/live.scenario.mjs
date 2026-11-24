@@ -9,7 +9,7 @@
 // assertion is what the person should see, whether or not the editor does
 // it today (docs/agent-2026-10-26/m3-harness.md says which fail and why).
 
-import { caretPositionOf, caretsOf, drawnCaretPositionsOf, idle, joinByToolbar, markdownOf, ready, runCommand, sentence, sharedPair, stateOf, statusOf, suggestedTextOf, suggestionBarsOf, textOf, titleBarOf, typeAt, typeKeys, waitFor } from './lib.mjs'
+import { chooseTheme, caretPositionOf, caretsOf, drawnCaretPositionsOf, idle, joinByToolbar, markdownOf, ready, runCommand, sentence, sharedPair, stateOf, statusOf, suggestedTextOf, suggestionBarsOf, textOf, titleBarOf, typeAt, typeKeys, waitFor } from './lib.mjs'
 
 /** The note's last paragraph with text (the sharing note's third step),
  *  where a person adds a sentence; the empty one the editor keeps after a
@@ -210,14 +210,14 @@ export const scenarios = [
                 const bar = document.querySelector('.mac-titlebar')
                 const field = bar.querySelector('.cm-toolbar-input-container') ?? bar.querySelector('.cm-toolbar-input')
                 const shown = [...bar.querySelectorAll('.ezco-mde-live-status, .ezco-mde-save-dot')].filter((e) => !e.hidden && e.getBoundingClientRect().width > 0)
-                return { bar: r(bar), field: r(field), toggle: r(bar.querySelector('.theme-toggle')), indicators: shown.map((e) => ({ cls: e.className.split(' ')[0], box: r(e), inField: !!field?.contains(e) })), overflow: bar.scrollWidth > bar.clientWidth + 1 }
+                return { bar: r(bar), field: r(field), toggle: r(bar.querySelector('.ezco-mde-app-menu-button')), indicators: shown.map((e) => ({ cls: e.className.split(' ')[0], box: r(e), inField: !!field?.contains(e) })), overflow: bar.scrollWidth > bar.clientWidth + 1 }
             })
             const overlaps = (a, b) => a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
             for (const width of [1000, 720]) {
                 t.step(`dark, ${width} px wide`)
                 for (const [side, page] of [['host', host], ['peer', peer]]) {
                     await page.setViewportSize({ width, height: 760 })
-                    if (width === 1000) await page.locator('.theme-toggle button[aria-label="Dark"]').click()
+                    if (width === 1000) await chooseTheme(page, 'Dark')
                     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
                     const p = await place(page)
                     t.log(`${side} ${width}: ${JSON.stringify(p)}`)

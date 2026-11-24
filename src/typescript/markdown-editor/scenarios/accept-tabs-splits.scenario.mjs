@@ -15,7 +15,7 @@
 // Ctrl+\ a split right, Ctrl+Shift+\ a split down. The same in both
 // engines (no browser keeps any of them).
 
-import { drawn, fileOpen, frames, idle, rowShown, stateOf, typeKeys, waitFor } from './lib.mjs'
+import { chooseTheme, drawn, fileOpen, frames, idle, rowShown, stateOf, typeKeys, waitFor } from './lib.mjs'
 
 // ------------------------------------------------------------------------------
 // Reading
@@ -312,7 +312,7 @@ const builderCases = [
                 await frames(page)
                 await t.shot(page, `light-${width}`)
             }
-            await page.locator('.theme-toggle button[aria-label="Dark"]').click()
+            await chooseTheme(page, 'Dark')
             await fieldOf(page, 1).click()
             await waitFor(page, () => fieldOpen(page, 1), 5000, 'the field open again')
             await typeKeys(page, 'emb')

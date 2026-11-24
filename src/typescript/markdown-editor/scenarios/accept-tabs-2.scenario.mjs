@@ -19,7 +19,7 @@
 // Ctrl+\ a split right, Ctrl+Alt+O the next pane, Ctrl+Alt+Shift+O the
 // pane before.
 
-import { drawn, fileOpen, frames, idle, menuShown, openPalette, stateOf, typeKeys, waitFor } from './lib.mjs'
+import { chooseTheme, drawn, fileOpen, frames, idle, menuShown, openPalette, stateOf, typeKeys, waitFor } from './lib.mjs'
 
 // ------------------------------------------------------------------------------
 // Reading
@@ -561,7 +561,7 @@ export const scenarios = [
             const single = await t.side('single', '')
             await fileOpen(single, 'test.md')
             const toggleAlone = await single.evaluate(() => {
-                const r = document.querySelector('.theme-toggle').getBoundingClientRect()
+                const r = document.querySelector('.ezco-mde-app-menu-button').getBoundingClientRect()
                 const w = document.querySelector('.mac-window').getBoundingClientRect()
                 return { right: Math.round(w.right - r.right), top: Math.round(r.top - w.top), height: Math.round(r.height) }
             })
@@ -570,7 +570,7 @@ export const scenarios = [
             const bar = async () => page.evaluate(() => {
                 const w = document.querySelector('.mac-window').getBoundingClientRect()
                 const lights = document.querySelector('.mac-lights').getBoundingClientRect()
-                const toggle = document.querySelector('.theme-toggle').getBoundingClientRect()
+                const toggle = document.querySelector('.ezco-mde-app-menu-button').getBoundingClientRect()
                 const panes = [...document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')]
                 const heads = panes.map((p) => p.querySelector('.ezco-mde-pane-head'))
                 const tabs = heads.map((h) => [...h.querySelectorAll('.cm-toolbar-panel')].find((p) => p.checkVisibility({ visibilityProperty: true }) > 0)?.querySelector('.cm-toolbar-strip').getBoundingClientRect())
@@ -848,9 +848,9 @@ export const scenarios = [
  *  (a group's hidden fences are not drawn). */
 const FIRST_FENCE = `() => [...document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')[0].querySelectorAll('.ezco-mde-pane-body .ezco-mde-body .cm-editor[data-fence]')].find((f) => f.checkVisibility({ visibilityProperty: true }) > 0) ?? null`
 
-/** A click on the title bar's theme switch: `Dark` or `Light`. */
+/** The theme chosen from the app's menu: `Dark` or `Light`. */
 async function theme(page, which) {
-    await page.locator(`.theme-toggle button[aria-label="${which}"]`).click()
+    await chooseTheme(page, which)
     await frames(page)
 }
 
@@ -1447,7 +1447,7 @@ scenarios.push(
             await fileOpen(single, 'test.md')
             await idle(single)
             const toggleAt = (p) => p.evaluate(() => {
-                const r = document.querySelector('.theme-toggle').getBoundingClientRect()
+                const r = document.querySelector('.ezco-mde-app-menu-button').getBoundingClientRect()
                 const w = document.querySelector('.mac-window').getBoundingClientRect()
                 return { right: Math.round(w.right - r.right), top: Math.round(r.top - w.top) }
             })
@@ -1457,7 +1457,7 @@ scenarios.push(
             await page.mouse.move(5, 5)
             const bar = () => page.evaluate(() => {
                 const lights = document.querySelector('.mac-lights').getBoundingClientRect()
-                const toggle = document.querySelector('.theme-toggle').getBoundingClientRect()
+                const toggle = document.querySelector('.ezco-mde-app-menu-button').getBoundingClientRect()
                 const heads = [...document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')].map((p) => ({ edges: p.dataset.edges, head: p.querySelector('.ezco-mde-pane-head') }))
                 const tabs = [...document.querySelectorAll('.ezco-mde-pane-head .cm-toolbar-tab, .ezco-mde-pane-head .cm-toolbar-input-container')].filter((e) => e.checkVisibility({ visibilityProperty: true })).map((e) => e.getBoundingClientRect())
                 const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom

@@ -13,6 +13,7 @@
 // docs/agent-2026-10-26/m4-acceptance.md, "The final pass".
 
 import {
+    chooseTheme,
     caretsOf, drawn, fileOpen, frames, idle, joinByToolbar, markdownOf, menuShown, openFile, openPage, openPalette,
     pasteIntoNote, pasteText, ready, runCommand, shareNote, sharedPair, slash, stateOf, statusOf, suggestedTextOf,
     textOf, titleBarOf, typeAt, typeKeys, waitFor, clickAt, clickOn, selectionRead, answered, rowShown, menuGone, focusedFieldAnswered,
@@ -615,7 +616,7 @@ for (const dark of [false, true]) add({
     name: `final-m4-b2-2-in-the-line-${dark ? 'dark' : 'light'}`,
     async run(t) {
         const page = await t.side('reader', '')
-        if (dark) await page.locator('.theme-toggle button[aria-label="Dark"]').click()
+        if (dark) await chooseTheme(page, 'Dark')
         const { id, tag } = await demoComment(page)
         const tagBox = await tag.boundingBox()
         // The commented words' last box (the amber), the tag right after it.
