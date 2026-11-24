@@ -6,7 +6,7 @@
 //
 //   CHROMIUM_BIN=/work/bin/pw-chromium node docs/agent-2026-11-13/shots-10/2-composer.mjs \
 //       --base http://127.0.0.1:5174/ --suffix before|after \
-//       [--out /work/handoff/shots-10] [--theme light|dark] [--only <scene>]
+//       [--out /work/handoff/shots-10] [--theme light|dark] [--only <scene>] [--scale 2]
 //
 // One command retakes every picture of the item: the composer for a new
 // comment (empty, a short text, three lines, its button pointed at and
@@ -45,6 +45,9 @@ const suffix = opt('--suffix', 'after')
 const out = opt('--out', '/work/handoff/shots-10')
 const themes = opt('--theme', null) ? [opt('--theme')] : ['light', 'dark']
 const only = opt('--only', null)
+// `--scale 2`: the same pictures at two device pixels a pixel (the marks'
+// strokes are checked at both).
+const scale = Number(opt('--scale', '1'))
 if (suffix !== 'before' && suffix !== 'after') throw new Error('--suffix before|after')
 fs.mkdirSync(out, { recursive: true })
 
@@ -56,15 +59,21 @@ const written = []
 /** A fresh context on the demo at `width`, in `theme`, the note and its
  *  comments read. */
 async function open(theme, width, height = 900) {
-  const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme })
+  const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, deviceScaleFactor: scale })
   const page = await context.newPage()
   page.on('pageerror', (e) => console.error('page error:', e.message))
   await page.goto(base, { waitUntil: 'domcontentloaded' })
   await page.waitForFunction(() => !!window.editor && document.querySelector('.ezco-mde-body') && window.editor.getText().length > 0, null, { timeout: 30000 })
   await page.waitForFunction(() => (window.editor.storage.comments?.comments().length ?? 0) > 0, null, { timeout: 10000 })
-  // The demo's own switch, in its title bar.
-  await page.getByRole('radio', { name: theme === 'dark' ? 'Dark' : 'Light' }).click()
-  await page.waitForFunction((t) => document.documentElement.getAttribute('data-theme') === t, theme)
+  // The theme: the context's colour scheme, which the demo follows
+  // (`appearance.theme` is `auto` in a fresh vault). A tree from before
+  // mission 10's item 1 has the title bar's switch instead, pressed there
+  // as a person would.
+  const toggle = page.getByRole('radio', { name: theme === 'dark' ? 'Dark' : 'Light' })
+  if (await toggle.count()) {
+    await toggle.click()
+    await page.waitForFunction((t) => document.documentElement.getAttribute('data-theme') === t, theme)
+  }
   await page.evaluate(() => document.fonts.ready)
   return { context, page }
 }
@@ -179,9 +188,24 @@ async function shot(page, name, selector, { above = 56, side = 32, below = 32, l
   if (!selector) {
     await page.locator('.mac-window').first().screenshot({ path: file })
   } else {
-    const box = await page.locator(selector).last().boundingBox()
-    if (!box) throw new Error(`${name}: nothing at ${selector}`)
     const view = page.viewportSize()
+    // The whole of it in the window (the fix round's 11: a thread cut at
+    // the window's foot in one theme and whole in the other): the note
+    // scrolled by the wheel until its foot and margin are in view.
+    // (The foot is the demo's window's, which is shorter than the
+    // viewport; the wheel is turned over the note, left of the card.)
+    const frame = await page.locator('.mac-window').first().boundingBox()
+    const foot = Math.min(view.height, frame ? frame.y + frame.height : view.height)
+    let box = await page.locator(selector).last().boundingBox()
+    for (let i = 0; box && i < 6; i++) {
+      const over = box.y + box.height + 12 - foot
+      if (over <= 0 || box.y - over < (frame?.y ?? 0) + above) break
+      await page.mouse.move((frame?.x ?? 0) + 120, (frame?.y ?? 0) + (frame?.height ?? view.height) / 2)
+      await page.mouse.wheel(0, Math.ceil(over) + 8)
+      await settle(page)
+      box = await page.locator(selector).last().boundingBox()
+    }
+    if (!box) throw new Error(`${name}: nothing at ${selector}`)
     const x = Math.max(0, Math.floor(box.x - left))
     const y = Math.max(0, Math.floor(box.y - above))
     const clip = { x, y, width: Math.min(view.width - x, Math.ceil(box.x + box.width + side) - x), height: Math.min(view.height - y, Math.ceil(box.y + box.height + below) - y) }

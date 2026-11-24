@@ -187,7 +187,11 @@ const replyOf = (page) =>
             buttons: [...foot.querySelectorAll('button')].map((b) => [b.getAttribute('aria-label'), b.textContent]),
             post: box(post),
             text: foot.querySelector('.ezco-mde-comment-text')?.textContent ?? null,
-            accent: getComputedStyle(field).borderTopColor,
+            border: getComputedStyle(field).borderTopColor,
+            // The same tokens, as this engine computes them.
+            accent: (() => { const probe = document.createElement('span'); probe.style.color = 'var(--ezco-mde-accent)'; field.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c })(),
+            strong: (() => { const probe = document.createElement('span'); probe.style.color = 'color-mix(in srgb, var(--ezco-mde-fg) 35%, transparent)'; field.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c })(),
+            fill: post ? getComputedStyle(post).backgroundColor : null,
             focused: !!document.activeElement?.closest('.ezco-mde-comment-reply .ezco-mde-comment-input'),
             atRest: document.activeElement === field,
         }
@@ -213,7 +217,11 @@ scenarios.push({
         t.eq(open.buttons, [['Reply', '']], 'one icon button, named Reply')
         t.expect(open.post.left >= open.field.left && open.post.right <= open.field.right && open.post.top >= open.field.top && open.post.bottom <= open.field.bottom, `the button inside the field (${JSON.stringify([open.post, open.field])})`)
         t.expect(Math.abs(open.field.height - rest.field.height) < 1, `the field keeps its height (${rest.field.height} → ${open.field.height})`)
-        t.eq(open.accent, rest.accent, 'the field written in keeps its plain hairline')
+        // (The fix round's 7: a stronger hairline while it is written in,
+        // the ink at 35%, never the accent; the button a disc that is not
+        // the accent's either.)
+        await t.within(page, async () => { const r = await replyOf(page); return r.border === r.strong }, 3000, 'the field written in takes the stronger neutral hairline')
+        t.expect(open.border !== open.accent && open.fill !== open.accent, `no accent on the field or its button (${open.border}, ${open.fill}, accent ${open.accent})`)
         await t.shot(page, 'reply-open')
 
         t.step('typed and deleted; Backspace in the empty field puts it back to rest, nothing kept')
@@ -237,10 +245,16 @@ scenarios.push({
         const editing = () => page.evaluate(() => {
             const bubble = document.querySelector('.ezco-mde-comment-bubble.is-editing')
             if (!bubble) return null
-            return { buttons: [...bubble.querySelectorAll('.ezco-mde-comment-foot button')].map((b) => [b.getAttribute('aria-label'), b.textContent, b.disabled]), cancel: [...bubble.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Cancel'), text: bubble.querySelector('.ezco-mde-comment-text')?.textContent ?? '' }
+            // (Save is inside the edit's field, the fix round's 1: no foot.)
+            const field = bubble.querySelector(':scope > .ezco-mde-comment-content.is-editing')
+            const save = field?.querySelector(':scope > button')
+            const f = field?.getBoundingClientRect()
+            const b = save?.getBoundingClientRect()
+            return { inField: !!f && !!b && b.left >= f.left && b.right <= f.right && b.top >= f.top && b.bottom <= f.bottom, foot: !!bubble.querySelector('.ezco-mde-comment-foot'), border: field ? getComputedStyle(field).borderTopWidth : null, buttons: [...(field?.querySelectorAll(':scope > button') ?? [])].map((b) => [b.getAttribute('aria-label'), b.textContent, b.disabled]), cancel: [...bubble.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Cancel'), text: bubble.querySelector('.ezco-mde-comment-text')?.textContent ?? '' }
         })
         const edit = await editing()
         t.eq(edit.buttons, [['Save', '', false]], 'one icon button, named Save')
+        t.expect(edit.inField && !edit.foot && edit.border === '1px', `Save inside the edit's bordered field, no foot (${JSON.stringify(edit)})`)
         t.expect(!edit.cancel, 'no Cancel')
         await t.shot(page, 'edit')
         await page.keyboard.press('Control+KeyA')

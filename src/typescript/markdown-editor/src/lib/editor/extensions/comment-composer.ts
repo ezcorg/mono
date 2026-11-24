@@ -13,9 +13,13 @@
  * The composer is two pieces its host places: the `field` (the small
  * editor) and `post`, its one action, an icon button (mission 10, item 2:
  * the maintainer asked for Cancel to go and for the text button to become
- * "a simple icon button" with no coloured border). The button is quiet
- * and disabled while there is nothing to post, and takes the accent once
- * there is.
+ * "a simple icon button" with no coloured border). The button is a disc
+ * of one size in every state: faint and disabled while there is nothing
+ * to post, the ink once there is (the text's colour as its fill, never
+ * the accent: beside the writer's tinted disc a second blue one read as
+ * its twin). It stands over the field's bottom right corner, and the
+ * text's last line keeps clear of it (styles.ts), so the text has the
+ * field's whole width on every other line.
  *
  * The ways out, now that no button cancels:
  *
@@ -33,7 +37,7 @@ import { Editor, Extension, type AnyExtension } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { fallbackExtensions } from './comment-render'
-import { CHECK_ICON, SEND_ICON } from '../ui/icons'
+import { COMPOSER_CHECK_ICON, COMPOSER_SEND_ICON } from '../ui/icons'
 
 export interface ComposerOptions {
     /** The note's editor: the composer resolves and follows wikilinks as it does. */
@@ -96,7 +100,7 @@ export class Composer {
         const post = document.createElement('button')
         post.type = 'button'
         post.className = 'ezco-mde-comment-send'
-        post.innerHTML = options.submitIcon === 'check' ? CHECK_ICON : SEND_ICON
+        post.innerHTML = options.submitIcon === 'check' ? COMPOSER_CHECK_ICON : COMPOSER_SEND_ICON
         post.setAttribute('aria-label', options.submitLabel)
         post.title = `${options.submitLabel} (⌘/Ctrl+Enter)`
         post.addEventListener('click', submit)

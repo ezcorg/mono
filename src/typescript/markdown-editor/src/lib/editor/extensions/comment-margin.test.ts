@@ -1885,6 +1885,65 @@ describe('The composers (mission 10, item 2)', () => {
         const s = getComputedStyle(el)
         return [s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth]
     }
+    /** The lines `el`'s text is laid out in: each line's left and right
+     *  edge, top to bottom (a Range's rects, grouped by their tops). */
+    const linesOf = (el: HTMLElement) => {
+        const rows: { top: number; left: number; right: number }[] = []
+        // (Text node by text node: a range over the element also gives
+        // the boxes of the blocks it holds whole.)
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const range = document.createRange()
+            range.selectNodeContents(node)
+            for (const r of range.getClientRects()) {
+                if (r.width < 0.5) continue
+                const row = rows.find((row) => Math.abs(row.top - r.top) < r.height / 2)
+                if (row) {
+                    row.left = Math.min(row.left, r.left)
+                    row.right = Math.max(row.right, r.right)
+                } else rows.push({ top: r.top, left: r.left, right: r.right })
+            }
+        }
+        return rows.sort((a, b) => a.top - b.top)
+    }
+    /** A computed colour as [r, g, b, a], channels 0 to 1 (`rgb()`,
+     *  `rgba()`, and the `color(srgb …)` a `color-mix` computes to). */
+    const rgba = (colour: string): [number, number, number, number] => {
+        const n = (colour.match(/-?\d*\.?\d+(?:e-?\d+)?/g) ?? []).map(Number)
+        if (colour.startsWith('color(')) return [n[0], n[1], n[2], n[3] ?? 1]
+        return [n[0] / 255, n[1] / 255, n[2] / 255, n[3] ?? 1]
+    }
+    /** WCAG's contrast ratio of two opaque colours. */
+    const contrast = (a: string, b: string) => {
+        const lum = (c: string) => {
+            const [r, g, bl, alpha] = rgba(c)
+            expect(alpha).toBe(1)
+            const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+            return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(bl)
+        }
+        const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x)
+        return (hi + 0.05) / (lo + 0.05)
+    }
+    /** The disc a composer's button draws: its fill's box (the button's
+     *  content box while the fill is clipped to it, else the whole box). */
+    const discOf = (button: HTMLElement) => {
+        const s = getComputedStyle(button)
+        const r = button.getBoundingClientRect()
+        const inset = s.backgroundClip === 'content-box' ? parseFloat(s.paddingTop) : 0
+        return { left: r.left + inset, right: r.right - inset, top: r.top + inset, bottom: r.bottom - inset, width: r.width - 2 * inset, height: r.height - 2 * inset }
+    }
+    /** How many transitions are still running on `el`. */
+    const getAnimationsOf = (el: HTMLElement) => el.getAnimations().filter((a) => a.playState === 'running').length
+    /** Run `check` with the page in `theme` (the editor follows
+     *  `data-theme` on the root), the theme taken off after. */
+    async function inTheme(theme: 'light' | 'dark', check: () => Promise<void>) {
+        document.documentElement.setAttribute('data-theme', theme)
+        try {
+            await check()
+        } finally {
+            document.documentElement.removeAttribute('data-theme')
+        }
+    }
     /** The composer for a new comment on `words`, opened by its key with
      *  the words selected, its field holding the focus. */
     async function compose(made: { editor: MarkdownEditor; container: HTMLElement }, words: string) {
@@ -1934,10 +1993,11 @@ describe('The composers (mission 10, item 2)', () => {
         expect(postBox.width).toBeGreaterThanOrEqual(24)
         expect(postBox.height).toBeGreaterThanOrEqual(24)
         expect(borders(post)).toEqual(['0px', '0px', '0px', '0px'])
-        // Nothing typed: disabled and quiet (the muted ink, no fill).
+        // Nothing typed: disabled and quiet (the muted ink on the menus'
+        // faint fill: the same disc, only weaker; the fix round's 5).
         expect(post.disabled).toBe(true)
-        expect(getComputedStyle(post).backgroundColor).toBe('rgba(0, 0, 0, 0)')
-        expect(getComputedStyle(post).color).not.toBe(colourOf(draft, 'var(--ezco-mde-accent)'))
+        expect(getComputedStyle(post).backgroundColor).toBe(colourOf(draft, 'var(--ezco-mde-context-menu-item-bg-hover)'))
+        expect(getComputedStyle(post).color).toBe(colourOf(draft, 'var(--ezco-mde-context-menu-item-color-muted)'))
         // The placeholder stays.
         expect(field.querySelector('[data-placeholder]')?.getAttribute('data-placeholder')).toBe('Comment…')
         // Compact: one row of text and the card's padding, not three rows.
@@ -1950,11 +2010,13 @@ describe('The composers (mission 10, item 2)', () => {
         expect(borders(bubble)).toEqual(['0px', '0px', '0px', '0px'])
         expect(getComputedStyle(bubble).outlineStyle).toBe('none')
         expect(getComputedStyle(field).outlineStyle).toBe('none')
-        // With text, the button is the one action: enabled, in the accent.
+        // With text, the button is the one action: enabled, a disc of the
+        // ink (the text's colour), never the accent.
         const restTop = postBox.top - draft.getBoundingClientRect().top
         await userEvent.keyboard('Which five?')
         await waitFor(() => !post.disabled, 2000)
-        await waitFor(() => getComputedStyle(post).backgroundColor === colourOf(draft, 'var(--ezco-mde-accent)') || getComputedStyle(post).color === colourOf(draft, 'var(--ezco-mde-accent)'), 2000)
+        await waitFor(() => getComputedStyle(post).backgroundColor === colourOf(draft, 'var(--ezco-mde-fg)'), 2000)
+        expect(getComputedStyle(post).backgroundColor).not.toBe(colourOf(draft, 'var(--ezco-mde-accent)'))
         expect(borders(post)).toEqual(['0px', '0px', '0px', '0px'])
         // It did not move for the text.
         expect(post.getBoundingClientRect().top - draft.getBoundingClientRect().top).toBe(restTop)
@@ -1968,7 +2030,17 @@ describe('The composers (mission 10, item 2)', () => {
         expect(after.right).toBe(before.right)
         expect(after.left).toBe(before.left)
         expect(Math.abs(after.bottom - before.bottom)).toBeLessThanOrEqual(0.5)
-        expect(input.getBoundingClientRect().right).toBeLessThanOrEqual(post.getBoundingClientRect().left)
+        // The text has the field's whole width (the fix round's 9: no
+        // column kept empty beside it); only its last line stops short of
+        // the button.
+        const rows = linesOf(field)
+        expect(rows.length).toBeGreaterThanOrEqual(3)
+        const button = post.getBoundingClientRect()
+        expect(rows[rows.length - 1].right).toBeLessThanOrEqual(button.left)
+        expect(Math.max(...rows.slice(0, -1).map((row) => row.right))).toBeGreaterThan(button.left)
+        const inside = draft.querySelector('.ezco-mde-comment-inside') as HTMLElement
+        const inner = inside.getBoundingClientRect().right - parseFloat(getComputedStyle(inside).paddingRight)
+        expect(inner - input.getBoundingClientRect().right).toBeLessThanOrEqual(0.5)
         expect(post.getBoundingClientRect().bottom).toBeLessThanOrEqual(draft.getBoundingClientRect().bottom)
         void container
     })
@@ -2164,9 +2236,11 @@ describe('The composers (mission 10, item 2)', () => {
         expect(post.getBoundingClientRect().height).toBeGreaterThanOrEqual(24)
         expect(borders(post)).toEqual(['0px', '0px', '0px', '0px'])
         expect(post.disabled).toBe(true)
-        // The field written in keeps the menus' hairline: no accent ring.
-        await raf(8)
-        expect(getComputedStyle(box).borderTopColor).toBe(colourOf(box, 'var(--ezco-mde-context-menu-border)'))
+        // The field written in: a neutral, stronger hairline (the ink at
+        // 35%; the fix round's 7), never the accent, and no ring.
+        await waitFor(() => getComputedStyle(box).borderTopColor === colourOf(box, 'color-mix(in srgb, var(--ezco-mde-fg) 35%, transparent)'), 2000)
+        expect(getComputedStyle(box).borderTopColor).not.toBe(colourOf(box, 'var(--ezco-mde-accent)'))
+        expect(getComputedStyle(box).borderTopColor).not.toBe(colourOf(box, 'var(--ezco-mde-context-menu-border)'))
         expect(getComputedStyle(box).boxShadow).toBe('none')
         // The field is one row while its text is one line.
         const resting = box.getBoundingClientRect().height
@@ -2241,5 +2315,161 @@ describe('The composers (mission 10, item 2)', () => {
         await userEvent.keyboard(' Edited.')
         await userEvent.click(tool(message(), 'Save'))
         await waitFor(() => comments.comments().find((c) => c.id === second)!.replies.find((r) => r.id === mine)?.body === 'Mine to edit. Edited.', 4000)
+    })
+
+    // ── The fix round (a fresh reader's findings on the shots) ──
+
+    for (const theme of ['light', 'dark'] as const) {
+        it(`the button is an ink disc, 20px in every state, its mark legible on it at rest and pointed at (${theme})`, async () => {
+            await inTheme(theme, async () => {
+                const made = await open(1100, 'float')
+                const { card: draft } = await compose(made, 'number 5')
+                const post = draft.querySelector('button.ezco-mde-comment-send') as HTMLButtonElement
+                const surface = colourOf(draft, 'var(--ezco-mde-context-menu-bg)')
+                const ink = colourOf(draft, 'var(--ezco-mde-fg)')
+                const accent = colourOf(draft, 'var(--ezco-mde-accent)')
+                // Idle: the same disc, faint.
+                expect(post.disabled).toBe(true)
+                expect([discOf(post).width, discOf(post).height]).toEqual([20, 20])
+                expect(getComputedStyle(post).backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
+                // The mark: a 12px box, whole pixels inside the disc, drawn
+                // at 1.75px.
+                const mark = post.querySelector('svg')!
+                const m = mark.getBoundingClientRect()
+                expect([m.width, m.height]).toEqual([12, 12])
+                expect([m.left - discOf(post).left, m.top - discOf(post).top]).toEqual([4, 4])
+                expect(getComputedStyle(mark.querySelector('path')!).strokeWidth).toBe('1.75px')
+                // Armed: the ink as the disc, the card's surface as the
+                // mark; not the accent, which is the writer's disc's alone.
+                await userEvent.keyboard('Which five?')
+                await waitFor(() => !post.disabled && getComputedStyle(post).backgroundColor === ink, 2000)
+                expect(getComputedStyle(post).backgroundColor).not.toBe(accent)
+                expect(getComputedStyle(post).color).toBe(surface)
+                expect([discOf(post).width, discOf(post).height]).toEqual([20, 20])
+                expect(contrast(getComputedStyle(post).color, getComputedStyle(post).backgroundColor)).toBeGreaterThanOrEqual(4.5)
+                // Pointed at: a step weaker, the same size, still legible.
+                await userEvent.hover(post)
+                await waitFor(() => getComputedStyle(post).backgroundColor !== ink && getAnimationsOf(post) === 0, 2000)
+                expect(getComputedStyle(post).backgroundColor).not.toBe(accent)
+                expect([discOf(post).width, discOf(post).height]).toEqual([20, 20])
+                expect(contrast(getComputedStyle(post).color, getComputedStyle(post).backgroundColor)).toBeGreaterThanOrEqual(4.5)
+                await userEvent.unhover(post)
+            })
+        })
+    }
+
+    it('the reply field: one face for "Reply…" and what is typed, and the button’s focus ring 2px clear of the field’s hairline', async () => {
+        const { container, comments } = await open(900, 'float')
+        const first = idOf(comments, 'First.')
+        markOfIn(container, first).click()
+        await waitFor(() => !!card(container, first), 2000)
+        const message = () => messageOf(card(container, first), first)
+        const foot = () => message().querySelector(':scope > .ezco-mde-comment-reply') as HTMLElement
+        // At rest: "Reply…" in the face and size a reply is typed in.
+        const resting = tool(message(), 'Reply…')
+        const face = [getComputedStyle(resting).fontFamily, getComputedStyle(resting).fontSize]
+        const restBox = resting.getBoundingClientRect()
+        await userEvent.click(resting)
+        await waitFor(() => document.activeElement === composerIn(message()), 2000)
+        const field = foot().querySelector(':scope > .ezco-mde-comment-reply-field') as HTMLElement
+        const text = composerIn(message())!
+        const empty = text.querySelector('p.is-empty') as HTMLElement
+        const hint = getComputedStyle(empty, '::before')
+        expect(hint.content).toContain('Reply')
+        expect([hint.fontFamily, hint.fontSize]).toEqual(face)
+        // Pressed, the field is as wide and as tall as it was.
+        const openBox = field.getBoundingClientRect()
+        expect([openBox.width, openBox.height]).toEqual([restBox.width, restBox.height])
+        expect(restBox.height).toBe(32)
+        await userEvent.keyboard('Agreed.')
+        const typed = text.querySelector('p') as HTMLElement
+        expect([getComputedStyle(typed).fontFamily, getComputedStyle(typed).fontSize]).toEqual(face)
+        expect(field.getBoundingClientRect().height).toBe(restBox.height)
+        // The button, reached by Tab: its ring round the disc with a gap,
+        // and clear of the field's hairline on every side.
+        const post = tool(foot(), 'Reply')
+        await userEvent.keyboard('{Tab}')
+        await waitFor(() => document.activeElement === post && post.matches(':focus-visible'), 2000)
+        const s = getComputedStyle(post)
+        const reach = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth)
+        expect(parseFloat(s.outlineWidth)).toBe(2)
+        const b = post.getBoundingClientRect()
+        const ring = { left: b.left - reach, right: b.right + reach, top: b.top - reach, bottom: b.bottom + reach }
+        const disc = discOf(post)
+        // (Its inner edge a pixel off the disc.)
+        expect(b.left - parseFloat(s.outlineOffset) - disc.left).toBeLessThanOrEqual(-1)
+        const f = field.getBoundingClientRect()
+        const line = parseFloat(getComputedStyle(field).borderTopWidth)
+        const clear = [ring.top - (f.top + line), f.right - line - ring.right, f.bottom - line - ring.bottom]
+        for (const side of clear) expect(side).toBeGreaterThanOrEqual(2)
+        expect(ring.left).toBeGreaterThanOrEqual(f.left + line + 2)
+    })
+
+    it('edits a comment in a field of the reply’s make, Save inside it at its bottom right; the text wraps as it did before the edit', async () => {
+        const { editor, container, comments } = await open(1100, 'float')
+        const second = idOf(comments, 'Second, a longer comment that wraps onto a few lines in the margin to take room.')
+        const BODY = 'Mine to edit, and long enough to wrap onto a second and then a third line of the card, so the lines can be compared before and after.'
+        editor.commands.replyToComment(second, BODY)
+        await waitFor(() => comments.comments().find((c) => c.id === second)!.replies.some((r) => r.author === 'theo'), 4000)
+        const mine = comments.comments().find((c) => c.id === second)!.replies.find((r) => r.author === 'theo')!.id
+        markOfIn(container, second).click()
+        await waitFor(() => !!card(container, second) && !!messageOf(card(container, second), mine), 2000)
+        const message = () => messageOf(card(container, second), mine)
+        const bubble = () => message().querySelector(':scope > .ezco-mde-comment-bubble') as HTMLElement
+        const before = linesOf(bubble().querySelector('.ezco-mde-comment-body') as HTMLElement)
+        expect(before.length).toBeGreaterThanOrEqual(3)
+        await viaMenu(message(), 'Edit')
+        await waitFor(() => document.activeElement === composerIn(message()), 2000)
+        // The same lines: as many, each from the same left edge to the
+        // same right edge (the field stands out past the text; the text
+        // keeps its column).
+        const after = linesOf(composerIn(message())!)
+        expect(after.map((row) => [Math.round(row.left * 2) / 2, Math.round(row.right * 2) / 2])).toEqual(before.map((row) => [Math.round(row.left * 2) / 2, Math.round(row.right * 2) / 2]))
+        // A field: the reply field's hairline and corner, on its surface.
+        const field = bubble().querySelector(':scope > .ezco-mde-comment-content.is-editing') as HTMLElement
+        const replyField = card(container, second).querySelector('.ezco-mde-comment-reply > .ezco-mde-comment-reply-field') as HTMLElement
+        expect(borders(field)).toEqual(['1px', '1px', '1px', '1px'])
+        expect(getComputedStyle(field).borderTopLeftRadius).toBe(getComputedStyle(replyField).borderTopLeftRadius)
+        expect(getComputedStyle(field).backgroundColor).toBe(getComputedStyle(replyField).backgroundColor)
+        // Written in: the neutral stronger hairline, never the accent.
+        await waitFor(() => getComputedStyle(field).borderTopColor === colourOf(field, 'color-mix(in srgb, var(--ezco-mde-fg) 35%, transparent)'), 2000)
+        expect(getComputedStyle(field).borderTopColor).not.toBe(colourOf(field, 'var(--ezco-mde-accent)'))
+        // Save: inside the field's box, at its bottom right, on the text's
+        // last line; no foot, no row of its own.
+        expect(bubble().querySelector('.ezco-mde-comment-foot')).toBeNull()
+        const save = tool(bubble(), 'Save')
+        expect(save.parentElement).toBe(field)
+        const f = field.getBoundingClientRect()
+        const disc = discOf(save)
+        expect(disc.left).toBeGreaterThanOrEqual(f.left)
+        expect(disc.top).toBeGreaterThanOrEqual(f.top)
+        const inset = { right: f.right - 1 - disc.right, bottom: f.bottom - 1 - disc.bottom }
+        expect(inset).toEqual({ right: 5, bottom: 5 })
+        // No line of the text runs under it (a last line with no room to
+        // spare leaves it a line of its own, under the text).
+        const lineHeight = parseFloat(getComputedStyle(composerIn(message())!).lineHeight)
+        const clearOf = (rows: { top: number; right: number }[], button: DOMRect) => rows.every((row) => row.top + lineHeight <= button.top + 1 || row.right <= button.left)
+        expect(clearOf(after, save.getBoundingClientRect())).toBe(true)
+        // A text of one line: Save beside it, on its line, the field one
+        // row (32px) tall.
+        await userEvent.keyboard(mod('a'))
+        await userEvent.keyboard('Short.')
+        await waitFor(() => linesOf(composerIn(message())!).length === 1, 2000)
+        const one = linesOf(composerIn(message())!)[0]
+        const beside = discOf(tool(bubble(), 'Save'))
+        expect(one.right).toBeLessThanOrEqual(beside.left)
+        expect(Math.abs((beside.top + beside.bottom) / 2 - (one.top + lineHeight / 2))).toBeLessThanOrEqual(1.5)
+        expect(field.getBoundingClientRect().height).toBeLessThanOrEqual(34)
+        expect({ right: field.getBoundingClientRect().right - 1 - beside.right, bottom: field.getBoundingClientRect().bottom - 1 - beside.bottom }).toEqual(inset)
+        // One inset for the composers that are fields: the reply's too.
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !composerIn(message()), 2000)
+        // (The card is drawn again at each press: asked for anew.)
+        const top = () => messageOf(card(container, second), second)
+        await userEvent.click(tool(top(), 'Reply…'))
+        await waitFor(() => !!top().querySelector(':scope > .ezco-mde-comment-reply .ezco-mde-comment-reply-field.is-composing button'), 2000)
+        const rf = top().querySelector(':scope > .ezco-mde-comment-reply .ezco-mde-comment-reply-field.is-composing') as HTMLElement
+        const rd = discOf(rf.querySelector('button') as HTMLElement)
+        expect({ right: rf.getBoundingClientRect().right - 1 - rd.right, bottom: rf.getBoundingClientRect().bottom - 1 - rd.bottom }).toEqual(inset)
     })
 })

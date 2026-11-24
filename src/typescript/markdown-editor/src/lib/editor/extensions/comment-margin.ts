@@ -291,8 +291,8 @@ function chevron(items: () => ContextMenuEntry[], holder: { menu: (() => void) |
 }
 
 /** A bubble's foot holding `controls` in its row: where a comment's
- *  reactions and count stand, an edit's Save stands too (at the row's
- *  end), and a deletion's question, so the bubble is whole. */
+ *  reactions and count stand, a deletion's question stands too, so the
+ *  bubble is whole. */
 function footWith(...controls: Node[]): HTMLElement {
     const foot = el('div', 'ezco-mde-comment-foot')
     const row = el('div', 'ezco-mde-comment-foot-actions')
@@ -304,8 +304,8 @@ function footWith(...controls: Node[]): HTMLElement {
 /**
  * The composer for a new comment as a bubble of its own, in one row
  * (mission 10, item 2): the writer's disc in a column of its own at the
- * field's top left, the field, and the composer's one button at the
- * field's bottom right. No head: the maintainer asked for it to go ("at
+ * field's top left, the field, and the composer's one button over the
+ * field's bottom right corner (the text's last line keeps clear of it). No head: the maintainer asked for it to go ("at
  * most, include the current author's icon (not their full name, or @)"),
  * so who writes is the disc alone, as in the reply field. No foot either:
  * Cancel is gone (Escape, or Backspace in the empty field), and the
@@ -663,8 +663,14 @@ class Card {
         // the composer editing it, in its place.
         const content = el('div', 'ezco-mde-comment-content')
         if (editing) {
+            // The text in a field, as a reply is written in one, with the
+            // composer's button (Save) inside it at its bottom right: no
+            // row of its own under the text, where it read as a stray
+            // badge (mission 10, item 2's fix round). The field stands
+            // out past the text on both sides (styles.ts), so the text
+            // keeps its width and wraps as it did before the edit.
             content.classList.add('is-editing')
-            content.append(this.editing!.composer.field)
+            content.append(this.editing!.composer.field, this.editing!.composer.post)
         } else if (deleted) {
             content.append(el('div', 'ezco-mde-body ezco-mde-comment-body is-deleted', 'Deleted'))
         } else {
@@ -755,13 +761,9 @@ class Card {
             if (!depth && author && !deleted) box.append(replyField(author, replying ? this.replying!.composer : null, () => this.reply(c), false))
         }
 
-        // In the foot instead: the composer's button (Save) while the
-        // text is edited, or a deletion asked about. Under the text, not
-        // beside it as in a new comment's composer: a column for it would
-        // narrow the text and wrap it anew as the edit starts.
-        if (editing) {
-            bubble.append(footWith(this.editing!.composer.post))
-        } else if (this.confirming === c.id) {
+        // In the foot: a deletion asked about. (An edit has no foot: its
+        // Save is in its field, above.)
+        if (!editing && this.confirming === c.id) {
             const foot = footWith(
                 el('span', 'ezco-mde-comment-question', 'Delete this comment?'),
                 control('Delete', () => {

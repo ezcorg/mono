@@ -23,6 +23,18 @@ export const FACE_ICON = svg(
 )
 /** An arrow pointing up: send what was typed (a comment, a reply). */
 export const SEND_ICON = svg(`<path ${stroke} d="M8 12.5v-9M4 7.5l4-4 4 4"/>`)
+// The comment composer's two marks (mission 10, item 2's fix round): at
+// 14px the arrow above is drawn at 7/8 of its box, its 1.5px strokes
+// about 1.3px and between pixels, which read spindly on a filled disc.
+// These are drawn 1:1 in a 12px box (4px inside the 20px disc all round,
+// whole pixels) with 1.75px strokes; the arrow's stem lies on the line
+// between two pixel columns, so it fills both at 1x and three and a half
+// device pixels at 2x, never a pale sliver.
+const composerMark = (d: string) => `<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="${d}"/></svg>`
+/** An arrow pointing up, on the composer's disc: Comment, Reply. */
+export const COMPOSER_SEND_ICON = composerMark('M6 10V2.5M2.75 5.75 6 2.5l3.25 3.25')
+/** A check mark, on the composer's disc: an edit's Save. */
+export const COMPOSER_CHECK_ICON = composerMark('M2.5 6.5 5 9l4.5-5.5')
 /** A check mark: apply what was typed. */
 export const CHECK_ICON = svg(`<path ${stroke} stroke-width="1.7" d="M3.5 8.5 6.5 11.5 12.5 4.5"/>`)
 /** A pushpin: put something back where it stood (a link's card into the note). */
