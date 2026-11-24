@@ -37,6 +37,8 @@ const darkModeStyles: Record<string, string> = {
     '--ezco-mde-link-color': '#54a8f2',
     '--ezco-mde-link-color-hover': '#85c3f7',
     '--ezco-mde-chrome-shadow': '0 6px 20px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.3)',
+    // What dims the note under a layer drawn over it (the side panel's drawer).
+    '--ezco-mde-scrim': 'rgba(0, 0, 0, 0.5)',
     '--ezco-mde-bubble-shadow': '0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 1px rgba(0, 0, 0, 0.25)',
     '--ezco-mde-danger': '#f07171',
     // A suggested insertion's tint (live/workspace.ts, own-suggestions.ts):
@@ -279,14 +281,15 @@ export const styleModule: StyleModule = new StyleModule({
         border: 0,
         'border-radius': '6px',
         background: 'transparent',
-        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        // The ink of the bar's "+", a little under the tab names'.
+        color: 'color-mix(in srgb, var(--ezco-mde-fg) 70%, transparent)',
         cursor: 'pointer',
         transition: 'background-color 120ms ease-out, color 120ms ease-out',
     },
     '.ezco-mde-side-toggle[hidden]': {
         display: 'none',
     },
-    '.ezco-mde-side-toggle:hover': {
+    '.ezco-mde-side-toggle:hover, .ezco-mde-side-toggle.is-open': {
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
         color: 'var(--ezco-mde-fg)',
     },
@@ -306,7 +309,7 @@ export const styleModule: StyleModule = new StyleModule({
         transition: 'opacity 120ms ease-out',
     },
     '.ezco-mde-side-toggle[aria-pressed="true"] .fill': {
-        opacity: 0.3,
+        opacity: 0.42,
     },
     // The block-action indicator's column — a fixed width so the indicator never
     // overlaps the navbar or the prose; `position: relative` is the positioning
@@ -441,6 +444,7 @@ export const styleModule: StyleModule = new StyleModule({
         // one rethemes all.
         '--ezco-mde-chrome-font': 'Inter, system-ui, -apple-system, sans-serif',
         '--ezco-mde-chrome-shadow': '0 4px 16px rgba(0, 0, 0, 0.13), 0 1px 3px rgba(0, 0, 0, 0.07)',
+        '--ezco-mde-scrim': 'rgba(0, 0, 0, 0.22)',
         // A row of the chrome's lists (a menu's item, the file tree's
         // entry): its padding, its corner, and the inset of the list that
         // holds it. One set, so the lists are one idiom (m8 C5).
@@ -1922,8 +1926,15 @@ export const styleModule: StyleModule = new StyleModule({
     // 22px tall: 4px over the edge).
     [`${PANE_HEAD} > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
         'align-self': 'flex-end',
-        // (The head's 1px floor line is under its content box.)
-        'margin-bottom': '3px',
+        // (The head's 1px floor line is under its content box. A pixel
+        // over the names' own centre line reads level with their letters,
+        // which sit high in their boxes.)
+        'margin-bottom': '4px',
+    },
+    // A pane that does not begin at the window's start begins at a split's
+    // divider: the button keeps a little more clear of it.
+    [`.ezco-mde-workspace .ezco-mde-pane:not([data-edges~="start"]) > .ezco-mde-pane-head > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
+        'margin-inline-start': '6px',
     },
     // The indicators (the live status) at the head's end.
     [`${PANE_HEAD} > .ezco-mde-pane-bar > .ezco-mde-chrome-end`]: {
@@ -1966,11 +1977,19 @@ export const styleModule: StyleModule = new StyleModule({
             'margin-inline-end': 'calc(-1 * min(var(--ezco-mde-rail-width), calc(100cqi - 56px)))',
             height: 'var(--ezco-mde-rail-height, 100vh)',
             background: 'var(--ezco-mde-context-menu-bg)',
-            'padding-inline-end': '8px',
+            'box-sizing': 'border-box',
+            'padding-inline-end': '12px',
             'border-inline-end': '1px solid var(--ezco-mde-context-menu-border)',
-            'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+            // Its own shadow, and the note dimmed under it (a spread the
+            // pane's scroller clips to the pane): a layer, not a column.
+            'box-shadow': 'var(--ezco-mde-chrome-shadow), 0 0 0 100vmax var(--ezco-mde-scrim)',
             animation: 'ezco-mde-rail-in 140ms ease-out',
         },
+    },
+    // (Outside the query: a rule of its own may not nest another's panels.)
+    '.ezco-mde-rail.is-peek > .ezco-mde-sidebar, .ezco-mde-rail.is-peek > .ezco-mde-files': {
+        width: 'auto',
+        'min-width': 0,
     },
     '@keyframes ezco-mde-rail-in': {
         from: { transform: 'translateX(-16px)', opacity: 0 },

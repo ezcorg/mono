@@ -92,6 +92,13 @@ export interface ToolbarOptions {
      */
     indicators?: { mount: () => HTMLElement | null }
     /**
+     * Where what stands at the chrome's start goes (the side panel's
+     * button): right before the toolbar, in its mount, unless `mount`
+     * names an element (a title bar's start, after a window's lights, for
+     * a host whose field is centred in the bar).
+     */
+    start?: { mount: () => HTMLElement | null }
+    /**
      * Extra class(es) added to the toolbar root, so consumers can scope
      * their own styling without fighting the defaults.
      */
@@ -330,6 +337,7 @@ export const Toolbar = Extension.create<ToolbarOptions>({
             filepath: undefined,
             mount: undefined,
             indicators: undefined,
+            start: undefined,
             className: undefined,
             autoHide: false,
             joinTimeout: 20_000,
@@ -732,7 +740,7 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                     // The chrome's small indicators (the live status, the
                     // save state) stand beside it, where the host says
                     // (ui/chrome-end.ts).
-                    setToolbarPanel(editor, core.dom, extension.options.indicators?.mount)
+                    setToolbarPanel(editor, core.dom, extension.options.indicators?.mount, extension.options.start?.mount)
                     // Show the open file however it was opened (a link, the file
                     // tree, the backlinks), not only from the toolbar itself.
                     const unsubscribe: () => void = persistenceOf(editor)?.subscribe((event) => {

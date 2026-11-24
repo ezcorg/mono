@@ -152,6 +152,42 @@ describe('The side panel', () => {
         await waitFor(() => shown(bareRail) && !(bare.container.querySelector('.ezco-mde-files') as HTMLElement).hidden, 3000)
     })
 
+    it('stands where a host says its chrome starts (`toolbar.start.mount`), not beside a field the host has centred', async () => {
+        const vault = await Vault.open(memoryVfs({ 'Review.md': NOTE }), { watch: false })
+        const bar = document.createElement('div')
+        bar.style.cssText = 'display: flex; align-items: center; width: 1000px; height: 40px;'
+        const start = document.createElement('div')
+        const field = document.createElement('div')
+        field.style.cssText = 'margin: 0 auto; width: 360px;'
+        bar.append(start, field)
+        const container = document.createElement('div')
+        container.style.cssText = 'width: 1000px; height: 500px; overflow-y: auto;'
+        document.body.append(bar, container)
+        const editor = createEditor({
+            element: container,
+            fs: { fs: vault.fs, filepath: 'Review.md', autoSave: false },
+            search: vault.search,
+            files: vault.files,
+            sidebar: {},
+            fileTree: {},
+            toolbar: { mount: () => field, start: { mount: () => start }, autoHide: false },
+        })
+        created.push({ editor, container, vault })
+        try {
+            await waitFor(() => !!toggleOf(bar), 5000)
+            const toggle = toggleOf(bar)!
+            expect(start.contains(toggle)).toBe(true)
+            // At the bar's start, well clear of the centred field.
+            expect(box(toggle).x - box(bar).x).toBeLessThan(8)
+            expect(box(field).x - box(toggle).right).toBeGreaterThan(200)
+            const rail = container.querySelector('.ezco-mde-rail') as HTMLElement
+            await userEvent.click(toggle)
+            await waitFor(() => !shown(rail), 2000)
+        } finally {
+            bar.remove()
+        }
+    })
+
     it('has no button in an editor without side panels', async () => {
         const { container } = await single({ panels: false })
         await frames(6)

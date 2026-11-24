@@ -642,6 +642,7 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                 filepath: toolbar?.filepath ?? options.fs?.filepath,
                 mount: toolbar?.mount,
                 indicators: toolbar?.indicators,
+                start: toolbar?.start,
                 vault: toolbar?.vault,
                 // A host's (a workspace's) tabs in the title bar.
                 ...(toolbar?.tabs ? { tabs: toolbar.tabs } : {}),

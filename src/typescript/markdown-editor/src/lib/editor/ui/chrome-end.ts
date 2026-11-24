@@ -20,6 +20,8 @@ interface ToolbarPlace {
     panel: HTMLElement
     /** The host's place for the indicators, if it named one. */
     mount?: () => HTMLElement | null
+    /** The host's place for what stands at the chrome's start, if it named one. */
+    start?: () => HTMLElement | null
 }
 
 const toolbars = new WeakMap<object, ToolbarPlace>()
@@ -29,9 +31,9 @@ const starts = new WeakMap<object, HTMLElement>()
 
 /** The toolbar's panel for `editor` (toolbar.ts) and the host's place for
  *  the indicators (`toolbar.indicators.mount`), or none. */
-export function setToolbarPanel(editor: object, panel: HTMLElement | null, mount?: () => HTMLElement | null): void {
+export function setToolbarPanel(editor: object, panel: HTMLElement | null, mount?: () => HTMLElement | null, start?: () => HTMLElement | null): void {
     if (panel) {
-        toolbars.set(editor, { panel, mount })
+        toolbars.set(editor, { panel, mount, start })
         return
     }
     toolbars.delete(editor)
@@ -40,9 +42,9 @@ export function setToolbarPanel(editor: object, panel: HTMLElement | null, mount
     const slot = slots.get(editor)
     slots.delete(editor)
     slot?.remove()
-    const start = starts.get(editor)
+    const startSlot = starts.get(editor)
     starts.delete(editor)
-    start?.remove()
+    startSlot?.remove()
 }
 
 /** The editor's chrome outside its root: the toolbar's panel and the
@@ -61,7 +63,10 @@ export function chromeOutside(editor: object): HTMLElement[] {
 // toolbar's own mount, so it is before the field (and a workspace's first
 // tab) in the page's order and Tab reaches it first. In a workspace that
 // is the start of the pane's bar. An editor without a toolbar has no
-// start: what would stand there keeps its key and its menu row.
+// start: what would stand there keeps its key and its menu row. A host
+// whose toolbar does not begin at its window's start (a field centred in a
+// title bar) names the place itself (`toolbar.start.mount`), as it may for
+// the indicators.
 
 /** Put `part` at the chrome's start for `editor`. False before it can be
  *  (no toolbar, or the toolbar not mounted yet): ask again later. */
@@ -74,7 +79,10 @@ export function placeAtChromeStart(editor: Editor, part: HTMLElement): boolean {
         slot.className = 'ezco-mde-chrome-start'
         starts.set(editor, slot)
     }
-    if (toolbar.panel.previousElementSibling !== slot) toolbar.panel.before(slot)
+    const host = toolbar.start?.() ?? null
+    if (host) {
+        if (slot.parentElement !== host) host.append(slot)
+    } else if (toolbar.panel.previousElementSibling !== slot) toolbar.panel.before(slot)
     if (part.parentElement !== slot) slot.append(part)
     return true
 }

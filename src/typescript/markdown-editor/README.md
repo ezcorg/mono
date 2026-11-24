@@ -46,7 +46,10 @@ the note** as a drawer (Escape, a press on the note, or choosing a section
 or a file closes it), and that is the pane's own state, never written to
 the setting. Showing the panel when it would have nothing in it (a note
 without headings, the files closed) opens the files; a panel asked for
-while it is hidden (⌘⇧E) shows it. An editor without a toolbar has no
+while it is hidden (⌘⇧E) shows it. A host whose toolbar does not begin at its
+window's start (a field centred in a title bar, as the demo's single
+editor has) says where the button goes: `toolbar: { start: { mount } }`,
+beside `indicators: { mount }`. An editor without a toolbar has no
 button (the key and the command `toggleSidePanel` remain; `toggleRail` is
 its older name). No panel draws a
 heading (the outline, the file tree, the backlinks, the history, the

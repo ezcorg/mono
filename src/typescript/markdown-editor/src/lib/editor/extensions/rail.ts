@@ -279,6 +279,8 @@ export const RailToggle = Extension.create<Record<string, never>, RailStorage>({
             labelled(toggle, `${shown ? 'Hide' : 'Show'} the side panel${key ? ` (${key})` : ''}`)
             toggle.setAttribute('aria-label', 'Side panel')
             toggle.setAttribute('aria-pressed', String(shown))
+            // The drawer open: the button stays filled, as a pressed one.
+            toggle.classList.toggle('is-open', rail.classList.contains('is-peek'))
             // Beside the toolbar's start, once the toolbar stands somewhere.
             if (!toggle.isConnected) placeAtChromeStart(editor, toggle)
         }

@@ -159,6 +159,19 @@
    floating-pill behavior). In the titlebar it's a static, full-width field —
    `position: relative` keeps it the positioning context for the results
    dropdown that drops beneath it. */
+/* What stands at the chrome's start (toolbar.start.mount: the side
+   panel's button), after the lights: the slot inside is the bar's flex
+   item, so an empty one costs no gap. Over the bar's own layer, as the
+   lights are. */
+.mac-titlebar-start {
+  display: contents;
+}
+.mac-titlebar-start > .ezco-mde-chrome-start {
+  position: relative;
+  z-index: 1;
+  margin-inline-end: 0;
+}
+
 /* The editor's indicators (toolbar.indicators.mount): the slot inside is
    the bar's flex item, so an empty one (display: none) costs no gap. */
 .mac-titlebar-indicators {

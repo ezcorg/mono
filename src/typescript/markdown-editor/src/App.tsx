@@ -168,6 +168,7 @@ function useResizableWidth() {
  *  `toolbarMountRef`. */
 function MacWindow({
   toolbarMountRef,
+  startMountRef,
   indicatorsMountRef,
   titlebarExtra,
   size,
@@ -175,6 +176,7 @@ function MacWindow({
   children,
 }: {
   toolbarMountRef: React.Ref<HTMLDivElement>;
+  startMountRef?: React.Ref<HTMLDivElement>;
   indicatorsMountRef?: React.Ref<HTMLDivElement>;
   titlebarExtra?: React.ReactNode;
   size: ReturnType<typeof useResizableWidth>;
@@ -205,6 +207,10 @@ function MacWindow({
           <span className="mac-light mac-light--min" />
           <span className="mac-light mac-light--max" />
         </span>
+        {/* What stands at the chrome's start (the side panel's button):
+            after the lights, at the bar's start, not beside the centred
+            field (`toolbar.start.mount`). */}
+        {startMountRef && <div className="mac-titlebar-start" ref={startMountRef} />}
         {/* The search toolbar mounts here (replacing the window title) —
             see the createEditor `toolbar.mount` below. */}
         <div className="mac-titlebar-toolbar" ref={toolbarMountRef} />
@@ -566,6 +572,7 @@ function App() {
   const workspaceRef = useRef<Workspace | null>(null);
   const editorRef = useRef<MarkdownEditor | null>(null);
   const toolbarMountRef = useRef<HTMLDivElement>(null);
+  const startMountRef = useRef<HTMLDivElement>(null);
   const indicatorsMountRef = useRef<HTMLDivElement>(null);
 
   // The demo's files (the package's own source, as a snapshot) as a vault:
@@ -694,6 +701,7 @@ function App() {
           ...(inTitleBar
             ? {
                 mount: () => toolbarMountRef.current,
+                start: { mount: () => startMountRef.current },
                 indicators: { mount: () => indicatorsMountRef.current },
                 className: 'mac-titlebar-search',
               }
@@ -924,6 +932,7 @@ function App() {
         // With tabs, the title bar is the top panes' heads (App.css).
         className={TABS ? 'mac-window--tabs' : undefined}
         toolbarMountRef={toolbarMountRef}
+        startMountRef={startMountRef}
         indicatorsMountRef={indicatorsMountRef}
         titlebarExtra={<ThemeToggle mode={themeMode} onChange={setThemeMode} />}
         size={size}
