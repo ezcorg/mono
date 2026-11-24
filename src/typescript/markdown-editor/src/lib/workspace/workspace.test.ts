@@ -58,6 +58,34 @@ const strip = (element: HTMLElement, i: number) =>
         e.classList.contains('cm-toolbar-input') ? `[${(e as HTMLInputElement).value}]` : e.classList.contains('cm-toolbar-tab-add') ? '+' : e.querySelector('.cm-toolbar-tab-label')!.textContent,
     )
 
+describe('A file the host opens in an empty tab', () => {
+    it('answers the tab’s question: the tab named, its list put away, the focus in the note', async () => {
+        // An empty first tab asks what to open (its field focused, its
+        // list shown); `workspace.open` then opens a file in it, as a host
+        // does once its vault is ready. The field once stayed empty with
+        // its list over the note that had loaded under it.
+        const { workspace, element } = await open({ path: null })
+        const input = field(element, 0)
+        await waitFor(() => document.activeElement === input && !!head(element, 0)!.querySelector('.cm-search-result'), 5000)
+        expect(input.value).toBe('')
+        workspace.open('b.md')
+        const pane = workspace.panes()[0]
+        await waitFor(() => pane.editor.getText().includes('second'), 5000)
+        await waitFor(() => pane.editor.view.hasFocus(), 3000)
+        await waitFor(() => input.value === 'b.md', 3000)
+        expect(head(element, 0)!.querySelector('.cm-search-result')).toBeNull()
+        expect(strip(element, 0)).toEqual(['[b.md]', '+'])
+        // What is being typed in the field is not taken from it.
+        workspace.newTab()
+        await waitFor(() => workspace.state().groups[0].tabs.length === 2 && document.activeElement === field(element, 0), 5000)
+        await userEvent.keyboard('c.')
+        workspace.open('a.md')
+        await waitFor(() => workspace.panes()[0].editor.getText().includes('Before.'), 5000)
+        expect(document.activeElement).toBe(field(element, 0))
+        expect(field(element, 0).value).toBe('c.')
+    })
+})
+
 describe('A workspace’s tabs', () => {
     it('are a code window’s tabs: the same elements, classes and metrics', async () => {
         const { workspace, element } = await open()

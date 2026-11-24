@@ -25,7 +25,7 @@
 import { getFileIcon, COG_ICON, DEFAULT_FILE_ICON, TAB_STRIP_MEASURE_EVENT, type ToolbarTab } from '@joinezco/codeblock'
 import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '../editor/index'
 import { persistenceOf } from '../editor/extensions/filesystem'
-import { openToolbarField, type EditorTabs } from '../editor/extensions/toolbar'
+import { openToolbarField, restToolbarField, type EditorTabs } from '../editor/extensions/toolbar'
 import { settingsPageOf } from '../editor/extensions/settings-page'
 import { KEY_PATTERN, keyFor, keyLabel, runKeys, nativeTabKeys, type KeyPath } from '../editor/keys'
 import { settingsOf, type SettingPath, type SettingsStorage } from '../editor/settings'
@@ -578,6 +578,15 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             if (path === SETTINGS_TAB) showSettingsIn(view.editor)
             return
         }
+        // An empty tab asks what to open: its field has the focus, empty,
+        // its list shown. A file the host opens in it meanwhile
+        // (`Workspace.open`) answers the question: once it is in, the focus
+        // goes into it (the field then names it and puts its list away).
+        // Left there, the tab stayed an empty field over a note that had
+        // loaded under it (m10: the capture's own steps showed it; a
+        // person choosing in the field, or pressing anywhere, never saw it).
+        const field = view.bar.querySelector<HTMLInputElement>('.cm-toolbar-input')
+        const asking = !persistence.options.filepath && !!field && document.activeElement === field && field.value === ''
         view.switching++
         switching++
         const work = file ? persistence.loadFile(file) : persistence.close()
@@ -587,6 +596,12 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             if (destroyed || view.editor.isDestroyed) return
             if (path === SETTINGS_TAB) showSettingsIn(view.editor)
             else if (path === null && !view.body.hidden) openToolbarField(view.editor)
+            else if (asking && !view.body.hidden && document.activeElement === field && field!.value === '' && persistence.options.filepath === file) {
+                const code = persistence.codeView
+                if (code) code.focus()
+                else view.editor.view.focus()
+                restToolbarField(view.editor)
+            }
         })
     }
 

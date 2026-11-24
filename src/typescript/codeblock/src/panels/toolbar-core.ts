@@ -2249,15 +2249,22 @@ export class ToolbarCore {
     }
 
     private handleClickOutside(event: Event) {
-        if (!this.dom.contains(event.target as Node)) {
-            // A question left unanswered is a "no".
-            if (this.isAsking()) return this.cancelConfirmation();
-            if (this.settingsMode.active) this.exitSettingsMode();
-            if (this.browseMode.active) this.exitBrowseMode();
-            if (this.commandMode.active) this.exitCommandMode();
-            this.setResults([]);
-            this.resetInputToCurrentFile();
-        }
+        if (!this.dom.contains(event.target as Node)) this.rest();
+    }
+
+    /** The field put back to rest, as a press elsewhere puts it: any mode
+     *  left, the list away, the open file named. For a host that moved the
+     *  focus out of the field itself (a file it opened in an empty tab
+     *  whose field was asking for one). */
+    rest() {
+        // A question left unanswered is a "no".
+        if (this.isAsking()) return this.cancelConfirmation();
+        if (this.settingsMode.active) this.exitSettingsMode();
+        if (this.browseMode.active) this.exitBrowseMode();
+        if (this.commandMode.active) this.exitCommandMode();
+        this.setResults([]);
+        this.resetInputToCurrentFile();
+        this.updateStateIcon();
     }
 
     // -----------------------------------------------------------------------

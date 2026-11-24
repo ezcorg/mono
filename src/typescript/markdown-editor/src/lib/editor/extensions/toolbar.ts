@@ -174,6 +174,13 @@ export function titleToolbarField(editor: object, title: string | null, icon?: s
     return true
 }
 
+/** The toolbar's field of `editor` put back to rest (no list, the open
+ *  file named), as a press elsewhere puts it: for a host that moved the
+ *  focus out of the field itself. */
+export function restToolbarField(editor: object): void {
+    cores.get(editor)?.rest()
+}
+
 /** Take down a line `showToolbarStatus` said (the news it gave is over). */
 export function clearToolbarStatus(editor: object): void {
     waiting.delete(editor)
