@@ -160,13 +160,14 @@ describe('Tabs in the side panel: the list', () => {
         expect(pane.editor.view.dom.getBoundingClientRect().left).toBe(noteBefore)
         const fieldBox = bar(pane)!.querySelector<HTMLElement>('.cm-toolbar-input-container')!.getBoundingClientRect()
         expect(fieldBox.left).toBeGreaterThanOrEqual(r.right)
-        expect(fieldBox.left - r.right).toBeLessThanOrEqual(8)
         const toggle = bar(pane)!.querySelector<HTMLElement>('.ezco-mde-side-toggle')!.getBoundingClientRect()
         expect(toggle.right).toBeLessThanOrEqual(r.right)
         // The outline is under it, a hairline between.
         const outline = rail(pane).querySelector<HTMLElement>('.ezco-mde-sidebar')!
         expect(outline.getBoundingClientRect().top).toBeGreaterThanOrEqual(section(pane)!.getBoundingClientRect().bottom - 0.5)
-        expect(parseFloat(getComputedStyle(section(pane)!).borderBottomWidth)).toBe(1)
+        // (The hairline is the section's last item, inset as the rows.)
+        const rule = getComputedStyle(section(pane)!, '::after')
+        expect([rule.content, rule.height]).toEqual(['""', '1px'])
     })
 
     it('one tab, the pane’s first: the bar is the single editor’s field, no × and no "+"', async () => {
@@ -296,7 +297,9 @@ describe('Tabs in the side panel: the list', () => {
         await userEvent.click(newRow(pane))
         await waitFor(() => paths(pane).length === 2 && paths(pane)[1] === null, 3000)
         await waitFor(() => rows(pane).length === 2 && rows(pane)[1].getAttribute('aria-selected') === 'true', 3000)
-        expect(names(pane)[1]).toBe('New tab')
+        // (An empty tab is "Untitled" in the list: "New tab" is the row
+        // under it.)
+        expect(names(pane)[1]).toBe('Untitled')
         // An empty tab asks what to open: its field, in the bar, and the
         // list it opens hangs beside the tabs, not over them.
         await waitFor(() => document.activeElement === bar(pane)!.querySelector('.cm-toolbar-input'), 3000)
@@ -699,3 +702,158 @@ describe('Tabs in the side panel: the setting', () => {
         await waitFor(() => settings.get('layout.tabs') === 'top', 3000)
     })
 })
+
+// ==============================================================================
+// The fix round (a fresh reader's findings on the shots, and the operator's)
+// ==============================================================================
+
+/** A computed colour as [r, g, b, a], channels 0 to 1. */
+const rgba = (colour: string): [number, number, number, number] => {
+    const n = (colour.match(/-?\d*\.?\d+(?:e-?\d+)?/g) ?? []).map(Number)
+    if (colour.startsWith('color(')) return [n[0], n[1], n[2], n[3] ?? 1]
+    return [n[0] / 255, n[1] / 255, n[2] / 255, n[3] ?? 1]
+}
+/** `top` painted over `under` (an opaque colour). */
+const over = (top: string, under: [number, number, number]): [number, number, number] => {
+    const [r, g, b, a] = rgba(top)
+    return [r * a + under[0] * (1 - a), g * a + under[1] * (1 - a), b * a + under[2] * (1 - a)]
+}
+/** WCAG's contrast ratio of two opaque colours. */
+const ratio = (a: [number, number, number], b: [number, number, number]) => {
+    const lum = ([r, g, bl]: [number, number, number]) => {
+        const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(bl)
+    }
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x)
+    return (hi + 0.05) / (lo + 0.05)
+}
+/** A token's colour as the browser computes it at `at`. */
+const token = (at: HTMLElement, value: string) => {
+    const probe = document.createElement('span')
+    probe.style.color = value
+    at.append(probe)
+    const colour = getComputedStyle(probe).color
+    probe.remove()
+    return colour
+}
+
+describe('Tabs in the side panel: the fix round', () => {
+    for (const theme of ['light', 'dark'] as const) {
+        it(`the shown tab is the strong mark and the outline’s current heading the quiet one; every name reads at 4.5:1 or better (${theme})`, async () => {
+            document.documentElement.setAttribute('data-theme', theme)
+            try {
+                const { pane } = await open({ tabs: ['work/notes.md', 'home/notes.md'], side: false, width: 1600 })
+                const current = () => rail(pane).querySelector<HTMLElement>('.ezco-mde-sidebar-link.is-active')
+                await waitFor(() => !!current(), 3000)
+                const accent = token(pane.element, 'var(--ezco-mde-accent)')
+                // With the tabs in the bar the outline is as it was: the
+                // accent's solid fill.
+                // (Its fill fades in: waited for.)
+                await waitFor(() => getComputedStyle(current()!).backgroundColor === accent, 3000)
+                await toSide(pane)
+                // The shown tab: the accent's fill, its name in the accent's
+                // foreground, a weight up.
+                const shown = rows(pane)[2]
+                expect(getComputedStyle(shown).backgroundColor).toBe(accent)
+                expect(getComputedStyle(shown).color).toBe(token(pane.element, 'var(--ezco-mde-accent-fg)'))
+                expect(getComputedStyle(shown).fontWeight).toBe('600')
+                // The outline's current heading under it: a faint tint and
+                // a bar at its start, its words in the ink; not the fill.
+                await waitFor(() => !!current() && current()!.getAnimations().length === 0 && rgba(getComputedStyle(current()!).backgroundColor)[3] < 0.2, 3000)
+                const quiet = getComputedStyle(current()!)
+                expect(quiet.backgroundColor).not.toBe(accent)
+                expect(rgba(quiet.backgroundColor)[3]).toBeLessThan(0.2)
+                expect(rgba(quiet.backgroundColor)[3]).toBeGreaterThan(0)
+                expect(quiet.color).toBe(token(pane.element, 'var(--ezco-mde-fg)'))
+                expect(quiet.boxShadow).toContain('inset')
+                expect(quiet.boxShadow).toContain('2px')
+                // Every name that is not the shown one, on the page: 4.5:1
+                // or better; the folder after a name is quieter than it.
+                const page = rgba(token(pane.element, 'var(--ezco-mde-bg)')).slice(0, 3) as [number, number, number]
+                for (const row of rows(pane).slice(0, 2)) {
+                    const name = row.querySelector<HTMLElement>('.ezco-mde-side-tabs-name')!
+                    expect(ratio(over(getComputedStyle(name).color, page), page), name.textContent!).toBeGreaterThanOrEqual(4.5)
+                }
+                const folder = rows(pane)[1].querySelector<HTMLElement>('.ezco-mde-side-tabs-folder')!
+                expect(folder.textContent).toBe('work/')
+                expect(getComputedStyle(folder).color).toBe(token(pane.element, 'var(--ezco-mde-context-menu-item-color-muted)'))
+                expect(getComputedStyle(folder).color).not.toBe(getComputedStyle(rows(pane)[1].querySelector('.ezco-mde-side-tabs-name')!).color)
+                // No icon has a colour of its own: the muted ink, and the
+                // fill's foreground on the shown row.
+                for (const row of rows(pane)) {
+                    const icon = row.querySelector<HTMLElement>('.ezco-mde-side-tabs-icon')!
+                    expect(icon.getAttribute('style') ?? '').toBe('')
+                    expect(getComputedStyle(icon).color).toBe(row === shown ? getComputedStyle(shown).color : token(pane.element, 'var(--ezco-mde-context-menu-item-color-muted)'))
+                }
+            } finally {
+                document.documentElement.removeAttribute('data-theme')
+            }
+        })
+    }
+
+    it('the panel is a column: a hairline down its inner edge the body’s whole height, the rows inset alike on both sides, one ring for rows and "New tab"', async () => {
+        const { pane } = await open({ width: 1600 })
+        const r = rail(pane)
+        expect(getComputedStyle(r).borderInlineEndWidth).toBe('1px')
+        expect(getComputedStyle(r).borderInlineEndColor).toBe(token(pane.element, 'var(--ezco-mde-divider)'))
+        expect(Math.abs(r.getBoundingClientRect().height - body(pane).clientHeight)).toBeLessThanOrEqual(0.5)
+        // The rows, and the outline's under them: 8px from the panel's
+        // start and from its hairline.
+        const inner = { left: r.getBoundingClientRect().left, right: r.getBoundingClientRect().right - 1 }
+        for (const row of [...rows(pane), newRow(pane), r.querySelector<HTMLElement>('.ezco-mde-sidebar-link')!]) {
+            const box = row.getBoundingClientRect()
+            expect([Math.round(box.left - inner.left), Math.round(inner.right - box.right)], row.textContent ?? '').toEqual([8, 8])
+        }
+        // The keyboard's ring: the rows' own on "New tab", no outline.
+        rows(pane)[0].focus()
+        await userEvent.keyboard('{ArrowDown}')
+        const ring = getComputedStyle(rows(pane)[1]).boxShadow
+        expect(rows(pane)[1].matches(':focus-visible')).toBe(true)
+        expect(ring).toContain('inset')
+        await userEvent.keyboard('{End}{ArrowDown}')
+        expect(document.activeElement).toBe(newRow(pane))
+        expect(getComputedStyle(newRow(pane)).boxShadow).toBe(ring)
+        expect(getComputedStyle(newRow(pane)).outlineStyle).toBe('none')
+        // The side panel's button over the rows' icons: one centre line.
+        const glyph = bar(pane)!.querySelector<HTMLElement>('.ezco-mde-side-toggle')!.getBoundingClientRect()
+        const icon = rows(pane)[0].querySelector<HTMLElement>('.ezco-mde-side-tabs-icon')!.getBoundingClientRect()
+        expect(Math.abs((glyph.left + glyph.right) / 2 - (icon.left + icon.right) / 2)).toBeLessThanOrEqual(0.5)
+    })
+
+    for (const width of [1600, 1000]) {
+        it(`the bar’s field is the note’s title: its text starts on the note’s text column (${width}px)`, async () => {
+            const { pane } = await open({ width })
+            const column = () => {
+                const note = pane.editor.view.dom as HTMLElement
+                return note.getBoundingClientRect().left + parseFloat(getComputedStyle(note).paddingLeft)
+            }
+            const title = () => {
+                const input = bar(pane)!.querySelector<HTMLElement>('.cm-toolbar-input')!
+                return input.getBoundingClientRect().left + parseFloat(getComputedStyle(input).paddingLeft)
+            }
+            await waitFor(() => Math.abs(title() - column()) <= 1, 3000)
+            // In the muted ink at rest.
+            expect(getComputedStyle(bar(pane)!.querySelector('.cm-toolbar-input')!).color).toBe(token(pane.element, 'var(--ezco-mde-context-menu-item-color-muted)'))
+            // Another tab shown: its title over its note too.
+            await userEvent.click(rows(pane)[0])
+            await waitFor(() => pane.tabs.active()?.path === 'a.md' && Math.abs(title() - column()) <= 1, 3000)
+        })
+    }
+
+    it('thirty tabs, the last one shown: its row is in the list’s box when the list is first drawn', async () => {
+        const many = Array.from({ length: 29 }, (_, i) => `many/n${String(i + 1).padStart(2, '0')}.md`)
+        const { pane } = await open({ tabs: [], side: false })
+        for (const path of many) pane.tabs.open(path, { newTab: true })
+        await waitFor(() => pane.tabs.active()?.path === many[28] && pane.editor.getText().includes('text of'), 5000)
+        await toSide(pane)
+        const last = rows(pane)[29]
+        expect(last.getAttribute('aria-selected')).toBe('true')
+        const l = list(pane).getBoundingClientRect()
+        const b = last.getBoundingClientRect()
+        expect(b.top).toBeGreaterThanOrEqual(l.top - 0.5)
+        expect(b.bottom).toBeLessThanOrEqual(l.bottom + 0.5)
+        // Five rows of it, and "New tab", still.
+        expect(section(pane)!.getBoundingClientRect().height).toBeGreaterThanOrEqual(5 * 28 + 28)
+    })
+})
+

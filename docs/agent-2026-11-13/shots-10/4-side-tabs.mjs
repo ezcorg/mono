@@ -80,15 +80,20 @@ try {
       // Unsaved edits that stay: this tab's autosave off, then a word typed.
       await window.editor.storage.settings.set('files.autosave', false)
     }, dirty)
-    if (dirty) {
-      await page.waitForTimeout(400)
-      await page.evaluate(() => window.editor.commands.focus('end'))
-      await page.keyboard.type(' An unsaved word.')
-    }
+    if (dirty) await edited(page, false)
     // The note back at its top: the picture is of the chrome.
     await page.evaluate(() => { for (const body of document.querySelectorAll('.ezco-mde-pane-body')) body.scrollTop = 0 })
     await page.mouse.move(900, 400)
     await page.waitForTimeout(500)
+  }
+  /** The shown note given an unsaved word at its end (the tab's autosave
+   *  off first, so its dot stays), then put back at its top. */
+  async function edited(page, autosaveOff = true) {
+    if (autosaveOff) await page.evaluate(() => window.editor.storage.settings.set('files.autosave', false))
+    await page.waitForTimeout(400)
+    await page.evaluate(() => window.editor.commands.focus('end'))
+    await page.keyboard.type(' An unsaved word.')
+    await page.evaluate(() => { for (const body of document.querySelectorAll('.ezco-mde-pane-body')) body.scrollTop = 0 })
   }
   const shoot = async (page, name, clip) => {
     if (!wanted(name)) return
@@ -186,9 +191,12 @@ try {
         // (Only the model: a tab's editor is made when it is first shown.)
         pane.tabs.activate(pane.tabs.tabs()[0].id)
         await new Promise((resolve) => setTimeout(resolve, 600))
-        // Scrolled to its middle, as after a wheel's turn.
-        document.querySelector('.ezco-mde-side-tabs-list').scrollTop = 150
       })
+      // The same state as the other pictures: the first tab edited (its
+      // dot), the caret at the note's end and out of its first heading,
+      // the note at its top, the pointer off the list. The shown tab's
+      // row is in view; the list's foot fades where it goes on.
+      await edited(page)
       await settle(page, 500)
       await shoot(page, `4-tabs-side-${theme}-thirty`, await corner(page, 640, 560))
       await page.close()
@@ -197,7 +205,7 @@ try {
     // ── A split: each pane lists its own tabs ──
     if (wanted('4-tabs-side-light-split')) {
       const page = await open(1800, 620, 'light', 'side')
-      await scene(page, { dirty: false })
+      await scene(page)
       await page.evaluate(async () => {
         const pane = window.workspace.split('row')
         window.workspace.open('embeds.md', { pane })

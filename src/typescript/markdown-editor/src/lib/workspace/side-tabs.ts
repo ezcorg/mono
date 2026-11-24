@@ -83,8 +83,9 @@ function split(path: string): { name: string; folder: string } {
 
 /**
  * What each row says: a file's base name without its folder, the folder
- * after it only where two tabs of the list share the name; "New tab" for
- * an empty one; a tab that is no file (a host's own title: the settings
+ * after it only where two tabs of the list share the name; "Untitled" for
+ * an empty one (not "New tab": that is the row under the list, and the
+ * two read as one thing said twice); a tab that is no file (a host's own title: the settings
  * page) its title as given.
  */
 function labelsOf(tabs: readonly WorkspaceTab[]): Map<string, { name: string; folder: string; quiet: boolean; title: string }> {
@@ -100,7 +101,7 @@ function labelsOf(tabs: readonly WorkspaceTab[]): Map<string, { name: string; fo
         if (isFile(tab)) {
             const { name, folder } = split(tab.path!)
             labels.set(tab.id, { name, folder: (count.get(name) ?? 0) > 1 ? folder : '', quiet: false, title: tab.path! })
-        } else if (tab.path === null) labels.set(tab.id, { name: 'New tab', folder: '', quiet: true, title: 'New tab' })
+        } else if (tab.path === null) labels.set(tab.id, { name: 'Untitled', folder: '', quiet: true, title: 'Untitled' })
         else labels.set(tab.id, { name: tab.title, folder: '', quiet: false, title: tab.title })
     }
     return labels
@@ -199,8 +200,6 @@ export function createSideTabs(host: SideTabsHost): SideTabs {
             if (/^<[a-z]/i.test(icon.glyph)) {
                 if (row.icon.innerHTML !== icon.glyph) row.icon.innerHTML = icon.glyph
             } else if (row.icon.textContent !== icon.glyph) row.icon.textContent = icon.glyph
-            if (icon.color) row.icon.style.setProperty('--ezco-mde-side-tabs-icon-color', icon.color)
-            else row.icon.style.removeProperty('--ezco-mde-side-tabs-icon-color')
             if (row.name.textContent !== label.name) row.name.textContent = label.name
             if (row.folder.textContent !== label.folder) row.folder.textContent = label.folder
             row.folder.hidden = !label.folder
@@ -456,8 +455,12 @@ export function createSideTabs(host: SideTabsHost): SideTabs {
             if (element.parentElement === rail && rail.firstElementChild === element) return
             // A scroller taken out of the page forgets its scroll.
             const top = list.scrollTop
+            const drawn = element.isConnected
             rail.prepend(element)
             list.scrollTop = top
+            // First drawn (the tabs just moved to the panel, a window
+            // opened with them there): the shown tab's row in view.
+            if (!drawn) reveal()
             markEdges()
             retitle()
             if (pendingFocus !== null) {

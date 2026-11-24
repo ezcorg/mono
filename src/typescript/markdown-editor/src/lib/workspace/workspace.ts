@@ -980,6 +980,42 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             pane.element.classList.toggle('is-side-tabs', now)
             if (now !== before) for (const changed of [...stripsOf(pane)]) changed()
         }
+        /**
+         * The bar's field put over the note's text column while the list
+         * is in effect (the fix round's 3): the field is the note's title
+         * then, and where the panel ends is no line of the note's. The
+         * field's text and the note's first line are measured and the
+         * start slot given the width that brings the one over the other
+         * (`--ezco-mde-side-title-slot`, styles.ts). A tab with no text
+         * column drawn (a file shown as code) leaves the slot as wide as
+         * the panel.
+         */
+        const alignTitle = () => {
+            const view = shown()
+            const slot = view?.bar.querySelector<HTMLElement>(':scope > .ezco-mde-chrome-start')
+            const input = view?.bar.querySelector<HTMLElement>('.cm-toolbar-input')
+            let column: number | null = null
+            if (view && slot && input && said() && !view.editor.isDestroyed && (view.editor as unknown as { isInitialized?: boolean }).isInitialized) {
+                const note = view.editor.view.dom as HTMLElement
+                if (note.getClientRects().length) column = note.getBoundingClientRect().left + (parseFloat(getComputedStyle(note).paddingLeft) || 0)
+            }
+            if (column === null || !slot || !input || !input.getClientRects().length) {
+                pane.element.style.removeProperty('--ezco-mde-side-title-slot')
+                return
+            }
+            const text = input.getBoundingClientRect().left + (parseFloat(getComputedStyle(input).paddingLeft) || 0)
+            const width = Math.max(0, Math.round((slot.getBoundingClientRect().width + column - text) * 100) / 100)
+            const value = `${width}px`
+            if (pane.element.style.getPropertyValue('--ezco-mde-side-title-slot') !== value) pane.element.style.setProperty('--ezco-mde-side-title-slot', value)
+        }
+        /** Now, and once what is drawn now has been laid out (the bar's
+         *  toolbar and the note mount a frame after their editor). */
+        const titled = () => {
+            alignTitle()
+            requestAnimationFrame(() => {
+                if (!destroyed && sides.has(pane)) alignTitle()
+            })
+        }
         const refresh = () => {
             if (destroyed || !sides.has(pane)) return
             const view = shown()
@@ -987,6 +1023,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             if (placement !== 'side') {
                 list.moveTo(null)
                 set(false)
+                titled()
                 return
             }
             // A tab just made: its rail comes with its editor's mount, a
@@ -1007,6 +1044,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             const rail = railFor(view.editor)
             list.moveTo(rail)
             set(!!rail && sidePanelBeside(view.editor))
+            titled()
         }
         // The pane's entry before its list: making the list asks for the
         // new-tab key, which is read from the pane's editor, which makes

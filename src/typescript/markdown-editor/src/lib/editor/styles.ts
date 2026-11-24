@@ -2051,6 +2051,11 @@ export const styleModule: StyleModule = new StyleModule({
         'border-color': 'transparent',
         background: 'transparent',
     },
+    // A title, not a tab: in the muted ink until pointed at or written
+    // in (the shown tab's row beside it says the same name in full ink).
+    [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head .cm-toolbar-strip > .cm-toolbar-input-container:not(:focus-within):not(:hover) .cm-toolbar-input`]: {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
     // The panel that lists the tabs stands at the pane's start edge, as a
     // window's sidebar does, not against the note's column: the row's
     // spare room goes between the panel and the note instead of before
@@ -2077,9 +2082,21 @@ export const styleModule: StyleModule = new StyleModule({
     // a host's inset on the window's first pane, a split's 6px) and 4px
     // of the 12px the slot's margin and the head's gap put after it, so
     // the field's hairline stands 8px past the panel's edge.
+    //
+    // The fix round's 3: where the panel ends is no line of the note's,
+    // and the field there lined up with nothing. Its text starts on the
+    // note's text column: the workspace measures the two and gives the
+    // slot's width (`--ezco-mde-side-title-slot`, workspace.ts), so the
+    // title stands over the first line it names at any width. (Beside a
+    // file shown as code there is no such column: the slot is as wide as
+    // the panel, as before.) And the fix round's 7: the slot begins 4px
+    // in, which puts the button's glyph on the rows' icons' centre line
+    // (26px from the pane's edge) where the bar begins at the pane's
+    // edge; after a host's inset (a window's lights) it cannot be.
     [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
         'box-sizing': 'border-box',
-        'min-width': 'calc(var(--ezco-mde-rail-width) - 4px - var(--ezco-mde-side-tabs-before, 8px))',
+        'margin-inline-start': '4px',
+        'min-width': 'var(--ezco-mde-side-title-slot, calc(var(--ezco-mde-rail-width) - 4px - var(--ezco-mde-side-tabs-before, 8px)))',
         // The slot's own room past the button is the head's to the
         // pointer: a host whose head is its window's title bar moves the
         // window by a press on the head (eznote), and a slot this wide
@@ -6376,10 +6393,10 @@ export const styleModule: StyleModule = new StyleModule({
         // At most 40% of the panel, so the outline and the files keep
         // their room, but never under five rows and "New tab" where the
         // panel has that much (6 x 28px, their 1px gaps, the insets).
-        'max-height': 'max(calc(var(--ezco-mde-rail-height, 100vh) * 0.4), min(var(--ezco-mde-rail-height, 100vh), 181px))',
-        // The outline's and the tree's sides (the three share the rail:
-        // their rows' fills start and end at one place).
-        padding: 'var(--ezco-mde-row-inset) 0 var(--ezco-mde-row-inset) 0.7rem',
+        'max-height': 'max(calc(var(--ezco-mde-rail-height, 100vh) * 0.4), min(var(--ezco-mde-rail-height, 100vh), 184px))',
+        // 8px on both sides (the fix round's 4: the rows stood 11px in at
+        // the left and ran to the panel's edge at the right).
+        padding: 'var(--ezco-mde-row-inset) 8px',
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
         'line-height': 1.3,
@@ -6390,10 +6407,54 @@ export const styleModule: StyleModule = new StyleModule({
         // its rail a tick later), so the list never blinks at a switch.
         visibility: 'visible',
     },
-    // A hairline under it when the outline or the files follow, as
-    // between those two.
+    // A hairline under it when the outline or the files follow, inset as
+    // the rows are on both sides (a border ran from the window's edge and
+    // stopped where the panel did). The section's last item, so it stays
+    // under "New tab" while the rows scroll.
+    '.ezco-mde-side-tabs:has(~ :not([hidden], .ezco-mde-sidebar--empty))::after': {
+        content: '""',
+        flex: 'none',
+        height: '1px',
+        'margin-top': 'var(--ezco-mde-row-inset)',
+        background: 'var(--ezco-mde-divider)',
+    },
     '.ezco-mde-side-tabs:has(~ :not([hidden], .ezco-mde-sidebar--empty))': {
-        'border-bottom': '1px solid var(--ezco-mde-divider)',
+        'padding-bottom': 0,
+    },
+    // ── The panel while it lists the tabs (the fix round's 4 and 1) ──
+    // A real column: a hairline down its inner edge for the whole height
+    // of the pane's body (as the narrow pane's drawer has), and its other
+    // sections inset as the list is, 8px on both sides. No tint.
+    // (The hairline is inside the panel's width, its sections a pixel
+    // narrower: a pixel added to the row moved the note half of one.)
+    '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs .ezco-mde-content > .ezco-mde-rail': {
+        width: 'var(--ezco-mde-rail-width)',
+        height: 'var(--ezco-mde-rail-height, 100vh)',
+        'border-inline-end': '1px solid var(--ezco-mde-divider)',
+    },
+    '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs .ezco-mde-content > .ezco-mde-rail > *': {
+        width: 'auto',
+    },
+    // (By the rail that holds the list, so the narrow pane's drawer has
+    // the same insets.)
+    '.ezco-mde-rail:has(> .ezco-mde-side-tabs) > .ezco-mde-sidebar, .ezco-mde-rail:has(> .ezco-mde-side-tabs) > .ezco-mde-files': {
+        'padding-inline': '8px',
+    },
+    // Two things in one column said "selected" in one voice: the shown
+    // tab and the outline's current heading, both the accent's solid fill
+    // (the operator, m117: "the tab the stronger, the outline's a quieter
+    // mark"). Under the list the heading is a faint tint of the accent
+    // with a 2px bar of it at its start, its words in the ink. Only in a
+    // rail that holds the list: with the tabs in the bar the outline is
+    // as it was.
+    '.ezco-mde-rail:has(> .ezco-mde-side-tabs) .ezco-mde-sidebar-link.is-active': {
+        color: 'var(--ezco-mde-fg)',
+        background: 'color-mix(in srgb, var(--ezco-mde-accent) 12%, transparent)',
+        'box-shadow': 'inset 2px 0 0 var(--ezco-mde-accent)',
+    },
+    '.ezco-mde-rail:has(> .ezco-mde-side-tabs) .ezco-mde-sidebar-link.is-active code': {
+        background: 'var(--ezco-mde-code-bg, rgba(127, 127, 127, 0.16))',
+        color: 'inherit',
     },
     // In the narrow pane's drawer: the drawer's width and surface.
     '.ezco-mde-rail.is-peek > .ezco-mde-side-tabs': {
@@ -6409,11 +6470,16 @@ export const styleModule: StyleModule = new StyleModule({
         'overflow-x': 'hidden',
         'overflow-y': 'auto',
         'overscroll-behavior': 'contain',
+        // A thin thumb while the pointer is over the list (the fix
+        // round's 6: nothing said the list scrolls), none at rest.
         'scrollbar-width': 'thin',
-        'scrollbar-color': 'color-mix(in srgb, var(--ezco-mde-fg) 24%, transparent) transparent',
+        'scrollbar-color': 'transparent transparent',
         display: 'flex',
         'flex-direction': 'column',
         gap: '1px',
+    },
+    '.ezco-mde-side-tabs-list:hover, .ezco-mde-side-tabs-list:focus-within': {
+        'scrollbar-color': 'color-mix(in srgb, var(--ezco-mde-fg) 28%, transparent) transparent',
     },
     // An end with rows past it fades (side-tabs.ts marks it), as the
     // strip's ends do.
@@ -6436,19 +6502,28 @@ export const styleModule: StyleModule = new StyleModule({
         'min-width': 0,
         padding: '0 var(--ezco-mde-row-pad-x)',
         'border-radius': 'var(--ezco-mde-row-radius)',
-        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        // A name: the ink at 82% (the muted ink was 4.0:1 on the page,
+        // and the same grey as the folder after it: the fix round's 2).
+        color: 'color-mix(in srgb, var(--ezco-mde-fg) 82%, transparent)',
         'white-space': 'nowrap',
         cursor: 'pointer',
         outline: 'none',
     },
-    // "New tab" is a button: the row's box, nothing of a button's own.
-    '.ezco-mde-side-tabs-new': {
+    // "New tab" is a button: the row's box, nothing of a button's own
+    // (its focus ring is the rows', below: the browser's own outline was
+    // left on it, a heavier ring a pixel outside the row). An action,
+    // not a name: the muted ink.
+    '.ezco-mde-side-tabs > .ezco-mde-side-tabs-new': {
         width: '100%',
         margin: '1px 0 0',
         border: 0,
         background: 'transparent',
         font: 'inherit',
         'text-align': 'start',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    '.ezco-mde-side-tabs > .ezco-mde-side-tabs-new:focus, .ezco-mde-side-tabs > .ezco-mde-side-tabs-new:focus-visible': {
+        outline: 'none',
     },
     '.ezco-mde-side-tabs-row:hover, .ezco-mde-side-tabs-new:hover': {
         color: 'var(--ezco-mde-fg)',
@@ -6459,10 +6534,12 @@ export const styleModule: StyleModule = new StyleModule({
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
         'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-accent)',
     },
-    // The shown tab: the panel's one "current" (the tree's open file).
+    // The shown tab: the panel's one strong mark, the accent's solid fill
+    // with its name in the accent's own foreground, a weight up.
     '.ezco-mde-side-tabs-row[aria-selected="true"]': {
         color: 'var(--ezco-mde-accent-fg)',
         background: 'var(--ezco-mde-accent)',
+        'font-weight': 600,
     },
     '.ezco-mde-side-tabs-row[aria-selected="true"]:focus-visible': {
         'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-accent), inset 0 0 0 3px var(--ezco-mde-accent-fg)',
@@ -6478,8 +6555,12 @@ export const styleModule: StyleModule = new StyleModule({
         'justify-content': 'center',
         'font-family': 'var(--cm-icon-font-family)',
         'font-size': '15px',
+        'font-weight': 400,
         'line-height': 1,
-        color: 'var(--ezco-mde-side-tabs-icon-color, var(--ezco-mde-context-menu-item-color-muted))',
+        // The row's ink, muted (the fill's foreground on the shown row):
+        // five files of one kind were a stripe of one blue that said
+        // nothing (the fix round's 8). The strip keeps its colours.
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
     '.ezco-mde-side-tabs-icon > svg, .ezco-mde-side-tabs-end svg': {
         display: 'block',
