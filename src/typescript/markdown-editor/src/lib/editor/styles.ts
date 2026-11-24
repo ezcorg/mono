@@ -2073,6 +2073,14 @@ export const styleModule: StyleModule = new StyleModule({
     [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
         'box-sizing': 'border-box',
         'min-width': 'calc(var(--ezco-mde-rail-width) - 4px - var(--ezco-mde-side-tabs-before, 8px))',
+        // The slot's own room past the button is the head's to the
+        // pointer: a host whose head is its window's title bar moves the
+        // window by a press on the head (eznote), and a slot this wide
+        // would be a stretch of the bar that does not.
+        'pointer-events': 'none',
+    },
+    [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head > .ezco-mde-pane-bar > .ezco-mde-chrome-start > *`]: {
+        'pointer-events': 'auto',
     },
     [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs[data-edges~="top"][data-edges~="start"] > .ezco-mde-pane-head > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
         '--ezco-mde-side-tabs-before': 'calc(8px + var(--ezco-mde-head-inset-start, 0px))',

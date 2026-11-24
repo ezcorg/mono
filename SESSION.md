@@ -3105,3 +3105,10 @@ Store busy (`store-busy`), found while fixing:
   going, the new lit entry out of view (measured in a 420px pane: the
   note sent from its end to its twelfth section, the rail stayed at its
   end). With the tabs in the bar too.
+- eznote's browser suite (`vitest.browser.config.ts`) pre-bundles
+  `@joinezco/markdown-editor` (`optimizeDeps.include`), and Vite keys
+  that bundle by the lockfile and the config, not by the package's
+  `dist`: after `pnpm build` in the editor the suite still ran the
+  editor as it was when the bundle was made (a workspace option added
+  since was ignored, with no error). `rm -rf node_modules/.vite` in
+  `src/apps/eznote` before `test:all` after any change to the editor.

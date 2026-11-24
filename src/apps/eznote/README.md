@@ -174,7 +174,7 @@ hand-off (`D1-*-after.png`). `--read-only` turns off what writes
 | Doodle (```` ```doodle file.svg ````) | yes | checked (sheet and tools) |
 | Code blocks, language servers, stand-in files, tabs of fences | yes | the TypeScript server starts on a fence's first focus |
 | Outline, file tree (⌘⇧E), the side panel and the button that hides it (at the tab bar's start; ⌘⌥B) | yes | checked |
-| Tabs in the side panel (`layout.tabs: side`; the palette's "Show tabs in side panel") | yes | the library's; nothing for the host to do. The window's first pane keeps its room for the title bar's controls (`--ezco-mde-head-inset-start`) |
+| Tabs in the side panel (`layout.tabs: side`; the palette's "Show tabs in side panel") | yes | the library's. The app keeps its own copy of the choice (`eznote-tabs` in localStorage, as its theme) so the window opens as it was left. Measured in the title row's browser suite (`src/side-tabs.browser.tsx`: the button clear of the lights' room, the note's name clear of the row's end, the bar still the window's handle); not looked at in the Tauri window |
 | Backlinks under the note (⌘⇧L) | yes | the vault's link index; checked |
 | Settings (the field's `settings` mode, `.settings/` files) | yes | checked |
 | The reader's style sheet (`editor.css`, the setting "The note › Css") | yes | a setting; nothing for the host to do |
