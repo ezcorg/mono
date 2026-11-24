@@ -79,8 +79,15 @@ demo. So, for any change that shows:
   `src/test/utils/setup.ts`, the demo unless its URL says `?nocomments`,
   so `pnpm shot` shows them by default): bubbles
   stand on the note, one renderer (`comment-render.ts`)
-  for anything that shows a document, the composer's buttons inside the
-  bubble, a floating card stays under its text (the note scrolls for it),
+  for anything that shows a document, a composer is a field and one
+  icon button inside its bubble (`comment-composer.ts`; m10 item 2: no
+  Cancel, no head on the new comment's, only the writer's disc in its
+  own column, no coloured border or accent outline while writing; the
+  button a 24px target drawing a 20px disc, quiet and disabled while
+  empty; Escape puts a composer away with its draft kept, Backspace or
+  Delete in the *empty* field gives the draft up, an edit excepted, and
+  a press outside the new comment's composer closes it, its text kept),
+  a floating card stays under its text (the note scrolls for it),
   the composer for a new comment floats over the note by its text in every
   layout (`.ezco-mde-comment-over`), the panel has no head (its switches
   are the settings `comments.anchored` and `comments.showResolved`;

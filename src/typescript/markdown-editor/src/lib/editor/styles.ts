@@ -4128,8 +4128,8 @@ export const styleModule: StyleModule = new StyleModule({
         padding: 0,
     },
     // The card around it: 8px all round the 24px row, and 2px more on
-    // the disc's side, so the disc is as far from the card's left edge as
-    // from its top (10px).
+    // the writer's side, so each disc (the writer's, and the button's
+    // inside its box) is 10px from the card's edges.
     '.ezco-mde-comment-over > .ezco-mde-comment-card.is-draft > .ezco-mde-comment-inside': {
         padding: '8px 8px 8px 10px',
     },
@@ -4272,8 +4272,10 @@ export const styleModule: StyleModule = new StyleModule({
         gap: '4px',
         'min-height': '24px',
     },
+    // (Its disc, 2px inside its box, flush with the text's right edge.)
     '.ezco-mde-comment-foot-actions > .ezco-mde-comment-send': {
         'margin-left': 'auto',
+        'margin-right': '-2px',
     },
     '.ezco-mde-comment-foot .ezco-mde-comment-button': {
         height: '24px',
@@ -4595,12 +4597,20 @@ export const styleModule: StyleModule = new StyleModule({
         'pointer-events': 'none',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
-    // The composer's one button (comment-composer.ts): an icon in a 24px
+    // The composer's one button (comment-composer.ts): an icon in a
     // round box with no border of any colour and, at rest, no fill. While
     // there is nothing to post it is disabled and quiet (the muted ink);
-    // with text it is the one action, and says so by the accent. Pointed
-    // at, the accent deepens a step; the keyboard's focus is the chrome's
-    // ring, outside the box, so it is no border either.
+    // with text it is the one action, and says so: a disc filled with the
+    // accent, the glyph in the accent's ink. (The accent as the bare
+    // glyph's colour was tried first: beside the writer's filled disc it
+    // was too weak to read as the action.) Pointed at, the accent deepens
+    // a step; the keyboard's focus is the chrome's ring, an outline, so
+    // it is no border either.
+    //
+    // The box is 24px, what a pointer needs; the disc drawn is its 20px
+    // content box, the size of the writer's disc at the row's other end,
+    // so the two balance and the button keeps 2px of air inside a field's
+    // hairline.
     '.ezco-mde-comment-send': {
         flex: 'none',
         display: 'inline-grid',
@@ -4609,10 +4619,11 @@ export const styleModule: StyleModule = new StyleModule({
         width: '24px',
         height: '24px',
         margin: 0,
-        padding: 0,
+        padding: '2px',
         border: 0,
         'border-radius': '50%',
         background: 'var(--ezco-mde-accent)',
+        'background-clip': 'content-box',
         color: 'var(--ezco-mde-accent-fg)',
         cursor: 'pointer',
         transition: 'background-color 120ms ease-out, color 120ms ease-out',
@@ -4625,7 +4636,7 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde-comment-send:focus-visible': {
         outline: '2px solid var(--ezco-mde-accent)',
-        'outline-offset': '2px',
+        'outline-offset': 0,
     },
     '.ezco-mde-comment-send:disabled': {
         background: 'transparent',
@@ -4787,6 +4798,10 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde-comment-reply-field.is-composing > .ezco-mde-comment-send': {
         'margin-bottom': '1px',
+    },
+    // (The ring a step in, so it stays inside the field's hairline.)
+    '.ezco-mde-comment-reply-field.is-composing > .ezco-mde-comment-send:focus-visible': {
+        'outline-offset': '-1px',
     },
     // The field is the composer's frame: no hairline or ring of its own.
     '.ezco-mde-comment-reply-field .ezco-mde-comment-input, .ezco-mde-comment-reply-field .ezco-mde-comment-input:focus-within': {

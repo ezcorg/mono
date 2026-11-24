@@ -234,8 +234,10 @@ everything under it to the byline; [+] brings it back. A card never runs
 past the note's frame: what is more scrolls inside it. Under the thread,
 the reply field (the reader's disc and "Reply…"): pressed, it stays where
 and as it is and takes the caret, a reply to the comment is written in it
-(the editor's own syntax), growing with the text, and Reply stands under
-it; Escape puts it away, the draft kept. Reply by a reply's byline opens
+(the editor's own syntax), growing with the text, and Reply, an icon
+button, stands inside it at its bottom right (the field written in is as
+tall as at rest); Escape puts it away, the draft kept, and Backspace in
+the empty field puts it away with nothing kept. Reply by a reply's byline opens
 the same field in that reply's thread: whom a reply answers is where it
 stands. The panel beside the note shows every comment, on request only
 (⌘⇧M, the palette, "Show in comments panel"; the choice is kept,
@@ -276,8 +278,34 @@ Given `comments: { author, index, reactions }` (a vault's `comments` and
 written as `author`: select text, then Comment or ⌘⌥M, and a composer opens
 over the note by the end of the selection, whatever the layout (a panel
 beside the note shows the comments, never the composer). A comment, a reply (right under the comment it
-answers) or an edit is typed in a bubble, in the editor's own syntax, its
-Cancel and its one filled button in the bubble's foot; ⌘/Ctrl+Enter posts. What is
+answers) or an edit is typed in a bubble, in the editor's own syntax.
+
+A composer is a field and one icon button, named for what it does
+(Comment, Reply, Save; an arrow, and a check for Save): quiet and
+disabled while the field is empty, a disc in the accent once there is
+text. It has no Cancel, no border of any colour, and no accent outline
+while it is written in. The new comment's is one row: the writer's disc
+in a column of its own at the field's top left (no name), the field, the
+button at its bottom right; a one-line comment is a one-line card, and a
+long one grows the field with the button staying at the card's bottom
+right. An edit keeps Save under the text, so the text does not wrap anew
+as the edit starts. The ways out of a composer:
+
+| | a new comment | a reply | an edit |
+|---|---|---|---|
+| ⌘/Ctrl+Enter, or the button | posts | posts | saves |
+| Escape | closes; text typed is kept as a draft | the field back at rest; draft kept | leaves the edit, the text as it was |
+| Backspace or Delete in the *empty* field | closes, the draft deleted (no tag stays) | the field back at rest, nothing kept | nothing (an edit never deletes its comment: that is the menu's Delete) |
+| a press outside | closes; text typed is kept as a draft, none typed nothing | as a press outside any open thread | as a press outside any open thread |
+
+With text in the field, Backspace and Delete edit as ever (the key that
+deletes the last character leaves the empty field open). To throw away
+a comment already typed: select all and Backspace twice, or Escape and
+leave the draft. Tab goes from the field to the button and Shift+Tab
+back; in the new comment's composer, which floats over the note, Tab
+stays between the two.
+
+What is
 typed and not posted is a draft, kept in this browser on its own and back
 in the field when it is opened again. A new comment put down with
 something typed keeps a tag of its own after its words, dashed, in the
@@ -1046,8 +1074,9 @@ what the page sends, a slow peer made without loading the machine
 - ⌘⇧L / Ctrl+Shift+L: show or hide the backlinks under the note (`links:
   { panel: { open: true } }` starts them open).
 - ⌘⌥M / Ctrl+Alt+M: comment on the selection. In a comment box,
-  ⌘/Ctrl+Enter posts and Escape cancels; in an open comment, Escape closes
-  it.
+  ⌘/Ctrl+Enter posts, Escape puts it away (what was typed kept as a
+  draft) and Backspace or Delete in the empty box gives the draft up; in
+  an open comment, Escape closes it.
 - In a workspace (Tabs and splits): ⌥⌘N / Ctrl+Alt+N a new tab, ⌥⌘W /
   Ctrl+Alt+W close it, ⌥⌘. and ⌥⌘, (Ctrl+Alt+. and ,) the next tab and
   the one before, ⌘\ / Ctrl+\ a split right, ⇧⌘\ / Ctrl+Shift+\ a split

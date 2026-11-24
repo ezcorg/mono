@@ -14,7 +14,8 @@
 //   piece before it (the negative margin that clipped an `<em>`'s last
 //   letter).
 // - `comments-3-2-reply-field`: the thread's "Reply…" pressed keeps its
-//   place, its avatar and its width; the Reply button stands under it; no
+//   place, its avatar, its width and its height; Reply, an icon button,
+//   stands inside it (mission 10, item 2); no
 //   "Reply to @…" anywhere, no Cancel; Escape puts it back.
 // - `comments-3-3-active-card-bare`: the panel's looked-at card has no
 //   background of its own.
@@ -81,11 +82,13 @@ const footOf = (page) =>
             return { left: r.left, top: r.top - top, width: r.width, height: r.height, bottom: r.bottom - top }
         }
         const field = foot.querySelector('.ezco-mde-comment-reply-field')
-        const submit = [...card.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Reply')
+        // The composer's one button: an icon named Reply (mission 10, item 2).
+        const submit = [...card.querySelectorAll('.ezco-mde-comment-reply button')].find((b) => b.getAttribute('aria-label') === 'Reply')
         return {
             avatar: box(foot.querySelector(':scope > .ezco-mde-comment-avatar')),
             field: box(field),
             submit: box(submit),
+            submitText: submit?.textContent ?? null,
             cancel: [...card.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Cancel'),
             replyTo: document.querySelectorAll('.ezco-mde-comment-reply-to').length,
             placeholder: card.querySelector('.ezco-mde-comment-input [data-placeholder]')?.dataset.placeholder ?? field?.textContent ?? '',
@@ -247,7 +250,7 @@ scenarios.push({
         t.expect(before?.avatar && before?.field, `the foot: the reader’s avatar and the field (${JSON.stringify(before)})`)
         t.expect(!/@/.test(before.placeholder), `the field names nobody (${JSON.stringify(before.placeholder)})`)
         await t.shot(page, 'field')
-        t.step('Reply… pressed: the same field, in place, with Reply under it')
+        t.step('Reply… pressed: the same field, in place, with Reply (an icon) inside it')
         await clickOn(page, page.locator('.ezco-mde-comment-reply-field').first())
         await t.within(page, async () => (await footOf(page))?.focused, 3000, 'the field takes the caret')
         await frames(page)
@@ -257,8 +260,11 @@ scenarios.push({
         t.expect(!/@/.test(after.placeholder), `the placeholder names nobody (${JSON.stringify(after.placeholder)})`)
         t.expect(after.avatar && Math.abs(after.avatar.left - before.avatar.left) < 1 && Math.abs(after.avatar.top - before.avatar.top) < 1, `the avatar stays where it was (${JSON.stringify([before.avatar, after.avatar])})`)
         t.expect(after.field && Math.abs(after.field.left - before.field.left) < 1 && Math.abs(after.field.width - before.field.width) < 1 && Math.abs(after.field.top - before.field.top) < 1, `the field keeps its place and width (${JSON.stringify([before.field, after.field])})`)
-        t.expect(after.field && after.field.height <= before.field.height + 16, `the field grows a little at most (${before.field?.height} → ${after.field?.height})`)
-        t.expect(after.submit && after.field && after.submit.top >= after.field.bottom - 1, `Reply under the field (${JSON.stringify(after.submit)})`)
+        // (Mission 10, item 2: the button stands inside the field, at its
+        // bottom right, so the field written in is as tall as at rest.)
+        t.expect(after.field && Math.abs(after.field.height - before.field.height) < 1, `the field keeps its height (${before.field?.height} → ${after.field?.height})`)
+        t.expect(after.submit && after.field && after.submit.top >= after.field.top && after.submit.bottom <= after.field.bottom && after.submit.left >= after.field.left + after.field.width / 2 && after.submit.left + after.submit.width <= after.field.left + after.field.width, `Reply inside the field, at its right (${JSON.stringify([after.submit, after.field])})`)
+        t.eq(after.submitText, '', 'Reply is an icon: no text')
         t.expect(!after.cancel, 'no Cancel (Escape puts it away)')
         t.eq(after.menuButtons, 0, 'no menu button by the field')
         await t.shot(page, 'composing')
@@ -952,7 +958,7 @@ const fieldOf = (page, scope = '.ezco-mde-comment-card') =>
         }
         const field = foot.querySelector('.ezco-mde-comment-reply-field') ?? foot.querySelector('.ezco-mde-comment-input')
         const ph = card.querySelector('.ezco-mde-comment-reply [data-placeholder]')?.dataset.placeholder ?? field?.getAttribute('placeholder') ?? field?.textContent ?? ''
-        return { avatar: box(foot.querySelector('.ezco-mde-comment-avatar')), field: box(field), placeholder: ph.trim(), replyTo: document.querySelectorAll('.ezco-mde-comment-reply-to').length, text: document.body.innerText.match(/Reply to @\S+/)?.[0] ?? null, focused: !!document.activeElement?.closest('.ezco-mde-comment-reply'), buttons: [...card.querySelectorAll('.ezco-mde-comment-reply button')].map((b) => b.textContent.trim()), submit: box([...card.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Reply')), frameBottom: Math.round((document.querySelector('.mac-window') ?? document.body).getBoundingClientRect().bottom) }
+        return { avatar: box(foot.querySelector('.ezco-mde-comment-avatar')), field: box(field), placeholder: ph.trim(), replyTo: document.querySelectorAll('.ezco-mde-comment-reply-to').length, text: document.body.innerText.match(/Reply to @\S+/)?.[0] ?? null, focused: !!document.activeElement?.closest('.ezco-mde-comment-reply'), buttons: [...card.querySelectorAll('.ezco-mde-comment-reply button')].map((b) => b.textContent.trim()), submit: box([...card.querySelectorAll('.ezco-mde-comment-reply button')].find((b) => b.getAttribute('aria-label') === 'Reply')), frameBottom: Math.round((document.querySelector('.mac-window') ?? document.body).getBoundingClientRect().bottom) }
     }, scope)
 
 scenarios.push({
