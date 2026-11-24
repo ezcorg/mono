@@ -3214,8 +3214,8 @@ Store busy (`store-busy`), found while fixing:
   driver's repeats arrive back to back, faster than a frame: what a
   repeat does after a focus change that lands a frame later (the note
   taking the focus from a closed composer) is not reached by them.
-- In a composer (and the note) a list marker becomes its block only
-  once a character follows it: "- " alone stays a paragraph reading
+- In a composer (seen in the demo's; the note was not tried) a list
+  marker becomes its block only once a character follows it: "- " alone stays a paragraph reading
   "- ", "- a" is a bullet. An empty bullet is reached by typing a
   character and taking it back. "# " alone does make a heading.
 - Taking a marker back in a composer leaves two blank paragraphs (the
