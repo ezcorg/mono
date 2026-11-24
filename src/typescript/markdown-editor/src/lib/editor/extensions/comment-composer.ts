@@ -7,17 +7,33 @@
  * `:emoji:` and slash commands work; `minimalSetup` when a host gives
  * none), with the note's content styles, so what is typed is Markdown
  * authored as in the note and what is posted is the Markdown the editor
- * would write. ⌘/Ctrl+Enter posts, Escape cancels. What is typed is
- * reported as it changes, so a host can keep it as a draft.
+ * would write. What is typed is reported as it changes, so a host can
+ * keep it as a draft.
  *
  * The composer is two pieces its host places: the `field` (the small
- * editor) and its `actions` (Cancel and the one filled button), so a card
- * puts the field in a bubble and the actions under it.
+ * editor) and `post`, its one action, an icon button (mission 10, item 2:
+ * the maintainer asked for Cancel to go and for the text button to become
+ * "a simple icon button" with no coloured border). The button is quiet
+ * and disabled while there is nothing to post, and takes the accent once
+ * there is.
+ *
+ * The ways out, now that no button cancels:
+ *
+ * - ⌘/Ctrl+Enter, or the button: post.
+ * - Escape: `onCancel` (put away; the host decides what is kept).
+ * - Backspace or Delete in an *empty* field: `onDiscard`, when the host
+ *   gives one (the draft given up for good). With text in the field they
+ *   edit, as ever; a composer without `onDiscard` (an edit of a posted
+ *   comment) never takes them.
+ * - Tab goes from the field to the button and back (`cycle`: and round,
+ *   for a composer that floats on its own, so the focus never falls to
+ *   the page).
  */
 import { Editor, Extension, type AnyExtension } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { fallbackExtensions } from './comment-render'
+import { CHECK_ICON, SEND_ICON } from '../ui/icons'
 
 export interface ComposerOptions {
     /** The note's editor: the composer resolves and follows wikilinks as it does. */
@@ -25,15 +41,25 @@ export interface ComposerOptions {
     /** The extensions to build the composer from (see the module comment). */
     extensions?: AnyExtension[]
     placeholder: string
+    /** What the button does, as its name (`aria-label`): "Comment",
+     *  "Reply", "Save". It shows no text. */
     submitLabel: string
+    /** The button's glyph: an arrow for what is sent (the default), a
+     *  check for a change kept (an edit's Save). */
+    submitIcon?: 'send' | 'check'
     /** Text to start with (a kept draft, a message being edited). */
     initial?: string
     onSubmit: (markdown: string) => void
-    /** Escape, or Cancel. */
+    /** Escape. */
     onCancel: () => void
-    /** Whether the actions hold Cancel (default true). A reply's do not:
-     *  Escape puts it away, its draft kept (m5 comments-3). */
-    cancel?: boolean
+    /** Backspace or Delete in the empty field: the draft is given up.
+     *  Without it the keys only ever edit. */
+    onDiscard?: () => void
+    /** Whether Tab stays between the field and the button, round and
+     *  round (a composer floating on its own: the element after it in the
+     *  page is nothing a writer means to reach). Otherwise Tab moves on as
+     *  the page orders it. */
+    cycle?: boolean
     /** What is typed, as it changes. */
     onChange?: (markdown: string) => void
 }
@@ -55,8 +81,8 @@ const placeholderPlugin = (text: string) =>
 export class Composer {
     /** The small editor. */
     readonly field: HTMLElement
-    /** Cancel, and the one filled button. */
-    readonly actions: HTMLElement
+    /** The one action: an icon button named `submitLabel`. */
+    readonly post: HTMLButtonElement
     readonly editor: Editor
 
     constructor(private readonly options: ComposerOptions) {
@@ -64,6 +90,15 @@ export class Composer {
         this.field.className = 'ezco-mde-comment-input'
 
         const submit = () => this.submit()
+        // Backspace or Delete with nothing in the field gives the draft
+        // up. Only then: the key that deletes the last character leaves an
+        // empty field open (a second press closes it), and a field holding
+        // anything at all (a space, an empty list item) is edited as ever.
+        const discard = ({ editor }: { editor: Editor }) => {
+            if (!options.onDiscard || !editor.isEmpty) return false
+            options.onDiscard()
+            return true
+        }
         const keys = Extension.create({
             name: 'composerKeys',
             addKeyboardShortcuts() {
@@ -73,6 +108,8 @@ export class Composer {
                     'Mod-Enter': () => (submit(), true),
                     'Ctrl-Enter': () => (submit(), true),
                     Escape: () => (options.onCancel(), true),
+                    Backspace: discard,
+                    Delete: discard,
                 }
             },
             addProseMirrorPlugins() {
@@ -88,31 +125,55 @@ export class Composer {
             // The note's content styles apply (`ezco-mde-body`); the composer's
             // own rules size it down.
             editorProps: { attributes: { 'aria-label': 'Comment', class: 'ezco-mde-body ezco-mde-comment-text' } },
-            onUpdate: () => options.onChange?.(this.value()),
+            onUpdate: () => {
+                const markdown = this.value()
+                this.arm(markdown)
+                options.onChange?.(markdown)
+            },
         })
         // A link followed in the composer opens in the note's editor.
         ;(this.editor.storage as any).hostEditor = options.editor
 
+        // The one action. An icon alone: its name is for a screen reader
+        // (`aria-label`), its title says the name and the key for a pointer
+        // that rests on it.
         const post = document.createElement('button')
         post.type = 'button'
-        post.className = 'ezco-mde-comment-button is-primary'
-        post.textContent = options.submitLabel
-        post.title = '⌘/Ctrl+Enter'
+        post.className = 'ezco-mde-comment-send'
+        post.innerHTML = options.submitIcon === 'check' ? CHECK_ICON : SEND_ICON
+        post.setAttribute('aria-label', options.submitLabel)
+        post.title = `${options.submitLabel} (⌘/Ctrl+Enter)`
         post.addEventListener('click', submit)
-        const cancel = document.createElement('button')
-        cancel.type = 'button'
-        cancel.className = 'ezco-mde-comment-button'
-        cancel.textContent = 'Cancel'
-        cancel.addEventListener('click', () => options.onCancel())
-        this.actions = document.createElement('div')
-        this.actions.className = 'ezco-mde-comment-composer-actions'
-        if (options.cancel === false) this.actions.append(post)
-        else this.actions.append(cancel, post)
+        this.post = post
+        this.arm(options.initial ?? '')
+
+        // Tab between the two pieces. From the field to the button and
+        // back is the browser's own (the button follows the field in the
+        // page, in every host here). A composer that cycles also takes the
+        // turns that would leave it: on from the button comes round to the
+        // field, back from the field to the button, and with the button
+        // disabled (nothing typed) Tab stays where it is. A Tab the small
+        // editor used itself (a list item indented) is left alone.
+        const tab = (e: KeyboardEvent) => {
+            if (!options.cycle || e.key !== 'Tab' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
+            const onPost = e.target === post
+            if (onPost === e.shiftKey && !post.disabled) return
+            e.preventDefault()
+            if (onPost) this.editor.commands.focus()
+            else if (!post.disabled) post.focus()
+        }
         // The composer's keys and clicks are its own: not the card's (which
         // would close on Escape or change what is looked at), nor the note's.
-        for (const piece of [this.field, this.actions]) {
+        for (const piece of [this.field, post]) {
+            piece.addEventListener('keydown', tab)
             for (const type of ['mousedown', 'click', 'keydown'] as const) piece.addEventListener(type, (e) => e.stopPropagation())
         }
+    }
+
+    /** The button armed while there is something to post, disabled (and
+     *  quiet, by its styles) while there is not. */
+    private arm(markdown: string) {
+        this.post.disabled = !markdown.trim()
     }
 
     private submit() {
@@ -137,6 +198,6 @@ export class Composer {
     destroy() {
         this.editor.destroy()
         this.field.remove()
-        this.actions.remove()
+        this.post.remove()
     }
 }

@@ -2,7 +2,7 @@
 import { describe, it, expect, afterAll } from 'vitest'
 import { page, userEvent } from '@vitest/browser/context'
 import { settingsOf, codeblockRegistry, type MarkdownEditor } from './index'
-import { frames, rangeOf, trackEditors, waitFor } from '../../test/utils'
+import { frames, mod, rangeOf, trackEditors, waitFor } from '../../test/utils'
 
 /**
  * The note rendered: one note with every block kind the editor knows and a
@@ -291,22 +291,23 @@ describe('The note rendered, every block kind and a comment', () => {
             // ── Nothing wider than the host ──
             expect(pastTheSides(container)).toEqual([])
 
-            // ── The composer: its buttons in its bubble ──
+            // ── The composer: its one button, an icon, in its bubble; no Cancel ──
             const { from, to } = rangeOf(editor, 'review this sentence')
             editor.commands.setTextSelection({ from, to })
             editor.commands.startComment()
             await waitFor(() => !!container.querySelector('.ezco-mde-comment-card.is-draft .ezco-mde-comment-text'), 3000)
             const draft = container.querySelector('.ezco-mde-comment-card.is-draft') as HTMLElement
-            const cancel = [...draft.querySelectorAll('button')].find((b) => b.textContent === 'Cancel') as HTMLButtonElement
-            const post = draft.querySelector('.ezco-mde-comment-button.is-primary') as HTMLButtonElement
-            expect(cancel).not.toBeUndefined()
-            expect(post?.textContent).toBe('Comment')
+            const buttons = [...draft.querySelectorAll('button')]
+            expect(buttons.map((b) => [b.getAttribute('aria-label'), b.textContent])).toEqual([['Comment', '']])
+            const post = buttons[0] as HTMLButtonElement
             await waitFor(() => post.getBoundingClientRect().width > 0 && draft.style.top !== '', 3000)
-            const bubble = cancel.closest('.ezco-mde-comment-bubble') as HTMLElement
+            const bubble = post.closest('.ezco-mde-comment-bubble') as HTMLElement
             expect(bubble).not.toBeNull()
-            expect(post.closest('.ezco-mde-comment-bubble')).toBe(bubble)
-            expect(inside(cancel.getBoundingClientRect(), bubble.getBoundingClientRect()), 'Cancel in the bubble').toBe(true)
             expect(inside(post.getBoundingClientRect(), bubble.getBoundingClientRect()), 'Comment in the bubble').toBe(true)
+            // The writer's disc in the bubble too, in its own column left of the field.
+            const disc = bubble.querySelector('.ezco-mde-comment-avatar') as HTMLElement
+            expect(inside(disc.getBoundingClientRect(), bubble.getBoundingClientRect()), 'the disc in the bubble').toBe(true)
+            expect(disc.getBoundingClientRect().right).toBeLessThanOrEqual(draft.querySelector('.ezco-mde-comment-input')!.getBoundingClientRect().left)
             // Over the note, by its text, in every layout.
             expect(note.parentElement!.contains(draft)).toBe(true)
             expect(draft.getBoundingClientRect().top).toBeGreaterThanOrEqual(editor.view.coordsAtPos(to, -1).bottom - 1)
@@ -329,8 +330,15 @@ describe('The note rendered, every block kind and a comment', () => {
             // The composer's surface is its card (the message flat on it).
             record('composer card', themed(draft, allowed, 'the composer card'))
             record('composer field', themed(draft.querySelector('.ezco-mde-comment-text'), allowed, 'the composer field'))
-            themed(post, allowed, 'the Comment button')
-            themed(cancel, allowed, 'the Cancel button')
+            // The button with nothing typed (quiet), and armed by a text.
+            themed(post, allowed, 'the Comment button, nothing typed')
+            expect(post.disabled).toBe(true)
+            ;(draft.querySelector('.ezco-mde-comment-text') as HTMLElement & { editor: { commands: { insertContent(text: string): boolean } } }).editor.commands.insertContent('A word.')
+            await waitFor(() => !post.disabled, 3000)
+            // (Its colours ease from one state to the other: read at rest.)
+            await Promise.all(post.getAnimations().map((a) => a.finished.catch(() => {})))
+            expect(getComputedStyle(post).backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
+            record('composer button', themed(post, allowed, 'the Comment button, armed'))
             {
                 record('panel card', themed(container.querySelector('.ezco-mde-comment-card:not(.is-draft)'), allowed, 'a panel card'))
                 record('card bubble', themed(container.querySelector('.ezco-mde-comment-card:not(.is-draft) .ezco-mde-comment-bubble'), allowed, 'a card bubble'))
@@ -344,7 +352,16 @@ describe('The note rendered, every block kind and a comment', () => {
             // behind its tabs (styles.ts, "Code blocks as embedded windows").
             const code = container.querySelector('.ezco-mde-body > .cm-editor .cm-scroller') as HTMLElement
             colours['code background'] = getComputedStyle(code).backgroundColor
-            cancel.click()
+            // Given up as a person does, there being no Cancel: the text
+            // deleted, then Backspace in the empty field (so no draft is
+            // kept for the next width or theme).
+            const field = draft.querySelector('.ezco-mde-comment-text') as HTMLElement
+            field.focus()
+            await waitFor(() => document.activeElement === field, 3000)
+            await userEvent.keyboard(mod('a'))
+            await userEvent.keyboard('{Backspace}')
+            await waitFor(() => post.disabled, 3000)
+            await userEvent.keyboard('{Backspace}')
             await waitFor(() => !container.querySelector('.ezco-mde-comment-card.is-draft'), 3000)
             // The slash menu, opened as a person does: `/` on a new line.
             editor.commands.focus('end')

@@ -4,7 +4,7 @@ import { userEvent } from '@vitest/browser/context'
 import { memoryVfs, type VfsInterface } from '@joinezco/storage'
 import { Vault } from '@joinezco/vault'
 import { createEditor, MarkdownEditor, settingsOf as settingsOfEditor } from '../index'
-import { frames as raf, getMarkdownContent, rangeOf, tool, trackEditors, viaMenu as choose, waitFor } from '../../../test/utils'
+import { frames as raf, getMarkdownContent, mod, rangeOf, tool, trackEditors, viaMenu as choose, waitFor } from '../../../test/utils'
 import { authorOf, trimmedToText, type CommentsStorage } from './comments'
 import { rangeClass } from './comment-hover'
 import { quotedParts, quoteText } from './comment-quote'
@@ -561,11 +561,13 @@ describe('Writing', () => {
         await waitFor(() => !container.querySelector('.ezco-mde-comment-card.is-draft'), 2000)
         // Posted, it is in the panel with the rest.
         await waitFor(() => visibleCards(container).length === 4, 3000)
-        // Cancel puts the composer away without a comment.
+        // Escape puts the composer away without a comment (there is no
+        // Cancel: mission 10, item 2).
         editor.commands.setTextSelection({ from, to })
         editor.commands.startComment()
-        await waitFor(() => !!container.querySelector('.ezco-mde-comment-card.is-draft'), 2000)
-        tool(container.querySelector('.ezco-mde-comment-card.is-draft') as HTMLElement, 'Cancel').click()
+        await waitFor(() => document.activeElement === container.querySelector('.ezco-mde-comment-card.is-draft .ezco-mde-comment-text'), 2000)
+        expect(tool(container.querySelector('.ezco-mde-comment-card.is-draft') as HTMLElement, 'Cancel')).toBeUndefined()
+        await userEvent.keyboard('{Escape}')
         await waitFor(() => !container.querySelector('.ezco-mde-comment-card.is-draft'), 2000)
         expect(comments.comments().length).toBe(5)
     })
@@ -581,12 +583,13 @@ describe('Writing', () => {
         await waitFor(() => !!composerIn(messageOf(card(container, first), first)), 2000)
         // Written in the field itself, which stays (the disc beside it, no
         // "Reply to @…": a reply is not always to the thread's author), its
-        // one button under it, no Cancel (m5 comments-3).
+        // one button in it, an icon named Reply (mission 10, item 2), no
+        // Cancel (m5 comments-3).
         const foot = messageOf(card(container, first), first).querySelector(':scope > .ezco-mde-comment-reply') as HTMLElement
         expect(foot.querySelector(':scope > .ezco-mde-comment-avatar')).not.toBeNull()
         expect(foot.querySelector(':scope > .ezco-mde-comment-reply-field.is-composing')).not.toBeNull()
         expect(card(container, first).querySelector('.ezco-mde-comment-reply-to, .is-reply-composer')).toBeNull()
-        expect([...foot.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Reply'])
+        expect([...foot.querySelectorAll('button')].map((b) => [b.getAttribute('aria-label'), b.textContent])).toEqual([['Reply', '']])
         expect(foot.querySelector('[data-placeholder]')?.getAttribute('data-placeholder')).toBe('Reply…')
         const field = composerIn(messageOf(card(container, first), first))!
         await waitFor(() => document.activeElement === field, 2000)
@@ -926,8 +929,9 @@ describe('Writing', () => {
         await userEvent.keyboard('Half a comment')
         await waitFor(() => localStorage.getItem('ezco-mde-comment-draft:Review.md:new:') === 'Half a comment', 2000)
         expect(localStorage.getItem('ezco-mde-comment-draft:Review.md:new:at')).toBe(':~:text=number%207')
-        // Put down: the composer goes, the mark stays, unlit, with the draft.
-        tool(container.querySelector('.ezco-mde-comment-card.is-draft') as HTMLElement, 'Cancel').click()
+        // Put down (Escape; there is no Cancel): the composer goes, the
+        // mark stays, unlit, with the draft.
+        await userEvent.keyboard('{Escape}')
         await waitFor(() => !container.querySelector('.ezco-mde-comment-card.is-draft'), 2000)
         await waitFor(() => !!draftMark() && !draftMark()!.classList.contains('is-open'), 2000)
         expect(draftMark()!.title).toBe('Your draft comment')
@@ -1851,5 +1855,378 @@ describe('After study 01 (m5 comments-3)', () => {
         expect(time.textContent).toBe('3m')
         expect(seen.filter((r) => r.type === 'childList').length).toBe(0)
         expect(seen.some((r) => r.type === 'characterData')).toBe(true)
+    })
+})
+
+// ── The composers: one input, one icon button (mission 10, item 2) ─────────
+//
+// The maintainer asked for the new comment's composer without its head
+// (at most the writer's disc in a column of its own), without Cancel, its
+// one action an icon with no coloured border, and for Backspace or Delete
+// in the empty input to give the draft up. These drive it as a person
+// does (the comment's key, typed text, Tab, a click) and measure what was
+// asked: boxes, computed borders, where the focus and the draft are.
+describe('The composers (mission 10, item 2)', () => {
+    const DRAFT = '.ezco-mde-comment-card.is-draft'
+    const draftCard = (c: HTMLElement) => c.querySelector(DRAFT) as HTMLElement | null
+    const draftField = (c: HTMLElement) => c.querySelector(`${DRAFT} .ezco-mde-comment-text`) as HTMLElement | null
+    const draftTag = (c: HTMLElement) => marks(c).find((m) => m.dataset.kind === 'draft')
+    const KEPT = 'ezco-mde-comment-draft:Review.md:new:'
+    /** A colour as the browser computes it for `value` (a token), on `at`. */
+    const colourOf = (at: HTMLElement, value: string) => {
+        const probe = document.createElement('span')
+        probe.style.color = value
+        at.append(probe)
+        const colour = getComputedStyle(probe).color
+        probe.remove()
+        return colour
+    }
+    const borders = (el: HTMLElement) => {
+        const s = getComputedStyle(el)
+        return [s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth]
+    }
+    /** The composer for a new comment on `words`, opened by its key with
+     *  the words selected, its field holding the focus. */
+    async function compose(made: { editor: MarkdownEditor; container: HTMLElement }, words: string) {
+        const { editor, container } = made
+        editor.commands.setTextSelection(rangeOf(editor, words))
+        editor.commands.focus()
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        await userEvent.keyboard(mod('{Alt>}m{/Alt}'))
+        await waitFor(() => !!draftCard(container)?.style.top, 2000)
+        await waitFor(() => document.activeElement === draftField(container), 2000)
+        return { card: draftCard(container)!, field: draftField(container)! }
+    }
+
+    it('writes a new comment beside the writer’s disc: no head, no name, no Cancel, one borderless icon button, the card one row tall', async () => {
+        const made = await open(1100, 'float')
+        const { container } = made
+        const { card: draft, field } = await compose(made, 'number 5')
+        // No head and no name: the disc alone says who writes.
+        expect(draft.querySelector('.ezco-mde-comment-head')).toBeNull()
+        expect(draft.querySelector('.ezco-mde-comment-author')).toBeNull()
+        expect(draft.textContent).not.toContain('theo')
+        expect(draft.textContent).not.toContain('@')
+        const disc = draft.querySelector('.ezco-mde-comment-avatar') as HTMLElement
+        expect(disc.textContent).toBe('TH')
+        // In a column of its own at the input's top left: wholly left of
+        // the input, its top within a few px of the input's, its middle on
+        // the first line's.
+        const input = draft.querySelector('.ezco-mde-comment-input') as HTMLElement
+        const discBox = disc.getBoundingClientRect()
+        const inputBox = input.getBoundingClientRect()
+        expect(discBox.right).toBeLessThanOrEqual(inputBox.left)
+        expect(Math.abs(discBox.top - inputBox.top)).toBeLessThanOrEqual(4)
+        const line = parseFloat(getComputedStyle(field).lineHeight)
+        const firstLine = field.getBoundingClientRect().top + parseFloat(getComputedStyle(field).paddingTop) + line / 2
+        expect(Math.abs(discBox.top + discBox.height / 2 - firstLine)).toBeLessThanOrEqual(1.5)
+        // One button: an icon, named, with the key in its title; no text
+        // and so no "Cancel"; 24px at least; no border of any colour.
+        const buttons = [...draft.querySelectorAll('button')]
+        expect(buttons.length).toBe(1)
+        const post = buttons[0]
+        expect(buttons.some((b) => b.textContent?.trim() === 'Cancel')).toBe(false)
+        expect(post.getAttribute('aria-label')).toBe('Comment')
+        expect(post.textContent).toBe('')
+        expect(post.querySelector('svg')).not.toBeNull()
+        expect(post.title).toContain('Enter')
+        const postBox = post.getBoundingClientRect()
+        expect(postBox.width).toBeGreaterThanOrEqual(24)
+        expect(postBox.height).toBeGreaterThanOrEqual(24)
+        expect(borders(post)).toEqual(['0px', '0px', '0px', '0px'])
+        // Nothing typed: disabled and quiet (the muted ink, no fill).
+        expect(post.disabled).toBe(true)
+        expect(getComputedStyle(post).backgroundColor).toBe('rgba(0, 0, 0, 0)')
+        expect(getComputedStyle(post).color).not.toBe(colourOf(draft, 'var(--ezco-mde-accent)'))
+        // The placeholder stays.
+        expect(field.querySelector('[data-placeholder]')?.getAttribute('data-placeholder')).toBe('Comment…')
+        // Compact: one row of text and the card's padding, not three rows.
+        expect(draft.getBoundingClientRect().height).toBeLessThan(line + 32)
+        // The card is the menus' surface in their hairline, with their
+        // shadow: no accent on the card or on the bubble in it.
+        expect(getComputedStyle(draft).borderTopColor).toBe(colourOf(draft, 'var(--ezco-mde-context-menu-border)'))
+        expect(getComputedStyle(draft).boxShadow).not.toBe('none')
+        const bubble = draft.querySelector('.ezco-mde-comment-bubble') as HTMLElement
+        expect(borders(bubble)).toEqual(['0px', '0px', '0px', '0px'])
+        expect(getComputedStyle(bubble).outlineStyle).toBe('none')
+        expect(getComputedStyle(field).outlineStyle).toBe('none')
+        // With text, the button is the one action: enabled, in the accent.
+        const restTop = postBox.top - draft.getBoundingClientRect().top
+        await userEvent.keyboard('Which five?')
+        await waitFor(() => !post.disabled, 2000)
+        await waitFor(() => getComputedStyle(post).backgroundColor === colourOf(draft, 'var(--ezco-mde-accent)') || getComputedStyle(post).color === colourOf(draft, 'var(--ezco-mde-accent)'), 2000)
+        expect(borders(post)).toEqual(['0px', '0px', '0px', '0px'])
+        // It did not move for the text.
+        expect(post.getBoundingClientRect().top - draft.getBoundingClientRect().top).toBe(restTop)
+        // A long comment grows the input; the button keeps its column at
+        // the card's bottom right, the text never under it.
+        const before = { right: draft.getBoundingClientRect().right - post.getBoundingClientRect().right, bottom: draft.getBoundingClientRect().bottom - post.getBoundingClientRect().bottom, left: post.getBoundingClientRect().left }
+        await userEvent.keyboard(' The paragraph says five and the heading over it says nothing of the kind, so one of the two is out of date by now.')
+        await waitFor(() => field.getBoundingClientRect().height > 2.5 * line, 2000)
+        await raf(2)
+        const after = { right: draft.getBoundingClientRect().right - post.getBoundingClientRect().right, bottom: draft.getBoundingClientRect().bottom - post.getBoundingClientRect().bottom, left: post.getBoundingClientRect().left }
+        expect(after.right).toBe(before.right)
+        expect(after.left).toBe(before.left)
+        expect(Math.abs(after.bottom - before.bottom)).toBeLessThanOrEqual(0.5)
+        expect(input.getBoundingClientRect().right).toBeLessThanOrEqual(post.getBoundingClientRect().left)
+        expect(post.getBoundingClientRect().bottom).toBeLessThanOrEqual(draft.getBoundingClientRect().bottom)
+        void container
+    })
+
+    it('gives the draft up on Backspace or Delete in the empty input, and only edits while there is text', async () => {
+        const made = await open(1100, 'float')
+        const { editor, container } = made
+        const selected = rangeOf(editor, 'number 5')
+        let { field } = await compose(made, 'number 5')
+        await userEvent.keyboard('ab')
+        await waitFor(() => localStorage.getItem(KEPT) === 'ab', 2000)
+        await waitFor(() => !!draftTag(container), 2000)
+        // With text, Backspace deletes a character and nothing else.
+        await userEvent.keyboard('{Backspace}')
+        await waitFor(() => field.textContent === 'a', 2000)
+        expect(draftCard(container)).not.toBeNull()
+        // So does Delete: it deletes what is selected, and the key that
+        // empties the input does not close it. (Select all rather than a
+        // caret key before it: keys a few ms apart outrun the browser's
+        // `selectionchange`, and Delete then acts on the caret ProseMirror
+        // last knew, the text's end.)
+        await userEvent.keyboard(mod('a'))
+        await userEvent.keyboard('{Delete}')
+        await waitFor(() => field.textContent === '', 2000)
+        await raf(2)
+        expect(draftCard(container)).not.toBeNull()
+        expect(document.activeElement).toBe(field)
+        // Delete in the empty input: the composer closes and nothing is
+        // kept, neither the text nor its tag in the line; the caret is back
+        // in the note, on the words it was on.
+        await userEvent.keyboard('{Delete}')
+        await waitFor(() => !draftCard(container), 2000)
+        await waitFor(() => !draftTag(container), 2000)
+        expect(localStorage.getItem(KEPT)).toBeNull()
+        expect(localStorage.getItem(`${KEPT}at`)).toBeNull()
+        expect(editor.view.dom.querySelector('.ezco-mde-comment.is-draft')).toBeNull()
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        expect([editor.state.selection.from, editor.state.selection.to]).toEqual([selected.from, selected.to])
+        // Backspace likewise, straight away in a composer nothing was typed in.
+        ;({ field } = await compose(made, 'number 5'))
+        expect(field.textContent).toBe('')
+        await userEvent.keyboard('{Backspace}')
+        await waitFor(() => !draftCard(container), 2000)
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        expect(draftTag(container)).toBeUndefined()
+        expect([editor.state.selection.from, editor.state.selection.to]).toEqual([selected.from, selected.to])
+        // Nothing comes back on a later press of the comment's key.
+        ;({ field } = await compose(made, 'number 5'))
+        expect(field.textContent).toBe('')
+        // Escape closes as it did: with text, the draft is kept (its
+        // dashed tag in the line brings it back); without, nothing is.
+        await userEvent.keyboard('Kept')
+        await waitFor(() => localStorage.getItem(KEPT) === 'Kept', 2000)
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !draftCard(container), 2000)
+        await waitFor(() => !!draftTag(container) && !draftTag(container)!.classList.contains('is-open'), 2000)
+        expect(localStorage.getItem(KEPT)).toBe('Kept')
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        draftTag(container)!.click()
+        await waitFor(() => draftField(container)?.textContent === 'Kept', 2000)
+        await waitFor(() => document.activeElement === draftField(container), 2000)
+        // Emptied (select all, Backspace) and Backspace again: gone for good.
+        await userEvent.keyboard(mod('a'))
+        await userEvent.keyboard('{Backspace}')
+        await waitFor(() => draftField(container)?.textContent === '', 2000)
+        expect(draftCard(container)).not.toBeNull()
+        await userEvent.keyboard('{Backspace}')
+        await waitFor(() => !draftCard(container), 2000)
+        await waitFor(() => !draftTag(container), 2000)
+        expect(localStorage.getItem(KEPT)).toBeNull()
+    })
+
+    it('closes on a press outside: an empty composer for good, one with text kept as a draft', async () => {
+        const made = await open(1100, 'float')
+        const { editor, container } = made
+        const elsewhere = async () => {
+            const at = editor.view.coordsAtPos(rangeOf(editor, 'Paragraph 9').from + 3)
+            const box = editor.view.dom.getBoundingClientRect()
+            await userEvent.click(editor.view.dom, { position: { x: at.left - box.left, y: at.top - box.top + 6 } })
+        }
+        // Empty: gone, and nothing kept.
+        let { card: draft } = await compose(made, 'number 5')
+        // (A press inside the card is not outside: the composer stays.)
+        await userEvent.click(draft, { position: { x: 4, y: 4 } })
+        await raf(3)
+        expect(draftCard(container)).toBe(draft)
+        await elsewhere()
+        await waitFor(() => !draftCard(container), 2000)
+        await waitFor(() => !draftTag(container), 2000)
+        expect(localStorage.getItem(KEPT)).toBeNull()
+        // The press is the note's: its caret is where it landed.
+        await waitFor(() => editor.view.hasFocus() && editor.state.selection.empty, 2000)
+        const nine = rangeOf(editor, 'Paragraph 9')
+        expect(editor.state.selection.from).toBeGreaterThanOrEqual(nine.from)
+        expect(editor.state.selection.from).toBeLessThanOrEqual(nine.to)
+        // With text: closed, and kept as a draft, its dashed tag in the
+        // line bringing it back with what was typed.
+        ;({ card: draft } = await compose(made, 'number 5'))
+        await userEvent.keyboard('Half a thought')
+        await waitFor(() => localStorage.getItem(KEPT) === 'Half a thought', 2000)
+        await elsewhere()
+        await waitFor(() => !draftCard(container), 2000)
+        await waitFor(() => !!draftTag(container) && !draftTag(container)!.classList.contains('is-open'), 2000)
+        expect(draftTag(container)!.classList.contains('is-draft')).toBe(true)
+        expect(localStorage.getItem(KEPT)).toBe('Half a thought')
+        await waitFor(() => editor.view.hasFocus() && editor.state.selection.empty, 2000)
+        draftTag(container)!.click()
+        await waitFor(() => draftField(container)?.textContent === 'Half a thought', 2000)
+    })
+
+    it('keeps Tab between the input and the button, and posts by the button, by the keyboard or the pointer', async () => {
+        const made = await open(1100, 'float')
+        const { editor, container, comments } = made
+        let { card: draft, field } = await compose(made, 'number 5')
+        const post = () => draftCard(container)!.querySelector('button') as HTMLButtonElement
+        // Nothing typed: the button is disabled, and Tab stays in the input
+        // (never on the page's body).
+        await userEvent.keyboard('{Tab}')
+        await raf(2)
+        expect(document.activeElement).toBe(field)
+        await userEvent.keyboard('Five what?')
+        await waitFor(() => !post().disabled, 2000)
+        // Tab reaches the button, which shows the keyboard's focus;
+        // Shift+Tab goes back; Tab from the button comes round to the input.
+        await userEvent.keyboard('{Tab}')
+        await waitFor(() => document.activeElement === post(), 2000)
+        expect(post().matches(':focus-visible')).toBe(true)
+        expect(getComputedStyle(post()).outlineStyle).not.toBe('none')
+        expect(parseFloat(getComputedStyle(post()).outlineWidth)).toBeGreaterThanOrEqual(2)
+        await userEvent.keyboard('{Shift>}{Tab}{/Shift}')
+        await waitFor(() => document.activeElement === field, 2000)
+        await userEvent.keyboard('{Tab}')
+        await waitFor(() => document.activeElement === post(), 2000)
+        await userEvent.keyboard('{Tab}')
+        await waitFor(() => document.activeElement === field, 2000)
+        await userEvent.keyboard('{Shift>}{Tab}{/Shift}')
+        await waitFor(() => document.activeElement === post(), 2000)
+        expect(draftCard(container)).toBe(draft)
+        // Enter on the button posts.
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => comments.comments().length === 5, 4000)
+        await waitFor(() => !draftCard(container), 2000)
+        expect(comments.comments().find((c) => c.author === 'theo')!.body).toBe('Five what?')
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        // A click on the button posts too.
+        ;({ card: draft, field } = await compose(made, 'number 7'))
+        await userEvent.keyboard('Seven.')
+        await waitFor(() => !post().disabled, 2000)
+        await userEvent.click(post())
+        await waitFor(() => comments.comments().length === 6, 4000)
+        await waitFor(() => !draftCard(container), 2000)
+        expect(localStorage.getItem(KEPT)).toBeNull()
+        // And so does the key, as ever.
+        ;({ card: draft, field } = await compose(made, 'number 8'))
+        await userEvent.keyboard('Eight.')
+        await userEvent.keyboard(mod('{Enter}'))
+        await waitFor(() => comments.comments().length === 7, 4000)
+    })
+
+    it('writes a reply in its field with the icon button inside it: no coloured border, the empty Backspace putting the field back', async () => {
+        const { container, comments } = await open(900, 'float')
+        const first = idOf(comments, 'First.')
+        markOfIn(container, first).click()
+        await waitFor(() => !!card(container, first), 2000)
+        const message = () => messageOf(card(container, first), first)
+        const foot = () => message().querySelector(':scope > .ezco-mde-comment-reply') as HTMLElement
+        await userEvent.click(tool(message(), 'Reply…'))
+        await waitFor(() => document.activeElement === composerIn(message()), 2000)
+        // The reader's disc at its left (as before), no head; one button,
+        // an icon named Reply, inside the field's own box.
+        expect(foot().querySelector(':scope > .ezco-mde-comment-avatar')).not.toBeNull()
+        expect(foot().querySelector('.ezco-mde-comment-head')).toBeNull()
+        const buttons = [...foot().querySelectorAll('button')]
+        expect(buttons.map((b) => [b.getAttribute('aria-label'), b.textContent])).toEqual([['Reply', '']])
+        const post = buttons[0]
+        const box = foot().querySelector(':scope > .ezco-mde-comment-reply-field') as HTMLElement
+        const inBox = (a: DOMRect, b: DOMRect) => a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom
+        expect(inBox(post.getBoundingClientRect(), box.getBoundingClientRect())).toBe(true)
+        expect(post.getBoundingClientRect().width).toBeGreaterThanOrEqual(24)
+        expect(post.getBoundingClientRect().height).toBeGreaterThanOrEqual(24)
+        expect(borders(post)).toEqual(['0px', '0px', '0px', '0px'])
+        expect(post.disabled).toBe(true)
+        // The field written in keeps the menus' hairline: no accent ring.
+        await raf(8)
+        expect(getComputedStyle(box).borderTopColor).toBe(colourOf(box, 'var(--ezco-mde-context-menu-border)'))
+        expect(getComputedStyle(box).boxShadow).toBe('none')
+        // The field is one row while its text is one line.
+        const resting = box.getBoundingClientRect().height
+        await userEvent.keyboard('x')
+        await waitFor(() => !post.disabled, 2000)
+        expect(box.getBoundingClientRect().height).toBe(resting)
+        await waitFor(() => localStorage.getItem(`ezco-mde-comment-draft:Review.md:${first}:reply`) === 'x', 2000)
+        // Backspace with text edits; in the empty field it puts the field
+        // back to rest ("Reply…", holding the focus) and keeps no draft.
+        // The thread stays open.
+        await userEvent.keyboard('{Backspace}')
+        await waitFor(() => composerIn(message())?.textContent === '', 2000)
+        await raf(2)
+        expect(composerIn(message())).not.toBeNull()
+        await userEvent.keyboard('{Backspace}')
+        await waitFor(() => !composerIn(message()), 2000)
+        await waitFor(() => document.activeElement === tool(message(), 'Reply…'), 2000)
+        expect(localStorage.getItem(`ezco-mde-comment-draft:Review.md:${first}:reply`)).toBeNull()
+        expect(comments.active()).toBe(first)
+        expect(tool(message(), 'Reply…').getBoundingClientRect().height).toBe(resting)
+        // Posted by a click on the button.
+        await userEvent.click(tool(message(), 'Reply…'))
+        await waitFor(() => document.activeElement === composerIn(message()), 2000)
+        await userEvent.keyboard('A reply by the button.')
+        await userEvent.click(tool(foot(), 'Reply'))
+        await waitFor(() => comments.comments().find((c) => c.id === first)!.replies.length === 1, 4000)
+        expect(comments.comments().find((c) => c.id === first)!.replies[0].body).toBe('A reply by the button.')
+    })
+
+    it('edits a comment with Save as the icon button and no Cancel: Escape leaves the edit, and Backspace in the emptied text deletes nothing', async () => {
+        const { editor, container, comments } = await open(1100, 'float')
+        const second = idOf(comments, 'Second, a longer comment that wraps onto a few lines in the margin to take room.')
+        // (A message of the reader's own to edit.)
+        editor.commands.replyToComment(second, 'Mine to edit.')
+        await waitFor(() => comments.comments().find((c) => c.id === second)!.replies.some((r) => r.author === 'theo'), 4000)
+        const mine = comments.comments().find((c) => c.id === second)!.replies.find((r) => r.author === 'theo')!.id
+        markOfIn(container, second).click()
+        await waitFor(() => !!card(container, second) && !!messageOf(card(container, second), mine), 2000)
+        const message = () => messageOf(card(container, second), mine)
+        await viaMenu(message(), 'Edit')
+        await waitFor(() => document.activeElement === composerIn(message()), 2000)
+        const bubble = message().querySelector(':scope > .ezco-mde-comment-bubble') as HTMLElement
+        const buttons = () => [...bubble.querySelectorAll('button')].filter((b) => !b.classList.contains('ezco-mde-comment-fold'))
+        expect(buttons().some((b) => b.textContent?.trim() === 'Cancel')).toBe(false)
+        const save = tool(bubble, 'Save')
+        expect(save.textContent).toBe('')
+        expect(save.querySelector('svg')).not.toBeNull()
+        expect(save.title).toContain('Enter')
+        expect(save.getBoundingClientRect().width).toBeGreaterThanOrEqual(24)
+        expect(borders(save)).toEqual(['0px', '0px', '0px', '0px'])
+        expect(save.disabled).toBe(false)
+        // Emptied, there is nothing to save; Backspace again does nothing
+        // more: the edit stays, and so does the comment.
+        await userEvent.keyboard(mod('a'))
+        await userEvent.keyboard('{Backspace}')
+        await waitFor(() => composerIn(message())?.textContent === '', 2000)
+        await waitFor(() => tool(bubble, 'Save').disabled, 2000)
+        await userEvent.keyboard('{Backspace}')
+        await userEvent.keyboard('{Delete}')
+        await raf(4)
+        expect(composerIn(message())).not.toBeNull()
+        expect(document.activeElement).toBe(composerIn(message()))
+        expect(comments.comments().find((c) => c.id === second)!.replies.find((r) => r.id === mine)?.body).toBe('Mine to edit.')
+        // Escape leaves the edit, the text as it was.
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !composerIn(message()), 2000)
+        expect(message().querySelector(':scope > .ezco-mde-comment-bubble .ezco-mde-comment-body')?.textContent).toBe('Mine to edit.')
+        expect(comments.comments().find((c) => c.id === second)!.replies.find((r) => r.id === mine)?.body).toBe('Mine to edit.')
+        // Saved by a click on the button.
+        await viaMenu(message(), 'Edit')
+        await waitFor(() => document.activeElement === composerIn(message()), 2000)
+        await userEvent.keyboard(' Edited.')
+        await userEvent.click(tool(message(), 'Save'))
+        await waitFor(() => comments.comments().find((c) => c.id === second)!.replies.find((r) => r.id === mine)?.body === 'Mine to edit. Edited.', 4000)
     })
 })

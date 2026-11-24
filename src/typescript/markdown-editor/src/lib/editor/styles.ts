@@ -4095,14 +4095,43 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         'font-size': '11.5px',
     },
-    // A composer's bubble: a reply right under the comment it answers, or
-    // a new comment by its text.
-    '.ezco-mde-comment-message.is-composer': {
-        'margin-top': '8px',
-    },
+    // A bubble being written in (a new comment's, a comment's being
+    // edited). It keeps the hairline it has (none on a floating card, the
+    // menus' where a bubble stands on the note): no accent around it
+    // (mission 10, item 2). The caret says where the writing is.
     '.ezco-mde-comment-bubble.is-editing': {
-        'border-color': 'color-mix(in srgb, var(--ezco-mde-accent) 70%, transparent)',
         cursor: 'text',
+    },
+    // ── The composer for a new comment (mission 10, item 2) ──
+    // One row: the writer's disc in a column of its own, the field, and
+    // the one button in a column of its own, so text never runs under it.
+    // The disc keeps to the field's first line and the button to its
+    // last, whatever grows between them: a comment of one line is a card
+    // of one line (24px, the text's line and the button's box alike), and
+    // as the text wraps the button stays at the card's bottom right.
+    '.ezco-mde-comment-message.is-composer > .ezco-mde-comment-bubble': {
+        display: 'grid',
+        'grid-template-columns': '20px minmax(0, 1fr) 24px',
+        'column-gap': '8px',
+        'align-items': 'start',
+    },
+    // The 20px disc, centred on the field's 24px first line.
+    '.ezco-mde-comment-message.is-composer > .ezco-mde-comment-bubble > .ezco-mde-comment-avatar': {
+        'margin-top': '2px',
+    },
+    '.ezco-mde-comment-message.is-composer > .ezco-mde-comment-bubble > .ezco-mde-comment-send': {
+        'align-self': 'end',
+    },
+    // The field is the text and nothing more: one line tall when empty.
+    '.ezco-mde-comment-card .ezco-mde-comment-message.is-composer .ezco-mde-comment-input .ezco-mde-body.ezco-mde-comment-text': {
+        'min-height': '24px',
+        padding: 0,
+    },
+    // The card around it: 8px all round the 24px row, and 2px more on
+    // the disc's side, so the disc is as far from the card's left edge as
+    // from its top (10px).
+    '.ezco-mde-comment-over > .ezco-mde-comment-card.is-draft > .ezco-mde-comment-inside': {
+        padding: '8px 8px 8px 10px',
     },
     // Who and when, and the menu's chevron at the right.
     '.ezco-mde-comment-head': {
@@ -4229,8 +4258,8 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-link-color)',
         cursor: 'pointer',
     },
-    // A composer's buttons stand in its bubble's foot, at the row's end, as
-    // pills; so does a deletion asked about.
+    // A bubble's foot: an edit's Save at the row's end (the composer's
+    // icon button), or a deletion asked about, its answers as pills.
     '.ezco-mde-comment-foot': {
         'box-sizing': 'border-box',
         margin: '4px 0 0',
@@ -4243,7 +4272,7 @@ export const styleModule: StyleModule = new StyleModule({
         gap: '4px',
         'min-height': '24px',
     },
-    '.ezco-mde-comment-foot-actions > .ezco-mde-comment-composer-actions': {
+    '.ezco-mde-comment-foot-actions > .ezco-mde-comment-send': {
         'margin-left': 'auto',
     },
     '.ezco-mde-comment-foot .ezco-mde-comment-button': {
@@ -4566,12 +4595,42 @@ export const styleModule: StyleModule = new StyleModule({
         'pointer-events': 'none',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
-    // The composer's buttons: Cancel, and the one filled button, at the right.
-    '.ezco-mde-comment-composer-actions': {
-        display: 'flex',
-        'justify-content': 'flex-end',
-        'align-items': 'center',
-        gap: '4px',
+    // The composer's one button (comment-composer.ts): an icon in a 24px
+    // round box with no border of any colour and, at rest, no fill. While
+    // there is nothing to post it is disabled and quiet (the muted ink);
+    // with text it is the one action, and says so by the accent. Pointed
+    // at, the accent deepens a step; the keyboard's focus is the chrome's
+    // ring, outside the box, so it is no border either.
+    '.ezco-mde-comment-send': {
+        flex: 'none',
+        display: 'inline-grid',
+        'place-items': 'center',
+        'box-sizing': 'border-box',
+        width: '24px',
+        height: '24px',
+        margin: 0,
+        padding: 0,
+        border: 0,
+        'border-radius': '50%',
+        background: 'var(--ezco-mde-accent)',
+        color: 'var(--ezco-mde-accent-fg)',
+        cursor: 'pointer',
+        transition: 'background-color 120ms ease-out, color 120ms ease-out',
+    },
+    '.ezco-mde-comment-send > svg': {
+        display: 'block',
+    },
+    '.ezco-mde-comment-send:hover': {
+        background: 'color-mix(in srgb, var(--ezco-mde-accent) 86%, var(--ezco-mde-accent-fg))',
+    },
+    '.ezco-mde-comment-send:focus-visible': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '2px',
+    },
+    '.ezco-mde-comment-send:disabled': {
+        background: 'transparent',
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        cursor: 'default',
     },
     // Floating (the default, or a column or panel with no room): over the
     // note, the comment being looked at by its text, pointing at it; the
@@ -4663,7 +4722,9 @@ export const styleModule: StyleModule = new StyleModule({
     // Under an open thread, the reply field (study 01's): the reader's disc
     // and a field reading "Reply…". Pressed, it stays as it is, where it
     // is, and takes the caret (m5 comments-3): what is typed is written in
-    // the field, which grows with it, and Reply stands under it. No
+    // the field, which grows with it, and Reply (the composer's icon
+    // button) stands inside the field at its bottom right (mission 10,
+    // item 2: a reply of one line leaves the field one line tall). No
     // Cancel: Escape puts it away. A grid, so the disc keeps its place by
     // the field's first line whatever grows under it.
     '.ezco-mde-comment-reply': {
@@ -4695,16 +4756,37 @@ export const styleModule: StyleModule = new StyleModule({
         cursor: 'text',
         transition: 'border-color 120ms ease-out',
     },
-    '.ezco-mde-comment-reply > .ezco-mde-comment-reply-field:hover, .ezco-mde-comment-reply > .ezco-mde-comment-reply-field:focus-visible, .ezco-mde-comment-reply > .ezco-mde-comment-reply-field:focus-within': {
-        'border-color': 'color-mix(in srgb, var(--ezco-mde-accent) 70%, transparent)',
-        outline: 'none',
+    // Pointed at, the resting field's hairline darkens (it is a button:
+    // this says it can be pressed); holding the keyboard's focus it takes
+    // the chrome's ring, as any button. Written in, it keeps its plain
+    // hairline: no coloured border (mission 10, item 2), the caret shows
+    // where the writing is.
+    '.ezco-mde-comment-reply > button.ezco-mde-comment-reply-field:hover': {
+        'border-color': 'color-mix(in srgb, var(--ezco-mde-fg) 32%, var(--ezco-mde-context-menu-border))',
+    },
+    '.ezco-mde-comment-reply > button.ezco-mde-comment-reply-field:focus-visible': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '1px',
     },
     // Written in: the composer is the field's text, its placeholder the
     // field's "Reply…" in the same type and place; what is typed is the
-    // note's type a size down, the field growing to a few lines.
+    // note's type a size down, the field growing to a few lines. A row:
+    // the text, then the button on the last line, 1px inside the
+    // hairline all round (the field's 26px line holds its 24px box).
     '.ezco-mde-comment-reply-field.is-composing': {
+        display: 'flex',
+        'align-items': 'flex-end',
+        gap: '4px',
+        'padding-right': '1px',
         color: 'var(--ezco-mde-fg)',
         '--ezco-mde-text-base': '14px',
+    },
+    '.ezco-mde-comment-reply-field.is-composing > .ezco-mde-comment-input': {
+        flex: '1 1 auto',
+        'min-width': 0,
+    },
+    '.ezco-mde-comment-reply-field.is-composing > .ezco-mde-comment-send': {
+        'margin-bottom': '1px',
     },
     // The field is the composer's frame: no hairline or ring of its own.
     '.ezco-mde-comment-reply-field .ezco-mde-comment-input, .ezco-mde-comment-reply-field .ezco-mde-comment-input:focus-within': {
@@ -4726,9 +4808,6 @@ export const styleModule: StyleModule = new StyleModule({
         'font-size': '12.5px',
         'line-height': '26px',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
-    },
-    '.ezco-mde-comment-reply > .ezco-mde-comment-reply-actions': {
-        'grid-column': 2,
     },
     // A reply to a reply: the same field, in that reply's own thread.
     '.ezco-mde-comment-thread > .ezco-mde-comment-reply.is-nested': {

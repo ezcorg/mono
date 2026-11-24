@@ -34,10 +34,13 @@
  *
  * Writing happens in a bubble: a new comment in a composer over the note
  * by the end of the text it is about, whatever the layout; a reply in its
- * field; an edit in the bubble itself, which keeps its shape and takes the
- * accent while it is written in. What is typed is a draft, kept in this
- * browser until posted; nothing has to be asked for. (Open as file is
- * offered nowhere for now, m5 comments-3; `openCommentAsNote` stays.)
+ * field; an edit in the bubble itself, which keeps its shape. Each is a
+ * field and one icon button (comment-composer.ts; no Cancel, and no
+ * coloured outline while it is written in: the caret says where the
+ * writing is). What is typed is a draft, kept in this browser until
+ * posted or given up (Backspace in the empty field); nothing has to be
+ * asked for. (Open as file is offered nowhere for now, m5 comments-3;
+ * `openCommentAsNote` stays.)
  */
 import { Extension, type AnyExtension, type Editor } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
@@ -288,8 +291,8 @@ function chevron(items: () => ContextMenuEntry[], holder: { menu: (() => void) |
 }
 
 /** A bubble's foot holding `controls` in its row: where a comment's
- *  reactions and count stand, a composer's Cancel and its one filled
- *  button stand too, so the bubble is whole. */
+ *  reactions and count stand, an edit's Save stands too (at the row's
+ *  end), and a deletion's question, so the bubble is whole. */
 function footWith(...controls: Node[]): HTMLElement {
     const foot = el('div', 'ezco-mde-comment-foot')
     const row = el('div', 'ezco-mde-comment-foot-actions')
@@ -299,18 +302,23 @@ function footWith(...controls: Node[]): HTMLElement {
 }
 
 /**
- * The composer for a new comment as a bubble of its own: who is writing
- * over the field, and the composer's buttons in the bubble's foot. (No
- * menu: its one entry, Open as file, is gone, m5 comments-3.)
+ * The composer for a new comment as a bubble of its own, in one row
+ * (mission 10, item 2): the writer's disc in a column of its own at the
+ * field's top left, the field, and the composer's one button at the
+ * field's bottom right. No head: the maintainer asked for it to go ("at
+ * most, include the current author's icon (not their full name, or @)"),
+ * so who writes is the disc alone, as in the reply field. No foot either:
+ * Cancel is gone (Escape, or Backspace in the empty field), and the
+ * button stands beside the text, so a comment of one line is a card of
+ * one line. (No menu: its one entry, Open as file, is gone, m5
+ * comments-3.)
  */
 function composerBlock(composer: Composer, author: string): HTMLElement {
     const box = el('div', 'ezco-mde-comment-message is-composer')
     const bubble = el('div', 'ezco-mde-comment-bubble is-editing')
-    const head = el('div', 'ezco-mde-comment-head')
-    head.append(el('span', 'ezco-mde-comment-author', `@${author}`))
     const content = el('div', 'ezco-mde-comment-content is-editing')
     content.append(composer.field)
-    bubble.append(head, content, footWith(composer.actions))
+    bubble.append(avatar(author), content, composer.post)
     box.append(bubble)
     return box
 }
@@ -319,19 +327,20 @@ function composerBlock(composer: Composer, author: string): HTMLElement {
  * The reply field (study 01's): the reader's disc and a field that reads
  * "Reply…". Pressed, it stays where it is, as it is, and takes the caret:
  * the composer is written in the field itself, which grows with what is
- * typed, and Reply stands under it (no Cancel: Escape puts it away, its
- * draft kept). Under a comment's thread, and in a reply's own thread for a
- * reply to it. It says whom it answers by where it stands.
+ * typed, and Reply (the composer's icon button) stands inside it, at its
+ * bottom right, so a reply of one line keeps the field one line tall (no
+ * Cancel: Escape puts it away, its draft kept; Backspace in the empty
+ * field puts it away with nothing kept). Under a comment's thread, and in
+ * a reply's own thread for a reply to it. It says whom it answers by
+ * where it stands.
  */
 function replyField(author: string, composer: Composer | null, onPress: () => void, nested: boolean): HTMLElement {
     const foot = el('div', nested ? 'ezco-mde-comment-reply is-nested' : 'ezco-mde-comment-reply')
     foot.append(avatar(author))
     if (composer) {
         const field = el('div', 'ezco-mde-comment-reply-field is-composing')
-        field.append(composer.field)
-        const actions = el('div', 'ezco-mde-comment-reply-actions')
-        actions.append(composer.actions)
-        foot.append(field, actions)
+        field.append(composer.field, composer.post)
+        foot.append(field)
     } else foot.append(control('Reply…', onPress, 'ezco-mde-comment-reply-field', 'Reply (in the editor’s own syntax)'))
     return foot
 }
@@ -746,10 +755,12 @@ class Card {
             if (!depth && author && !deleted) box.append(replyField(author, replying ? this.replying!.composer : null, () => this.reply(c), false))
         }
 
-        // In the foot instead: the composer's buttons while the text is
-        // edited, or a deletion asked about.
+        // In the foot instead: the composer's button (Save) while the
+        // text is edited, or a deletion asked about. Under the text, not
+        // beside it as in a new comment's composer: a column for it would
+        // narrow the text and wrap it anew as the edit starts.
         if (editing) {
-            bubble.append(footWith(this.editing!.composer.actions))
+            bubble.append(footWith(this.editing!.composer.post))
         } else if (this.confirming === c.id) {
             const foot = footWith(
                 el('span', 'ezco-mde-comment-question', 'Delete this comment?'),
@@ -914,6 +925,14 @@ class Card {
             this.threads.set(c.id, true)
             this.render()
         }
+        // Put away: the field back as it was and holding the focus (Escape
+        // again closes the card).
+        const putAway = () => {
+            this.stopReplying()
+            this.render()
+            const field = this.dom.querySelector<HTMLElement>(c.id === this.id ? ':scope .ezco-mde-comment-reply:not(.is-nested) > .ezco-mde-comment-reply-field' : `.ezco-mde-comment-message[data-comment="${CSS.escape(c.id)}"] > .ezco-mde-comment-bubble .is-reply`)
+            ;(field ?? this.dom).focus({ preventScroll: true })
+        }
         const composer = new Composer({
             editor,
             extensions: this.margin.composerExtensions(),
@@ -921,19 +940,19 @@ class Card {
             // reply's own): a reply is not always to the thread's author.
             placeholder: 'Reply…',
             submitLabel: 'Reply',
-            cancel: false,
             initial: readDraft(draft) ?? '',
             onChange: (markdown) => writeDraft(draft, markdown),
             onSubmit: (body) => {
                 if (editor.commands.replyToComment(c.id, body)) posted()
             },
-            // Escape: put away for now, the draft kept, the field back as it
-            // was and holding the focus (Escape again closes the card).
-            onCancel: () => {
-                this.stopReplying()
-                this.render()
-                const field = this.dom.querySelector<HTMLElement>(c.id === this.id ? ':scope .ezco-mde-comment-reply:not(.is-nested) > .ezco-mde-comment-reply-field' : `.ezco-mde-comment-message[data-comment="${CSS.escape(c.id)}"] > .ezco-mde-comment-bubble .is-reply`)
-                ;(field ?? this.dom).focus({ preventScroll: true })
+            // Escape: put away for now, the draft kept.
+            onCancel: putAway,
+            // Backspace or Delete in the empty field: put away, and no
+            // draft kept (an emptied field has none already; said again so
+            // the two never part).
+            onDiscard: () => {
+                clearDraft(draft)
+                putAway()
             },
         })
         this.replying = { id: c.id, composer, watch: null }
@@ -965,7 +984,10 @@ class Card {
     }
 
     /** Edit a comment where it is: its text gives way to a composer, in the
-     *  same bubble. */
+     *  same bubble. Escape leaves the edit (there is no Cancel), the text
+     *  as it was. No `onDiscard`: Backspace in an emptied edit must never
+     *  delete the comment (that is the menu's Delete, which asks first),
+     *  so there it does nothing, and Save is disabled until there is text. */
     private edit(c: CommentInfo) {
         this.lookAt()
         this.stopEditing()
@@ -977,6 +999,7 @@ class Card {
             extensions: this.margin.composerExtensions(),
             placeholder: 'Comment…',
             submitLabel: 'Save',
+            submitIcon: 'check',
             initial: c.body,
             onSubmit: (body) => {
                 if (editor.commands.editComment(c.id, body)) {
@@ -1037,11 +1060,27 @@ function summary(c: CommentInfo): unknown {
     return [c.ref.source, c.ref.line, c.ref.text, c.body, c.resolved, c.target.orphaned, c.reactions.map((r) => [r.by, r.emoji]), c.replies.map(summary)]
 }
 
-/** The composer for a new comment: a bubble by the end of the text it is
- *  about, who is writing over it. What is typed is kept until posted. */
+/**
+ * The composer for a new comment: a bubble by the end of the text it is
+ * about, the writer's disc beside its field. What is typed is kept until
+ * posted or given up.
+ *
+ * Its ways out (mission 10, item 2; there is no Cancel):
+ *
+ * - posted (⌘/Ctrl+Enter, the button): the comment is made, nothing kept;
+ * - Escape: closed, what was typed kept as a draft (its dashed tag in the
+ *   line brings it back); nothing typed, nothing kept;
+ * - Backspace or Delete in the empty field: closed and the draft given
+ *   up, so no tag stays and nothing comes back;
+ * - a press anywhere else: closed as by Escape, but the focus is left to
+ *   the press. Until item 2 a press elsewhere did nothing and the
+ *   composer stood until its Cancel was pressed; with Cancel gone a
+ *   pointer had no way to put it down.
+ */
 class NewComment {
     readonly dom: HTMLElement
     private readonly composer: Composer
+    private readonly stopListening: () => void
     constructor(margin: Margin, author: string) {
         const { editor } = margin
         this.dom = el('article', 'ezco-mde-comment-card is-draft is-active')
@@ -1068,16 +1107,52 @@ class NewComment {
                 // away, and typing goes on.
                 editor.commands.focus()
             },
+            // Back to the note either way: its selection is still the
+            // words the comment was to be about.
             onCancel: () => {
                 editor.commands.cancelComment()
                 editor.commands.focus()
             },
+            onDiscard: () => {
+                clearNewDraft(editor)
+                editor.commands.cancelComment()
+                editor.commands.focus()
+            },
+            // Floating over the note: Tab stays between the field and
+            // the button (what follows the card in the page is not the
+            // writer's next stop, and may be nothing at all).
+            cycle: true,
         })
         const inside = el('div', 'ezco-mde-comment-inside')
         inside.append(composerBlock(this.composer, author))
         this.dom.append(inside)
         if (readDraft(key)) keepDraftAnchor(editor, ranges()[0] ?? null)
         this.composer.focus()
+
+        // A press elsewhere closes the composer. What was typed is a
+        // draft already (`onChange`), so with text nothing more is done
+        // than closing; with none the draft is cleared, so no tag stays.
+        // Not elsewhere: the card itself; the draft's own tag (its press
+        // brings the composer to the front, comment-gutter.ts); and the
+        // chrome's popovers (ui/popover.ts appends each to the body: the
+        // composer's own `:emoji:`, `/` and link menus are among them).
+        // On `mousedown` in the capture phase, as the popovers close
+        // (before the note places the press's caret, so the transaction
+        // cannot write an old selection over it), and listened for only
+        // after this turn: the press that opened the composer (the
+        // selection menu's Comment) is not the one that closes it.
+        const page = editor.view.dom.ownerDocument
+        const outside = (event: MouseEvent) => {
+            const target = event.target instanceof Element ? event.target : null
+            if (!target || this.dom.contains(target) || target.closest('.ezco-mde-comment-tag[data-kind="draft"], [data-tippy-root]')) return
+            if (!this.composer.value().trim()) clearNewDraft(editor)
+            editor.commands.cancelComment()
+        }
+        const soon = setTimeout(() => page.addEventListener('mousedown', outside, true), 0)
+        this.stopListening = () => {
+            clearTimeout(soon)
+            page.removeEventListener('mousedown', outside, true)
+        }
     }
 
     focus() {
@@ -1085,6 +1160,7 @@ class NewComment {
     }
 
     destroy() {
+        this.stopListening()
         this.composer.destroy()
         this.dom.remove()
     }
