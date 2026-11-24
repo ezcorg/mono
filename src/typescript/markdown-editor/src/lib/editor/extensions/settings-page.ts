@@ -42,6 +42,7 @@ import { THEME_CHOICES } from '../ui/app-menu'
 import { MENU_ICONS } from '../ui/icons'
 import { dismissPopoversWithin } from '../ui/popover'
 import { segmented, type Segmented } from '../ui/segmented'
+import { chromeRange, rangeFill } from '../ui/range'
 
 // ==============================================================================
 // The table: sections, cards, rows
@@ -576,12 +577,14 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
             range.addEventListener('input', () => {
                 number.textContent = range.value
             })
+            chromeRange(range)
             range.addEventListener('change', () => write(spec.path, Number(range.value)))
             wrap.append(el('span', 'ezco-mde-slider-end', control.low), range, el('span', 'ezco-mde-slider-end', control.high), number)
             end.appendChild(wrap)
             sync = () => {
                 if (document.activeElement === range) return
                 range.value = String(value())
+                rangeFill(range)
                 number.textContent = String(value())
             }
         } else if (control.kind === 'text') {

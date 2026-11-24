@@ -1676,15 +1676,25 @@ export const styleModule: StyleModule = new StyleModule({
         height: '14px',
         fill: 'currentColor',
     },
+    // The two sliders take what room the tips and the pad leave, so the
+    // panel is one row at a note's width (a 700px window too) and wraps
+    // only where each would be under 120px (m10's reader: the pad alone
+    // on a second line).
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-range': {
-        display: 'inline-flex',
+        display: 'flex',
         'align-items': 'center',
         gap: '8px',
+        flex: '1 1 120px',
+        'min-width': 0,
     },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-range input': {
-        width: '96px',
-        margin: '0',
-        'accent-color': 'var(--ezco-mde-accent)',
+        flex: '1 1 0',
+        width: 'auto',
+        'min-width': '40px',
+        'max-width': '120px',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tips, .ezco-mde .ezco-mde-body .ezco-mde-doodle-pad-wrap': {
+        flex: 'none',
     },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-range output': {
         'min-width': '4ch',
@@ -1708,6 +1718,23 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pad-tip': {
         fill: 'var(--ezco-mde-context-menu-item-color-muted)',
+    },
+    // Holding no tip yet: a dashed edge and a faint stroke say it is to
+    // be drawn in.
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pad[data-empty]': {
+        'border-style': 'dashed',
+        'border-color': 'color-mix(in srgb, var(--ezco-mde-fg) 30%, transparent)',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pad-hint': {
+        display: 'none',
+        fill: 'none',
+        stroke: 'color-mix(in srgb, var(--ezco-mde-fg) 28%, transparent)',
+        'stroke-width': '0.1',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+    },
+    '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pad[data-empty] > .ezco-mde-doodle-pad-hint': {
+        display: 'inline',
     },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pad-line': {
         fill: 'none',
@@ -2205,6 +2232,65 @@ export const styleModule: StyleModule = new StyleModule({
         outline: 'none',
     },
     // ─────────────────────────────────────────────────────────────
+    // A slider (ui/range.ts): a thin neutral track, the accent filling it
+    // up to the thumb, a round white thumb with a hairline; one look in
+    // the doodle's brush and on the settings page, whatever the engine's
+    // own. The fill ends at `--ezco-mde-range-at` (set from the value) in
+    // Chromium and WebKit; Firefox has its own progress part.
+    // ─────────────────────────────────────────────────────────────
+    '.ezco-mde-range': {
+        '-webkit-appearance': 'none',
+        appearance: 'none',
+        height: '16px',
+        margin: '0',
+        padding: '0',
+        background: 'transparent',
+        cursor: 'pointer',
+        outline: 'none',
+        '--ezco-mde-range-track': 'color-mix(in srgb, var(--ezco-mde-context-menu-color) 18%, transparent)',
+    },
+    '.ezco-mde-range::-webkit-slider-runnable-track': {
+        height: '4px',
+        'border-radius': '2px',
+        background: 'linear-gradient(to right, var(--ezco-mde-accent) var(--ezco-mde-range-at, 0%), var(--ezco-mde-range-track) var(--ezco-mde-range-at, 0%))',
+    },
+    '.ezco-mde-range::-webkit-slider-thumb': {
+        '-webkit-appearance': 'none',
+        'box-sizing': 'border-box',
+        width: '14px',
+        height: '14px',
+        // Centred on the 4px track.
+        'margin-top': '-5px',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '50%',
+        background: 'var(--ezco-mde-accent-fg)',
+        'box-shadow': '0 1px 2px color-mix(in srgb, var(--ezco-mde-context-menu-color) 24%, transparent)',
+    },
+    '.ezco-mde-range::-moz-range-track': {
+        height: '4px',
+        'border-radius': '2px',
+        background: 'var(--ezco-mde-range-track)',
+    },
+    '.ezco-mde-range::-moz-range-progress': {
+        height: '4px',
+        'border-radius': '2px',
+        background: 'var(--ezco-mde-accent)',
+    },
+    '.ezco-mde-range::-moz-range-thumb': {
+        'box-sizing': 'border-box',
+        width: '14px',
+        height: '14px',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '50%',
+        background: 'var(--ezco-mde-accent-fg)',
+        'box-shadow': '0 1px 2px color-mix(in srgb, var(--ezco-mde-context-menu-color) 24%, transparent)',
+    },
+    '.ezco-mde-range:focus-visible': {
+        outline: '2px solid var(--ezco-mde-accent)',
+        'outline-offset': '2px',
+        'border-radius': '4px',
+    },
+    // ─────────────────────────────────────────────────────────────
     // A segmented control (ui/segmented.ts): a track, a button per
     // choice, the chosen one raised. One look in the menu and on the
     // settings page.
@@ -2631,10 +2717,6 @@ export const styleModule: StyleModule = new StyleModule({
         flex: '0 1 140px',
         width: '140px',
         'min-width': '48px',
-        margin: '0',
-        'accent-color': 'var(--ezco-mde-accent)',
-        outline: 'none',
-        'border-radius': '4px',
     },
     '.ezco-mde-slider-value': {
         'min-width': '3ch',

@@ -490,6 +490,51 @@ describe('A doodle framed as a drawing', () => {
         expect(dots.map((d) => d.height)).toEqual(dots.map((d) => d.width))
     })
 
+    it('lays the brush’s panel out in one row at a 700px window’s width: two sliders of one look, and a pad that says it is to be drawn in', async () => {
+        const svg = emptyDoodle()
+        const NOTE = `Sketch:\n\n\`\`\`doodle ${SKETCH}\n${svg}\`\`\``
+        // (A note's column in a 700px window is some 615px.)
+        const { editor, container } = await openVault({ 'plan.md': NOTE, [SKETCH]: svg }, { size: { width: 620, height: 700, scroll: true } })
+        await waitFor(() => !!sheetOf(container) && read(editor), 5000)
+        await userEvent.click(tools(container).querySelector<HTMLElement>('.ezco-mde-doodle-brush-button')!)
+        const panel = container.querySelector<HTMLElement>('.ezco-mde-doodle-brush')!
+        await waitFor(() => !panel.hidden && !!panel.querySelector('.ezco-mde-doodle-tip'), 2000)
+        // One row: every part's middle on one line, none wrapped under.
+        const parts = [...panel.children].map((part) => part.getBoundingClientRect())
+        expect(parts.length).toBe(4)
+        const middles = parts.map((r) => Math.round(r.top + r.height / 2))
+        expect(Math.max(...middles) - Math.min(...middles)).toBeLessThanOrEqual(1)
+        expect(parts.at(-1)!.right).toBeLessThanOrEqual(panel.getBoundingClientRect().right)
+        // Both sliders the chrome's: the fill ends where the value is.
+        const [size, opacity] = [...panel.querySelectorAll<HTMLInputElement>('input[type="range"]')]
+        for (const input of [size, opacity]) {
+            expect(input.classList.contains('ezco-mde-range')).toBe(true)
+            expect(getComputedStyle(input).appearance).toBe('none')
+            expect(input.getBoundingClientRect().width).toBeGreaterThanOrEqual(40)
+        }
+        expect(parseFloat(size.style.getPropertyValue('--ezco-mde-range-at'))).toBeCloseTo((5 / 63) * 100, 1)
+        expect(opacity.style.getPropertyValue('--ezco-mde-range-at')).toBe('100.00%')
+        // The pad, empty: a dashed edge and a faint stroke in it; drawn
+        // in, they go and the tip is shown.
+        const pad = panel.querySelector<SVGSVGElement>('.ezco-mde-doodle-pad')!
+        const hint = pad.querySelector<SVGPathElement>('.ezco-mde-doodle-pad-hint')!
+        expect(pad.hasAttribute('data-empty')).toBe(true)
+        expect(getComputedStyle(pad).borderTopStyle).toBe('dashed')
+        expect(getComputedStyle(hint).display).not.toBe('none')
+        const r = pad.getBoundingClientRect()
+        const pen = (type: string, x: number, y: number) => pad.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 5, pointerType: 'mouse', button: 0, buttons: 1, clientX: r.left + r.width * x, clientY: r.top + r.height * y }))
+        pen('pointerdown', 0.2, 0.2)
+        expect(pad.hasAttribute('data-empty')).toBe(false)
+        pen('pointermove', 0.8, 0.3)
+        pen('pointermove', 0.5, 0.8)
+        pen('pointerup', 0.5, 0.8)
+        await waitFor(() => !!pad.querySelector('.ezco-mde-doodle-pad-tip')!.getAttribute('d'), 2000)
+        expect(pad.hasAttribute('data-empty')).toBe(false)
+        expect(getComputedStyle(pad).borderTopStyle).toBe('solid')
+        expect(getComputedStyle(hint).display).toBe('none')
+        await settingsOf(editor)!.unset('doodle.customTip')
+    })
+
     it('reaches every tool by Tab, in the row’s order, each with a ring; Enter and Space act', async () => {
         const svg = emptyDoodle()
         const NOTE = `Sketch:\n\n\`\`\`doodle ${SKETCH}\n${svg}\`\`\``

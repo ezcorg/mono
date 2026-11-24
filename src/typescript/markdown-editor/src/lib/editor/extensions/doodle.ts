@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { PENCIL_ICON, PLUS_ICON, UNDO_ICON } from '../ui/icons'
+import { chromeRange, rangeFill } from '../ui/range'
 
 /**
  * Doodles in the note: a ```` ```doodle attachments/plan-doodle-x1y2z.svg ````
@@ -636,6 +637,8 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
         input.setAttribute('aria-label', label)
         const value = document.createElement('output')
         input.addEventListener('input', () => set(Number(input.value)))
+        // The chrome's slider: a thin track, the accent up to the thumb.
+        chromeRange(input)
         wrap.append(name, input, value)
         return { wrap, input, value }
     }
@@ -655,7 +658,13 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
     padShape.setAttribute('class', 'ezco-mde-doodle-pad-tip')
     const padLine = document.createElementNS(SVG_NS, 'path')
     padLine.setAttribute('class', 'ezco-mde-doodle-pad-line')
-    pad.append(padShape, padLine)
+    // While it holds no tip, the pad says what it is for: a faint stroke
+    // (and a dashed edge, styles.ts), gone at the first stroke drawn in it.
+    const padHint = document.createElementNS(SVG_NS, 'path')
+    padHint.setAttribute('class', 'ezco-mde-doodle-pad-hint')
+    padHint.setAttribute('d', 'M-0.72 0.34C-0.5-0.5-0.2-0.62-0.06-0.2S0.12 0.62 0.36 0.3 0.52-0.32 0.74-0.4')
+    pad.append(padHint, padShape, padLine)
+    pad.toggleAttribute('data-empty', !custom)
     const padLabel = document.createElement('span')
     padLabel.className = 'ezco-mde-doodle-pad-label'
     padLabel.textContent = 'Draw a tip'
@@ -740,6 +749,7 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
             }
         }
         padShape.setAttribute('d', custom?.d ?? '')
+        pad.toggleAttribute('data-empty', !custom)
         markChosen()
     }
     const showPanel = (show: boolean) => {
@@ -763,8 +773,10 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
         for (const b of widthButtons) b.setAttribute('aria-checked', String(Number(b.dataset.width) === brush.size))
         for (const [name, b] of tipButtons) b.setAttribute('aria-checked', String(name === brush.tip))
         sizeRange.input.value = String(brush.size)
+        rangeFill(sizeRange.input)
         sizeRange.value.textContent = String(brush.size)
         opacityRange.input.value = String(Math.round(brush.opacity * 100))
+        rangeFill(opacityRange.input)
         opacityRange.value.textContent = `${Math.round(brush.opacity * 100)}%`
         if (brush.ink) pending.dataset.ink = brush.ink
         else delete pending.dataset.ink
@@ -950,6 +962,7 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
         const p = padAt(event)
         if (!p) return
         padPoints = [p]
+        pad.removeAttribute('data-empty')
         try {
             pad.setPointerCapture?.(event.pointerId)
         } catch {
@@ -971,6 +984,8 @@ export function mountDoodle(box: HTMLElement, host: DoodleHost): MountedDoodle {
         const tip = customTip(padPoints)
         padPoints = null
         padLine.removeAttribute('d')
+        // A stroke that made no tip (a dot) leaves the pad as it was.
+        pad.toggleAttribute('data-empty', !tip && !custom)
         if (!tip) return
         custom = tip
         host.prefs?.remember({ customTip: tip.d })
