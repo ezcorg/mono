@@ -55,14 +55,16 @@ afterEach(async () => {
     }
 })
 
-async function open(options: { width?: number; height?: number; tabs?: string[]; side?: boolean } = {}) {
-    const vault = await Vault.open(memoryVfs(FILES), { watch: false })
+async function open(options: { width?: number; height?: number; tabs?: string[]; side?: boolean; host?: 'side'; made?: (element: HTMLElement) => void; vault?: Vault } = {}) {
+    const vault = options.vault ?? (await Vault.open(memoryVfs(FILES), { watch: false }))
     const element = document.createElement('div')
     Object.assign(element.style, { width: `${options.width ?? 1200}px`, height: `${options.height ?? 600}px` })
     document.body.appendChild(element)
+    options.made?.(element)
     const workspace = createWorkspace({
         element,
         open: 'a.md',
+        tabsPlacement: options.host,
         editor: () => ({ fs: { fs: vault.fs, autoSave: true }, links: { resolver: vault.links, index: vault.links }, search: vault.search, files: vault.files, sidebar: {}, fileTree: {} }),
     })
     made.push({ workspace, element, vault })
@@ -112,13 +114,17 @@ const middle = (element: Element): [number, number] => {
 
 describe('Tabs in the side panel: the list', () => {
     it('with `side` the bar keeps the field alone and the panel lists every tab, 28px a row, the shown one selected', async () => {
-        const { pane } = await open({ side: false })
+        // (Wide enough that the row has room to spare: the note is centred
+        // in it, and the panel is not.)
+        const { pane } = await open({ side: false, width: 1600 })
         // The default: the strip, and no list.
         expect(stripTabs(pane).length).toBe(2)
         expect(stripAdd(pane).length).toBe(1)
         expect(section(pane)).toBeNull()
         expect(tabsPlacement(pane.editor)).toBe('top')
         const noteBefore = pane.editor.view.dom.getBoundingClientRect().left
+        // (With the tabs in the bar the panel is centred with the note.)
+        expect(rail(pane).getBoundingClientRect().left).toBeGreaterThan(pane.element.getBoundingClientRect().left + 20)
 
         await toSide(pane)
         expect(tabsPlacement(pane.editor)).toBe('side')
@@ -194,7 +200,7 @@ describe('Tabs in the side panel: the list', () => {
     })
 
     it('a note’s tab and a code file’s: the list stands in one place', async () => {
-        const { pane } = await open({ tabs: ['code.ts'] })
+        const { pane } = await open({ tabs: ['code.ts'], width: 1600 })
         expect(names(pane)).toEqual(['a.md', 'code.ts'])
         const code = section(pane)!.getBoundingClientRect()
         expect(code.left).toBe(pane.element.getBoundingClientRect().left)
@@ -542,6 +548,54 @@ describe('Tabs in the side panel: the setting', () => {
         await settings.set('layout.tabs', 'top')
         await waitFor(() => section(pane) === null && stripTabs(pane).length === 2, 5000)
         await waitFor(() => section(second) === null, 5000)
+    })
+
+    it('a host’s copy of the choice: the window opens with its tabs in the panel, never in the bar first; the host is told of a change', async () => {
+        // The choice in the files, from a window before this one.
+        const first = await open({ tabs: [] })
+        const settings = settingsOf(first.pane.editor)!
+        await waitFor(() => settings.writing === 0 && settings.get('layout.tabs') === 'side', 3000)
+        first.workspace.destroy()
+        first.element.remove()
+        made = []
+
+        // Every frame from the workspace's making on: the strip's tabs and
+        // "+" drawn in a bar (one tab: its × and "+" are what would show).
+        let strips = 0
+        let frames = 0
+        let watching = true
+        const { pane, workspace } = await open({
+            tabs: [],
+            side: false,
+            host: 'side',
+            // (The same vault: its files hold the choice.)
+            vault: first.vault,
+            made: (element) => {
+                const sample = () => {
+                    if (!watching) return
+                    frames++
+                    strips += [...element.querySelectorAll('.cm-toolbar-tab, .cm-toolbar-tab-close')].filter(drawn).length
+                    requestAnimationFrame(sample)
+                }
+                requestAnimationFrame(sample)
+            },
+        })
+        await waitFor(() => drawn(section(pane)) && rows(pane).length === 1, 5000)
+        await waitFor(() => settingsOf(pane.editor)!.get('layout.tabs') === 'side', 5000)
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        watching = false
+        expect(frames).toBeGreaterThan(3)
+        expect(strips).toBe(0)
+        expect(workspace.tabsPlacement()).toBe('side')
+
+        const said: string[] = []
+        workspace.subscribe((event) => {
+            if (event.type === 'tabs') said.push(event.placement)
+        })
+        workspace.setTabsPlacement('top')
+        workspace.setTabsPlacement('top')
+        workspace.setTabsPlacement('side')
+        expect(said).toEqual(['top', 'side'])
     })
 
     it('the palette’s command writes it, and names the other place after', async () => {

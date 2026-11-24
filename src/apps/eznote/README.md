@@ -174,6 +174,7 @@ hand-off (`D1-*-after.png`). `--read-only` turns off what writes
 | Doodle (```` ```doodle file.svg ````) | yes | checked (sheet and tools) |
 | Code blocks, language servers, stand-in files, tabs of fences | yes | the TypeScript server starts on a fence's first focus |
 | Outline, file tree (⌘⇧E), the side panel and the button that hides it (at the tab bar's start; ⌘⌥B) | yes | checked |
+| Tabs in the side panel (`layout.tabs: side`; the palette's "Show tabs in side panel") | yes | the library's; nothing for the host to do. The window's first pane keeps its room for the title bar's controls (`--ezco-mde-head-inset-start`) |
 | Backlinks under the note (⌘⇧L) | yes | the vault's link index; checked |
 | Settings (the field's `settings` mode, `.settings/` files) | yes | checked |
 | The reader's style sheet (`editor.css`, the setting "The note › Css") | yes | a setting; nothing for the host to do |

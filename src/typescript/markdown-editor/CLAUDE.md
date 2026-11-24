@@ -132,6 +132,18 @@ demo. So, for any change that shows:
   panel is a drawer over the note, the pane's own state
   (`.is-peek`, never written). `sidePanelShown(editor)` is what a control
   says; `toggleSidePanel` is what it runs.
+- A workspace's tabs are in each pane's bar or, with `layout.tabs: side`,
+  a list at the top of each pane's side panel (m10 item 4,
+  `workspace/side-tabs.ts`; README "Tabs in the side panel"): 28px rows
+  of the file tree's family, the shown tab filled as the tree's open
+  file, one slot at the row's end for the dot or the ×, "New tab" pinned
+  under the list, no heading. The bar then draws the field alone
+  (`EditorTabs.tabs()` answers none). Tabs are never out of reach: a
+  pane whose panel is not drawn beside the note (hidden, under 720px, no
+  rail) keeps its strip, so "in effect" is per pane
+  (`.ezco-mde-pane.is-side-tabs`) and the wish one for the workspace.
+  `tabsPlacement(editor)` is what a control says, `setTabsPlacement` what
+  it runs (`ui/tabs-placement.ts`; `null`/false outside a workspace).
 - No panel draws a heading (m8 C4: "Remove the title elements from every
   panel"): the outline, the file tree, the backlinks, the history and the
   comments are named by `aria-label` only, and a panel's controls are its
@@ -1145,3 +1157,22 @@ demo. So, for any change that shows:
   once `ready`.
 - Scenarios across two shares settle on the notes' text, not `settled`:
   the two documents' change counts differ.
+- The side list of tabs (`workspace/side-tabs.ts`) is one element per
+  pane, moved into the shown tab's rail at each switch (every tab has an
+  editor and a rail of its own): a scroller taken out of the page forgets
+  its scroll, so `moveTo` puts it back, and a tab closing takes its body
+  out, so the workspace takes the list out first (`side.leave`). While a
+  new tab's editor mounts, the list stays in the rail of the tab before,
+  which is `visibility: hidden` by then: the section is `visibility:
+  visible`, or it would blink at every new tab. The workspace keeps the
+  wish (`placement`) itself: a new tab's copy of the settings says the
+  default until its files are read. A pane's first view can be made
+  before its list is (`pane.editor` asked while the list is built), so
+  the strip looks the pane's list up at each draw, never once.
+- While the list is in effect the rail has `margin-inline-end: auto` and
+  the row's `::after` `margin-inline-start: auto`: the two share the
+  spare room the row's centring shared, so the rail is at the pane's
+  start edge and the note where it was. Take one away and the other
+  takes all of it (the note moves). A pointer's drag of a row is tested
+  with `commands.pointerHold(points)` and `pointerRelease()`
+  (vitest.config.ts): the button left down, for a key or a look mid-drag.

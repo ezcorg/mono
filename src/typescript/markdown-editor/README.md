@@ -40,7 +40,9 @@ its first tab; in a single editor, left of the field), by ⌘⌥B
 (`keys.sidePanel`), and by the window's menu; the button stands outside the
 panel, in one place in both states. The wish is a setting,
 `layout.sidePanel`, one for every tab and pane, kept for this device. Hidden,
-the note keeps its column where there is room for both. A pane under 720px
+the note keeps its column where there is room for both. In a workspace the
+panel can hold the pane's tabs too (`layout.tabs: side`: "Tabs in the side
+panel", below). A pane under 720px
 wide draws no panel at rest: there the same button and key open it **over
 the note** as a drawer (Escape, a press on the note, or choosing a section
 or a file closes it), and that is the pane's own state, never written to
@@ -877,8 +879,9 @@ const workspace = createWorkspace({
   properties in one container and never moved in the DOM, so a split or
   a resize draws nothing in them again.
 - Closing a pane's last tab closes the pane (its neighbour takes the
-  room); the last pane keeps an empty tab instead. Tabs are not reordered
-  by drag (TODO; `TabGroup.move` is there).
+  room); the last pane keeps an empty tab instead. The strip's tabs are
+  not reordered by drag (TODO); the list in the side panel is (below),
+  and the strip follows its order (`TabGroup.move`).
 - `keys.nextPane` (⌥⌘O / Ctrl+Alt+O) and `keys.previousPane` (⌥⇧⌘O)
   move the focus to the next pane and the one before, round the end, into
   its shown file where its caret was (an empty tab: its field).
@@ -924,6 +927,66 @@ const workspace = createWorkspace({
 - The demo shows a workspace under `?tabs` (the header's "tabs and
   splits" link), its title bar the top panes' heads; eznote's window is
   one.
+
+### Tabs in the side panel
+
+The setting `layout.tabs` says where a workspace's tabs are: `top` (the
+default), the strip in each pane's bar, or `side`, a list at the top of
+each pane's side panel (what browsers call vertical tabs). It is one
+choice for the whole workspace and applies at once, without a reload:
+from the settings file, the palette ("Show tabs in side panel", "Show
+tabs in top bar"), `workspace.setTabsPlacement('side')`, or
+`setTabsPlacement(editor, 'side')` for a control that holds an editor and
+not its workspace (the window's menu, the settings page);
+`tabsPlacement(editor)` is the wish, `null` for an editor in no
+workspace.
+
+- **The list** (`src/lib/workspace/side-tabs.ts`) is the first section of
+  the pane's side panel, above the outline, a hairline between them; no
+  heading (it is named "Tabs" for a screen reader). One 28px row a tab:
+  the file's icon, its name without its folder, and at the row's end one
+  slot that holds a dot while the tab has unsaved edits and the × on the
+  row pointed at, focused or shown (a shown tab with unsaved edits keeps
+  its dot until pointed at). Two tabs of one name show their folders
+  after it (`notes.md  work/`); a long name ends in an ellipsis, the whole
+  path in the row's tooltip; an empty tab reads "New tab". The shown tab
+  is filled, as the file tree fills the open file. "New tab" is the last
+  row, pinned under the list.
+- **A press** shows a tab and puts the focus in its note; the × or the
+  middle button closes it. The list is one element for the pane, moved
+  to the shown tab's panel with its scroll, so the row pressed does not
+  move.
+- **Many tabs**: the section is at most 40% of the panel's height (never
+  under five rows and "New tab" where the panel has that much); past
+  that the rows scroll inside it, an end with rows beyond it fading, and
+  the shown tab is brought into view when it changes. It stays at the
+  panel's top while a long outline or file tree scrolls under it.
+- **Order**: drag a row (after 4px a line shows where it will land;
+  Escape cancels), or Alt+↑ / Alt+↓ on the focused row. Not built:
+  dragging a tab to another pane's list, and reordering by touch.
+- **Keys**: the list is one Tab stop (the shown tab's row); ↑ and ↓ move
+  the focus through the rows and on to "New tab", Home and End go to the
+  first and last tab; Enter or Space shows the focused tab (the focus to
+  its note); Delete or Backspace closes it, the focus staying in the list
+  on the row that took its place. `keys.newTab`, `closeTab`, `nextTab`
+  and `previousTab` work as with the strip.
+- **The bar** then draws no tabs and no "+": the side panel's button and
+  the shown tab's field, which is the file's name at rest and the same
+  palette when pressed. The field begins where the panel ends, so the
+  list it opens hangs over the note, not over the tabs.
+- **The panel's place**: while it lists the tabs the panel stands at the
+  pane's start edge, as a window's sidebar does, and the note keeps its
+  column (with the tabs in the bar the panel is centred with the note).
+  So the list is in one place whichever tab is shown, a file shown as
+  code included.
+- **Where there is no panel beside the note**, the pane's tabs are in its
+  bar as with `top`: the reader hid the side panel (`layout.sidePanel`),
+  the pane is under 720px wide (a split's panes often are), or the host's
+  editors have no side panel at all (neither `sidebar` nor `fileTree`).
+  Tabs are never out of reach. A narrow pane's drawer lists the tabs too
+  while it is open; choosing one closes it.
+- **Splits**: each pane lists its own tabs in its own panel; nothing is
+  shared between panes.
 
 ## The test surface
 

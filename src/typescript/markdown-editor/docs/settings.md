@@ -295,7 +295,13 @@ menu, the page and the files all write the same three.
   is a drawer over the note, opened by the same three and never written
   here.
 - `layout.tabs` (`top`): a pane's tabs in the bar over the note, or
-  `side`, as a list in the side panel.
+  `side`, as a list at the top of the pane's side panel (README, "Tabs
+  in the side panel"). One choice for a workspace, applied at once; the
+  palette's "Show tabs in side panel" / "Show tabs in top bar" write it
+  (`setTabsPlacement(editor, where)` for a host's control). It is the
+  wish: a pane whose side panel is hidden (`layout.sidePanel`), or that
+  is under 720px, keeps its tabs in its bar. A single editor has no tabs
+  and ignores it.
 - `keys.settings` (`Mod-,`) opens the settings page.
 
 ## Files (`files`)

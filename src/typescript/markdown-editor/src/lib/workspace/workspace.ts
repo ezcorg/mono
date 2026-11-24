@@ -76,6 +76,13 @@ export interface WorkspaceOptions {
      *  `--ezco-mde-head-inset-end`. `plain` (the default): a bar of tabs
      *  over each pane. */
     chrome?: 'plain' | 'window'
+    /** Where to draw the tabs until the settings are read (the reader's
+     *  choice is `layout.tabs`, in the vault's files, known a moment after
+     *  the first editor is made): a host that keeps its own copy of the
+     *  last choice (as of its theme, from the `tabs` event) gives it here,
+     *  and the window opens as it was left instead of moving its tabs
+     *  once the files answer. `top` without it. */
+    tabsPlacement?: TabsPlacement
 }
 
 export type WorkspaceEvent =
@@ -86,6 +93,10 @@ export type WorkspaceEvent =
     | { type: 'editor'; pane: WorkspacePane; editor: MarkdownEditor }
     /** A pane shows another tab's editor (`pane.editor` changed). */
     | { type: 'show'; pane: WorkspacePane; editor: MarkdownEditor }
+    /** The tabs were asked into the bar or the side panel (`layout.tabs`
+     *  read, or changed): a host keeps a copy for its next launch
+     *  (`WorkspaceOptions.tabsPlacement`). */
+    | { type: 'tabs'; placement: TabsPlacement }
 
 /**
  * The settings, for a host of a workspace (mission 10, item 1: the theme
@@ -850,8 +861,16 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
     // itself: the value of whichever copy last *changed*, never a copy
     // that is merely behind.
 
-    /** The wish, as last heard. */
-    let placement: TabsPlacement = 'top'
+    /** The wish, as last heard (until the settings are read, the host's
+     *  copy of it, if it keeps one). */
+    let placement: TabsPlacement = options.tabsPlacement === 'side' ? 'side' : 'top'
+    /** The wish changed: every pane drawn so, the host told. */
+    const place = (where: TabsPlacement) => {
+        if (where === placement) return
+        placement = where
+        refreshSides()
+        say({ type: 'tabs', placement })
+    }
     /** What each editor's settings said when last asked (once read). */
     const placementSaid = new WeakMap<MarkdownEditor, TabsPlacement>()
 
@@ -887,23 +906,22 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         tab.path === SETTINGS_TAB ? { glyph: COG_ICON, color: '' } : tab.path ? getFileIcon(tab.path) : { glyph: DEFAULT_FILE_ICON, color: '' }
 
     function makeSide(pane: WorkspacePane, shown: () => TabView | null): PaneSide {
-        let effective = false
+        /** Whether the list is in effect; null until the pane's first
+         *  tab is mounted and its side panel can be asked. */
+        let effective: boolean | null = null
+        /** Until then, what to expect: the wish, in a pane wide enough for
+         *  a side panel. The bar is drawn from this at the window's first
+         *  frame, so a window left with its tabs in the panel opens so
+         *  (`WorkspaceOptions.tabsPlacement`), with no strip first. */
+        const expected = () => placement === 'side' && pane.element.getBoundingClientRect().width > 720
+        const said = () => effective ?? expected()
         /** The shown tab's editor is not mounted yet: asked again once it is. */
         let waiting: MarkdownEditor | null = null
-        const list = createSideTabs({
-            tabs: pane.tabs,
-            icon: tabIcon,
-            // The shown tab pressed again: the focus into its note alone.
-            show: (id) => (pane.tabs.active()?.id === id ? focusInto(pane) : pane.tabs.activate(id)),
-            close: (id) => void closeTab(id, pane),
-            add: () => newTab(pane),
-            newTabKey: () => keyLabel(keyOf(pane, 'keys.newTab')),
-        })
         const set = (now: boolean) => {
-            if (now === effective) return
+            const before = said()
             effective = now
             pane.element.classList.toggle('is-side-tabs', now)
-            for (const changed of [...stripsOf(pane)]) changed()
+            if (now !== before) for (const changed of [...stripsOf(pane)]) changed()
         }
         const refresh = () => {
             if (destroyed || !sides.has(pane)) return
@@ -919,6 +937,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             // the rail of the tab before, still drawn: styles.ts) and the
             // bar as it was, so nothing blinks.
             if (!(view.editor as unknown as { isInitialized?: boolean }).isInitialized) {
+                pane.element.classList.toggle('is-side-tabs', said())
                 if (waiting !== view.editor) {
                     waiting = view.editor
                     void whenMounted(view.editor).then(() => {
@@ -932,9 +951,16 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             list.moveTo(rail)
             set(!!rail && sidePanelBeside(view.editor))
         }
+        // The pane's entry before its list: making the list asks for the
+        // new-tab key, which is read from the pane's editor, which makes
+        // the pane's first view, whose toolbar asks at once whether to
+        // draw a strip.
+        let list!: SideTabs
         const side: PaneSide = {
-            list,
-            inEffect: () => effective,
+            get list() {
+                return list
+            },
+            inEffect: said,
             refresh,
             leave(view) {
                 if (view.body.contains(list.element)) list.moveTo(null)
@@ -944,6 +970,15 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             },
         }
         sides.set(pane, side)
+        list = createSideTabs({
+            tabs: pane.tabs,
+            icon: tabIcon,
+            // The shown tab pressed again: the focus into its note alone.
+            show: (id) => (pane.tabs.active()?.id === id ? focusInto(pane) : pane.tabs.activate(id)),
+            close: (id) => void closeTab(id, pane),
+            add: () => newTab(pane),
+            newTabKey: () => keyLabel(keyOf(pane, 'keys.newTab')),
+        })
         return side
     }
 
@@ -975,9 +1010,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             // word that changed.
             if (before === undefined ? heard : said === before) return
             heard = true
-            if (said === placement) return
-            placement = said
-            refreshSides()
+            place(said)
         }
         void settings.ready.then(() => {
             read = true
@@ -992,18 +1025,13 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
     function setTabsPlacement(where: TabsPlacement) {
         if (destroyed) return
         const settings = settingsOf(current().editor)
-        if (where !== placement) {
-            placement = where
-            refreshSides()
-        }
+        place(where)
         // Written through the focused pane's editor; the other copies say
         // the same as they hear of it. Refused (a settings file that does
         // not parse: the settings say so in the field), the wish is what
         // the files still say.
         void settings?.set('layout.tabs', where).catch(() => {
-            if (destroyed) return
-            placement = settings.get('layout.tabs') === 'side' ? 'side' : 'top'
-            refreshSides()
+            if (!destroyed) place(settings.get('layout.tabs') === 'side' ? 'side' : 'top')
         })
     }
 

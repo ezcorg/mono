@@ -227,6 +227,13 @@ export function createSideTabs(host: SideTabsHost): SideTabs {
         if (list.lastElementChild !== line) list.append(line)
         // A row moved in the page loses the focus it held: given back.
         if (focused && focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true })
+        // (Only while the list is in the page: the key is read from the
+        // pane's editor, and asking for it makes the pane's first editor.)
+        if (element.isConnected) retitle()
+    }
+
+    /** "New tab"'s tooltip, with the key that does the same. */
+    function retitle() {
         const key = host.newTabKey()
         const title = `New tab${key ? ` (${key})` : ''}`
         if (add.title !== title) add.title = title
@@ -448,6 +455,7 @@ export function createSideTabs(host: SideTabsHost): SideTabs {
             rail.prepend(element)
             list.scrollTop = top
             markEdges()
+            retitle()
             if (pendingFocus !== null) {
                 const after = ordered()
                 after[Math.min(pendingFocus, after.length - 1)]?.focus()
