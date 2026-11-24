@@ -60,7 +60,12 @@
     "short": "demo defaults",
     "title": "The demo’s defaults",
     "words": "“<code>markdown-editor</code> demo: peer support, and tabs and splits should be enabled by default. (?peer can still be a place to see multiple editors at once).”",
-    "subjects": {}
+    "subjects": {
+      "plain": "The plain URL",
+      "peer": "?peer: several editors side by side",
+      "notabs": "?notabs&nopeer: the page as it was"
+    },
+    "built": "<b>Built.</b> The plain URL is the workspace (tabs and splits) with sharing on: the palette has “Share this note…” and “Open a peer pane”. <code>?peer</code> is still several editors side by side. <code>?notabs</code> gives the single editor, <code>?nopeer</code> no sharing; both together, the page as it was. (The faint line over the first heading is the id a shared note is given in its front matter.)"
   },
   {
     "id": 6,
