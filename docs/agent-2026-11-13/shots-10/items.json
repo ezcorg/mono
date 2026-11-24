@@ -49,7 +49,11 @@
     "short": "side tabs",
     "title": "Tabs in the side panel",
     "words": "“Add horizontal tabs support (as a configurable setting), moving <code>markdown-editor</code> tabs from the top panel to a section within the side panel.”",
-    "subjects": {}
+    "subjects": {
+      "tabs": "The tabs: in the top bar (unchanged), and in the side panel",
+      "eznote": "eznote’s title row with the list"
+    },
+    "built": "<b>Built, behind a setting</b> (<code>layout.tabs</code>: <code>top</code>, the default, or <code>side</code>; in the menu, on the settings page and in the palette). With <code>side</code>, each pane’s side panel begins with a list of that pane’s tabs: icon, name, the unsaved dot or the × at the row’s end, “New tab” as the last row; reorder by drag or Alt+↑/↓; the bar keeps only the shown tab’s name. With the side panel hidden or the pane narrow, the tabs are back in the bar."
   },
   {
     "id": 5,
