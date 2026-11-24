@@ -466,6 +466,27 @@ describe('Tabs in the side panel: the order', () => {
 })
 
 describe('Tabs in the side panel: the keys', () => {
+    it('a held Delete or Backspace closes one tab, not tab after tab (host review m118, 9)', async () => {
+        const { pane } = await open({ tabs: ['b.md', 'c.md', 'work/notes.md'] })
+        const before = paths(pane).join()
+        // The key's own repeats, as a held key sends them: nothing closes.
+        for (const key of ['Delete', 'Backspace']) {
+            rows(pane)[1].focus()
+            for (let i = 0; i < 3; i++) document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, repeat: true, bubbles: true, cancelable: true }))
+            await frames(4)
+            expect(paths(pane).join(), `a repeating ${key}`).toBe(before)
+        }
+        // The press itself closes the one tab; the repeats after it, on the
+        // row that took its place, close no more.
+        rows(pane)[1].focus()
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }))
+        await waitFor(() => paths(pane).length === 3, 3000)
+        await waitFor(() => document.activeElement === rows(pane)[1], 3000)
+        for (let i = 0; i < 3; i++) document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', repeat: true, bubbles: true, cancelable: true }))
+        await frames(6)
+        expect(paths(pane).length).toBe(3)
+    })
+
     it('one Tab stop; arrows, Home and End move the focus; Enter shows; Delete closes and keeps the focus in the list', async () => {
         const { pane } = await open({ tabs: ['b.md', 'c.md', 'work/notes.md'] })
         // One stop: the shown tab's row.

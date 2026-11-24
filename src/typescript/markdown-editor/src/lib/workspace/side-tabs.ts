@@ -335,6 +335,10 @@ export function createSideTabs(host: SideTabsHost): SideTabs {
             host.show(id)
         } else if ((event.key === 'Delete' || event.key === 'Backspace') && id !== undefined) {
             take()
+            // One press, one tab: the key's own repeats (a held key) close
+            // nothing, or the focus moving to the next row would close
+            // tab after tab (host review m118, 9).
+            if (event.repeat) return
             keepingFocus(at, () => host.close(id))
         }
     })
