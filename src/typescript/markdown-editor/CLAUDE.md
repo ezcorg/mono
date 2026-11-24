@@ -146,9 +146,15 @@ demo. So, for any change that shows:
 - A workspace's tabs are in each pane's bar or, with `layout.tabs: side`,
   a list at the top of each pane's side panel (m10 item 4,
   `workspace/side-tabs.ts`; README "Tabs in the side panel"): 28px rows
-  of the file tree's family, the shown tab filled as the tree's open
-  file, one slot at the row's end for the dot or the ×, "New tab" pinned
-  under the list, no heading. The bar then draws the field alone
+  of the file tree's family, one slot at the row's end for the dot or the
+  ×, "New tab" pinned under the list, no heading. One strong mark in the
+  panel (the operator, m117): the shown tab is the accent's solid fill;
+  in a rail that holds the list the outline's current heading is a faint
+  tint with a 2px bar, never a second solid fill. Icons take the row's
+  ink. The panel is then a column at the pane's edge with a hairline down
+  its inner edge, and the bar's field is the note's title, its text on
+  the note's text column (`--ezco-mde-side-title-slot`, measured by the
+  workspace). The bar then draws the field alone
   (`EditorTabs.tabs()` answers none). Tabs are never out of reach: a
   pane whose panel is not drawn beside the note (hidden, under 720px, no
   rail) keeps its strip, so "in effect" is per pane

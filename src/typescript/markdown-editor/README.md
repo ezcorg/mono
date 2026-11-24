@@ -965,22 +965,30 @@ workspace.
 - **The list** (`src/lib/workspace/side-tabs.ts`) is the first section of
   the pane's side panel, above the outline, a hairline between them; no
   heading (it is named "Tabs" for a screen reader). One 28px row a tab:
-  the file's icon, its name without its folder, and at the row's end one
-  slot that holds a dot while the tab has unsaved edits and the × on the
-  row pointed at, focused or shown (a shown tab with unsaved edits keeps
-  its dot until pointed at). Two tabs of one name show their folders
-  after it (`notes.md  work/`); a long name ends in an ellipsis, the whole
-  path in the row's tooltip; an empty tab reads "New tab". The shown tab
-  is filled, as the file tree fills the open file. "New tab" is the last
-  row, pinned under the list.
+  the file's icon in the row's ink (no colour of its own), its name
+  without its folder, and at the row's end one slot that holds a dot
+  while the tab has unsaved edits and the × on the row pointed at,
+  focused or shown (a shown tab with unsaved edits keeps its dot until
+  pointed at). Names are the ink at 82%; two tabs of one name show their
+  folders after it in the muted ink (`notes.md  work/`); a long name ends
+  in an ellipsis, the whole path in the row's tooltip; an empty tab reads
+  "Untitled". "New tab" is the last row, pinned under the list.
+- **One strong mark.** The shown tab is the accent's solid fill, its
+  name in the accent's foreground, a weight up. Under the list the
+  outline's current heading is the quiet one: a faint tint of the accent
+  with a 2px bar at its start, its words in the ink (with the tabs in
+  the bar it keeps its solid fill). The file tree's open file is not
+  changed.
 - **A press** shows a tab and puts the focus in its note; the × or the
   middle button closes it. The list is one element for the pane, moved
   to the shown tab's panel with its scroll, so the row pressed does not
   move.
 - **Many tabs**: the section is at most 40% of the panel's height (never
   under five rows and "New tab" where the panel has that much); past
-  that the rows scroll inside it, an end with rows beyond it fading, and
-  the shown tab is brought into view when it changes. It stays at the
+  that the rows scroll inside it, an end with rows beyond it fading (and
+  a thin scroll thumb while the pointer is over the list), and the shown
+  tab is brought into view when the list is first drawn and when it
+  changes. It stays at the
   panel's top while a long outline or file tree scrolls under it.
 - **Order**: drag a row (after 4px a line shows where it will land;
   Escape cancels), or Alt+↑ / Alt+↓ on the focused row. Not built:
@@ -991,15 +999,19 @@ workspace.
   its note); Delete or Backspace closes it, the focus staying in the list
   on the row that took its place. `keys.newTab`, `closeTab`, `nextTab`
   and `previousTab` work as with the strip.
-- **The bar** then draws no tabs and no "+": the side panel's button and
-  the shown tab's field, which is the file's name at rest and the same
-  palette when pressed. The field begins where the panel ends, so the
-  list it opens hangs over the note, not over the tabs.
-- **The panel's place**: while it lists the tabs the panel stands at the
-  pane's start edge, as a window's sidebar does, and the note keeps its
-  column (with the tabs in the bar the panel is centred with the note).
-  So the list is in one place whichever tab is shown, a file shown as
-  code included.
+- **The bar** then draws no tabs and no "+": the side panel's button
+  (on the rows' icons' centre line where the bar begins at the pane's
+  edge) and the shown tab's field, which is the note's title at rest, in
+  the muted ink, and the same palette when pressed. Its text starts on
+  the note's text column at any width (beside a file shown as code,
+  where the panel ends), so the list it opens hangs over the note, not
+  over the tabs.
+- **The panel's place**: while it lists the tabs the panel is a column
+  at the pane's start edge, as a window's sidebar is: a hairline down
+  its inner edge for the body's whole height, its rows inset 8px on both
+  sides. The note keeps its column (with the tabs in the bar the panel
+  is centred with the note). So the list is in one place whichever tab
+  is shown, a file shown as code included.
 - **Where there is no panel beside the note**, the pane's tabs are in its
   bar as with `top`: the reader hid the side panel (`layout.sidePanel`),
   the pane is under 720px wide (a split's panes often are), or the host's

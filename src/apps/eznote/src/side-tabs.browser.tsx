@@ -106,6 +106,7 @@ describe("eznote's window with the tabs in the side panel", () => {
       const list = pane.querySelector<HTMLElement>(".ezco-mde-side-tabs")!.getBoundingClientRect();
       // The button after the room kept at the row's start, over the panel.
       expect(toggle.left).toBeGreaterThanOrEqual(edge.left + start + 8 - 0.5);
+      expect(toggle.left - (edge.left + start)).toBeLessThanOrEqual(12.5);
       expect(toggle.right).toBeLessThanOrEqual(list.right);
       // The list at the window's edge, under the bar.
       expect(list.left).toBe(edge.left);
@@ -113,7 +114,21 @@ describe("eznote's window with the tabs in the side panel", () => {
       // The name begins where the panel ends, whatever the room at the
       // start, and ends before the room kept at the row's end.
       expect(field.left).toBeGreaterThanOrEqual(list.right);
-      expect(field.left - list.right).toBeLessThanOrEqual(8);
+      // It is the note's title: its text on the note's text column.
+      const column = () => {
+        const note = pane.querySelector<HTMLElement>(".ezco-mde-pane-body:not([hidden]) .ezco-mde-body")!;
+        return note.getBoundingClientRect().left + parseFloat(getComputedStyle(note).paddingLeft);
+      };
+      const title = () => {
+        const input = bar(pane)!.querySelector<HTMLElement>(".cm-toolbar-input")!;
+        return input.getBoundingClientRect().left + parseFloat(getComputedStyle(input).paddingLeft);
+      };
+      await until(() => Math.abs(title() - column()) <= 1, 5000);
+      // Where the row keeps no room at its start (Linux), the button's
+      // glyph is on the rows' icons' centre line; after the lights' room
+      // (macOS) it cannot be, and stands clear of it.
+      const icon = pane.querySelector<HTMLElement>(".ezco-mde-side-tabs-row .ezco-mde-side-tabs-icon")!.getBoundingClientRect();
+      if (!mac) expect(Math.abs((toggle.left + toggle.right) / 2 - (icon.left + icon.right) / 2)).toBeLessThanOrEqual(0.5);
       expect(field.right).toBeLessThanOrEqual(edge.right - end);
       // On the button's line (the two centred within a pixel and a half).
       expect(Math.abs((toggle.top + toggle.bottom) / 2 - (field.top + field.bottom) / 2)).toBeLessThanOrEqual(2.5);
