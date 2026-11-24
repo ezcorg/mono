@@ -270,6 +270,28 @@ describe('The side panel in a workspace', () => {
         await waitFor(() => !railOf(second).classList.contains('is-collapsed'), 5000)
     })
 
+    it('leaves Escape to what is open in the note under an open drawer: the slash menu first, then the drawer (host review m118, 8)', async () => {
+        const { element, pane } = await workspaceOf(700)
+        const editor = pane.editor
+        const rail = railOf(editor)
+        // Opened by the key from the note: the focus stays in the note.
+        editor.commands.focus('end')
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        await sidePanelKey()
+        await waitFor(() => shown(rail) && rail.classList.contains('is-peek'), 2000)
+        expect(editor.view.hasFocus()).toBe(true)
+        // A slash menu opened in the note: Escape is the menu's.
+        await userEvent.keyboard('{Enter}/')
+        await waitFor(() => !!document.querySelector('.ezco-mde-slash-menu'), 3000)
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !document.querySelector('.ezco-mde-slash-menu'), 3000)
+        expect(rail.classList.contains('is-peek')).toBe(true)
+        // Nothing else open: Escape from the note closes the drawer.
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !shown(rail), 2000)
+        expect(toggleOf(element)!.getAttribute('aria-pressed')).toBe('false')
+    })
+
     for (const width of [700, 480]) {
         it(`opens over the note as a drawer in a ${width}px pane, and keeps the wish as it was`, async () => {
             const { element, pane } = await workspaceOf(width)
@@ -303,11 +325,21 @@ describe('The side panel in a workspace', () => {
             expect(settings.get('layout.sidePanel')).toBe(true)
             expect(settings.chosen('layout.sidePanel')).toBeUndefined()
 
-            // Escape closes it and gives the focus back to the button.
+            // Escape closes it; the focus stays where it was (a press on
+            // the button takes none from the note).
+            const before = document.activeElement
+            await userEvent.keyboard('{Escape}')
+            await waitFor(() => !shown(rail), 2000)
+            expect(document.activeElement).toBe(before)
+            expect(toggle.getAttribute('aria-pressed')).toBe('false')
+            // Opened from the keyboard, the focus on the button: Escape
+            // closes it and the focus is still the button's.
+            toggle.focus()
+            await userEvent.keyboard('{Enter}')
+            await waitFor(() => shown(rail), 2000)
             await userEvent.keyboard('{Escape}')
             await waitFor(() => !shown(rail), 2000)
             expect(document.activeElement).toBe(toggle)
-            expect(toggle.getAttribute('aria-pressed')).toBe('false')
 
             // Open again: a press on the note closes it.
             await userEvent.click(toggle)

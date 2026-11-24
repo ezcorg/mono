@@ -29,6 +29,7 @@ import { glyph, labelled } from '../ui/dom'
 import { SIDE_PANEL_ICON } from '../ui/icons'
 import { placeAtChromeStart } from '../ui/chrome-end'
 import { observeResize, resolveMount, scrollerOf } from '../ui/layout'
+import { hasPopoverWithin } from '../ui/popover'
 import { keyFor, keyLabel, keysPlugin, matchesKey } from '../keys'
 import { settingsOf } from '../settings'
 
@@ -406,11 +407,28 @@ function setPeek(editor: Editor, rail: HTMLElement, open: boolean): void {
         storage.apply()
         toggle?.focus()
     }
+    // Escape closes the drawer when the drawer or its button has the
+    // focus, and from the note (a drawer opened by its key leaves the
+    // focus there) only when nothing of the note's is open to take it:
+    // a slash menu, a link field or a menu is closed by its own Escape
+    // first, and a comment being written keeps its own (the focus is in
+    // its field, not the note's). Captured, because the note's keymaps
+    // mark every Escape handled whether or not they used it, so "not
+    // handled" cannot be read on the way out (host review m118, 8).
     const onKey = (event: KeyboardEvent) => {
-        if (event.key !== 'Escape' || event.defaultPrevented) return
+        if (event.key !== 'Escape') return
+        const active = document.activeElement
+        const mine = !!active && (rail.contains(active) || active === toggles.get(editor))
+        if (!mine) {
+            const note = editor.view.dom
+            // (The focus on nothing counts as the note's: a press on the
+            // button takes no focus.)
+            if (active && active !== document.body && !note.contains(active)) return
+            if (hasPopoverWithin(note.closest('.ezco-mde-pane-body') ?? note.parentElement ?? note)) return
+        }
         event.preventDefault()
         event.stopPropagation()
-        close(true)
+        close(mine)
     }
     const onPress = (event: Event) => {
         const target = event.target as Element | null

@@ -100,6 +100,17 @@ const livePopovers = new Set<{ instance: Instance; reference: Element; close: ()
  * in the editor) must not stay drawn over the next one, where a press on
  * them would edit the note hidden.
  */
+/** Whether a popover hangs from something inside `root` right now (a
+ *  slash menu, a link field, a menu): what an Escape there belongs to
+ *  before it is anything else's. */
+export function hasPopoverWithin(root: Node): boolean {
+    for (const live of livePopovers) {
+        if (live.instance.state.isDestroyed || !live.instance.state.isShown) continue
+        if (root.contains(live.reference)) return true
+    }
+    return false
+}
+
 export function dismissPopoversWithin(root: Node): void {
     for (const live of [...livePopovers]) {
         if (live.instance.state.isDestroyed || !live.instance.state.isShown) continue
