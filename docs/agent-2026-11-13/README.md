@@ -54,6 +54,47 @@ finding went, then "Unfinished" and questions 16 to 22. Screenshots:
 | `youtube`: the plugin | landed: the plugin, its critique's fixes, the last host review's (m73), the live run in Chromium on the real site with the real model, in the default mode | [youtube.md](youtube.md) |
 | `provided`: capabilities an application registers | landed: the daemon and client side (reviewed), witmproxy's two interfaces, the second client, the critique's fixes, the last host review's (m73) | [provided.md](provided.md) |
 
+## Mission 10 (2026-11-24): the maintainer looked at the editor
+
+He ran the release builds and read mission 9's design page. His
+verdict on the proposals and on the panes branch: "none of the pane
+before/afters look compelling at all. They're all pretty bland and
+ugly." So **`agent/panes-2026-11-18` is not taken** (not merged, not
+continued, nothing of its system carried over; "An offer beside the
+branch" below is history), and question 33 is answered: no. By "the
+overview" he meant the outline: nothing to do. What he asked for
+instead is six things, mostly in his own words, all in
+`src/typescript/markdown-editor` and `src/apps/eznote`. Each is seen
+first as a picture: **`/work/handoff/shots-10/index.html`** is the
+contact sheet, every item's before and after side by side (it opens
+from a file URL or any static server; the capture scripts and the
+sheet's generator are in `docs/agent-2026-11-13/shots-10/`).
+
+Builders are Claude Fable 5.2 (operator message m113: Fable, or Opus
+at its highest effort; no model spend, the ledger stays closed at
+159.92); the lead designed items 1, 3 and 4 and built item 3. Rows are
+added as items land.
+
+| # | what | commit | how to try it | state |
+|---|---|---|---|---|
+| 0 | **The settings the items share**, declared before the code that reads them, so items built side by side meet in one contract: `appearance.theme` (`auto`, `light`, `dark`), `layout.sidePanel` (on), `layout.tabs` (`top`, `side`), `keys.sidePanel` (`Mod-Alt-b`), `keys.settings` (`Mod-,`). | `2e58eeac` | `docs/settings.md`, "Appearance and layout"; the toolbar's settings mode (`settings/` in the field) lists them | landed |
+| 3 | **Hiding the side panel.** *Today* it was a 22px chevron inside the panel's top corner, drawn only while the pointer was over the panel and standing over the outline's first row; folded, a faint chevron at the note's corner; under 720px, no control at all (`3-sidepanel-*-before.png`). *Three placements* were shot in the running demo, each control put into the live page by the capture script and wired to the editor's own command (`3-proposals.mjs`; not mock-ups, and not product code): **A** a sidebar button at the start of the tab bar, **B** a row at the panel's foot with a tab in the pane's corner when hidden, **C** a handle on the panel's edge (`3-proposal-{A,B,C}-*.png`). **A is built**: it stands in one place whether the panel is shown or hidden, covers no row of the outline, is where Safari, Notes and Finder put it, and the bar is there at every width. In a workspace it is at the start of each pane's bar, before its first tab; in a single editor, left of the field. The wish is the setting `layout.sidePanel`, one for every tab and pane; the key is `keys.sidePanel` (⌥⌘B, now a setting). A pane under 720px draws no panel at rest, as before; there the same button and key open it **over the note** as a drawer (Escape, a press on the note, or choosing a section or a file closes it), which is the pane's own state and is never written to the setting. The old chevron is gone. | `5803044a` (the candidates’ capture: `4a6cd0f4`, `3536f807`) | the demo (`pnpm dev` in `src/typescript/markdown-editor`, then `/?tabs`): the button left of the first tab; ⌥⌘B (Ctrl+Alt+B); narrow the window under 720px and press it; `CHROMIUM_BIN=… ./node_modules/.bin/vitest run src/lib/editor/extensions/rail.test.ts`; the shots: `node docs/agent-2026-11-13/shots-10/3-sidepanel.mjs --base http://127.0.0.1:5173` | landed; built by the lead; 7 tests written for it (three mutations each failed one or two: a narrow press writing the setting, the settings' changes not heard, the literal key); the 12 suites that share the surface 121 passed; eznote 3 + 21; scenarios `chrome-2` 35 of 35, `tabs` 67 of 68 (the one, `accept-ts-tabs-same-file-again`, fails 5 of 12 runs on the base too) |
+
+**Readings and decisions, item 3** (the lead's): "findable when the
+panel is hidden" is answered by a control that is not in the panel;
+"work at narrow widths" is read as *the panel can be had at narrow
+widths*, not only that the button is drawn, hence the drawer; the wish
+is one for the whole window, not one a pane (each pane has a side
+panel of its own, but "the side panel" is one thing to a reader, and
+the menu's row is the window's); the other tabs' and panes' editors are
+told of a press directly (each has settings of its own over the same
+files and heard of a write about 140ms later, measured, so two panes
+would have folded one after the other). One behaviour changed that was
+not asked: ⌘⇧E in a pane under 720px opens the files in the drawer,
+not beside the note. Not built: a focus trap in the drawer; a button
+for an editor made with `toolbar: false` (the key and the command
+only).
+
 ## Mission 9 (2026-11-18): measure the model, close the list, sketch the panes
 
 Four streams, in the brief's order: **E**, what the maintainer saw of
