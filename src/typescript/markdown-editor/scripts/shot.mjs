@@ -13,7 +13,10 @@
 // page is loaded fresh (the demo's kept window width and comments-panel
 // choice cleared) and shot once the note and its comments are in. The demo
 // shows the comments work by default; `--url 'http://127.0.0.1:5173/?nocomments'`
-// shoots it without.
+// shoots it without. The demo's plain URL is a workspace whose editors share
+// (mission 10, item 5): `editor` is the focused pane's shown tab's, and
+// `--url 'http://127.0.0.1:5173/?notabs&nopeer'` shoots the single editor
+// without sharing, the page as it was.
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'

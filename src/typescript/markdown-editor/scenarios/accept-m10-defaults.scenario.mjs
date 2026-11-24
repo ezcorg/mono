@@ -92,9 +92,10 @@ async function joinInPeer(page, link) {
     await waitFor(page, async () => (await peerText(page)).trim().length > 0, 30_000, 'the shared note to open in the peer')
 }
 
-/** `words` typed at the end of the first paragraph of the note in `scope`. */
+/** `words` typed at the end of the first line of prose of the note in
+ *  `scope` (a paragraph, or a list item's: the sharing note is a list). */
 async function typeIn(page, scope, words) {
-    await page.locator(`${scope} .ezco-mde-body:visible > p`).filter({ hasText: /\S/ }).first().click()
+    await page.locator(`${scope} .ezco-mde-body:visible :is(p, li p)`).filter({ hasText: /\S/ }).first().click()
     await drawn(page)
     await page.keyboard.press('End')
     await drawn(page)
@@ -285,6 +286,21 @@ scenarios.push({
         await typeIn(joiner, WINDOW, ` ${theirs}`)
         await t.within(host, () => host.evaluate((w) => window.editor.getText().includes(w), theirs), 20_000, 'the joiner’s words in the host’s tab')
         await t.shots('ws-live')
+
+        t.step('the joiner reloads: the share joined again in a tab of its own, live')
+        await idle(joiner)
+        await joiner.reload({ waitUntil: 'domcontentloaded' })
+        await ready(joiner, { withText: true })
+        const tabs = await t.within(joiner, async () => {
+            const all = await tabText(joiner)
+            return all.some((tab) => tab.shares === 1 && tab.live && tab.text.includes(mine)) ? all : null
+        }, 30_000, 'a tab holds the joined share again, live, with the note')
+        t.log('joiner tabs after the reload', JSON.stringify((tabs ?? []).map(({ text, ...rest }) => rest)))
+        t.expect(tabs && tabs.filter((tab) => tab.shares === 1).length === 1, 'one tab holds it')
+        const more = `More ${Math.random().toString(36).slice(2, 7)}.`
+        await typeIn(host, WINDOW, ` ${more}`)
+        await t.within(joiner, async () => (await tabText(joiner)).some((tab) => tab.text.includes(more)), 20_000, 'what the host types next reaches it')
+        await t.shot(joiner, 'joiner-reloaded')
     },
 })
 
@@ -296,8 +312,14 @@ scenarios.push({
     name: 'defaults-share-in-tabs',
     tags: ['defaults', 'tabs', 'peer', 'accept'],
     async run(t) {
-        const page = await t.side('reader', DEFAULTS)
+        // A context of the scenario's own, without the harness's reseeding
+        // on every load (`seedsAfresh`): the reload below must find the
+        // note as it was left, with the id live mode gave it.
+        const context = await t.newContext()
+        const page = await context.newPage()
         await page.setViewportSize({ width: 1400, height: 900 })
+        await page.goto(t.address(DEFAULTS), { waitUntil: 'domcontentloaded' })
+        await ready(page, { withText: true })
         await sharedWithPeerPane(t, page)
 
         t.step('the live note opened in a second pane: read-only there, with a sentence')
@@ -305,9 +327,14 @@ scenarios.push({
         await drawn(page)
         await page.keyboard.press('Control+Backslash')
         await waitFor(page, async () => (await pageOf(page)).panes === 2, 5000, 'two panes')
-        // The new pane's field is open: the note chosen in it.
+        // The new pane's field opens with its dropdown: the note chosen in it.
+        await waitFor(page, () => page.evaluate(() => {
+            const pane = document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')[1]
+            const input = pane?.querySelector('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input')
+            return !!input && document.activeElement === input && pane.querySelectorAll('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-search-results .cm-search-result').length > 0
+        }), 5000, 'the new pane’s field open')
         await typeKeys(page, 'test.md')
-        await waitFor(page, () => page.evaluate(() => [...document.querySelectorAll('.cm-search-result-label')].some((row) => row.getBoundingClientRect().height > 0 && row.textContent?.trim() === 'test.md')), 5000, 'a row for test.md')
+        await waitFor(page, () => page.evaluate(() => [...document.querySelectorAll('.ezco-mde-workspace > .ezco-mde-pane')[1].querySelectorAll('.ezco-mde-pane-head > .ezco-mde-pane-bar:not([hidden]) .cm-search-results .cm-search-result-label')].some((row) => row.textContent?.includes('test.md'))), 5000, 'a row for test.md')
         await page.keyboard.press('Enter')
         const second = await t.within(page, async () => {
             const tabs = await tabText(page)
