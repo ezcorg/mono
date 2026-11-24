@@ -110,14 +110,16 @@ scenarios.push({
         t.expect(look.card.height < 60, `one row tall (${look.card.height})`)
         await t.shot(page, 'empty')
 
-        t.step('Backspace in the empty field: closed, no tag, the caret back on the words')
+        t.step('Backspace in the empty field: closed, no tag, the caret back in the note at the words’ end')
         await page.keyboard.press('Backspace')
         await gone(page, 'Backspace closes the empty composer')
         await frames(page)
         t.eq(await draftTag(page), null, 'no draft tag in the line')
         t.eq((await keptDraft(page)).length, 0, 'nothing kept')
         await t.within(page, () => page.evaluate(() => window.editor.view.hasFocus()), 3000, 'the note holds the focus')
-        t.eq(await page.evaluate(() => [window.editor.state.selection.from, window.editor.state.selection.to]), selected, 'its selection as it was')
+        // (Not the words selected: one press more of the key would delete
+        // them. Host review m118, 1.)
+        t.eq(await page.evaluate(() => [window.editor.state.selection.from, window.editor.state.selection.to]), [selected[1], selected[1]], 'its caret at the end of the words')
         await t.shot(page, 'closed')
 
         t.step('typed, then a press elsewhere in the note: closed, the text kept as a draft')

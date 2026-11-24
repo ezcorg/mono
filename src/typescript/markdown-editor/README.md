@@ -311,11 +311,12 @@ before the edit (but for that last word). The ways out of a composer:
 |---|---|---|---|
 | ⌘/Ctrl+Enter, or the button | posts | posts | saves |
 | Escape | closes; text typed is kept as a draft | the field back at rest; draft kept | leaves the edit, the text as it was |
-| Backspace or Delete in the *empty* field | closes, the draft deleted (no tag stays) | the field back at rest, nothing kept | nothing (an edit never deletes its comment: that is the menu's Delete) |
+| Backspace or Delete in the *empty* field | closes, the draft deleted (no tag stays); the note's caret at the end of the words, not the words selected | the field back at rest, nothing kept | nothing (an edit never deletes its comment: that is the menu's Delete) |
 | a press outside | closes; text typed is kept as a draft, none typed nothing | as a press outside any open thread | as a press outside any open thread |
 
 With text in the field, Backspace and Delete edit as ever (the key that
-deletes the last character leaves the empty field open). To throw away
+deletes the last character leaves the empty field open, and held, its
+repeats do nothing more: only a press of its own gives a draft up). To throw away
 a comment already typed: select all and Backspace twice, or Escape and
 leave the draft. Tab goes from the field to the button and Shift+Tab
 back; in the new comment's composer, which floats over the note, Tab

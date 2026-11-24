@@ -28,7 +28,8 @@
  * - Backspace or Delete in an *empty* field: `onDiscard`, when the host
  *   gives one (the draft given up for good). With text in the field they
  *   edit, as ever; a composer without `onDiscard` (an edit of a posted
- *   comment) never takes them.
+ *   comment) never takes them. A press of its own only: a held key's
+ *   repeats never give a draft up.
  * - Tab goes from the field to the button and back (`cycle`: and round,
  *   for a composer that floats on its own, so the focus never falls to
  *   the page).
@@ -111,9 +112,20 @@ export class Composer {
         // up. Only then: the key that deletes the last character leaves an
         // empty field open (a second press closes it), and a field holding
         // anything at all (a space, an empty list item) is edited as ever.
+        //
+        // Never on a key that is held (host review m118, 1): the press
+        // that deletes the last character repeats into the empty field,
+        // and a repeat that gave the draft up handed the focus, and the
+        // repeats after it, to whatever the host focuses next: the note,
+        // with the commented words selected, which the next repeat
+        // deleted. A repeat in the empty field does nothing at all.
+        let held = false
+        this.field.addEventListener('keydown', (event) => {
+            held = event.repeat
+        }, true)
         const discard = ({ editor }: { editor: Editor }) => {
             if (!options.onDiscard || !editor.isEmpty) return false
-            options.onDiscard()
+            if (!held) options.onDiscard()
             return true
         }
         const keys = Extension.create({

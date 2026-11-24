@@ -2078,7 +2078,9 @@ describe('The composers (mission 10, item 2)', () => {
         expect(localStorage.getItem(`${KEPT}at`)).toBeNull()
         expect(editor.view.dom.querySelector('.ezco-mde-comment.is-draft')).toBeNull()
         await waitFor(() => editor.view.hasFocus(), 2000)
-        expect([editor.state.selection.from, editor.state.selection.to]).toEqual([selected.from, selected.to])
+        // (A caret at the words' end, not the words selected: the next
+        // press of the key would have deleted them. Host review m118, 1.)
+        expect([editor.state.selection.from, editor.state.selection.to]).toEqual([selected.to, selected.to])
         // Backspace likewise, straight away in a composer nothing was typed in.
         ;({ field } = await compose(made, 'number 5'))
         expect(field.textContent).toBe('')
@@ -2086,7 +2088,9 @@ describe('The composers (mission 10, item 2)', () => {
         await waitFor(() => !draftCard(container), 2000)
         await waitFor(() => editor.view.hasFocus(), 2000)
         expect(draftTag(container)).toBeUndefined()
-        expect([editor.state.selection.from, editor.state.selection.to]).toEqual([selected.from, selected.to])
+        expect([editor.state.selection.from, editor.state.selection.to]).toEqual([selected.to, selected.to])
+        // The words are in the note still.
+        expect(editor.state.doc.textBetween(selected.from, selected.to)).toBe('number 5')
         // Nothing comes back on a later press of the comment's key.
         ;({ field } = await compose(made, 'number 5'))
         expect(field.textContent).toBe('')
@@ -2499,5 +2503,53 @@ describe('The composers (mission 10, item 2)', () => {
         const rf = top().querySelector(':scope > .ezco-mde-comment-reply .ezco-mde-comment-reply-field.is-composing') as HTMLElement
         const rd = discOf(rf.querySelector('button') as HTMLElement)
         expect({ right: px(rf.getBoundingClientRect().right - 1 - rd.right), bottom: px(rf.getBoundingClientRect().bottom - 1 - rd.bottom) }).toEqual(inset)
+    })
+
+    // ── The host's review (operator message m118) ──
+
+    it('a held Backspace from a draft of one character empties the field and no more: the composer stays, the note keeps its words (m118, 1)', async () => {
+        const made = await open(1100, 'float')
+        const { editor, container } = made
+        const note = editor.getText()
+        const { field } = await compose(made, 'number 5')
+        // Every keydown the page is given while the key is held, and
+        // whether the browser called it a repeat.
+        const seen: boolean[] = []
+        const watch = (event: KeyboardEvent) => {
+            if (event.key === 'Backspace') seen.push(event.repeat)
+        }
+        document.addEventListener('keydown', watch, true)
+        try {
+            await userEvent.keyboard('a')
+            await waitFor(() => field.textContent === 'a', 2000)
+            // Held: the driver presses the key eight times with no release
+            // between (`{Backspace>8/}`: Playwright's `keyboard.down` on a
+            // key that is down), which the browser delivers as its own
+            // repeats, trusted keydowns with `repeat` set. The first
+            // deletes the "a"; seven more arrive in the empty field.
+            await userEvent.keyboard('{Backspace>8/}')
+            expect(seen[0]).toBe(false)
+            expect(seen.length).toBe(8)
+            expect(seen.slice(1).every((repeat) => repeat)).toBe(true)
+        } finally {
+            document.removeEventListener('keydown', watch, true)
+        }
+        await raf(4)
+        // The note is as it was (the repeats once closed the composer and
+        // went on into the note, deleting the words still selected
+        // there), and the repeats gave nothing up: the composer is open
+        // and holds the focus.
+        expect(editor.getText()).toBe(note)
+        expect(draftCard(container)).not.toBeNull()
+        expect(document.activeElement).toBe(draftField(container))
+        // A press of its own gives the draft up, as before; the note's
+        // caret is then at the words' end, so one press more deletes no
+        // selection of them.
+        const words = rangeOf(editor, 'number 5')
+        await userEvent.keyboard('{Backspace}')
+        await waitFor(() => !draftCard(container), 2000)
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        expect(editor.getText()).toBe(note)
+        expect([editor.state.selection.from, editor.state.selection.to]).toEqual([words.to, words.to])
     })
 })

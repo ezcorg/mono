@@ -1073,8 +1073,9 @@ function summary(c: CommentInfo): unknown {
  * - posted (⌘/Ctrl+Enter, the button): the comment is made, nothing kept;
  * - Escape: closed, what was typed kept as a draft (its dashed tag in the
  *   line brings it back); nothing typed, nothing kept;
- * - Backspace or Delete in the empty field: closed and the draft given
- *   up, so no tag stays and nothing comes back;
+ * - Backspace or Delete in the empty field (a press of its own, never a
+ *   held key's repeat): closed and the draft given up, so no tag stays
+ *   and nothing comes back; the note's caret at the end of the words;
  * - a press anywhere else: closed as by Escape, but the focus is left to
  *   the press. Until item 2 a press elsewhere did nothing and the
  *   composer stood until its Cancel was pressed; with Cancel gone a
@@ -1116,10 +1117,16 @@ class NewComment {
                 editor.commands.cancelComment()
                 editor.commands.focus()
             },
+            // The draft given up (Backspace or Delete in the empty field):
+            // the note takes the focus back with its caret at the end of
+            // the words, not with the words selected. The key that closed
+            // the composer is the one that deletes a selection, and one
+            // press more of it took the words out of the note (host
+            // review m118, 1).
             onDiscard: () => {
                 clearNewDraft(editor)
                 editor.commands.cancelComment()
-                editor.commands.focus()
+                editor.chain().setTextSelection(editor.state.selection.to).focus().run()
             },
             // Floating over the note: Tab stays between the field and
             // the button (what follows the card in the page is not the
