@@ -25,9 +25,10 @@
  *
  * - ⌘/Ctrl+Enter, or the button: post.
  * - Escape: `onCancel` (put away; the host decides what is kept).
- * - Backspace or Delete in an *empty* field: `onDiscard`, when the host
- *   gives one (the draft given up for good). With text in the field they
- *   edit, as ever; a composer without `onDiscard` (an edit of a posted
+ * - Backspace or Delete in an *empty* field (one empty paragraph and
+ *   nothing else: an empty bullet, task item or heading is edited as in
+ *   the note): `onDiscard`, when the host gives one (the draft given up
+ *   for good). With text in the field they edit, as ever; a composer without `onDiscard` (an edit of a posted
  *   comment) never takes them. A press of its own only: a held key's
  *   repeats never give a draft up.
  * - Tab goes from the field to the button and back (`cycle`: and round,
@@ -123,9 +124,40 @@ export class Composer {
         this.field.addEventListener('keydown', (event) => {
             held = event.repeat
         }, true)
-        const discard = ({ editor }: { editor: Editor }) => {
-            if (!options.onDiscard || !editor.isEmpty) return false
-            if (!held) options.onDiscard()
+        //
+        // "Nothing in the field" is one empty paragraph, exactly (host
+        // review m118, 2). Tiptap's `isEmpty` looks into the blocks, so an
+        // empty bullet, task item or heading, or two blank lines, counted
+        // as empty too, and the Backspace meant to take a "- " back gave
+        // the whole draft up.
+        const blank = (editor: Editor) => {
+            const { doc } = editor.state
+            const only = doc.firstChild
+            return doc.childCount === 1 && !!only && only.type.name === 'paragraph' && only.content.size === 0
+        }
+        //
+        // Blank lines alone are not nothing, but they are what taking a
+        // marker back leaves (the bullet's line and the line the editor
+        // keeps after a list), with the caret at the very start, where
+        // Backspace has nothing to take: there the key clears the lines
+        // away, so the field is empty again and the next press gives the
+        // draft up. Without this the stricter "empty" left a field of two
+        // blank lines that no Backspace could leave. (Delete likewise,
+        // from the very end.)
+        const discard = (key: 'Backspace' | 'Delete') => ({ editor }: { editor: Editor }) => {
+            if (!options.onDiscard) return false
+            if (blank(editor)) {
+                if (!held) options.onDiscard()
+                return true
+            }
+            const { doc, selection } = editor.state
+            let lines = true
+            doc.forEach((block) => {
+                if (block.type.name !== 'paragraph' || block.content.size) lines = false
+            })
+            const atEdge = selection.empty && (key === 'Backspace' ? selection.from <= 1 : selection.to >= doc.content.size - 1)
+            if (!lines || !atEdge) return false
+            editor.commands.clearContent(true)
             return true
         }
         const keys = Extension.create({
@@ -137,8 +169,8 @@ export class Composer {
                     'Mod-Enter': () => (submit(), true),
                     'Ctrl-Enter': () => (submit(), true),
                     Escape: () => (options.onCancel(), true),
-                    Backspace: discard,
-                    Delete: discard,
+                    Backspace: discard('Backspace'),
+                    Delete: discard('Delete'),
                 }
             },
             addProseMirrorPlugins() {

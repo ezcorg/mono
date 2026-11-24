@@ -2552,4 +2552,75 @@ describe('The composers (mission 10, item 2)', () => {
         expect(editor.getText()).toBe(note)
         expect([editor.state.selection.from, editor.state.selection.to]).toEqual([words.to, words.to])
     })
+
+    /** The shapes a field can be in with no text in it that are not "an
+     *  empty field": what is typed to get there, and what the field then
+     *  holds (a selector for its first block). */
+    const BLANK_SHAPES: [string, string, string][] = [
+        // (A marker becomes its block once a character follows it: the
+        // character typed and taken back leaves the empty item.)
+        ['an empty bullet', '- a{Backspace}', 'ul:not([data-type="taskList"]) > li'],
+        ['an empty task item', '- [[ ] a{Backspace}', 'li[data-type="taskItem"]'],
+        ['an empty heading', '# ', 'h1'],
+        ['two blank paragraphs', '{Enter}', 'p + p'],
+    ]
+    /** Whether a composer's text is one empty paragraph: an empty field. */
+    const isBlank = (text: HTMLElement | null) => !!text && text.children.length === 1 && text.firstElementChild!.tagName === 'P' && text.textContent === ''
+
+    it('Backspace in a new comment’s field that holds an empty bullet, task, heading or two blank lines edits the field and gives nothing up (m118, 2)', async () => {
+        const made = await open(1100, 'float')
+        const { container } = made
+        for (const [name, typed, shape] of BLANK_SHAPES) {
+            const { field } = await compose(made, 'number 5')
+            await userEvent.keyboard(typed)
+            await waitFor(() => !!field.querySelector(shape) && field.textContent === '', 2000)
+            // Backspace takes the marker (or the second line) away, as in
+            // the note: the composer stays, the focus in its field.
+            await userEvent.keyboard('{Backspace}')
+            await waitFor(() => !field.isConnected || !field.querySelector(shape), 2000)
+            await raf(2)
+            expect(draftCard(container), name).not.toBeNull()
+            expect(document.activeElement, name).toBe(draftField(container))
+            // Press by press down to one empty paragraph (what a marker
+            // taken back leaves is blank lines, which the key clears from
+            // the field's start): never closed on the way, and the field
+            // is left by Backspace in the end.
+            for (let i = 0; i < 6 && !isBlank(draftField(container)); i++) {
+                await userEvent.keyboard('{Backspace}')
+                await raf(2)
+                expect(draftCard(container), name).not.toBeNull()
+            }
+            expect(isBlank(draftField(container)), name).toBe(true)
+            await userEvent.keyboard('{Backspace}')
+            await waitFor(() => !draftCard(container), 2000)
+        }
+    })
+
+    it('the same in a reply’s field: only a field of one empty paragraph is put back by Backspace (m118, 2)', async () => {
+        const { container, comments } = await open(900, 'float')
+        const first = idOf(comments, 'First.')
+        markOfIn(container, first).click()
+        await waitFor(() => !!card(container, first), 2000)
+        const message = () => messageOf(card(container, first), first)
+        for (const [name, typed, shape] of BLANK_SHAPES) {
+            await userEvent.click(tool(message(), 'Reply…'))
+            await waitFor(() => document.activeElement === composerIn(message()), 2000)
+            await userEvent.keyboard(typed)
+            await waitFor(() => !!composerIn(message())?.querySelector(shape) && composerIn(message())!.textContent === '', 2000)
+            await userEvent.keyboard('{Backspace}')
+            await waitFor(() => !composerIn(message()) || !composerIn(message())!.querySelector(shape), 2000)
+            await raf(2)
+            expect(composerIn(message()), name).not.toBeNull()
+            expect(document.activeElement, name).toBe(composerIn(message()))
+            for (let i = 0; i < 6 && !isBlank(composerIn(message())); i++) {
+                await userEvent.keyboard('{Backspace}')
+                await raf(2)
+                expect(composerIn(message()), name).not.toBeNull()
+            }
+            expect(isBlank(composerIn(message())), name).toBe(true)
+            await userEvent.keyboard('{Backspace}')
+            await waitFor(() => !composerIn(message()), 2000)
+            await waitFor(() => document.activeElement === tool(message(), 'Reply…'), 2000)
+        }
+    })
 })

@@ -316,7 +316,12 @@ before the edit (but for that last word). The ways out of a composer:
 
 With text in the field, Backspace and Delete edit as ever (the key that
 deletes the last character leaves the empty field open, and held, its
-repeats do nothing more: only a press of its own gives a draft up). To throw away
+repeats do nothing more: only a press of its own gives a draft up).
+"Empty" is one empty paragraph and nothing else: an empty bullet, task
+item or heading is no empty field, and Backspace there takes the marker
+back as it does in the note. The blank lines that leaves are cleared by
+the next press from the field's start, and the press after that gives
+the draft up. To throw away
 a comment already typed: select all and Backspace twice, or Escape and
 leave the draft. Tab goes from the field to the button and Shift+Tab
 back; in the new comment's composer, which floats over the note, Tab
