@@ -4022,9 +4022,10 @@ export const styleModule: StyleModule = new StyleModule({
         'margin-top': '8px',
     },
     // The bubble: the chrome's surface in a hairline, the note's type at
-    // 16px inside it. The same shape whether the text is shown or written:
-    // written, the hairline takes the accent. Floating over the note it is
-    // lifted by the chrome's shadow; beside the note it stays flat.
+    // 16px inside it. The same shape and the same hairline whether the
+    // text is shown or written (no accent while written in: mission 10,
+    // item 2). Floating over the note it is lifted by the chrome's shadow;
+    // beside the note it stays flat.
     '.ezco-mde-comment-bubble': {
         position: 'relative',
         'box-sizing': 'border-box',

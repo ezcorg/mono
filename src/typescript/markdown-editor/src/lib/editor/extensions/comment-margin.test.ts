@@ -2126,6 +2126,19 @@ describe('The composers (mission 10, item 2)', () => {
         await userEvent.keyboard('Eight.')
         await userEvent.keyboard(mod('{Enter}'))
         await waitFor(() => comments.comments().length === 7, 4000)
+        await waitFor(() => !draftCard(container), 2000)
+        // Escape with the focus on the button is Escape in the field: the
+        // composer closes, what was typed kept, the caret back in the note.
+        ;({ card: draft, field } = await compose(made, 'number 9'))
+        await userEvent.keyboard('Nine?')
+        await waitFor(() => !post().disabled, 2000)
+        await userEvent.keyboard('{Tab}')
+        await waitFor(() => document.activeElement === post(), 2000)
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !draftCard(container), 2000)
+        expect(localStorage.getItem(KEPT)).toBe('Nine?')
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        expect(comments.comments().length).toBe(7)
     })
 
     it('writes a reply in its field with the icon button inside it: no coloured border, the empty Backspace putting the field back', async () => {

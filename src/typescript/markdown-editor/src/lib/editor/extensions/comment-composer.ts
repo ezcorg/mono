@@ -90,6 +90,19 @@ export class Composer {
         this.field.className = 'ezco-mde-comment-input'
 
         const submit = () => this.submit()
+        // The one action. An icon alone: its name is for a screen reader
+        // (`aria-label`), its title says the name and the key for a pointer
+        // that rests on it.
+        const post = document.createElement('button')
+        post.type = 'button'
+        post.className = 'ezco-mde-comment-send'
+        post.innerHTML = options.submitIcon === 'check' ? CHECK_ICON : SEND_ICON
+        post.setAttribute('aria-label', options.submitLabel)
+        post.title = `${options.submitLabel} (⌘/Ctrl+Enter)`
+        post.addEventListener('click', submit)
+        this.post = post
+        this.arm(options.initial ?? '')
+
         // Backspace or Delete with nothing in the field gives the draft
         // up. Only then: the key that deletes the last character leaves an
         // empty field open (a second press closes it), and a field holding
@@ -134,19 +147,6 @@ export class Composer {
         // A link followed in the composer opens in the note's editor.
         ;(this.editor.storage as any).hostEditor = options.editor
 
-        // The one action. An icon alone: its name is for a screen reader
-        // (`aria-label`), its title says the name and the key for a pointer
-        // that rests on it.
-        const post = document.createElement('button')
-        post.type = 'button'
-        post.className = 'ezco-mde-comment-send'
-        post.innerHTML = options.submitIcon === 'check' ? CHECK_ICON : SEND_ICON
-        post.setAttribute('aria-label', options.submitLabel)
-        post.title = `${options.submitLabel} (⌘/Ctrl+Enter)`
-        post.addEventListener('click', submit)
-        this.post = post
-        this.arm(options.initial ?? '')
-
         // Tab between the two pieces. From the field to the button and
         // back is the browser's own (the button follows the field in the
         // page, in every host here). A composer that cycles also takes the
@@ -162,6 +162,14 @@ export class Composer {
             if (onPost) this.editor.commands.focus()
             else if (!post.disabled) post.focus()
         }
+        // Escape with the focus on the button is Escape in the field: the
+        // small editor's keys do not hear it there, and the card's must not
+        // (below).
+        post.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape') return
+            e.preventDefault()
+            options.onCancel()
+        })
         // The composer's keys and clicks are its own: not the card's (which
         // would close on Escape or change what is looked at), nor the note's.
         for (const piece of [this.field, post]) {

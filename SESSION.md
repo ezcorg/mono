@@ -2927,3 +2927,38 @@ Store busy (`store-busy`), found while fixing:
   the base while other suites run: 5 of 12 runs failed at `8b29074c`'s
   code ("waited 5000 ms for a row for test.md in pane 0"), 2 of 11 with
   item 3. Not looked into.
+
+## Mission 10, item 2 (found on the way)
+
+- `ui/icons.ts`: `CLOSE_ICON`, `CHEVRON_DOWN_ICON` and `CHECK_ICON` write
+  `${stroke} stroke-width="1.6"` (1.7 for the check), but `stroke` already
+  carries `stroke-width="1.5"` and an HTML parser keeps the first of a
+  duplicated attribute: all three are drawn at 1.5. Drop the overrides,
+  or let `stroke` take the width.
+- An edit of a comment under way is dropped without a word when its
+  thread closes (a press in the note, the tag again): an edit keeps no
+  draft, unlike a new comment or a reply. So before item 2 as well.
+- Editing a reply in a thread at the note's end: the card grows past the
+  window's foot and the reply field under it is cut (`edit` asks
+  `scrollIntoView` of its field only, where `reply` asks
+  `bringIntoFrame`). Seen in the shots `2-edit-*`, before and after.
+- A thread's reply field is the last focusable thing in a floating
+  card: Tab from its button goes to whatever follows the editor in the
+  page (the demo's "Live Markdown output"), then to the body. As from
+  the old Reply button; only the new comment's composer keeps Tab.
+- The scenario runner reads `FIREFOX_BIN` as well as `CHROMIUM_BIN`:
+  without `FIREFOX_BIN=/work/bin/pw-firefox` every Firefox scenario
+  fails at launch on this VM (Playwright's own Firefox, `GLIBC_2.43 not
+  found`). `m10-rules.md` names only `CHROMIUM_BIN`.
+- `pnpm scenarios --grep comments`, both engines at once, had load
+  intermittents that pass alone: Chromium `comments-3-acc-4-menus`,
+  `final-m5-comments-3-4-5-7f-menus`, `c1-not-live-comment-replicates`;
+  Firefox `accept-c2-1n-three-deep`, `accept-c2-2-no-resolve-button`,
+  `comments-3-1-range-hover`, `comments-3-7a-quote`,
+  `comments-3-acc-4-menus`, `comments-3-acc-7an-code`,
+  `comments-3-acc-7an-long`.
+- Dead for comments in `styles.ts`: `.ezco-mde-comment-input:focus-within`
+  (the accent border and ring it shares with `.ezco-mde-ai-ask`: every
+  comment input stands in a bubble or a reply field, which cancel it),
+  and `.ezco-mde-comment-thread > .ezco-mde-comment-message.is-composer`
+  (no composer message stands in a thread since m5 comments-3).
