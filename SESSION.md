@@ -3237,3 +3237,44 @@ Store busy (`store-busy`), found while fixing:
   `c1-not-live-comment-replicates`, `comments-3-acc-7an-long` (Firefox)
   and `final-m5-comments-3-7e-react` (Chromium). Each of the last five
   passed twice alone.
+
+## Mission 10, item 5 (found on the way)
+
+- The whole Chromium scenario suite is 831 cases here (the brief says
+  about 285) and takes about 75 minutes at the runner's two workers. A
+  background shell's hour limit killed the first "before" run at 681;
+  the other 150 were run through a hand-made `report.json` and
+  `--rerun`. The runner has no way to say "these names" or "from here
+  on" short of that; a long run belongs under `systemd-run`.
+- An editor's share state (`ShareStorage`: the shares it made or
+  joined, their replication, the live session) is the editor's own, and
+  a workspace makes an editor per tab over one device and transport.
+  The demo holds that together from outside (`sharesInTabs`); what it
+  cannot reach: a second tab on a shared note does not show it as
+  shared, and "Share this note…" there makes a second share of the
+  note. Share state kept per vault and device, with editors as views of
+  it, would make both right, for eznote's workspace as for the demo's.
+- With sharing on, the front matter's `assignId` gives every note
+  opened without an `id:` one, as an edit that autosave writes. Sharing
+  is the demo's default now, so its plain page writes an id into each
+  note it opens. Assigning it when a note is shared or goes live
+  (live mode already does at its start) would need an option of the
+  front matter's, and a join that cannot race the sharer's assignment.
+- `persistence.options.fs` is not the vault's filesystem but a wrapper
+  each editor makes: two editors on one vault cannot be told to show
+  the same file by comparing it (the demo compares the path and whose
+  files they are).
+- A tab made read-only because its note is live in another says so
+  once, as the toolbar's status line, which the next key or click in
+  the field puts away; after that nothing in the tab says why it takes
+  no typing.
+- The scenario harness reseeds the demo's notes on every load
+  (`seedsAfresh`), a reload included: a scenario that reloads and must
+  find what was typed opens a context of its own (`t.newContext()`).
+- `accept-pl-codeblock-snapshot-shows-progress` and
+  `accept-pl-codeblock-bad-snapshot` open the codeblock demo on port
+  5224 and fail at once when it is not running (before and after
+  item 5 alike).
+- The lead's `3-sidepanel.mjs` opens `?tabs` by default: since item 5
+  that is the workspace with sharing (the header says so, and the note
+  gets an `id:`); `?tabs&nopeer` is the page it was shot on.
