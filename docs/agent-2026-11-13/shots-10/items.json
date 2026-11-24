@@ -5,11 +5,13 @@
     "title": "The theme toggle becomes a menu; a settings page",
     "words": "“Move the theme toggle (top-right in <code>markdown-editor</code> and <code>eznote</code>) into a chevron dropdown menu in the same location. Consider (and add, if confident) other settings/actions which should exist in this menu. This should likely contain a Settings item which opens a separate tab/pane to a less technical settings page (with similar design styling to your typical macOS settings page).”",
     "subjects": {
+      "button": "The button (before: the toggle)",
       "menu": "The menu",
+      "window": "The whole window",
       "settings": "The settings page",
-      "eznote": "eznote’s title rows",
-      "toggle": "The toggle (today)"
-    }
+      "eznote": "eznote’s four title rows"
+    },
+    "built": "<b>Built.</b> A chevron button where the toggle stood. The menu: Theme (Light, Dark, Auto, changed without closing), Hide/Show side panel, Command palette…, Keyboard shortcuts, Settings…, and the build as a quiet last line. The settings page opens as a tab: a sidebar of sections, cards of rows named in plain words, each with its control (switches, segmented control, pop-ups, a slider, fields); it writes the same settings the files hold, and Advanced has “Open settings file”. Under 720px the sidebar is a row of pills."
   },
   {
     "id": 2,
