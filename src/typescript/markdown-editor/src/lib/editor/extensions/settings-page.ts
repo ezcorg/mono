@@ -324,6 +324,8 @@ export interface SettingsPageStorage {
     focus(): void
     /** @internal The page, while it is built. */
     page: Page | null
+    /** @internal Stop hearing of files loaded in the editor (`onCreate`). */
+    unsubscribe: (() => void) | null
 }
 
 declare module '@tiptap/core' {
@@ -355,6 +357,7 @@ export const SettingsPage = Extension.create<Record<string, never>, SettingsPage
             section: SECTIONS[0].id,
             host: null,
             page: null,
+            unsubscribe: null,
             focus() {
                 this.page?.focus()
             },
@@ -414,13 +417,19 @@ export const SettingsPage = Extension.create<Record<string, never>, SettingsPage
     onCreate() {
         // A file opened in the editor (the field, ⌘P, a link) takes the
         // page's place, as it takes a note's.
+        // (Stopped with the editor: the listener holds the editor, and a
+        // file's load that ends after the editor went would ask a
+        // destroyed editor for a command.)
         const editor = this.editor
-        persistenceOf(editor)?.subscribe((event) => {
-            if (event.type === 'load' && settingsPageOf(editor)?.shown) editor.commands.hideSettingsPage()
-        })
+        this.storage.unsubscribe =
+            persistenceOf(editor)?.subscribe((event) => {
+                if (event.type === 'load' && settingsPageOf(editor)?.shown) editor.commands.hideSettingsPage()
+            }) ?? null
     },
 
     onDestroy() {
+        this.storage.unsubscribe?.()
+        this.storage.unsubscribe = null
         this.storage.page?.destroy()
         this.storage.page = null
     },

@@ -755,6 +755,26 @@ describe('The settings page in a single editor', () => {
         await settingsOf(editor)!.unset('layout.tabs')
     })
 
+    it('stops listening for a file opened in its editor when the editor goes (host review m118, smaller)', async () => {
+        const { editor, container } = await openVault({ 'index.md': '# Index\n\nStart here.\n' }, { path: 'index.md', settings: { instance: 'settings-page-gone' }, until: (e) => e.getText().includes('Start here') })
+        await settingsOf(editor)!.ready
+        const persistence = persistenceOf(editor)!
+        const page = settingsPageOf(editor)!
+        // The page's listener, found by what it does: told of a file
+        // loaded, it puts the page away.
+        editor.commands.showSettingsPage()
+        await waitFor(() => !!container.querySelector('.ezco-mde-settings-page') && page.shown, 2000)
+        const mine = [...persistence.listeners].find((listener) => {
+            if (!page.shown) return false
+            listener({ type: 'load', path: 'another.md' } as never)
+            return !page.shown
+        })
+        expect(mine).toBeDefined()
+        expect(persistence.listeners.has(mine!)).toBe(true)
+        editor.destroy()
+        expect(persistence.listeners.has(mine!)).toBe(false)
+    })
+
     it('stands in the note’s place, opened by its key, and Done brings the note back', async () => {
         const { editor, container } = await openVault({ 'index.md': '# Index\n\nStart here.\n' }, { path: 'index.md', settings: { instance: 'settings-page' }, until: (e) => e.getText().includes('Start here') })
         await settingsOf(editor)!.ready
