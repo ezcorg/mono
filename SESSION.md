@@ -3007,3 +3007,9 @@ Store busy (`store-busy`), found while fixing:
   not written again after the failed write (the store never takes the
   save; `failed` stays 1). Not this item's; `pnpm test:run` stops before
   its node suite because of them (`&&`).
+- The scenarios `accept-tc-nested-kind-by-mouse` and
+  `accept-tc-nested-kind-neighbours` (accept-text-and-chrome) ask the
+  *block* menu for "Nested list to …" rows, which m8 C3 moved to the
+  selection menu: they fail in both engines (the menus they log are the
+  block menu's, which this item did not change). Stale since m8; not
+  rewritten here.

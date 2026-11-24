@@ -1345,7 +1345,13 @@ add({
         const labels = await menu.locator('.ezco-mde-context-menu-item').allTextContents()
         t.log('selection menu:', JSON.stringify(labels))
         await t.shot(page, 'menu')
-        const nested = menu.locator('.ezco-mde-context-menu-item', { hasText: /nested.*bullet/i }).first()
+        // The kinds stand behind one row since m10 (item 6b): "Turn into
+        // list", pressed open, then the kind in the list beside it.
+        const fold = menu.locator(':scope > .ezco-mde-context-menu-item[aria-haspopup="menu"]', { hasText: 'Turn into list' })
+        t.expect((await fold.count()) === 1, 'a row that folds the nested list’s kinds')
+        if (await fold.count()) await fold.click()
+        const nested = menu.locator('.ezco-mde-context-submenu .ezco-mde-context-menu-item', { hasText: /nested.*bullet/i }).first()
+        await nested.waitFor({ timeout: 3000 }).catch(() => {})
         t.expect((await nested.count()) === 1, 'a row for the nested list to bullets')
         if (await nested.count()) await nested.click()
         else await page.keyboard.press('Escape')
