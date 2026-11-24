@@ -942,9 +942,9 @@ const workspace = createWorkspace({
   are one line. The demo sets the insets from its lights (72px) and
   the menu's button (46px) and the height (35px, for controls centred 20px
   down its 40px bar), nothing else of the heads.
-- The demo shows a workspace under `?tabs` (the header's "tabs and
-  splits" link), its title bar the top panes' heads; eznote's window is
-  one.
+- The demo's window is a workspace by default (`?notabs`, or the
+  header's "single editor" link, for the one editor), its title bar the
+  top panes' heads; eznote's window is one.
 
 ### Tabs in the side panel
 
@@ -1439,7 +1439,56 @@ pnpm typecheck
 pnpm build        # dist/, which dependents consume
 ```
 
-Sharing on the demo page (`src/demo/sharing.ts`), off unless asked for:
+The demo page's defaults (`src/demo/sharing.ts`, `demoMode`): the plain
+URL is a workspace (tabs and splits) whose editors share, on a network
+in memory in the page. Its palette has *Share this note…*, *Open share
+link…*, *Edit live* and *Open a peer pane*, which opens a second editor
+beside the window, with its own vault and device, to open a link in. No
+peer pane is open at first, and the note shown first is `test.md` (the
+walkthrough `sharing.md` is a search away).
+
+| URL | the window | sharing | first note |
+|---|---|---|---|
+| `/` (`?tabs` means the same) | a workspace | on, in memory; no peer pane until asked for | `test.md` |
+| `?notabs` | the single editor | on, in memory | `test.md` |
+| `?nopeer` | a workspace | none: no share option, no command, no device key | `test.md` |
+| `?notabs&nopeer` | the single editor | none: the page as it was before | `test.md` |
+| `?peer`, `?peer=N` | single editors side by side | on; the peers beside the page's | `sharing.md` |
+| `?iroh`, `?ws` | a workspace (`&notabs`: the single editor) | on, on that transport | `sharing.md` |
+| `?join` | the single editor | on; an empty vault in memory | none |
+
+With sharing on, a note opened without an `id:` is given one in its
+front matter (live mode names its document by it), and saves go through
+the vault's signed version log: `?nopeer` leaves the notes as they are.
+
+Sharing in a workspace (`sharesInTabs`): every tab's editor shares over
+the page's one device and transport, and the editor's share state is its
+own, so:
+
+- A share is held by one tab: the one that made or joined it has its
+  indicator, its *Edit live* and its session. Another tab on the same
+  note does not show it as shared; what it writes still reaches the
+  share's holders while nobody here is live (the vault's log, which the
+  share follows).
+- A share made here follows its note: when the tab that holds it is
+  closed, a tab showing the note takes it (else the next tab to open the
+  note), live again if you had not stopped; after a reload each kept
+  share is back in the tab of its note, a tab opened for it if none
+  shows it.
+- A note is live in one tab at a time: while it is, another tab showing
+  it is read-only and says so ("This note is being edited live in
+  another tab"), following what the live tab writes by the file.
+
+What does not hold yet: a share *joined* in a tab is that tab's alone
+(its files are the share's store, not the vault): close the tab and the
+share is closed until its link is opened again or the page reloaded; a
+new tab or a split beside a joined note opens the vault's files, not the
+share's. *Share this note…* in a second tab on a note another tab
+already shares makes a second share of it. The read-only sentence is
+said once, in the tab's field, and goes with the next key or click
+there.
+
+Sharing by name:
 
 - `?peer`: a second editor (the peer) beside the first, each with its own
   vault and device key, joined in memory. *Share this note…* in the left,
@@ -1460,6 +1509,7 @@ Sharing on the demo page (`src/demo/sharing.ts`), off unless asked for:
   `/__ezco_relay`, loopback only), so two browsers or two Playwright
   contexts on this machine sync without the internet (each tab is its own
   device). `?ws&peer` gives the peer pane a socket of its own.
+  `?ws&notabs` is the single editor on the relay, the scenarios' host.
   Dev only: on `?ws` a peer's identity is claimed, not proven (any local
   client can say hello as a key not yet held), and "live · verified"
   says nothing about this link.
@@ -1481,7 +1531,12 @@ says nothing.
 
 `pnpm scenarios` drives the demo in Chromium and Firefox the way a person
 does, host and peer in two contexts over `?ws` (`scenarios/README.md`);
-it needs the dev server running.
+it needs the dev server running. The scenarios open the pages they were
+written against: the runner pins a plain address to `?notabs&nopeer`,
+`?tabs` to `?tabs&nopeer` and `?ws` to `?ws&notabs` (`pinned`,
+`scenarios/lib.mjs`); `accept-m10-defaults.scenario.mjs` opens the
+defaults themselves (`?defaults`). `pnpm shot` shows the default page;
+`--url 'http://127.0.0.1:5173/?notabs&nopeer'` the single editor.
 
 Browser suites can fail cold and pass warm when Vite re-optimizes
 dependencies; run again before believing a failure.

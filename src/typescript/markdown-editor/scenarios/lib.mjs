@@ -533,6 +533,41 @@ async function lastLineStartOf(locator) {
  *  real ones: `timing: 'real'`, a slow scenario's). */
 export const queryOf = (base, timing) => (timing === 'real' ? base : `${base}${base.includes('?') ? '&' : '?'}timing=${timing}`)
 
+// ------------------------------------------------------------------------------
+// The pages the scenarios were written against (mission 10, item 5)
+// ------------------------------------------------------------------------------
+//
+// Since mission 10 the demo's plain URL is a workspace whose editors share
+// (`src/demo/sharing.ts`, `demoMode`); before, it was one editor with no
+// sharing, `?tabs` a workspace with none, and `?ws` one editor on the
+// relay. The scenarios (some 285 per engine) were written against those
+// pages and are about the editor, not about the demo's defaults. So the
+// address a scenario asks for is *pinned* to the page it always meant, by
+// the demo's own off switches:
+//
+//   ''            ->  ?notabs&nopeer     the single editor, no sharing
+//   ?tabs         ->  ?tabs&nopeer       the workspace, no sharing
+//   ?ws, ?iroh    ->  ?ws&notabs         the single editor on that transport
+//   ?peer, ?join  ->  as asked           (single editors by what they are)
+//
+// A scenario about the defaults themselves says `?defaults` (`DEFAULTS`,
+// a flag the demo does not read): its query is left as written.
+
+/** The query of a scenario that means the demo's own defaults. */
+export const DEFAULTS = '?defaults'
+
+/** `base` with the off switches that make it the page it was before the
+ *  demo's defaults changed (see above); as written with `?defaults`. */
+export function pinned(base) {
+    const params = new URLSearchParams(base.replace(/^\?/, ''))
+    if (params.has('defaults')) return base
+    const add = []
+    // `?peer` and `?join` are single editors whatever else is said.
+    if (!params.has('tabs') && !params.has('notabs') && !params.has('peer') && !params.has('join')) add.push('notabs')
+    if (!['peer', 'iroh', 'ws', 'join', 'nopeer'].some((flag) => params.has(flag))) add.push('nopeer')
+    return add.length ? `${base}${base.includes('?') ? '&' : '?'}${add.join('&')}` : base
+}
+
 /**
  * Open the demo at `address` in a new page of `context`, and wait until it
  * is ready for a person: the editor made, the host's note shown (`withText`),
@@ -586,7 +621,10 @@ export function makeT({ browserName, url, dir, browser, dark = false, acceptance
     let step = null
     const t = {
         browser: browserName,
-        url,
+        /** The demo's plain page as the scenarios mean it (`pinned`): the
+         *  single editor, no sharing. Also the base for the demo's own
+         *  files (`new URL('snapshot.bin', t.url)`). */
+        url: `${url}${pinned('')}`,
         /** This scenario's output directory (`<out>/<browser>/<name>`). */
         dir,
         timing,
@@ -604,8 +642,10 @@ export function makeT({ browserName, url, dir, browser, dark = false, acceptance
         /** Another side named `side` (a third person, a second host): a
          *  context of its own on `query` (`?join&ws` by default). */
         side: (side, query = '?join&ws', { withText = !query.includes('join') } = {}) => open(side, query, withText),
-        /** The URL of the demo with `base`'s query and this scenario's timing. */
-        address: (base) => `${url}${queryOf(base, timing)}`,
+        /** The URL of the demo with `base`'s query (pinned to the page the
+         *  scenarios were written against, unless it says `?defaults`) and
+         *  this scenario's timing. */
+        address: (base) => `${url}${queryOf(pinned(base), timing)}`,
 
         /** A named step: shots and failures after it carry its name. */
         step(name) {

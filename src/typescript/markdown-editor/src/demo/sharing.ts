@@ -3,7 +3,9 @@ import { memoryVfs, type Transport, type VfsInterface } from '@joinezco/storage'
 import { Vault, decodeKey, deviceKey, encodeKey, newNoteId, parseShareLink, type DeviceKey } from '@joinezco/vault'
 import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '../lib/editor'
 import { shareOf } from '../lib/editor/live/share'
-import { FAST_LIVE_TIMING, liveOf } from '../lib/editor/live/live'
+import { FAST_LIVE_TIMING, liveByDefault, liveOf } from '../lib/editor/live/live'
+import { persistenceOf } from '../lib/editor/extensions/filesystem'
+import { clearToolbarStatus, showToolbarStatus } from '../lib/editor/extensions/toolbar'
 import { openShareDialog } from '../lib/editor/live/share-dialog'
 import { settingsOf } from '../lib/editor/settings'
 
@@ -12,9 +14,13 @@ import { settingsOf } from '../lib/editor/settings'
 // ==============================================================================
 //
 // What the demo page gives the editor's `share` option, so a person can see a
-// note shared, joined and edited live without eznote. Nothing here runs unless
-// the page's URL asks for it (`?peer`, `?iroh`): the demo's default page is
-// the one it always was.
+// note shared, joined and edited live without eznote. The plain page shares
+// too (mission 10, item 5: "peer support, and tabs and splits should be
+// enabled by default"): its editors are on the page's network in memory,
+// the palette has the sharing commands and "Open a peer pane", and no peer
+// pane is open until asked for. `?nopeer` is the page without any of it
+// (`demoMode`). The URL's flags choose who is on the page and how they are
+// reached:
 //
 // - `?peer`: a second editor, the *peer*, in a pane beside the first, with a
 //   vault, a device key and a store of its own; the two are joined by a
@@ -69,6 +75,9 @@ export interface SharingMode {
  *  its vault, store and live session). */
 export const MOST_EDITORS = 6
 
+/** The sharing the URL asks for by name (`?peer`, `?iroh`, `?ws`,
+ *  `?join`), or null: the plain page, which shares all the same unless it
+ *  says `?nopeer` (`demoMode`). */
 export function sharingMode(search: string): SharingMode | null {
     const params = new URLSearchParams(search)
     const iroh = params.has('iroh')
@@ -79,6 +88,68 @@ export function sharingMode(search: string): SharingMode | null {
     const editors = peer ? (counted ? Math.min(asked, MOST_EDITORS) : 2) : 1
     const mode = { peer, iroh, ws: params.has('ws') && !iroh, join: params.has('join'), editors, room: counted }
     return mode.peer || mode.iroh || mode.ws || mode.join ? mode : null
+}
+
+// ==============================================================================
+// The demo's defaults (mission 10, item 5)
+// ==============================================================================
+//
+// The maintainer: "`markdown-editor` demo: peer support, and tabs and splits
+// should be enabled by default. (?peer can still be a place to see multiple
+// editors at once)." So:
+//
+// | URL                | the window          | sharing                          | first note |
+// |--------------------|---------------------|----------------------------------|------------|
+// | `/` (and `?tabs`)  | a workspace         | on, in memory; no peer pane yet  | test.md    |
+// | `?notabs`          | the single editor   | on, in memory                    | test.md    |
+// | `?nopeer`          | a workspace         | none (no option, no device key)  | test.md    |
+// | `?notabs&nopeer`   | the single editor   | none: the page before mission 10 | test.md    |
+// | `?peer`, `?peer=N` | single editors      | on; the peers beside the page's  | sharing.md |
+// | `?iroh`, `?ws`     | a workspace         | on, on that transport            | sharing.md |
+// | `?join`            | the single editor   | on; an empty vault in memory     | none       |
+//
+// `?peer` and `?join` keep the single editor whatever else is said: `?peer`
+// is the place to see several editors side by side, each alike, and `?join`
+// is the scenarios' joining page. `?iroh` and `?ws` are the plain page on
+// another transport, so they take the workspace (`?ws&notabs` is the page
+// the scenarios' host has always been); they still open on the sharing
+// note, as every page that asks for sharing by name does. `?nopeer` wins
+// over a flag that asks for sharing.
+
+/** What the page is, from its URL. */
+export interface DemoMode {
+    /** The window holds a workspace (tabs and splits), not one editor. */
+    tabs: boolean
+    /** How the page shares, or null with `?nopeer`. */
+    sharing: SharingMode | null
+    /** Sharing was asked for by name (`?peer`, `?iroh`, `?ws`, `?join`):
+     *  the page opens on the note that says how to try it, as it did
+     *  before sharing was the default. */
+    asked: boolean
+}
+
+/** Sharing as the plain page has it: the page's editors on the network in
+ *  memory, no peer pane open, nothing made for the person. */
+const PLAIN_SHARING: SharingMode = { peer: false, iroh: false, ws: false, join: false, editors: 1, room: false }
+
+export function demoMode(search: string): DemoMode {
+    const params = new URLSearchParams(search)
+    const asked = sharingMode(search)
+    const sharing = params.has('nopeer') ? null : (asked ?? PLAIN_SHARING)
+    // (`?tabs` is still read by nobody: it names the default.)
+    const tabs = !params.has('notabs') && !sharing?.peer && !sharing?.join
+    return { tabs, sharing, asked: !!asked && !!sharing }
+}
+
+/** The page's own address with the workspace switched off (`tabs` false)
+ *  or back on, every other flag kept: the header's link. */
+export function tabsLink(search: string, tabs: boolean): string {
+    const params = new URLSearchParams(search)
+    params.delete('tabs')
+    params.delete('notabs')
+    if (!tabs) params.set('notabs', '')
+    const query = [...params].map(([key, value]) => (value ? `${key}=${encodeURIComponent(value)}` : key)).join('&')
+    return `?${query}`
 }
 
 /**
@@ -336,6 +407,194 @@ export function demoDriver(left: () => MarkdownEditor | null, right: () => Markd
             else await join(link)
             await live()
             return link
+        },
+    }
+}
+
+// ==============================================================================
+// Sharing in a workspace: a share is one tab's, and follows its note
+// ==============================================================================
+//
+// A workspace keeps an editor per tab, and every one is made with the same
+// `sharingOptions`: the same device, the same transport. The editor's share
+// state is its own, though (`ShareStorage`: the shares it made or joined,
+// their replication, the live session), and two things hold only once per
+// device and share: a share's replication and its live channel have one
+// reader per transport (storage's contract), and a device is one replica of
+// a live note. So in a workspace:
+//
+// - **A share is held by one tab.** The tab that made or joined it holds
+//   it: its indicator, its "Edit live", its session. Another tab showing
+//   the same note knows nothing of the share; what it writes still reaches
+//   the share's holders while nobody here is live, through the vault's log,
+//   which the share follows.
+// - **A share made here follows its note** (`claim`). When a tab loads a
+//   note whose kept share no tab holds (after a reload, or after the tab
+//   that held it was closed), that tab opens the share again, and goes
+//   live again if the person had not stopped. So a reload brings each
+//   share back into the tab that shows its note (`restore` opens one for
+//   a note no tab shows), and closing the tab of a live note ends the
+//   session cleanly (the editor's own `destroy`) without losing the share.
+// - **One live editor per note** (`guard`). While a note is live in one
+//   tab, any other tab showing it is read-only and says why: typed there,
+//   the words would be written to the file behind the live session's back
+//   and overwritten by its next save.
+//
+// What this does not make right (said in the README too): a share joined
+// in a tab is that tab's alone (its files are the share's store, not the
+// vault), so closing the tab leaves the share until its link is opened
+// again or the page reloaded; and "Share this note…" in a second tab on a
+// note another tab already shares makes a second share of it, since that
+// tab cannot see the first.
+
+/** What a tab says while its note is live in another one. */
+export const LIVE_ELSEWHERE = 'This note is being edited live in another tab: it is read-only here.'
+
+export interface TabsSharing {
+    /** A tab's editor, as it is made. */
+    adopt(editor: MarkdownEditor): void
+    /** The shares kept before a reload, each back in a tab. */
+    restore(): Promise<void>
+}
+
+/** After Tiptap's `create`, when the share's methods are installed. */
+const created = (editor: MarkdownEditor) =>
+    new Promise<void>((resolve) => ((editor as unknown as { isInitialized?: boolean }).isInitialized ? resolve() : editor.on('create', () => resolve())))
+
+export function sharesInTabs(options: {
+    /** Where the shares are kept across a reload (the tab's sessionStorage). */
+    storage: Storage
+    /** Every tab's editor made so far. */
+    editors: () => readonly MarkdownEditor[]
+    /** A new tab on `path` (null: an empty one), shown; its editor. */
+    openTab: (path: string | null) => MarkdownEditor
+}): TabsSharing {
+    const { storage } = options
+    const alive = () => options.editors().filter((editor) => !editor.isDestroyed)
+    /** The note a kept share was made of, as its link names it. */
+    const noteOf = (entry: KeptShare) => (entry.link ? (parseShareLink(entry.link)?.open?.split('#')[0] ?? null) : null)
+    /** Whether `editor` is on the vault's own files (not a joined share's). */
+    const onOwnFiles = (editor: MarkdownEditor) => !shareOf(editor)?.joinedFrom()
+
+    // ── A share made here follows its note ──
+    /** The kept shares a tab holds or is opening, by their store. */
+    const held = new Map<string, MarkdownEditor>()
+    async function claim(editor: MarkdownEditor) {
+        const path = persistenceOf(editor)?.options.filepath
+        if (!path || !onOwnFiles(editor)) return
+        for (const entry of keptShares(storage)) {
+            if (entry.joined || noteOf(entry) !== path) continue
+            const id = shareIdOf(entry)
+            const holder = held.get(entry.store)
+            if ((holder && !holder.isDestroyed) || (id && alive().some((each) => shareOf(each)?.shares().some((state) => state.share.id === id)))) continue
+            held.set(entry.store, editor)
+            try {
+                await created(editor)
+                await shareOf(editor)!.reopen(entry.store, entry.link)
+            } catch (error) {
+                console.warn('A kept share could not be opened again:', error)
+                held.delete(entry.store)
+                forgetShare(storage, entry.store)
+                continue
+            }
+            // Live again where the person had not stopped, if the note is
+            // still the one shown.
+            const live = liveOf(editor)
+            if (entry.live !== false && !editor.isDestroyed && persistenceOf(editor)?.options.filepath === path && live && !live.live && live.mayGoLive()) void liveByDefault(editor)
+        }
+    }
+
+    // ── One live editor per note ──
+    /** The tabs made read-only here (never one the editor made so itself). */
+    const guarded = new Set<MarkdownEditor>()
+    /** The file a tab shows, as one name across tabs: its path in the
+     *  vault, or in the share whose store its files are. (Not the
+     *  filesystem object: each editor wraps the vault's in its own.) */
+    const fileOf = (editor: MarkdownEditor) => {
+        const path = persistenceOf(editor)?.options.filepath
+        if (!path) return null
+        return `${onOwnFiles(editor) ? 'vault' : `share ${shareOf(editor)?.state?.share.id ?? ''}`}:${path}`
+    }
+    function guard() {
+        const editors = alive()
+        for (const editor of editors) {
+            const file = fileOf(editor)
+            const liveElsewhere = !!file && editors.some((other) => other !== editor && !!liveOf(other)?.live && fileOf(other) === file)
+            if (liveElsewhere && !guarded.has(editor)) {
+                guarded.add(editor)
+                editor.setEditable(false)
+                showToolbarStatus(editor, LIVE_ELSEWHERE)
+            } else if (!liveElsewhere && guarded.has(editor)) {
+                guarded.delete(editor)
+                editor.setEditable(true)
+                clearToolbarStatus(editor)
+            }
+        }
+        for (const editor of guarded) if (editor.isDestroyed) guarded.delete(editor)
+    }
+
+    return {
+        adopt(editor) {
+            keepLiveChoice(editor, storage)
+            persistenceOf(editor)?.subscribe((event) => {
+                if (event.type === 'load') void claim(editor)
+                if (event.type === 'load' || event.type === 'close') guard()
+            })
+            // (Live mode's storage is there once the editor is created.)
+            void created(editor).then(() => {
+                if (editor.isDestroyed) return
+                liveOf(editor)?.subscribe(guard)
+                guard()
+            })
+            // A tab closed: the tabs it kept read-only are free, and what
+            // it held goes to a tab that shows its note already (else to
+            // the next one to load it). After the editor is gone: its own
+            // `destroy` ends its session and closes its shares first.
+            editor.on('destroy', () => {
+                for (const [store, holder] of held) if (holder === editor) held.delete(store)
+                queueMicrotask(() => {
+                    guard()
+                    for (const each of alive()) void claim(each)
+                })
+            })
+        },
+        async restore() {
+            for (const entry of keptShares(storage)) {
+                if (entry.joined && entry.link) {
+                    // A joined share's files are its own store's: a tab of
+                    // its own, as it had (the link opens its note there).
+                    const editor = options.openTab(null)
+                    try {
+                        await created(editor)
+                        showToolbarStatus(editor, 'Joining the share open before the reload…')
+                        await shareOf(editor)!.open(entry.link)
+                        clearToolbarStatus(editor)
+                        if (entry.live === false) continue
+                        const error = await liveByDefault(editor)
+                        if (error) showToolbarStatus(editor, `Opened again, not live: ${error.message}`)
+                    } catch (error) {
+                        console.warn('A share open before the reload could not be opened again:', error)
+                        forgetShare(storage, entry.store)
+                        showToolbarStatus(editor, `The share open before the reload was not opened again: ${String((error as Error)?.message ?? error)}`)
+                    }
+                    continue
+                }
+                const note = noteOf(entry)
+                const showing = alive().find((editor) => onOwnFiles(editor) && persistenceOf(editor)?.options.filepath === note)
+                // In the tab that shows its note; else a tab is opened on
+                // the note (its load claims the share); a share whose note
+                // is not known (an older kept entry) in the first tab, as
+                // the single editor reopens it.
+                if (note && showing) await claim(showing)
+                else if (note) options.openTab(note)
+                else {
+                    const first = alive()[0]
+                    if (!first) continue
+                    held.set(entry.store, first)
+                    await created(first)
+                    await shareOf(first)!.reopen(entry.store, entry.link).catch(() => forgetShare(storage, entry.store))
+                }
+            }
         },
     }
 }

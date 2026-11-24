@@ -16,7 +16,7 @@ import { shareOf } from './lib/editor/live/share';
 import { liveByDefault } from './lib/editor/live/live';
 import { persistenceOf } from './lib/editor/extensions/filesystem';
 import { relayUrl, wsTransport } from './demo/ws';
-import { IROH_NOT_BUILT, demoComments, demoDriver, forgetShare, keepLiveChoice, keptDevice, keptShares, rememberShare, openPeer, sharingMode, sharingOptions, storesBy, timingOf } from './demo/sharing';
+import { IROH_NOT_BUILT, demoComments, demoDriver, demoMode, forgetShare, keepLiveChoice, keptDevice, keptShares, rememberShare, openPeer, sharesInTabs, sharingOptions, storesBy, tabsLink, timingOf } from './demo/sharing';
 import '../fonts/source-serif-4.css'
 import './App.css'
 import { embedsNote, file, sharingNote } from './example';
@@ -27,16 +27,23 @@ import { enableComments } from './lib/editor/extensions/comments-feature';
 if (demoComments(window.location.search)) enableComments();
 
 // ==============================================================================
-// Sharing, when the URL asks for it (demo/sharing.ts)
+// What the page is (demo/sharing.ts, `demoMode`)
 // ==============================================================================
 //
-// `?peer` opens a second editor beside the first, joined to it in memory;
-// `?iroh` puts the page's editors on iroh, so two windows sync; `?ws` on the
-// dev server's relay, so two browser contexts on this machine sync without
-// the internet; `?join` gives the page an empty vault to open a link in.
-// Without any the page is the plain demo: no share option, no peer, no new
-// command.
-const SHARING = sharingMode(window.location.search);
+// The plain page is a workspace whose editors share (mission 10, item 5: the
+// maintainer asked for "peer support, and tabs and splits" by default): on
+// the page's network in memory, with the palette's sharing commands and
+// "Open a peer pane", and no peer pane open until asked for. `?nopeer` is
+// the page with no share option, no peer, no command and no device key;
+// `?notabs` the single editor; both, the page as it was before.
+//
+// `?peer` opens a second editor beside the first, joined to it in memory
+// (`?peer=N`: N editors, in a room), each a single editor; `?iroh` puts the
+// page's editors on iroh, so two windows sync; `?ws` on the dev server's
+// relay, so two browser contexts on this machine sync without the internet;
+// `?join` gives the page an empty vault to open a link in.
+const MODE = demoMode(window.location.search);
+const SHARING = MODE.sharing;
 // The live timing windows (`?timing=fast`: small, for the scenarios).
 const TIMING = timingOf(window.location.search);
 // The TypeScript server outlives its last fence by codeblock's stop delay
@@ -44,12 +51,15 @@ const TIMING = timingOf(window.location.search);
 // re-drawn keeps its server there too).
 if (TIMING === 'fast') setLanguageServerStopDelay(500);
 // ==============================================================================
-// Tabs and splits (`?tabs`): the window holds a workspace (src/lib/workspace),
-// panes of editors with tabs, in place of the one editor. The plain demo
-// stays the single editor, the default every host gets; the header links
-// one to the other. Not with sharing: a workspace's panes are not shared.
+// Tabs and splits: the window holds a workspace (src/lib/workspace), panes
+// of editors with tabs, in place of the one editor, unless the URL says
+// `?notabs` (the single editor, the default every host gets) or asks for
+// the pages that are single editors by what they are for (`?peer`, several
+// side by side; `?join`). The header links one to the other. Every tab's
+// editor shares, over the one device and transport: what that means, and
+// what it does not make right, is `sharesInTabs` (demo/sharing.ts).
 // ==============================================================================
-const TABS = !SHARING && new URLSearchParams(window.location.search).has('tabs');
+const TABS = MODE.tabs;
 
 // ==============================================================================
 // Where the browser keeps the vault (`?storage=`, `storage.backend`)
@@ -670,14 +680,20 @@ function App() {
       // A vault cleared (or the other store, empty) has no note to name: it
       // restores nothing, so it is asked once open; otherwise the seeds put
       // the note there before the editor's read of it is answered.
-      const wanted = SHARING?.join ? undefined : side ? 'sharing.md' : 'test.md';
+      // (Sharing by default opens on the demo's note as the page always
+      // did; the walkthrough is still seeded, a search away.)
+      const wanted = SHARING?.join ? undefined : MODE.asked ? 'sharing.md' : 'test.md';
       const cleared = localStorage.getItem(CLEARED_KEY) === '1';
       if (cleared) await opened;
       const filepath = wanted && (!cleared || (await fs.exists(wanted))) ? wanted : undefined;
       if (cancelled) return;
-      // The editor's options, for the one editor or for every pane of the
-      // workspace (`?tabs`), whose panes take their toolbar in their own
-      // head rather than the title bar.
+      // Where this page keeps its shares: one map of stores for every
+      // editor it makes (a workspace makes one per tab, and two editors
+      // must never open the same share's store twice).
+      const shareStores = side ? storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`) : null;
+      // The editor's options, for the one editor or for every tab of the
+      // workspace, whose panes take their toolbar in their own head rather
+      // than the title bar.
       const optionsFor = (inTitleBar: boolean): MarkdownEditorOptions => ({
         fs: { fs, filepath, autoSave: true },
         links: { resolver: vault.links, index: vault.links },
@@ -754,7 +770,7 @@ function App() {
         onUpdate: ({ editor }) => {
           setMarkdownContent((editor as MarkdownEditor).storage.markdown.getMarkdown());
         },
-        ...(side ? sharingOptions({ vault, device: side.device, transport: side.transport, store: storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`), ...(SHARING?.room ? {} : { remember: rememberShare(sessionStorage) }), timing: TIMING }) : {}),
+        ...(side && shareStores ? sharingOptions({ vault, device: side.device, transport: side.transport, store: shareStores, ...(SHARING?.room ? {} : { remember: rememberShare(sessionStorage) }), timing: TIMING }) : {}),
       });
       if (TABS && workspaceElRef.current) {
         // Every pane an editor over the one vault; the page's `editor` the
@@ -772,10 +788,24 @@ function App() {
           editor: () => optionsFor(false),
         });
         workspaceRef.current = ws;
+        // Sharing across the tabs: a share is one tab's and follows its
+        // note; one live editor per note (demo/sharing.ts).
+        const tabsSharing = side
+          ? sharesInTabs({
+              storage: sessionStorage,
+              editors: () => ws.panes().flatMap((pane) => pane.editors()),
+              openTab: (path) => {
+                if (path) ws.open(path, { newTab: true });
+                else ws.newTab();
+                return ws.focused().editor;
+              },
+            })
+          : null;
         // Every tab's editor (a pane keeps one per tab), as it is made.
         const adopt = (editor: MarkdownEditor) => {
           testingOf(editor)?.track('vault', vault.ready);
           editor.commands.setCodeblockTheme({ dark: isDark(themeModeRef.current) });
+          tabsSharing?.adopt(editor);
         };
         ws.panes().forEach((pane) => pane.editors().forEach(adopt));
         const front = (editor: MarkdownEditor) => {
@@ -791,6 +821,9 @@ function App() {
         });
         ed = ws.focused().editor;
         (window as unknown as { workspace?: Workspace }).workspace = ws;
+        // The shares kept before a reload, each back in the tab of its
+        // note (a room is made afresh on each load: nothing kept).
+        if (!SHARING?.room) void tabsSharing?.restore();
       } else ed = createEditor({ element: editorBodyRef.current, ...optionsFor(true) });
       editorRef.current = ed;
       // The theme is a setting the host applies (the menu and the settings
@@ -824,10 +857,11 @@ function App() {
       // is the note shown; when one fails, the field says so and the
       // others still open.
       // A room (`?peer=N`) is made afresh on each load: nothing kept.
-      const kept = side && !SHARING?.room ? keptShares(sessionStorage) : [];
+      // (A workspace's kept shares go to their tabs: `sharesInTabs`, above.)
+      const kept = side && !SHARING?.room && !TABS ? keptShares(sessionStorage) : [];
       // What the person chose about live editing on each kept share, kept
       // with it; a reload goes live again only where it was.
-      if (side && ed) keepLiveChoice(ed, sessionStorage);
+      if (side && ed && !TABS) keepLiveChoice(ed, sessionStorage);
       if (kept.length && ed) {
         const opened = ed;
         // After the editor's extensions are made (Tiptap's `create`, a tick
@@ -924,9 +958,18 @@ function App() {
           <span className="dev-subtitle">live preview</span>
           {storeName && <span className="dev-subtitle dev-sharing">vault in {storeName}</span>}
           {sharingStatus && <span className="dev-subtitle dev-sharing">sharing · {sharingStatus}</span>}
-          {!SHARING && (
-            <a className="dev-subtitle dev-mode" href={TABS ? '?' : '?tabs'} title={TABS ? 'The single editor, as a host gets it by default' : 'Panes of editors with tabs (⌥⌘T a tab, ⌘\\ a split right, ⇧⌘\\ a split down)'}>
+          {/* The other of the two windows, every other flag kept. Not on
+              the pages that are single editors by what they are for
+              (`?peer`: several side by side; `?join`). */}
+          {!SHARING?.peer && !SHARING?.join && (
+            <a className="dev-subtitle dev-mode" href={tabsLink(window.location.search, !TABS)} title={TABS ? 'The single editor, as a host gets it by default (?notabs)' : 'Panes of editors with tabs (⌥⌘T a tab, ⌘\\ a split right, ⇧⌘\\ a split down)'}>
               {TABS ? 'single editor' : 'tabs and splits'}
+            </a>
+          )}
+          {/* Several editors side by side, each a device of its own. */}
+          {SHARING && !SHARING.peer && !SHARING.join && (
+            <a className="dev-subtitle dev-mode" href="?peer" title="Two editors side by side, each with its own vault and device, to share a note between (?peer; ?peer=3 for three, joined)">
+              peers side by side
             </a>
           )}
         </div>

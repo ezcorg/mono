@@ -12,7 +12,7 @@ import { reservingBrowser } from '../lib/editor/keys'
 import { createTestContainer, frames, getMarkdownContent, waitFor } from '../test/utils'
 import { after } from '../test/fixtures/live-edits'
 import { sharingNote } from '../example'
-import { demoComments, demoDriver, keepLiveChoice, keepShare, keptDevice, keptShare, openPeer, rememberShare, sharingMode, sharingOptions, storesBy, type KeptShare } from './sharing'
+import { LIVE_ELSEWHERE, demoComments, demoDriver, demoMode, keepLiveChoice, keepShare, keptDevice, keptShare, keptShares, openPeer, rememberShare, sharesInTabs, sharingMode, sharingOptions, storesBy, tabsLink, type KeptShare } from './sharing'
 
 /**
  * The demo page's sharing (`App.tsx` with `?peer`), its wiring mounted as
@@ -98,6 +98,61 @@ async function settled(editors: MarkdownEditor[], condition: () => boolean, time
         return condition()
     }, timeout, 20)
 }
+
+// ── The demo's defaults (mission 10, item 5) ───────────────────────────────
+//
+// The maintainer: "peer support, and tabs and splits should be enabled by
+// default. (?peer can still be a place to see multiple editors at once)."
+describe('The demo page’s defaults', () => {
+    const plain = { peer: false, iroh: false, ws: false, join: false, editors: 1, room: false }
+
+    it('makes the plain URL a workspace that shares, with a switch for each', () => {
+        // The plain page: tabs and splits, sharing on the page's own
+        // network, no peer pane open, nothing asked for by name.
+        expect(demoMode('')).toEqual({ tabs: true, sharing: plain, asked: false })
+        // `?tabs` is still accepted and means the default.
+        expect(demoMode('?tabs')).toEqual(demoMode(''))
+        // The off switches, each alone and both: both is the page as it was.
+        expect(demoMode('?notabs')).toEqual({ tabs: false, sharing: plain, asked: false })
+        expect(demoMode('?nopeer')).toEqual({ tabs: true, sharing: null, asked: false })
+        expect(demoMode('?notabs&nopeer')).toEqual({ tabs: false, sharing: null, asked: false })
+        expect(demoMode('?tabs&notabs')).toMatchObject({ tabs: false })
+        // A flag the demo does not read changes nothing (the scenarios'
+        // `?defaults`, `?timing=fast`).
+        expect(demoMode('?defaults&timing=fast')).toEqual(demoMode(''))
+    })
+
+    it('keeps `?peer` the page of several single editors, and `?join` the single joining page', () => {
+        expect(demoMode('?peer')).toEqual({ tabs: false, sharing: { ...plain, peer: true, editors: 2 }, asked: true })
+        expect(demoMode('?peer=3')).toEqual({ tabs: false, sharing: { ...plain, peer: true, editors: 3, room: true }, asked: true })
+        // Not a workspace even when one is asked for beside it.
+        expect(demoMode('?peer&tabs')).toMatchObject({ tabs: false })
+        expect(demoMode('?join&ws')).toEqual({ tabs: false, sharing: { ...plain, ws: true, join: true }, asked: true })
+        expect(demoMode('?join')).toMatchObject({ tabs: false, asked: true })
+    })
+
+    it('makes `?ws` and `?iroh` the plain page on another transport: a workspace, unless `?notabs`', () => {
+        expect(demoMode('?ws')).toEqual({ tabs: true, sharing: { ...plain, ws: true }, asked: true })
+        expect(demoMode('?iroh')).toEqual({ tabs: true, sharing: { ...plain, iroh: true }, asked: true })
+        // The scenarios' host page, as it always was.
+        expect(demoMode('?ws&notabs')).toEqual({ tabs: false, sharing: { ...plain, ws: true }, asked: true })
+        // With a peer pane beside it: single editors.
+        expect(demoMode('?ws&peer')).toMatchObject({ tabs: false })
+        // `?nopeer` wins over a flag that asks for sharing.
+        expect(demoMode('?ws&nopeer')).toEqual({ tabs: true, sharing: null, asked: false })
+        expect(demoMode('?peer&nopeer')).toEqual({ tabs: true, sharing: null, asked: false })
+    })
+
+    it('links the workspace and the single editor to each other, every other flag kept', () => {
+        expect(tabsLink('', false)).toBe('?notabs')
+        expect(tabsLink('?notabs', true)).toBe('?')
+        expect(tabsLink('?tabs', false)).toBe('?notabs')
+        expect(tabsLink('?nopeer&storage=opfs', false)).toBe('?nopeer&storage=opfs&notabs')
+        expect(tabsLink('?notabs&nopeer', true)).toBe('?nopeer')
+        expect(demoMode(tabsLink('?ws', false))).toMatchObject({ tabs: false, sharing: { ws: true } })
+        expect(demoMode(tabsLink('?ws&notabs', true))).toMatchObject({ tabs: true, sharing: { ws: true } })
+    })
+})
 
 describe('The demo page’s sharing', () => {
     it('is asked for by the URL, and keeps each side’s device across reloads', () => {
@@ -259,5 +314,204 @@ describe('The demo page’s sharing', () => {
         await waitFor(() => !!liveOf(right)?.session?.ready, 6000)
         right.view.dispatch(right.state.tr.insertText(' Driven.', after(right, 'copy it.')))
         await settled([left, right], () => getMarkdownContent(left).includes('copy it. Driven.'))
+    })
+})
+
+// ── Sharing across a workspace's tabs (mission 10, item 5) ─────────────────
+//
+// The plain page is a workspace now, and every tab's editor is made with
+// the same `sharingOptions`: one device, one transport. `sharesInTabs` is
+// what the page adds so that holds: a share is one tab's and follows its
+// note; a note is live in one tab at a time. Mounted here as `App.tsx`
+// mounts it, with stores in memory: tabs are editors on one vault, a
+// "reload" is the tabs made again over the same kept shares.
+describe('Sharing across a workspace’s tabs', () => {
+    /** What a tab's sessionStorage keeps, for one test. */
+    function storage(): Storage {
+        const items = new Map<string, string>()
+        return {
+            getItem: (key) => items.get(key) ?? null,
+            setItem: (key, value) => void items.set(key, String(value)),
+            removeItem: (key) => void items.delete(key),
+            clear: () => items.clear(),
+            key: (index) => [...items.keys()][index] ?? null,
+            get length() {
+                return items.size
+            },
+        }
+    }
+
+    /** The page: a vault, a device and a transport, and tabs made on them
+     *  as a workspace makes them (one editor per tab, the same options);
+     *  and the peer beside it. `reload()` ends every tab and wires the
+     *  page again over what was kept. */
+    async function tabsPage() {
+        const network = memoryNetwork()
+        currentNetwork = network
+        const device = keptDevice(localStorage, 'test-demo-device')
+        const transport = network.transport(device.id)
+        const vault = await Vault.open(memoryVfs({ 'sharing.md': sharingNote, 'other.md': '# Another note\n\nNot shared.\n' }), { versions: { signer: device.signer } })
+        // One map of stores for the page: every tab opens a share's store
+        // through it, so never twice.
+        const stores = storesBy(() => memoryVfs(), 'share-')
+        const kept = storage()
+        let tabs: MarkdownEditor[] = []
+        const opened: (string | null)[] = []
+        const wire = () =>
+            sharesInTabs({
+                storage: kept,
+                editors: () => tabs,
+                openTab: (path) => {
+                    opened.push(path)
+                    return tab(path)
+                },
+            })
+        let sharing = wire()
+        const tab = (path: string | null) => {
+            const container = createTestContainer(`demo-tab-${made.length}`)
+            const editor = createEditor({
+                element: container,
+                fs: { fs: vault.fs, filepath: path ?? undefined, autoSave: true },
+                links: { resolver: vault.links, index: vault.links },
+                ...sharingOptions({ vault, device, transport, store: stores, remember: rememberShare(kept) }),
+            }) as MarkdownEditor
+            tabs.push(editor)
+            made.push({ editor, container, close: () => {} })
+            sharing.adopt(editor)
+            return editor
+        }
+        /** A tab closed, as the workspace closes it: its editor destroyed. */
+        const close = (editor: MarkdownEditor) => {
+            tabs = tabs.filter((each) => each !== editor)
+            editor.destroy()
+        }
+        const reload = () => {
+            for (const editor of [...tabs]) close(editor)
+            opened.length = 0
+            sharing = wire()
+            return sharing
+        }
+        made.push({ editor: createEditor({ element: createTestContainer('demo-closer') }) as MarkdownEditor, container: document.createElement('div'), close: () => (transport.close(), vault.close()) })
+
+        const peerDevice = keptDevice(localStorage, 'test-demo-peer-device')
+        const peerTransport = network.transport(peerDevice.id)
+        const peerContainer = createTestContainer('demo-right')
+        const { editor: peer, vault: peerVault } = await openPeer({ element: peerContainer, device: peerDevice, transport: peerTransport, store: storesBy(() => memoryVfs(), 'share-peer-') })
+        made.push({ editor: peer, container: peerContainer, close: () => (peerTransport.close(), peerVault.close()) })
+        return { tab, close, reload, kept, opened, peer, containerOf: (editor: MarkdownEditor) => made.find((each) => each.editor === editor)!.container }
+    }
+    const shown = (editor: MarkdownEditor, words: string) => waitFor(() => getMarkdownContent(editor).includes(words), 6000)
+    const holds = (editor: MarkdownEditor) => shareOf(editor)!.shares().length
+
+    it('keeps a note live in one tab: another tab showing it is read-only and says so, until the first stops', async () => {
+        await initLive()
+        const page = await tabsPage()
+        const first = page.tab('sharing.md')
+        await shown(first, 'Sharing a note')
+        await shareOf(first)!.make({ scope: 'note', rights: 'edit' })
+        // Not live yet: a second tab on the note is a tab like any other.
+        const second = page.tab('sharing.md')
+        await shown(second, 'Sharing a note')
+        await frames(3)
+        expect(second.isEditable).toBe(true)
+        expect(holds(second)).toBe(0)
+        // Live in the first: the second is read-only and says why. A tab
+        // on another note is not touched.
+        const other = page.tab('other.md')
+        await shown(other, 'Not shared.')
+        await liveOf(first)!.start()
+        await waitFor(() => !!liveOf(first)!.live && !second.isEditable, 4000)
+        await waitFor(() => !!page.containerOf(second).textContent?.includes(LIVE_ELSEWHERE), 2000)
+        // (The live tab takes typing once its session has read the note in.)
+        await waitFor(() => !!liveOf(first)!.session?.ready && first.isEditable, 6000)
+        expect(other.isEditable).toBe(true)
+        // Typed there, nothing is written.
+        const before = getMarkdownContent(second)
+        second.view.dom.focus()
+        await userEvent.keyboard('lost?')
+        await frames(3)
+        expect(getMarkdownContent(second)).toBe(before)
+        // What the live tab writes still shows there, by the file.
+        first.view.dispatch(first.state.tr.insertText(' From the live tab.', after(first, 'copy it.')))
+        await settled([first], () => getMarkdownContent(second).includes('From the live tab.'), 8000)
+        // The first stops: the second is a tab like any other again.
+        await liveOf(first)!.stop()
+        await waitFor(() => second.isEditable, 4000)
+        expect(page.containerOf(second).textContent).not.toContain(LIVE_ELSEWHERE)
+    })
+
+    it('has a share follow its note: the tab that held it closed, a tab showing the note holds it, live again with the peer', async () => {
+        await initLive()
+        const page = await tabsPage()
+        const first = page.tab('sharing.md')
+        await shown(first, 'Sharing a note')
+        const link = await shareOf(first)!.make({ scope: 'note', rights: 'edit' })
+        await liveOf(first)!.start()
+        await shareOf(page.peer)!.open(link)
+        await shown(page.peer, 'Sharing a note')
+        await liveOf(page.peer)!.start()
+        await waitFor(() => !!liveOf(first)?.session?.ready && !!liveOf(page.peer)?.session?.ready, 6000)
+        expect(keptShares(page.kept).map((entry) => entry.link)).toEqual([link])
+        // A tab on another note holds nothing of it.
+        const other = page.tab('other.md')
+        await shown(other, 'Not shared.')
+        await frames(3)
+        expect(holds(other)).toBe(0)
+        // A second tab on the live note: read-only, holding nothing.
+        const beside = page.tab('sharing.md')
+        await shown(beside, 'Sharing a note')
+        await waitFor(() => !beside.isEditable, 4000)
+        expect(holds(beside)).toBe(0)
+        // The live note's tab closed: its session ends with its editor,
+        // and the tab that shows the note takes the share: it holds it
+        // now, is live again with the peer, and takes typing.
+        page.close(first)
+        expect(keptShares(page.kept).length).toBe(1)
+        await waitFor(() => holds(beside) === 1, 6000)
+        await waitFor(() => !!liveOf(beside)!.live && !!liveOf(beside)!.session?.ready && beside.isEditable, 8000)
+        expect(holds(other)).toBe(0)
+        page.peer.view.dispatch(page.peer.state.tr.insertText(' From the peer.', after(page.peer, 'paste, Enter.')))
+        beside.view.dispatch(beside.state.tr.insertText(' From the other tab.', after(beside, 'copy it.')))
+        await settled([beside, page.peer], () => getMarkdownContent(beside).includes('From the peer.') && getMarkdownContent(page.peer).includes('From the other tab.'), 10_000)
+        // Closed too, with no tab on the note: the next tab to open the
+        // note holds the share, and only that one, however many show it.
+        page.close(beside)
+        const again = page.tab('sharing.md')
+        await waitFor(() => holds(again) === 1 && !!liveOf(again)!.live, 8000)
+        const third = page.tab('sharing.md')
+        await shown(third, 'Sharing a note')
+        await waitFor(() => !third.isEditable, 4000)
+        expect(holds(third)).toBe(0)
+    })
+
+    it('brings a kept share back after a reload: into the tab that shows its note, else a tab opened on it', async () => {
+        await initLive()
+        const page = await tabsPage()
+        const first = page.tab('sharing.md')
+        await shown(first, 'Sharing a note')
+        await shareOf(first)!.make({ scope: 'note', rights: 'edit' })
+        await liveOf(first)!.start()
+        await waitFor(() => !!liveOf(first)!.live, 4000)
+        // A reload onto the note's own tab: the share is that tab's, and it
+        // is live again (the person had not stopped).
+        let sharing = page.reload()
+        const same = page.tab('sharing.md')
+        await sharing.restore()
+        await waitFor(() => holds(same) === 1 && !!liveOf(same)!.live, 8000)
+        expect(page.opened).toEqual([])
+        // Stopped by the person, then a reload onto another note: a tab is
+        // opened on the share's note and holds it, not live.
+        await liveOf(same)!.stop()
+        await waitFor(() => keptShares(page.kept)[0]?.live === false, 3000)
+        sharing = page.reload()
+        const elsewhere = page.tab('other.md')
+        await shown(elsewhere, 'Not shared.')
+        await sharing.restore()
+        expect(page.opened).toEqual(['sharing.md'])
+        const tab = made.at(-1)!.editor
+        await waitFor(() => holds(tab) === 1, 6000)
+        await frames(5)
+        expect(holds(elsewhere)).toBe(0)
+        expect(!!liveOf(tab)!.live).toBe(false)
     })
 })

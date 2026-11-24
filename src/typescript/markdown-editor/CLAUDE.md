@@ -9,7 +9,11 @@ changing the editor's UI.
 ## Commands
 
 - `pnpm dev`: the demo on http://127.0.0.1:5173 (it exposes `window.editor`).
-  Check whether one is already listening before starting another.
+  Check whether one is already listening before starting another. The
+  plain URL is a workspace whose editors share (m10 item 5; `window.editor`
+  is the focused pane's shown tab's, `window.workspace` the workspace):
+  `?notabs` is the single editor, `?nopeer` no sharing, both the page as
+  it was (README, "Develop"; `demoMode` in `src/demo/sharing.ts`).
 - `pnpm test:run` (or `./node_modules/.bin/vitest run <file>`): every suite
   runs in headless Chromium through Playwright, so layout, computed styles
   and real keys are the browser's. Run vitest from this directory: from the
@@ -739,6 +743,18 @@ demo. So, for any change that shows:
   later (or comes back from another file, `here`) is sent the caret again
   (`presence.send(true, true)`), or it never sees one until the caret
   moves.
+- Sharing in the demo's workspace (m10 item 5, `sharesInTabs` in
+  `src/demo/sharing.ts`): every tab's editor is made with the same
+  `sharingOptions` (one device, one transport), and an editor's share
+  state is its own. So one map of share stores for the page (two editors
+  must never open one share's store twice), a share is held by one tab
+  and follows its note (`claim`: on a load, and when its holder is
+  destroyed), and a note live in one tab is read-only in the others
+  (`guard`). Two tabs' notes are the same file by path and by whose files
+  they are, never by `persistence.options.fs` (each editor wraps the
+  vault's filesystem in its own). A scenario means the page it was
+  written against: `pinned` in `scenarios/lib.mjs` adds the off switches
+  (`?notabs`, `?nopeer`); `?defaults` leaves a query as written.
 - The demo's sharing (`src/demo/`, `?peer`, `?iroh`): an iroh transport's
   identity is the key in hex, a vault device key the same key in
   base64url, and `replicateShare` refuses a transport whose identity is

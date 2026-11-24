@@ -62,7 +62,10 @@ async function open(theme, width, height = 900) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, deviceScaleFactor: scale })
   const page = await context.newPage()
   page.on('pageerror', (e) => console.error('page error:', e.message))
-  await page.goto(base, { waitUntil: 'domcontentloaded' })
+  // The single editor without sharing (`?notabs&nopeer`): the page these
+  // scenes were shot on before mission 10's item 5 made the plain URL a
+  // workspace whose editors share (a tree before it ignores the flags).
+  await page.goto(`${base}?notabs&nopeer`, { waitUntil: 'domcontentloaded' })
   await page.waitForFunction(() => !!window.editor && document.querySelector('.ezco-mde-body') && window.editor.getText().length > 0, null, { timeout: 30000 })
   await page.waitForFunction(() => (window.editor.storage.comments?.comments().length ?? 0) > 0, null, { timeout: 10000 })
   // The theme: the context's colour scheme, which the demo follows

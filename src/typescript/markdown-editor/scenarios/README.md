@@ -134,6 +134,13 @@ the state that says what it needs, read from the editor's test surface
 
 ## The two sides
 
+- The page a scenario asks for is the page it was written against: since
+  mission 10 the demo's plain URL is a workspace whose editors share, so
+  `t.address` pins a plain query to `?notabs&nopeer`, `?tabs` to
+  `?tabs&nopeer` and `?ws` to `?ws&notabs` (`pinned` in `lib.mjs`). A
+  scenario about the defaults themselves passes `DEFAULTS` (`?defaults`,
+  which the demo does not read): its query is left as written
+  (`accept-m10-defaults.scenario.mjs`). `t.url` is the pinned plain page.
 - `t.host()`: the demo on `?ws`, its vault (`sharing.md` open), a
   context of its own. Seeds are written afresh on each load (a reload's
   too).
