@@ -3281,8 +3281,9 @@ Store busy (`store-busy`), found while fixing:
 - A live share taken over by another editor of the same device (a
   workspace's tab closed, the tab showing the note opening the share
   again and going live): on the demo page the peer and the new tab
-  write to each other again within seconds (12 runs of
-  `defaults-share-in-tabs` in each engine). In `sharing.test.ts`'s
+  write to each other again within seconds (`defaults-share-in-tabs`,
+  6 runs in each engine on the final tree, 6 more in each with the
+  experiment below in place, none failing). In `sharing.test.ts`'s
   harness, where the tab is closed by a bare `editor.destroy()` and the
   next session starts in the same turn, they had no live connection
   (`people()` empty on both, the share's sync connected) for 12 s in
