@@ -550,6 +550,10 @@ export const queryOf = (base, timing) => (timing === 'real' ? base : `${base}${b
 //   ?ws, ?iroh    ->  ?ws&notabs         the single editor on that transport
 //   ?peer, ?join  ->  as asked           (single editors by what they are)
 //
+// `t.address(query)` pins; a scenario that opened the bare address
+// (`page.goto(t.url)`) opens `t.plain`, and one that builds its own
+// address from `t.url` pins its query itself (`storage.scenario.mjs`).
+//
 // A scenario about the defaults themselves says `?defaults` (`DEFAULTS`,
 // a flag the demo does not read): its query is left as written.
 
@@ -621,10 +625,15 @@ export function makeT({ browserName, url, dir, browser, dark = false, acceptance
     let step = null
     const t = {
         browser: browserName,
+        /** The dev server's address (the base for the demo's own files:
+         *  `new URL('snapshot.bin', t.url)`). Not a page to open: the plain
+         *  URL is the demo's new default; `t.plain` is the page the
+         *  scenarios mean, and `t.address(query)` any other. */
+        url,
         /** The demo's plain page as the scenarios mean it (`pinned`): the
-         *  single editor, no sharing. Also the base for the demo's own
-         *  files (`new URL('snapshot.bin', t.url)`). */
-        url: `${url}${pinned('')}`,
+         *  single editor, no sharing; with no timing flag, as a page opened
+         *  by the bare address always was. */
+        plain: `${url}${pinned('')}`,
         /** This scenario's output directory (`<out>/<browser>/<name>`). */
         dir,
         timing,

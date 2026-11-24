@@ -141,13 +141,15 @@ export function demoMode(search: string): DemoMode {
     return { tabs, sharing, asked: !!asked && !!sharing }
 }
 
-/** The page's own address with the workspace switched off (`tabs` false)
- *  or back on, every other flag kept: the header's link. */
+/** The page's own address with the workspace switched off (`?notabs`)
+ *  or on (`?tabs`, said outright though it names the default: the address
+ *  then says which window it is), every other flag kept: the header's
+ *  link. */
 export function tabsLink(search: string, tabs: boolean): string {
     const params = new URLSearchParams(search)
     params.delete('tabs')
     params.delete('notabs')
-    if (!tabs) params.set('notabs', '')
+    params.set(tabs ? 'tabs' : 'notabs', '')
     const query = [...params].map(([key, value]) => (value ? `${key}=${encodeURIComponent(value)}` : key)).join('&')
     return `?${query}`
 }

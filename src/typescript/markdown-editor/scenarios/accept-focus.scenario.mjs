@@ -42,7 +42,7 @@ async function openTestNote(t) {
         const kept = sessionStorage.getItem('accept-focus-seeds')
         if (kept) localStorage.setItem(key, kept)
     }, [SEEDS])
-    await page.goto(t.url, { waitUntil: 'domcontentloaded' })
+    await page.goto(t.plain, { waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => !!window.editor && window.editor.getText().includes('This editor supports'), null, { timeout: 120_000 })
     await settledNote(page)
     return page

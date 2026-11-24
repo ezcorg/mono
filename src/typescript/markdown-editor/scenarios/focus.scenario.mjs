@@ -101,7 +101,7 @@ export const scenarios = [
         async run(t) {
             const page = await t.host()
             t.step('open test.md')
-            await openTestNote(page, t.url)
+            await openTestNote(page, t.plain)
             // The steal came 0.5–3 s in, when the block's file arrived:
             // the files read and the editor idle, it would have happened.
             await settled(page)
@@ -119,7 +119,7 @@ export const scenarios = [
             const page = await t.host()
             const tag = Math.random().toString(36).slice(2, 7)
             t.step('type a line after "This editor supports Markdown syntax."')
-            await openTestNote(page, t.url)
+            await openTestNote(page, t.plain)
             await settled(page)
             await lineOf(page).scrollIntoViewIfNeeded()
             await clickEndOf(page, lineOf(page))
@@ -131,7 +131,7 @@ export const scenarios = [
 
             await keepSeedsOnReload(page)
             t.step('reload, click the same line\'s end at once, Enter, type')
-            await openTestNote(page, t.url, true)
+            await openTestNote(page, t.plain, true)
             const loaded = await focusOf(page)
             t.log(`on load: ${JSON.stringify(loaded)}`)
             await t.shot(page, 'reloaded')
@@ -167,7 +167,7 @@ export const scenarios = [
         async run(t) {
             const page = await t.host()
             t.step('type ``` on a new line after "This editor supports Markdown syntax."')
-            await openTestNote(page, t.url)
+            await openTestNote(page, t.plain)
             await settled(page)
             await lineOf(page).scrollIntoViewIfNeeded()
             await clickEndOf(page, lineOf(page))
@@ -182,7 +182,7 @@ export const scenarios = [
 
             await keepSeedsOnReload(page)
             t.step('reload')
-            await openTestNote(page, t.url, true)
+            await openTestNote(page, t.plain, true)
             await settled(page)
             const at = await focusOf(page)
             t.log(JSON.stringify(at))

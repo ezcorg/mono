@@ -19,7 +19,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { typeKeys, clickOn, waitFor } from './lib.mjs'
+import { typeKeys, clickOn, waitFor, pinned } from './lib.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const { readZip } = await import(path.join(here, '..', '..', 'storage', 'dist', 'index.js'))
@@ -35,7 +35,9 @@ async function openDemo(t, query) {
     const context = await t.newContext()
     const page = await context.newPage()
     const t0 = Date.now()
-    await page.goto(`${t.url}${query}`, { waitUntil: 'domcontentloaded' })
+    // (Pinned: the single editor without sharing, the page these were
+    // written against; lib.mjs.)
+    await page.goto(`${t.url}${pinned(query)}`, { waitUntil: 'domcontentloaded' })
     await waitFor(page, () => page.evaluate(() => !!window.editor && !!window.storageBackend && window.editor.getText().length > 0), 600_000, 'the demo to open')
     return { page, openMs: Date.now() - t0 }
 }

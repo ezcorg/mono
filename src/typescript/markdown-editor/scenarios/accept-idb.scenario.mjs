@@ -109,7 +109,7 @@ export const scenarios = [
             const page = await context.newPage()
             const dir = t.dir
             fs.mkdirSync(dir, { recursive: true })
-            await page.goto(t.url, { waitUntil: 'domcontentloaded' })
+            await page.goto(t.plain, { waitUntil: 'domcontentloaded' })
             await ready(page, { withText: true, timeout: 400_000 })
 
             t.step('the store it opened')

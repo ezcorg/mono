@@ -405,3 +405,39 @@
 .dev-mode {
   color: inherit;
 }
+
+/* ── The page's own words in dark ──
+   The header names the page's modes (mission 10, item 5: the plain page
+   says "sharing · in-page peer" and links to the single editor and to the
+   peers side by side), and the output's summary stands on the page too:
+   both were dark ink on the dark page. Light ink when the theme switch
+   says dark, or says nothing and the system does. */
+:root[data-theme='dark'] .dev-title code {
+  color: #ededed;
+}
+
+:root[data-theme='dark'] .dev-subtitle,
+:root[data-theme='dark'] .dev-output summary {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+:root[data-theme='dark'] .dev-output pre {
+  background: #1c1c1f;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .dev-title code {
+    color: #ededed;
+  }
+
+  :root:not([data-theme='light']) .dev-subtitle,
+  :root:not([data-theme='light']) .dev-output summary {
+    color: rgba(255, 255, 255, 0.6);
+  }
+
+  :root:not([data-theme='light']) .dev-output pre {
+    background: #1c1c1f;
+    border-color: rgba(255, 255, 255, 0.12);
+  }
+}
