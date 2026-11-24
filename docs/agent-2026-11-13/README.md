@@ -209,6 +209,30 @@ a second reader after it for items 1 and 2):
 | 6 | "both parts are a clear step up … mildly pleased rather than delighted … nothing here is bland and ugly"; the block menu's eight pairs are byte-identical | ten. **Fixed in `b9644559`** (the lead's, a few rules): the hovered width looked chosen beside the chosen one (A1, must: the chosen one is in a hairline of the ink now); a square focus ring beside the chosen swatch's round one (A2: round, outside it); thin and medium dots alike (A4: 3px). **Fixed by the builder** (`2eba4fe7`, `e5f98e67`, `6d6acae0`): the submenu's rows are "Bullets", "Dashes", "Numbers", "Letters", "Tasks" under "Turn into list", the full sentence kept as each row's title (B1: this undoes the lead's own "the rows keep saying what they do"); four muddy composite icons redrawn (B2); **a key for Link, `keys.link`, ⌘K**, shown on its row (B4: nothing in the editor or CodeMirror bound it); the brush panel's two sliders one look and the empty tip pad saying what it is (A3); the gutter's mark a scribble, the pencil the brush's alone (A5); and the doodle's rename. **Not changed**: keys spelled "Ctrl+Shift+S" (B3: `keyLabel` draws ⌘⇧⌥ on a Mac; the shots are Chromium on Linux, where he runs it, and the lights are the demo page's drawing); the chevron of a flipped submenu (B5, as macOS) |
 | 2 | the new composer "a clear step up"; the reply field leaves him indifferent, the edit state puts him off, and the avatar and the send button are twin blue discs | eleven, all taken into one fix round (`/work/wt/briefs/m10-fix2.md` has the decision on each): the edit state rebuilt as a field with its button inside (1, must); the send button an ink disc, not a second blue one (2, must); an idle disc, no growth on hover, contrast measured (5, 6); the reply's ring clear of its field (3); one face for placeholder and text (4); a neutral focus border (7); heavier strokes on the pixel grid (8); the text's room given back (9); one right inset (10); one shot retaken (11). **State: queued behind item 5 with the builder who built it** |
 
+**The host's review of mission 10's code** (operator message m118,
+22:56Z: an independent reviewer read `8b29074c..8b513ce0` on the host;
+nothing was built or run there). What it found sound: no `innerHTML`
+for names, paths or authors; the new keys do not collide; the tabs
+return to the top bar when the side panel is hidden or narrow; the
+menu's roles, keys and focus return; listeners removed. Nine findings
+and three smaller, each verified first and reproduced by a test that
+failed, one commit a finding:
+
+| finding | what | commit | state |
+|---|---|---|---|
+| 1 | Backspace or Delete closing an empty new-comment composer gave the focus back to the note with the commented words still selected: a held key, or one more press, deleted those words | (builder C) | in hand |
+| 2 | "empty" was `editor.isEmpty`, which is recursive: an empty bullet, task item or heading counted, so a Backspace meant to remove a "- " discarded the composer | (builder C) | in hand |
+| 3 | a write from the settings page or the menu went through the page tab's editor; with the settings file open in another tab with half-typed lines, the file was written anyway and merged with no parse check | (builder B) | in hand |
+| 4 | the doodle's rename: a stroke drawn while the rename is awaited is saved to the old path; a view destroyed after the move leaves the fence naming a file that is gone | (builder B) | in hand |
+| 5 | Reset showed when the merged value was set but unset only the page's scope; a write under "Everywhere" was hidden by a device value | (builder B) | in hand |
+| 6 | eznote's app-wide copy of the theme was every vault's host default: a vault with none chosen inherited the last vault's, and Reset never returned to Auto | (builder B) | in hand |
+| 7 | an emptied number field wrote `history.gap: 0` (`Number('')` is 0) | (builder B) | in hand |
+| 8 | with a drawer open and the focus in the note, the drawer's captured Escape never reached a slash menu or a composer | `b182733a` (the lead's) | landed: the drawer closes on Escape when it or its button has the focus, and from the note only when no popover of the note's is open; the test failed first (`/` then Escape closed the drawer and left the menu). One behaviour follows: Escape gives the focus to the button only if the button had it |
+| 9 | Delete or Backspace held on a row of the tab list closed tab after tab | `fed1e862` (the lead's) | landed: a key's repeats close nothing; the test failed first |
+| smaller | the palette's "Toggle side panel" said "(⌥⌘B)", wrong off a Mac and after remapping | `1ce223b9` (the lead's) | landed: its words name no key (they are fixed strings made without an editor); the button's title and the menu say the key in effect |
+| smaller | `SettingsPage.onCreate`'s persistence subscription is never removed | (builder B) | in hand |
+| smaller | many tests assert exact pixels and radii rather than behaviour, and none covers a held key | the held-key tests come with 1 and 9 | the pixel assertions stand where the item was a measured layout (the brief asked for measures); not reworked |
+
 ## Mission 9 (2026-11-18): measure the model, close the list, sketch the panes
 
 Four streams, in the brief's order: **E**, what the maintainer saw of
