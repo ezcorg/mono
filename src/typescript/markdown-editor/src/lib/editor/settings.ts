@@ -305,6 +305,9 @@ export interface SettingsStorage {
     notice: string | null
     /** @internal The editor these are of (for the file open in it). */
     owner: Editor | null
+    /** @internal Tell the listeners (a workspace, after it has put another
+     *  editor's word on a write here). */
+    notify(): void
     /** Hear every change, from the files or from here. */
     subscribe(listener: () => void): () => void
     /** The store, once the files are read. */
@@ -355,7 +358,7 @@ export const Settings = Extension.create<SettingsOptions, SettingsStorage>({
         // (Tiptap copies what is returned here: the methods reach the
         // store through `this`, the copy, never through a closure.)
         const listeners = new Set<() => void>()
-        const storage: SettingsStorage & { notify(): void } = {
+        const storage: SettingsStorage = {
             config: null,
             ready: Promise.resolve(),
             chromeScope: 'device',

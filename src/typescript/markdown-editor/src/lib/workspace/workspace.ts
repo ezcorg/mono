@@ -25,6 +25,7 @@
 import { getFileIcon, COG_ICON, DEFAULT_FILE_ICON, TAB_STRIP_MEASURE_EVENT, type ToolbarTab } from '@joinezco/codeblock'
 import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '../editor/index'
 import { persistenceOf } from '../editor/extensions/filesystem'
+import { normalizePath } from '@joinezco/storage'
 import { openToolbarField, restToolbarField, type EditorTabs } from '../editor/extensions/toolbar'
 import { settingsPageOf } from '../editor/extensions/settings-page'
 import { KEY_PATTERN, keyFor, keyLabel, runKeys, nativeTabKeys, type KeyPath } from '../editor/keys'
@@ -701,13 +702,51 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         for (const listener of [...settingsListeners]) listener()
     }
     const currentSettings = () => (panes.length ? settingsOf(current().editor) : null)
+    /**
+     * The editor's settings a write to `scope` goes through. The scope's
+     * file open as code in some tab (any pane's, shown or not): that
+     * tab's editor, since only it can see lines typed there and not yet
+     * saved. Its store then does what a single editor's does (`put`,
+     * settings.ts): waits while the file is being typed in, refuses with
+     * words while its text does not parse, and lays a choice it takes in
+     * under the unsaved lines. Written through any other editor, the file
+     * was written beside those lines and the tab took it in unchecked
+     * (host review m118, finding 3; m5's stray `s` again). No such tab:
+     * the focused pane's shown editor.
+     */
+    function writerFor(scope: Parameters<SettingsStorage['set']>[2]): SettingsStorage | null {
+        const shown = currentSettings()
+        if (!shown) return null
+        const wanted = scope ?? shown.chromeScope
+        const file = shown.file(shown.scopes().includes(wanted) ? wanted : 'global')
+        if (!file) return shown
+        // TODO: the same settings file open as code in two tabs: the first
+        // found is written through, and the other still takes the write in
+        // by the files' watch, unchecked against its own unsaved lines.
+        for (const editor of panes.flatMap((pane) => pane.editors())) {
+            if (editor.isDestroyed) continue
+            const persistence = persistenceOf(editor)
+            if (persistence?.codeView && persistence.options.filepath && normalizePath(persistence.options.filepath) === normalizePath(file)) return settingsOf(editor) ?? shown
+        }
+        return shown
+    }
     async function writeSetting(path: string, value: unknown, scope: Parameters<SettingsStorage['set']>[2]) {
-        const through = currentSettings()
-        if (!through) return
+        const shown = currentSettings()
+        const through = writerFor(scope)
+        if (!through || !shown) return
         written.set(path, value)
         settingsChanged()
         try {
             await through.write(path, value, scope)
+            // Written through another tab's editor: what it said of the
+            // write (refused, and why; or nothing, any more) is said where
+            // the choice was made, whose row and field read their own
+            // editor's settings.
+            if (through !== shown) {
+                shown.problem = through.problem
+                shown.problemScope = through.problemScope
+                shown.notify()
+            }
             await Promise.all(panes.flatMap((pane) => pane.editors()).map((editor) => {
                 const other = editor.isDestroyed ? null : settingsOf(editor)
                 return other && other !== through ? other.config?.reload().catch(() => {}) : undefined

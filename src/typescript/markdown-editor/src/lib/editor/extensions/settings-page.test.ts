@@ -413,6 +413,58 @@ describe('The settings page’s controls', () => {
         await settings.unset('editor.font', 'device')
     })
 
+    it('refuses a choice while the settings file, open as code in another tab, holds a half-typed line: nothing written, said on the row; taken once the line is finished (host review m118, 3)', async () => {
+        const { workspace, element, button, note, pane, vault } = await open()
+        const settings = settingsOf(note)!
+        const page = await settingsAt(button, element, 'Typing')
+        // A first choice, so the device's file is there with its group.
+        await userEvent.click(switchAt(page, 'typography.emDash'))
+        const file = settings.file('device')!
+        const disk = async () => String(await vault.fs.readFile(file))
+        await waitFor(async () => /emDash:\s*false/.test(await disk()), 3000)
+        // The file as code in a tab of its own, a line half typed in it
+        // (`s`, before its colon): unsaved, and it does not parse.
+        workspace.open(file, { newTab: true })
+        await waitFor(() => persistenceOf(pane.editor)?.options.filepath === file && !!persistenceOf(pane.editor)!.codeView, 5000)
+        const persistence = persistenceOf(pane.editor)!
+        const code = persistence.codeView!
+        await waitFor(() => /emDash: false/.test(code.state.doc.toString()), 3000)
+        code.focus()
+        await userEvent.keyboard('{Control>}{End}{/Control}{Enter}s')
+        await waitFor(() => persistence.codeDirty && /\ns$/.test(code.state.doc.toString()), 2000)
+        const typed = code.state.doc.toString()
+        const before = await disk()
+        // Back on the page (another tab's editor), a switch flipped.
+        pane.tabs.activate(pane.tabs.tabs()[1].id)
+        await waitFor(() => !!pageOf(element), 2000)
+        const again = pageOf(element)!
+        const status = () => rowAt(again, 'typography.ellipsis').querySelector<HTMLElement>('.ezco-mde-settings-status')!
+        await userEvent.click(switchAt(again, 'typography.ellipsis'))
+        // Refused, with words on the row; or (the finding) written anyway.
+        let changed = false
+        await waitFor(async () => (changed = (await disk()) !== before) || (!status().hidden && /does not parse/.test(status().textContent ?? '')), 15000)
+        expect(changed, 'the file was written under the half-typed line').toBe(false)
+        expect(await disk()).toBe(before)
+        expect(code.state.doc.toString()).toBe(typed)
+        await waitFor(() => switchAt(again, 'typography.ellipsis').getAttribute('aria-checked') === 'true', 2000)
+        expect(settings.get('typography.ellipsis')).toBe(true)
+        // The line finished (a comment: it parses), the choice is taken:
+        // the file gets it, the view gets it under its unsaved line.
+        pane.tabs.activate(pane.tabs.tabs()[2].id)
+        await waitFor(() => persistenceOf(pane.editor) === persistence, 2000)
+        code.focus()
+        await userEvent.keyboard('{Backspace}# mine')
+        await waitFor(() => /\n# mine$/.test(code.state.doc.toString()), 2000)
+        pane.tabs.activate(pane.tabs.tabs()[1].id)
+        await waitFor(() => !!pageOf(element), 2000)
+        await userEvent.click(switchAt(pageOf(element)!, 'typography.ellipsis'))
+        await waitFor(async () => /ellipsis:\s*false/.test(await disk()), 5000)
+        expect(await disk()).not.toContain('# mine')
+        await waitFor(() => /ellipsis: false/.test(code.state.doc.toString()) && code.state.doc.toString().includes('# mine'), 3000)
+        await waitFor(() => status().hidden || !pageOf(element)!.contains(status()), 3000)
+        await waitFor(() => settings.get('typography.ellipsis') === false, 3000)
+    })
+
     it('shows the shortcuts as keycaps, the keys in effect, and opens the settings file as code in a tab of its own', async () => {
         const { workspace, element, button, note } = await open()
         const settings = settingsOf(note)!
