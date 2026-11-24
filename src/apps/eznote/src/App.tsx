@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createSignal, onCleanup, onMount } from "solid-js";
-import { createWorkspace, settingsOf, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
+import { createWorkspace, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
+import { followSettingsTheme, storedTheme, type ThemeFollower } from "./lib/theme";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -63,17 +64,6 @@ const LAYOUT_CHANGED = "eznote://decoration-layout";
  *  elsewhere. */
 const DECORATIONS = (window as unknown as { __EZNOTE_DECORATIONS__?: Decorations }).__EZNOTE_DECORATIONS__;
 
-/** Where the theme is kept between launches, as a copy: what the window is
- *  painted from before the vault (whose settings hold it) is read. */
-const THEME_KEY = "eznote-theme";
-
-/** The copy's theme ("system" is what installs before mission 10 stored
- *  for "auto"). */
-function storedTheme(): ThemeMode {
-  const stored = localStorage.getItem(THEME_KEY);
-  return stored === "light" || stored === "dark" ? stored : "auto";
-}
-
 /** Whether `mode` should render dark right now. */
 function isDark(mode: ThemeMode): boolean {
   if (mode === "auto") {
@@ -111,22 +101,20 @@ function App() {
 
   // The theme is a setting (`appearance.theme`: the app's menu and the
   // settings page write it) that this app applies. Until the vault is
-  // read it is the copy kept here from the last launch; that copy is also
-  // the settings' default in this install (`setHostDefault`, below), so a
-  // theme chosen before mission 10 stays until one is chosen in the files.
-  const stored = storedTheme();
-  let themeMode: ThemeMode = stored;
+  // read the window is painted from the copy kept from the last launch
+  // (lib/theme.ts, which also says what that copy is not: a default).
+  let themeMode: ThemeMode = storedTheme();
+  let theme: ThemeFollower | null = null;
 
   /** Apply `mode`: a `data-theme` on the root element (the
    *  markdown-editor's CSS variables key off it; `auto` removes it so the
    *  OS preference wins), the window's own theme, and the code blocks
-   *  already mounted. Kept as the copy for the next launch's first paint. */
+   *  already mounted. */
   function applyTheme(mode: ThemeMode) {
     themeMode = mode;
     const root = document.documentElement;
     if (mode === "auto") root.removeAttribute("data-theme");
     else root.setAttribute("data-theme", mode);
-    localStorage.setItem(THEME_KEY, mode);
     // The window's own theme too, so GTK's frame (the `client` mode's
     // border and shadow) follows the app rather than the system (host
     // review H6). `null`: the system's. Not in a browser (no Tauri).
@@ -143,13 +131,6 @@ function App() {
         }
       }
     }
-  }
-
-  /** The theme the settings hold now, applied (when it differs, or a new
-   *  editor's code blocks need it). */
-  function followTheme() {
-    const theme = (workspace?.settings.get("appearance.theme") as ThemeMode | undefined) ?? themeMode;
-    applyTheme(theme);
   }
 
   /** Open a note the command line sent: the tab that already holds it,
@@ -307,26 +288,18 @@ function App() {
       }),
     });
     editor = workspace.focused().editor;
-    // This install's theme from before the settings held one: each
-    // editor's default for `appearance.theme`, until the reader chooses.
-    const keepStored = (tabEditor: MarkdownEditor) => settingsOf(tabEditor)?.setHostDefault("appearance.theme", stored);
-    for (const pane of workspace.panes()) pane.editors().forEach(keepStored);
     workspace.subscribe((event) => {
       // The copy the next launch draws from (`tabsPlacement` above).
       if (event.type === "tabs") localStorage.setItem("eznote-tabs", event.placement);
       if (event.type === "focus") editor = event.pane.editor;
       // The focused pane showing another tab: that tab's editor.
       if (event.type === "show" && workspace?.focused() === event.pane) editor = event.editor;
-      if (event.type === "editor") {
-        keepStored(event.editor);
-        followTheme();
-      }
       (window as unknown as { editor?: MarkdownEditor }).editor = editor ?? undefined;
     });
     // The theme follows the settings from here on (the menu, the settings
-    // page, the file edited by hand or by a sync).
-    workspace.settings.subscribe(followTheme);
-    followTheme();
+    // page, the file edited by hand or by a sync; a new tab's editor),
+    // and this install's stored theme goes into them once (lib/theme.ts).
+    theme = followSettingsTheme(workspace, { apply: applyTheme, writable });
     for (const note of [...launch.more, ...opened]) openNote(note);
     // Expose for manual debugging / inspection.
     (window as unknown as { editor?: MarkdownEditor }).editor = editor;
@@ -353,6 +326,7 @@ function App() {
   });
 
   onCleanup(() => {
+    theme?.stop();
     stopHandles?.();
     stopEdge?.();
     for (const stop of unlistenWindow.splice(0)) stop();

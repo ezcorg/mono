@@ -25,8 +25,11 @@ auto), chosen in the menu or on the settings page (⌘,: a tab titled
 Settings) and applied by the app (`data-theme`, the code blocks, the
 window's own theme so GTK's frame follows). A copy in `localStorage`
 (`eznote-theme`) is what the window is painted from before the vault is
-read, and the settings' default in this install, so a theme chosen
-before the menu existed stays until one is chosen again.
+read: a mirror of what the settings last said, and no vault's default (a
+vault with no theme chosen is Auto, whatever the last one had). An
+install that stored a theme before the settings held it has it written
+into the first vault's settings once, as a choice (`src/lib/theme.ts`,
+`src/theme.browser.ts`).
 
 The menu's button and the window controls stand on the tabs' names'
 line, 20px down the 35px row, and are sized from the row: 20px tall, 4px
