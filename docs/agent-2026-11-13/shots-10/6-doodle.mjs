@@ -6,7 +6,8 @@
 //
 // Light and dark, 1400 and 700: the doodle at rest with a few strokes drawn
 // by the pointer, a tool pointed at, a tool holding the keyboard's focus
-// (Tab from the sheet), the brush's panel open, and the whole window.
+// (Tab from the sheet), the file's name being renamed, the brush's panel
+// open, and the whole window.
 //
 // Not shot: the colour picker's own dialog. It is the platform's (a native
 // `<input type="color">`), a window of the browser's that a page's
@@ -62,6 +63,20 @@ await eachCondition(MAP, async (page, _condition, shoot) => {
     await page.mouse.move(box.x + box.width + 4, 60)
     await settle(page, 200)
     await shoot('6-doodle-{c}-focus', await toolsClip())
+
+    // ---- The file's name being renamed (item 6's fix round; nothing to
+    // shoot on a tree before it): Tab on from the tools to the name, the
+    // row's last stop, and Enter. Escape puts the name back.
+    const name = page.locator(`${TOOLS} button.ezco-mde-doodle-name`)
+    if (await name.count()) {
+        await name.focus()
+        await page.keyboard.press('Enter')
+        await page.locator(`${TOOLS} .ezco-mde-doodle-name-field`).waitFor({ timeout: 3000 })
+        await settle(page, 200)
+        await shoot('6-doodle-{c}-rename', await toolsClip())
+        await page.keyboard.press('Escape')
+        await settle(page, 200)
+    }
 
     // ---- The brush's panel open (a press on the brush).
     await page.locator(`${TOOLS} .ezco-mde-doodle-brush-button`).click()
