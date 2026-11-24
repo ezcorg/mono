@@ -28,6 +28,23 @@ const key = (path: KeyPath, what: string) =>
     z.string().regex(new RegExp(KEY_PATTERN)).default(KEY_DEFAULTS[path]).describe(`${what} A key as ProseMirror names it: \`Mod-\` (⌘ on a Mac, Ctrl elsewhere), \`Alt-\`, \`Shift-\`, \`Ctrl-\` before the key (\`Mod-Shift-p\`); empty for none.`)
 
 export const EditorSettingsSchema = z.object({
+    // The host's to apply (a `data-theme` on its root, its window's own
+    // theme): the editor's menu and settings page write it, the host
+    // reads it (mission 10, item 1). Before the vault is read a host
+    // paints from a copy of its own (eznote's localStorage).
+    appearance: z
+        .object({
+            theme: z.enum(['auto', 'light', 'dark']).default('auto').describe('The colours the app is drawn in: light, dark, or auto (whatever the system is set to).'),
+        })
+        .meta({ title: 'Appearance' }),
+    // What stands around the note (mission 10, items 3 and 4). Read by
+    // the rail (extensions/rail.ts) and the workspace (src/lib/workspace).
+    layout: z
+        .object({
+            sidePanel: z.boolean().default(true).describe('Show the side panel beside the note (the outline, the files, and the tabs when they are kept there). Off, the note stands alone; the button at the start of the tab bar, the menu or ⌥⌘B brings the panel back.'),
+            tabs: z.enum(['top', 'side']).default('top').describe('Where a pane’s tabs are: in the bar over the note (top), or as a list in the side panel (side). With the side panel hidden they are in the bar either way.'),
+        })
+        .meta({ title: 'Layout' }),
     editor: z
         .object({
             font: z.string().default('').describe('The face the note is set in (a CSS font-family); empty for the editor’s own, Source Serif 4.'),
@@ -139,6 +156,8 @@ export const EditorSettingsSchema = z.object({
             splitDown: key('keys.splitDown', 'In a workspace: halves the pane, a new empty tab below it.'),
             nextPane: key('keys.nextPane', 'In a workspace: the focus to the next pane (round the end), into its file where its caret was.'),
             previousPane: key('keys.previousPane', 'In a workspace: the focus to the pane before.'),
+            sidePanel: key('keys.sidePanel', 'Shows the side panel beside the note, or hides it.'),
+            settings: key('keys.settings', 'Opens the settings page (in a tab, where there are tabs).'),
         })
         .meta({ title: 'Keys' }),
 })
@@ -188,6 +207,9 @@ export interface SettingsOptions {
 
 /** A dotted path into the settings (`comments.openOnClick`). */
 export type SettingPath =
+    | 'appearance.theme'
+    | 'layout.sidePanel'
+    | 'layout.tabs'
     | 'editor.font'
     | 'editor.measure'
     | 'editor.css'

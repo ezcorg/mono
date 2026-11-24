@@ -244,6 +244,21 @@ peer: the settings file is a hidden path (`.settings/…`), which a share
 never covers (`live/share-paths.ts`), so a joiner's editor reads its own
 settings, and its own sheet if it names one.
 
+## Appearance and layout (`appearance`, `layout`)
+
+Declared in mission 10 for the window's menu and the settings page; the
+menu, the page and the files all write the same three.
+
+- `appearance.theme` (`auto`): `light`, `dark` or `auto` (the system's).
+  The host applies it (a `data-theme` on its root, its window's theme);
+  the editor only keeps it.
+- `layout.sidePanel` (on): the side panel beside the note (the outline,
+  the files, the tabs when they are kept there). `keys.sidePanel`
+  (`Mod-Alt-b`) turns it.
+- `layout.tabs` (`top`): a pane's tabs in the bar over the note, or
+  `side`, as a list in the side panel.
+- `keys.settings` (`Mod-,`) opens the settings page.
+
 ## Files (`files`)
 
 - `files.autosave` (on): write the note as you type. Read as the reader's

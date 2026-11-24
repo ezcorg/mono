@@ -38,6 +38,8 @@ export type KeyPath =
     // A workspace's (src/lib/workspace): its tabs and splits.
     | 'keys.newTab' | 'keys.closeTab' | 'keys.nextTab' | 'keys.previousTab' | 'keys.splitRight' | 'keys.splitDown'
     | 'keys.nextPane' | 'keys.previousPane'
+    // The window's: the side panel beside the note, and the settings page.
+    | 'keys.sidePanel' | 'keys.settings'
 
 /** The schema's defaults (a browser's own default may stand in: `browserKeyDefault`). */
 export const KEY_DEFAULTS: Record<KeyPath, string> = {
@@ -73,6 +75,11 @@ export const KEY_DEFAULTS: Record<KeyPath, string> = {
     // native host: no browser key to give back there.
     'keys.nextPane': 'Mod-Alt-o',
     'keys.previousPane': 'Mod-Alt-Shift-o',
+    // ⌥⌘B was the rail's fold before it was a setting (VS Code's ⌘B with
+    // the ⌥ a web page needs: ⌘B is bold in the note).
+    'keys.sidePanel': 'Mod-Alt-b',
+    // ⌘, is every Mac app's Settings; no browser keeps Ctrl+, from a page.
+    'keys.settings': 'Mod-,',
 }
 
 /** A native host's tab keys (the keys reach the page there): the ones a
