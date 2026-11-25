@@ -152,10 +152,14 @@ demo. So, for any change that shows:
   in a rail that holds the list the outline's current heading is a faint
   tint with a 2px bar, never a second solid fill. Icons take the row's
   ink. The panel is then a column at the pane's edge with a hairline down
-  its inner edge, and the bar's field is the note's title, its text on
-  the note's text column (`--ezco-mde-side-title-slot`, measured by the
-  workspace). The bar then draws the field alone
-  (`EditorTabs.tabs()` answers none). Tabs are never out of reach: a
+  its inner edge. The bar then draws no tab and never the note's name
+  (m11 A2; `EditorTabs.tabs()` answers none): centred on it, a search
+  pill (`searchPill` in workspace.ts, `.ezco-mde-bar-search`), which is
+  the toolbar's field at rest. The field's panel is laid out under the
+  pill, clipped to nothing, and drawn in its place once it has the
+  focus or its list has a line to say (styles.ts, `SIDE_BAR`); a test
+  that asks whether the field shows checks `clip-path`, not only its
+  box. Tabs are never out of reach: a
   pane whose panel is not drawn beside the note (hidden, under 720px, no
   rail) keeps its strip, so "in effect" is per pane
   (`.ezco-mde-pane.is-side-tabs`) and the wish one for the workspace.

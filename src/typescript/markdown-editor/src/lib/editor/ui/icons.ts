@@ -8,6 +8,9 @@
 export const svg = (body: string) => `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">${body}</svg>`
 export const stroke = 'fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"'
 
+/** A magnifier: the bar's search pill (workspace.ts). */
+export const SEARCH_ICON = svg(`<circle cx="7" cy="7" r="4.25" ${stroke}/><path ${stroke} d="M10.25 10.25 13.5 13.5"/>`)
+
 /** × */
 export const CLOSE_ICON = svg(`<path ${stroke} stroke-width="1.6" d="M4 4l8 8M12 4l-8 8"/>`)
 /** A document. */

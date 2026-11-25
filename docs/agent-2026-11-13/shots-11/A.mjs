@@ -279,7 +279,9 @@ try {
             await blur(zoom)
             await shoot(zoom, `A2-bar-side-tabs-${theme}-zoom`, await corner(zoom, 1400, 64))
             // Pointed at.
-            const pill = zoom.locator('.ezco-mde-bar-search:visible, .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input').first()
+            // (The pill where there is one; before it, the field as a title.)
+            const search = zoom.locator('.ezco-mde-pane-bar:not([hidden]) > .ezco-mde-bar-search:visible')
+            const pill = (await search.count()) ? search.first() : zoom.locator('.ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input').first()
             await pill.hover()
             await zoom.waitForTimeout(250)
             await shoot(zoom, `A2-bar-side-tabs-${theme}-zoom-hover`, await corner(zoom, 1400, 64))

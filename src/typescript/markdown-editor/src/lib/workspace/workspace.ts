@@ -26,7 +26,8 @@ import { getFileIcon, COG_ICON, DEFAULT_FILE_ICON, TAB_STRIP_MEASURE_EVENT, type
 import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '../editor/index'
 import { persistenceOf } from '../editor/extensions/filesystem'
 import { normalizePath } from '@joinezco/storage'
-import { openToolbarField, restToolbarField, type EditorTabs } from '../editor/extensions/toolbar'
+import { openToolbarField, restToolbarField, toolbarFieldFor, type EditorTabs } from '../editor/extensions/toolbar'
+import { SEARCH_ICON } from '../editor/ui/icons'
 import { settingsPageOf } from '../editor/extensions/settings-page'
 import { KEY_PATTERN, keyFor, keyLabel, runKeys, nativeTabKeys, type KeyPath } from '../editor/keys'
 import { settingsOf, type SettingPath, type SettingsStorage } from '../editor/settings'
@@ -400,6 +401,71 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         return pane
     }
 
+    // ==========================================================================
+    // The bar's search pill (mission 11, A2)
+    // ==========================================================================
+    //
+    // With a pane's tabs listed in its side panel, its bar would hold the
+    // shown tab's field alone: the note's name a second time, right beside
+    // the row that already says it (the maintainer: "still leaves a tab for
+    // the currently open item"). So there the field rests as a search pill
+    // in the middle of the bar: a magnifier, what the field does, the key
+    // that focuses it; never the note's name. The pill is not a second
+    // field: a press focuses the toolbar's own, which is then drawn where
+    // the pill stood, exactly as it ever was (the path, its list, a
+    // rename, `settings/`), and the pill comes back when the field rests.
+    // Which of the two is drawn is the style sheet's (styles.ts, "The bar
+    // with the tabs in the side panel": `:focus-within`, and a status
+    // line in the field's list), so nothing here keeps a state.
+    //
+    // One per tab's bar, as the toolbars are; drawn only under
+    // `.is-side-tabs`. Out of the Tab order: the field itself is the stop
+    // (focused, it shows), and a second stop for the same thing would be
+    // one press more for nothing.
+    function searchPill(editor: MarkdownEditor): HTMLElement {
+        const pill = document.createElement('button')
+        pill.type = 'button'
+        pill.className = 'ezco-mde-bar-search'
+        pill.tabIndex = -1
+        // What the field does, in the words the settings use for its key
+        // ("the palette: files, notes and commands"), short enough to
+        // stand whole in the narrowest pane that lists its tabs (721px:
+        // a 288px pill).
+        const words = 'Search files and commands'
+        pill.setAttribute('aria-label', words)
+        const label = document.createElement('span')
+        label.className = 'ezco-mde-bar-search-label'
+        label.textContent = words
+        const key = document.createElement('kbd')
+        key.className = 'ezco-mde-bar-search-key'
+        pill.innerHTML = SEARCH_ICON
+        pill.append(label, key)
+        // The key in effect (a setting: read again whenever they change).
+        const keyed = () => {
+            if (editor.isDestroyed) return
+            const now = keyLabel(keyFor(editor, 'keys.palette'))
+            if (key.textContent !== now) key.textContent = now
+        }
+        keyed()
+        const settings = settingsOf(editor)
+        void settings?.ready.then(keyed)
+        const stop = settings?.subscribe(keyed)
+        if (stop) editor.on('destroy', stop)
+        // A press is a press on the field: the focus, and the click that
+        // opens its list on the path it holds. A tick later: the toolbar
+        // takes a click outside its panel for "put the field back", and
+        // this press is still on its way up to the document.
+        pill.addEventListener('click', () => {
+            setTimeout(() => {
+                const field = editor.isDestroyed ? undefined : toolbarFieldFor(editor)
+                if (!field) return
+                field.focus()
+                field.dispatchEvent(new MouseEvent('click', { bubbles: false }))
+            }, 0)
+        })
+        return pill
+    }
+
     /** The editor of the tab `tabId` (on `path`) in `pane`: its bar in the
      *  head, its body after the others, both hidden until it is shown. */
     function makeView(pane: WorkspacePane, tabId: string, path: string | null, head: HTMLElement, element: HTMLElement, index: number, quiet: boolean): TabView {
@@ -473,6 +539,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
                 },
         })
         const view: TabView = { tab: tabId, editor, bar, body, scroll: 0, switching: 0 }
+        bar.appendChild(searchPill(editor))
 
         // A native host's tab keys: the browser's own, as host defaults (a
         // reader's choice still wins).
@@ -986,42 +1053,6 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             pane.element.classList.toggle('is-side-tabs', now)
             if (now !== before) for (const changed of [...stripsOf(pane)]) changed()
         }
-        /**
-         * The bar's field put over the note's text column while the list
-         * is in effect (the fix round's 3): the field is the note's title
-         * then, and where the panel ends is no line of the note's. The
-         * field's text and the note's first line are measured and the
-         * start slot given the width that brings the one over the other
-         * (`--ezco-mde-side-title-slot`, styles.ts). A tab with no text
-         * column drawn (a file shown as code) leaves the slot as wide as
-         * the panel.
-         */
-        const alignTitle = () => {
-            const view = shown()
-            const slot = view?.bar.querySelector<HTMLElement>(':scope > .ezco-mde-chrome-start')
-            const input = view?.bar.querySelector<HTMLElement>('.cm-toolbar-input')
-            let column: number | null = null
-            if (view && slot && input && said() && !view.editor.isDestroyed && (view.editor as unknown as { isInitialized?: boolean }).isInitialized) {
-                const note = view.editor.view.dom as HTMLElement
-                if (note.getClientRects().length) column = note.getBoundingClientRect().left + (parseFloat(getComputedStyle(note).paddingLeft) || 0)
-            }
-            if (column === null || !slot || !input || !input.getClientRects().length) {
-                pane.element.style.removeProperty('--ezco-mde-side-title-slot')
-                return
-            }
-            const text = input.getBoundingClientRect().left + (parseFloat(getComputedStyle(input).paddingLeft) || 0)
-            const width = Math.max(0, Math.round((slot.getBoundingClientRect().width + column - text) * 100) / 100)
-            const value = `${width}px`
-            if (pane.element.style.getPropertyValue('--ezco-mde-side-title-slot') !== value) pane.element.style.setProperty('--ezco-mde-side-title-slot', value)
-        }
-        /** Now, and once what is drawn now has been laid out (the bar's
-         *  toolbar and the note mount a frame after their editor). */
-        const titled = () => {
-            alignTitle()
-            requestAnimationFrame(() => {
-                if (!destroyed && sides.has(pane)) alignTitle()
-            })
-        }
         const refresh = () => {
             if (destroyed || !sides.has(pane)) return
             const view = shown()
@@ -1029,7 +1060,6 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             if (placement !== 'side') {
                 list.moveTo(null)
                 set(false)
-                titled()
                 return
             }
             // A tab just made: its rail comes with its editor's mount, a
@@ -1050,7 +1080,6 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             const rail = railFor(view.editor)
             list.moveTo(rail)
             set(!!rail && sidePanelBeside(view.editor))
-            titled()
         }
         // The pane's entry before its list: making the list asks for the
         // new-tab key, which is read from the pane's editor, which makes

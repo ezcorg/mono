@@ -5,9 +5,10 @@
  * top pane's head is the title bar, the row's own parts over its insets.
  * The list is the library's (its own suite measures it); what is the
  * host's is measured here: the side panel's button clear of the room the
- * row keeps at its start, the note's name clear of the room at its end,
- * the list under the bar at the window's edge, and the bar between the
- * button and the name still a place to move the window by.
+ * row keeps at its start, the search pill (mission 11, A2) on the row's
+ * middle and clear of the room at its end, the list under the bar at the
+ * window's edge, and the bar on both sides of the pill still a place to
+ * move the window by.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { render } from "solid-js/web";
@@ -90,7 +91,7 @@ const inset = (app: HTMLElement, name: string) => parseFloat(app.style.getProper
 
 describe("eznote's window with the tabs in the side panel", () => {
   for (const mac of [true, false]) {
-    it(`${mac ? "macOS (the lights' room)" : "Linux (nothing at the row's start)"}: the button, the name and the list keep clear of the row's parts`, async () => {
+    it(`${mac ? "macOS (the lights' room)" : "Linux (nothing at the row's start)"}: the button, the search pill and the list keep clear of the row's parts`, async () => {
       const { app, pane } = await windowWith(1100, mac);
       const head = pane.querySelector<HTMLElement>(".ezco-mde-pane-head")!;
       const edge = app.getBoundingClientRect();
@@ -99,10 +100,12 @@ describe("eznote's window with the tabs in the side panel", () => {
       expect(start).toBe(mac ? 72 : 0);
       expect(end).toBeGreaterThan(76);
 
-      // No strip in the bar: the button, then the note's name.
+      // No strip in the bar and no name: the button, then the search
+      // pill in the row's middle (mission 11, A2).
       expect([...bar(pane)!.querySelectorAll(".cm-toolbar-tab, .cm-toolbar-tab-close")].filter(drawn).length).toBe(0);
       const toggle = bar(pane)!.querySelector<HTMLElement>(".ezco-mde-side-toggle")!.getBoundingClientRect();
-      const field = bar(pane)!.querySelector<HTMLElement>(".cm-toolbar-input-container")!.getBoundingClientRect();
+      const search = bar(pane)!.querySelector<HTMLElement>(".ezco-mde-bar-search")!;
+      const pill = search.getBoundingClientRect();
       const list = pane.querySelector<HTMLElement>(".ezco-mde-side-tabs")!.getBoundingClientRect();
       // The button after the room kept at the row's start, over the panel.
       expect(toggle.left).toBeGreaterThanOrEqual(edge.left + start + 8 - 0.5);
@@ -111,31 +114,35 @@ describe("eznote's window with the tabs in the side panel", () => {
       // The list at the window's edge, under the bar.
       expect(list.left).toBe(edge.left);
       expect(list.top).toBeGreaterThanOrEqual(head.getBoundingClientRect().bottom - 0.5);
-      // The name begins where the panel ends, whatever the room at the
-      // start, and ends before the room kept at the row's end.
-      expect(field.left).toBeGreaterThanOrEqual(list.right);
-      // It is the note's title: its text on the note's text column.
-      const column = () => {
-        const note = pane.querySelector<HTMLElement>(".ezco-mde-pane-body:not([hidden]) .ezco-mde-body")!;
-        return note.getBoundingClientRect().left + parseFloat(getComputedStyle(note).paddingLeft);
-      };
-      const title = () => {
-        const input = bar(pane)!.querySelector<HTMLElement>(".cm-toolbar-input")!;
-        return input.getBoundingClientRect().left + parseFloat(getComputedStyle(input).paddingLeft);
-      };
-      await until(() => Math.abs(title() - column()) <= 1, 5000);
+      // The pill: drawn, on the window's middle whatever the row keeps at
+      // its ends, clear of the button and of the room at the row's end.
+      expect(drawn(search)).toBe(true);
+      expect(getComputedStyle(search).visibility).toBe("visible");
+      expect(Math.abs((pill.left + pill.right) / 2 - (edge.left + edge.right) / 2)).toBeLessThanOrEqual(0.5);
+      expect(pill.left).toBeGreaterThan(toggle.right);
+      expect(pill.right).toBeLessThanOrEqual(edge.right - end);
+      expect([pill.width, pill.height]).toEqual([320, 24]);
+      // The toolbar's field is under it, clipped away: the shown note's
+      // name is nowhere in the row.
+      const panel = bar(pane)!.querySelector<HTMLElement>(".cm-toolbar-panel")!;
+      expect(getComputedStyle(panel).clipPath).toBe("inset(50%)");
+      expect(search.textContent).not.toContain("projects");
+      expect(search.textContent).not.toContain("plan.md");
       // Where the row keeps no room at its start (Linux), the button's
       // glyph is on the rows' icons' centre line; after the lights' room
       // (macOS) it cannot be, and stands clear of it.
       const icon = pane.querySelector<HTMLElement>(".ezco-mde-side-tabs-row .ezco-mde-side-tabs-icon")!.getBoundingClientRect();
       if (!mac) expect(Math.abs((toggle.left + toggle.right) / 2 - (icon.left + icon.right) / 2)).toBeLessThanOrEqual(0.5);
-      expect(field.right).toBeLessThanOrEqual(edge.right - end);
       // On the button's line (the two centred within a pixel and a half).
-      expect(Math.abs((toggle.top + toggle.bottom) / 2 - (field.top + field.bottom) / 2)).toBeLessThanOrEqual(2.5);
+      expect(Math.abs((toggle.top + toggle.bottom) / 2 - (pill.top + pill.bottom) / 2)).toBeLessThanOrEqual(2.5);
 
-      // Between the button and the name the bar is the window's handle.
-      const between = document.elementFromPoint((toggle.right + field.left) / 2, (toggle.top + toggle.bottom) / 2);
+      // Between the button and the pill, and past the pill, the bar is
+      // the window's handle; the pill itself is a control.
+      const between = document.elementFromPoint((toggle.right + pill.left) / 2, (toggle.top + toggle.bottom) / 2);
       expect(isWindowHandle(between)).toBe(true);
+      const past = document.elementFromPoint((pill.right + edge.right - end) / 2, (pill.top + pill.bottom) / 2);
+      expect(isWindowHandle(past)).toBe(true);
+      expect(isWindowHandle(document.elementFromPoint((pill.left + pill.right) / 2, (pill.top + pill.bottom) / 2))).toBe(false);
 
       // (`VITE_SHOT_DIR`: the picture for the record.)
       const dir = (import.meta as unknown as { env: Record<string, string | undefined> }).env.VITE_SHOT_DIR;

@@ -62,6 +62,8 @@ const darkModeStyles: Record<string, string> = {
 const FENCE_WINDOW = '.ezco-mde .ezco-mde-body .cm-editor[data-fence]'
 /** A workspace pane's head (src/lib/workspace): its editor's toolbar as a tab strip. */
 const PANE_HEAD = '.ezco-mde-workspace .ezco-mde-pane > .ezco-mde-pane-head'
+/** The shown tab's bar in a pane whose tabs are listed in its side panel. */
+const SIDE_BAR = '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head > .ezco-mde-pane-bar'
 
 /**
  * A window's tab strip: codeblock's (`tabStripStyles`, panels/tab-strip.ts),
@@ -1849,6 +1851,10 @@ export const styleModule: StyleModule = new StyleModule({
         'align-items': 'flex-end',
         gap: '6px',
         'min-width': 0,
+        // The bar's room (the head's content box: what a host's insets
+        // leave), for what is sized from it (the search pill below).
+        'container-type': 'inline-size',
+        'container-name': 'ezco-mde-head',
         padding: '6px 8px 0',
         'border-bottom': '1px solid var(--ezco-mde-cb-tab-border)',
         background: 'var(--ezco-mde-bg)',
@@ -2042,19 +2048,169 @@ export const styleModule: StyleModule = new StyleModule({
     // ── The bar with the tabs in the side panel (`layout.tabs: side`,
     // m10 item 4; workspace.ts sets `is-side-tabs` on a pane whose tabs
     // are listed in its panel) ──
-    // The bar draws the shown tab's field alone. A lone tab's outline
-    // there read as a strip with its other tabs missing, so at rest the
-    // field is the note's name on the bar, in the same place and box (the
-    // hairline and surface are transparent, nothing moves); pressed, it
-    // is the tab the list of files hangs from, as ever.
-    [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head .cm-toolbar-strip > .cm-toolbar-input-container:not(:focus-within)`]: {
-        'border-color': 'transparent',
-        background: 'transparent',
+    // The bar draws no tab then, and nothing that reads as one (mission
+    // 11, A2: mission 10 left the shown tab's field there as a muted
+    // title, and the maintainer saw "a tab for the currently open item"
+    // beside the row that already names it). What it holds between the
+    // side panel's button and its end is a search pill, centred on the
+    // bar: the toolbar's field at rest. It never says the note's name: a
+    // magnifier, what the field does, the key that focuses it. What VS
+    // Code's command centre and Slack's and Linear's title-bar search do:
+    // the row has a purpose and says nothing twice.
+    //
+    // Two elements share the one place. The pill (workspace.ts,
+    // `searchPill`) is drawn while the field rests; the toolbar's panel
+    // is laid out under it, clipped to nothing and out of the pointer's reach
+    // (not `display: none` or `visibility: hidden`: the palette's key and
+    // Tab focus the field, and a box that is not drawn takes no focus).
+    // Once the field has the focus, or its list has a line to say (a
+    // status, a question, a vault's progress), the panel is drawn and the
+    // pill is not. So the field is exactly the one it was, where the pill
+    // stood, and nothing in script keeps which of the two shows.
+    //
+    // Centred on the bar, not on the note's column: a file shown as code
+    // has no such column, and mission 10's title stepped sideways between
+    // a note's tab and a code file's. 320px, never more than 40% of the
+    // bar's room, and kept clear of the bar's two ends (the button and a
+    // host's inset at the start, the indicators and a host's inset at the
+    // end) however lopsided a host's insets are.
+    '.ezco-mde-bar-search': {
+        display: 'none',
     },
-    // A title, not a tab: in the muted ink until pointed at or written
-    // in (the shown tab's row beside it says the same name in full ink).
-    [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head .cm-toolbar-strip > .cm-toolbar-input-container:not(:focus-within):not(:hover) .cm-toolbar-input`]: {
+    [SIDE_BAR]: {
+        '--ezco-mde-bar-search-width': 'min(320px, 40cqi)',
+        // The field opened in the pill's place is as wide as the pill.
+        '--ezco-mde-bar-field-width': 'var(--ezco-mde-bar-search-width)',
+    },
+    [`${SIDE_BAR} > .ezco-mde-bar-search, ${SIDE_BAR} > .cm-toolbar-panel.ezco-mde-toolbar.ezco-mde-tabbar`]: {
+        position: 'absolute',
+        // 48px at each end: the head's 8px, the 28px button, its gap.
+        'inset-inline-start': 'clamp(calc(48px + var(--ezco-mde-head-inset-start, 0px)), calc(50% - var(--part-width) / 2), calc(100% - 48px - var(--ezco-mde-head-inset-end, 0px) - var(--part-width)))',
+        width: 'var(--part-width)',
+    },
+    [`${SIDE_BAR} > .ezco-mde-bar-search`]: {
+        '--part-width': 'var(--ezco-mde-bar-search-width)',
+        // On the centre line of the row's box over its hairline.
+        top: '50%',
+        transform: 'translateY(-50%)',
+        display: 'inline-flex',
+        'align-items': 'center',
+        gap: '8px',
+        'box-sizing': 'border-box',
+        height: '24px',
+        margin: 0,
+        padding: '0 5px 0 8px',
+        border: 0,
+        'border-radius': '6px',
+        // The app menu's button's resting fill: the row tint, a step under
+        // a menu's hovered row.
+        background: 'color-mix(in srgb, var(--ezco-mde-context-menu-item-bg-hover) 85%, transparent)',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        'line-height': 1,
+        'text-align': 'start',
+        cursor: 'pointer',
+        outline: 'none',
+        transition: 'background-color 120ms ease-out, color 120ms ease-out',
+    },
+    [`${SIDE_BAR} > .ezco-mde-bar-search:hover`]: {
+        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        color: 'color-mix(in srgb, var(--ezco-mde-fg) 70%, transparent)',
+    },
+    [`${SIDE_BAR} > .ezco-mde-bar-search > svg`]: {
+        display: 'block',
+        flex: 'none',
+    },
+    [`${SIDE_BAR} > .ezco-mde-bar-search > .ezco-mde-bar-search-label`]: {
+        flex: '1 1 auto',
+        'min-width': 0,
+        overflow: 'hidden',
+        'white-space': 'nowrap',
+        'text-overflow': 'ellipsis',
+    },
+    // The key, a muted keycap: the settings page's keycap, smaller and
+    // without its heavier foot.
+    [`${SIDE_BAR} > .ezco-mde-bar-search > .ezco-mde-bar-search-key`]: {
+        flex: 'none',
+        display: 'inline-flex',
+        'align-items': 'center',
+        'box-sizing': 'border-box',
+        height: '16px',
+        padding: '0 4px',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '4px',
+        'font-family': 'inherit',
+        'font-size': '11px',
+        'line-height': 1,
+        'white-space': 'nowrap',
+    },
+    [`${SIDE_BAR} > .ezco-mde-bar-search > .ezco-mde-bar-search-key:empty`]: {
+        display: 'none',
+    },
+    // The field, in the pill's place; at rest laid out and not drawn.
+    [`${SIDE_BAR} > .cm-toolbar-panel.ezco-mde-toolbar.ezco-mde-tabbar`]: {
+        '--part-width': 'var(--ezco-mde-bar-field-width)',
+        bottom: 0,
+        flex: 'none',
+        'padding-inline': 0,
+    },
+    // The head keeps the height the toolbar gave it while that stood in
+    // the flow (30px over its hairline; a window's head has its own).
+    '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head': {
+        'min-height': '30px',
+    },
+    [`${SIDE_BAR} > .cm-toolbar-panel.ezco-mde-toolbar.ezco-mde-tabbar:not(:focus-within):not(:has(> .cm-search-results:not(:empty)))`]: {
+        // (Clipped to nothing, not made transparent: the toolbar fades
+        // its opacity, and the strip faded in whenever the tabs came back
+        // to the bar.)
+        'clip-path': 'inset(50%)',
+        'pointer-events': 'none',
+    },
+    [`${SIDE_BAR}:has(> .cm-toolbar-panel:focus-within) > .ezco-mde-bar-search, ${SIDE_BAR}:has(> .cm-toolbar-panel > .cm-search-results:not(:empty)) > .ezco-mde-bar-search`]: {
+        visibility: 'hidden',
+    },
+    // The field fills the pill's width (in a strip it is as wide as its
+    // name), and its list is at least as wide, at most its usual 560px:
+    // it may reach past the field's end, over the bar.
+    [`${SIDE_BAR} > .cm-toolbar-panel.ezco-mde-tabbar > .cm-toolbar-strip`]: {
+        flex: '1 1 auto',
+    },
+    [`${SIDE_BAR} > .cm-toolbar-panel.ezco-mde-tabbar > .cm-toolbar-strip > .cm-toolbar-input-container`]: {
+        flex: '1 1 auto',
+        'min-width': 0,
+    },
+    [`${SIDE_BAR} > .cm-toolbar-panel.ezco-mde-tabbar > .cm-toolbar-strip > .cm-toolbar-input-container > .cm-toolbar-input`]: {
+        'field-sizing': 'fixed',
+        flex: '1 1 auto',
+        width: '100%',
+        'max-width': 'none',
+    },
+    [`${SIDE_BAR} > .cm-toolbar-panel.ezco-mde-tabbar > .cm-search-results`]: {
+        'min-width': 'max(260px, 100%)',
+        'max-width': 'min(560px, 60vw)',
+    },
+    // The indicators keep the bar's end (the panel, which pushed them
+    // there, is out of the flow).
+    [`${SIDE_BAR} > .ezco-mde-chrome-end`]: {
+        'margin-inline-start': 'auto',
+    },
+    // Under 520px of bar the pill is the magnifier alone, a button of the
+    // bar's own size (the side panel's, the app menu's); the field it
+    // opens takes what the bar has.
+    '@container ezco-mde-head (max-width: 520px)': {
+        [SIDE_BAR]: {
+            '--ezco-mde-bar-search-width': '28px',
+            '--ezco-mde-bar-field-width': 'min(320px, 100cqi - 96px)',
+        },
+        [`${SIDE_BAR} > .ezco-mde-bar-search`]: {
+            height: '20px',
+            padding: 0,
+            'justify-content': 'center',
+        },
+        [`${SIDE_BAR} > .ezco-mde-bar-search > .ezco-mde-bar-search-label, ${SIDE_BAR} > .ezco-mde-bar-search > .ezco-mde-bar-search-key`]: {
+            display: 'none',
+        },
     },
     // The panel that lists the tabs stands at the pane's start edge, as a
     // window's sidebar does, not against the note's column: the row's
@@ -2074,43 +2230,10 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs .ezco-mde-content::after': {
         'margin-inline-start': 'auto',
     },
-    // And the bar's field begins where the panel ends: the side panel's
-    // button over the panel, the note's name over the note. The list the
-    // field opens (a new tab asks what to open at once) then hangs over
-    // the note, never over the tabs it was opened from. The start slot is
-    // as wide as the panel less what the head keeps before it (its 8px,
-    // a host's inset on the window's first pane, a split's 6px) and 4px
-    // of the 12px the slot's margin and the head's gap put after it, so
-    // the field's hairline stands 8px past the panel's edge.
-    //
-    // The fix round's 3: where the panel ends is no line of the note's,
-    // and the field there lined up with nothing. Its text starts on the
-    // note's text column: the workspace measures the two and gives the
-    // slot's width (`--ezco-mde-side-title-slot`, workspace.ts), so the
-    // title stands over the first line it names at any width. (Beside a
-    // file shown as code there is no such column: the slot is as wide as
-    // the panel, as before.) And the fix round's 7: the slot begins 4px
-    // in, which puts the button's glyph on the rows' icons' centre line
-    // (26px from the pane's edge) where the bar begins at the pane's
-    // edge; after a host's inset (a window's lights) it cannot be.
+    // (Mission 10's fix round, 7: the bar's start slot begins 4px in,
+    // which puts the button's glyph on the list's icons' centre line.)
     [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
-        'box-sizing': 'border-box',
         'margin-inline-start': '4px',
-        'min-width': 'var(--ezco-mde-side-title-slot, calc(var(--ezco-mde-rail-width) - 4px - var(--ezco-mde-side-tabs-before, 8px)))',
-        // The slot's own room past the button is the head's to the
-        // pointer: a host whose head is its window's title bar moves the
-        // window by a press on the head (eznote), and a slot this wide
-        // would be a stretch of the bar that does not.
-        'pointer-events': 'none',
-    },
-    [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head > .ezco-mde-pane-bar > .ezco-mde-chrome-start > *`]: {
-        'pointer-events': 'auto',
-    },
-    [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs[data-edges~="top"][data-edges~="start"] > .ezco-mde-pane-head > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
-        '--ezco-mde-side-tabs-before': 'calc(8px + var(--ezco-mde-head-inset-start, 0px))',
-    },
-    [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs:not([data-edges~="start"]) > .ezco-mde-pane-head > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
-        '--ezco-mde-side-tabs-before': '14px',
     },
     '.ezco-mde-workspace .ezco-mde-pane-body': {
         'container-type': 'inline-size',

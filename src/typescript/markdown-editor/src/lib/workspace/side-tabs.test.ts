@@ -7,6 +7,7 @@ import { createWorkspace, type Workspace, type WorkspacePane } from './index'
 import { settingsOf } from '../editor/settings'
 import { setTabsPlacement, tabsPlacement } from '../editor/ui/tabs-placement'
 import { openToolbarField } from '../editor/extensions/toolbar'
+import { keyFor, keyLabel } from '../editor/keys'
 import { frames, mod, waitFor } from '../../test/utils'
 
 declare module 'vitest/browser' {
@@ -115,6 +116,33 @@ const middle = (element: Element): [number, number] => {
     return [r.left + r.width / 2, r.top + r.height / 2]
 }
 
+/** The bar's search pill (mission 11, A2) and the toolbar's field it rests. */
+const pill = (pane: WorkspacePane) => bar(pane)!.querySelector<HTMLElement>('.ezco-mde-bar-search')
+const field = (pane: WorkspacePane) => bar(pane)!.querySelector<HTMLInputElement>('.cm-toolbar-input')!
+/** Whether a person sees `element`: laid out, and neither it nor a box
+ *  it stands in hidden, wholly transparent or clipped to nothing. */
+const shown = (element: Element | null | undefined): boolean => {
+    if (!element || !element.getClientRects().length) return false
+    for (let el: Element | null = element; el; el = el.parentElement) {
+        const style = getComputedStyle(el)
+        if (style.visibility === 'hidden' || style.opacity === '0' || style.clipPath === 'inset(50%)') return false
+    }
+    return true
+}
+/** What `element` itself says to a reader: its own text, a field's value
+ *  and placeholder, its label and its title. */
+const says = (element: Element) => {
+    const own = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent ?? '').join('')
+    const typed = element instanceof HTMLInputElement ? `${element.value} ${element.placeholder}` : ''
+    return `${own} ${typed} ${element.getAttribute('aria-label') ?? ''} ${element.getAttribute('title') ?? ''}`
+}
+/** The parts of the pane's head a person sees. */
+const seenInHead = (pane: WorkspacePane) => [...pane.element.querySelectorAll<HTMLElement>(':scope > .ezco-mde-pane-head *')].filter(shown)
+const box = (element: Element) => {
+    const r = element.getBoundingClientRect()
+    return [r.left, r.top, r.width, r.height].map((n) => Math.round(n * 100) / 100)
+}
+
 describe('Tabs in the side panel: the list', () => {
     it('with `side` the bar keeps the field alone and the panel lists every tab, 28px a row, the shown one selected', async () => {
         // (Wide enough that the row has room to spare: the note is centred
@@ -133,8 +161,7 @@ describe('Tabs in the side panel: the list', () => {
         expect(tabsPlacement(pane.editor)).toBe('side')
         await waitFor(() => stripTabs(pane).length === 0, 3000)
         expect(stripAdd(pane).length).toBe(0)
-        expect(bar(pane)!.querySelector<HTMLInputElement>('.cm-toolbar-input')!.value).toBe('c.md')
-        expect(drawn(bar(pane)!.querySelector('.cm-toolbar-input'))).toBe(true)
+        // (What the bar then holds is "the bar" below: mission 11, A2.)
         expect(drawn(bar(pane)!.querySelector('.ezco-mde-side-toggle'))).toBe(true)
 
         // The list: first in the rail, one row a tab in the model's order.
@@ -155,11 +182,9 @@ describe('Tabs in the side panel: the list', () => {
             expect(box.right).toBeLessThanOrEqual(r.right + 0.5)
         }
         // The panel stands at the pane's start edge, under its button; the
-        // note has not moved; the bar's field begins where the panel ends.
+        // note has not moved.
         expect(r.left).toBe(pane.element.getBoundingClientRect().left)
         expect(pane.editor.view.dom.getBoundingClientRect().left).toBe(noteBefore)
-        const fieldBox = bar(pane)!.querySelector<HTMLElement>('.cm-toolbar-input-container')!.getBoundingClientRect()
-        expect(fieldBox.left).toBeGreaterThanOrEqual(r.right)
         const toggle = bar(pane)!.querySelector<HTMLElement>('.ezco-mde-side-toggle')!.getBoundingClientRect()
         expect(toggle.right).toBeLessThanOrEqual(r.right)
         // The outline is under it, a hairline between.
@@ -592,11 +617,17 @@ describe('Tabs in the side panel: panes, and the panel not there', () => {
         await userEvent.click(toggle)
         await waitFor(() => stripTabs(pane).length === 2 && stripAdd(pane).length === 1, 3000)
         expect(drawn(section(pane))).toBe(false)
+        // The strip as it ever was: the shown tab the field, saying its
+        // name, and no search pill beside it (mission 11, A2).
+        expect(shown(pill(pane))).toBe(false)
+        expect(shown(field(pane))).toBe(true)
+        expect(field(pane).value).toBe('c.md')
         // The wish is the reader's still.
         expect(tabsPlacement(pane.editor)).toBe('side')
         await userEvent.click(bar(pane)!.querySelector<HTMLElement>('.ezco-mde-side-toggle')!)
         await waitFor(() => stripTabs(pane).length === 0 && drawn(section(pane)), 3000)
         expect(rows(pane).length).toBe(3)
+        await waitFor(() => shown(pill(pane)) && !shown(field(pane)), 3000)
     })
 
     it('a 700px pane: the strip stays in the bar, and the drawer lists the tabs too', async () => {
@@ -737,6 +768,140 @@ const token = (at: HTMLElement, value: string) => {
     return colour
 }
 
+// ==============================================================================
+// Mission 11, A2: the bar while the tabs are in the side panel
+// ==============================================================================
+//
+// The maintainer: "Enabling the side panel (and vertical tabs) still leaves
+// a tab for the currently open item (despite it already existing in the
+// side panel)." The bar then shows no tab and no title: a quiet search
+// pill centred on it, which is the toolbar's field at rest.
+describe('Tabs in the side panel: the bar (mission 11, A2)', () => {
+    it('shows no tab and nothing that says the note’s name: a search pill, centred on the bar', async () => {
+        const { pane } = await open()
+        await waitFor(() => shown(pill(pane)), 3000)
+        // Nothing a person sees in the bar is a tab, and nothing says the
+        // shown tab's name: not its text, a field's value, a label or a title.
+        const seen = seenInHead(pane)
+        expect(seen.filter((el) => el.getAttribute('role') === 'tab' || el.classList.contains('cm-toolbar-tab')).map((el) => el.className)).toEqual([])
+        expect(seen.filter((el) => says(el).includes('c.md')).map((el) => el.className)).toEqual([])
+        expect(shown(field(pane))).toBe(false)
+
+        // The pill: a magnifier, words that say what the field does, the
+        // key that focuses it; a button, named by its words.
+        const search = pill(pane)!
+        expect(search.tagName).toBe('BUTTON')
+        const glyph = search.querySelector('svg')!.getBoundingClientRect()
+        expect([glyph.width, glyph.height]).toEqual([14, 14])
+        expect(search.querySelector('.ezco-mde-bar-search-label')!.textContent).toBe('Search files and commands')
+        expect(search.querySelector('.ezco-mde-bar-search-key')!.textContent).toBe(keyLabel(keyFor(pane.editor, 'keys.palette')))
+        expect(shown(search.querySelector('.ezco-mde-bar-search-key'))).toBe(true)
+        expect(search.getAttribute('aria-label')).toBe('Search files and commands')
+        // The row tint, no border; the words muted, in the chrome's face.
+        const style = getComputedStyle(search)
+        expect(style.borderTopWidth).toBe('0px')
+        expect(style.backgroundColor).toBe(token(pane.element, 'color-mix(in srgb, var(--ezco-mde-context-menu-item-bg-hover) 85%, transparent)'))
+        expect(style.color).toBe(token(pane.element, 'var(--ezco-mde-context-menu-item-color-muted)'))
+        expect(style.fontSize).toBe('13px')
+        // 24px tall, 320px wide (never more than 40% of the bar), its
+        // middle the bar's middle.
+        const head = pane.element.querySelector<HTMLElement>(':scope > .ezco-mde-pane-head')!.getBoundingClientRect()
+        const r = search.getBoundingClientRect()
+        expect(r.height).toBe(24)
+        expect(r.width).toBe(320)
+        expect(Math.abs((r.left + r.right) / 2 - (head.left + head.right) / 2)).toBeLessThanOrEqual(0.5)
+        // Clear of the side panel's button.
+        expect(r.left).toBeGreaterThan(bar(pane)!.querySelector('.ezco-mde-side-toggle')!.getBoundingClientRect().right)
+
+        // A code file's tab, then a note's: the pill stands where it stood
+        // (mission 10's title stepped between them).
+        const stood = box(search)
+        await userEvent.click(rows(pane)[0])
+        await waitFor(() => pane.tabs.active()?.path === 'a.md' && shown(pill(pane)), 3000)
+        expect(box(pill(pane)!)).toEqual(stood)
+    })
+
+    it('the pill is the same in a code file’s tab, and never wider than 40% of the bar', async () => {
+        const { workspace, pane } = await open({ width: 760 })
+        await waitFor(() => shown(pill(pane)), 3000)
+        const head = pane.element.querySelector<HTMLElement>(':scope > .ezco-mde-pane-head')!
+        const room = head.getBoundingClientRect().width - parseFloat(getComputedStyle(head).paddingLeft) - parseFloat(getComputedStyle(head).paddingRight)
+        expect(pill(pane)!.getBoundingClientRect().width).toBeCloseTo(room * 0.4, 0)
+        const stood = box(pill(pane)!)
+        await openTab(workspace, pane, 'code.ts')
+        await waitFor(() => rows(pane).length === 4 && shown(pill(pane)), 3000)
+        expect(box(pill(pane)!)).toEqual(stood)
+    })
+
+    it('pressed, it is the field as it was: the path, its list, a file opened from it; Escape rests it', async () => {
+        const { pane } = await open()
+        await waitFor(() => shown(pill(pane)), 3000)
+        await userEvent.click(pill(pane)!)
+        // The field: focused, drawn, holding the path, its list under it;
+        // the pill out of the way.
+        await waitFor(() => document.activeElement === field(pane) && shown(field(pane)), 3000)
+        expect(field(pane).value).toBe('c.md')
+        await waitFor(() => [...bar(pane)!.querySelectorAll('.cm-search-result')].some(shown), 3000)
+        expect(shown(pill(pane))).toBe(false)
+        // Where the pill stood: the field's box holds the pill's middle.
+        const tab = bar(pane)!.querySelector<HTMLElement>('.cm-toolbar-input-container')!.getBoundingClientRect()
+        const head = pane.element.querySelector<HTMLElement>(':scope > .ezco-mde-pane-head')!.getBoundingClientRect()
+        expect(tab.left).toBeLessThan((head.left + head.right) / 2)
+        expect(tab.right).toBeGreaterThan((head.left + head.right) / 2)
+        // A name typed and chosen: the file opens in this tab.
+        await userEvent.keyboard(mod('a'))
+        await userEvent.keyboard('b.md')
+        await waitFor(() => [...bar(pane)!.querySelectorAll('.cm-search-result-label')].some((label) => label.textContent === 'b.md'), 5000)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => pane.tabs.active()?.path === 'b.md' && pane.editor.getText().includes('text of B'), 5000)
+        // At rest again: the pill, and no name.
+        await waitFor(() => shown(pill(pane)) && !shown(field(pane)), 3000)
+        expect(seenInHead(pane).filter((el) => says(el).includes('b.md'))).toEqual([])
+
+        // Escape from the field puts it back to rest.
+        await userEvent.click(pill(pane)!)
+        await waitFor(() => document.activeElement === field(pane), 3000)
+        await userEvent.keyboard('{Escape}')
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => shown(pill(pane)) && !shown(field(pane)), 3000)
+    })
+
+    it('the palette’s key focuses the field, and "New tab" in the list asks what to open in it', async () => {
+        const { pane } = await open()
+        await waitFor(() => shown(pill(pane)), 3000)
+        pane.editor.commands.focus()
+        await waitFor(() => pane.editor.view.hasFocus(), 3000)
+        await userEvent.keyboard(mod('p'))
+        await waitFor(() => document.activeElement === field(pane) && shown(field(pane)), 3000)
+        expect(shown(pill(pane))).toBe(false)
+        await userEvent.keyboard('{Escape}')
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => shown(pill(pane)), 3000)
+
+        await userEvent.click(newRow(pane))
+        await waitFor(() => rows(pane).length === 4, 3000)
+        await waitFor(() => document.activeElement === field(pane) && shown(field(pane)), 3000)
+        expect(field(pane).value).toBe('')
+        await waitFor(() => [...bar(pane)!.querySelectorAll('.cm-search-result')].some(shown), 3000)
+        expect(shown(pill(pane))).toBe(false)
+    })
+
+    it('under 520px of bar the pill is the magnifier alone, a 28 by 20 button, and still the field when pressed', async () => {
+        // A host's inset (a window's controls) takes the bar's room: 760px
+        // of pane, 16px of the head's own padding, 260px kept at its end.
+        const { pane } = await open({ width: 760, made: (element) => element.style.setProperty('--ezco-mde-head-inset-end', '260px') })
+        await waitFor(() => shown(pill(pane)), 3000)
+        const r = pill(pane)!.getBoundingClientRect()
+        expect([r.width, r.height]).toEqual([28, 20])
+        expect(shown(pill(pane)!.querySelector('svg'))).toBe(true)
+        expect(pill(pane)!.querySelector('.ezco-mde-bar-search-label')!.getClientRects().length).toBe(0)
+        expect(pill(pane)!.querySelector('.ezco-mde-bar-search-key')!.getClientRects().length).toBe(0)
+        await userEvent.click(pill(pane)!)
+        await waitFor(() => document.activeElement === field(pane) && shown(field(pane)), 3000)
+        expect(field(pane).value).toBe('c.md')
+    })
+})
+
 describe('Tabs in the side panel: the fix round', () => {
     for (const theme of ['light', 'dark'] as const) {
         it(`the shown tab is the strong mark and the outline’s current heading the quiet one; every name reads at 4.5:1 or better (${theme})`, async () => {
@@ -819,26 +984,6 @@ describe('Tabs in the side panel: the fix round', () => {
         const icon = rows(pane)[0].querySelector<HTMLElement>('.ezco-mde-side-tabs-icon')!.getBoundingClientRect()
         expect(Math.abs((glyph.left + glyph.right) / 2 - (icon.left + icon.right) / 2)).toBeLessThanOrEqual(0.5)
     })
-
-    for (const width of [1600, 1000]) {
-        it(`the bar’s field is the note’s title: its text starts on the note’s text column (${width}px)`, async () => {
-            const { pane } = await open({ width })
-            const column = () => {
-                const note = pane.editor.view.dom as HTMLElement
-                return note.getBoundingClientRect().left + parseFloat(getComputedStyle(note).paddingLeft)
-            }
-            const title = () => {
-                const input = bar(pane)!.querySelector<HTMLElement>('.cm-toolbar-input')!
-                return input.getBoundingClientRect().left + parseFloat(getComputedStyle(input).paddingLeft)
-            }
-            await waitFor(() => Math.abs(title() - column()) <= 1, 3000)
-            // In the muted ink at rest.
-            expect(getComputedStyle(bar(pane)!.querySelector('.cm-toolbar-input')!).color).toBe(token(pane.element, 'var(--ezco-mde-context-menu-item-color-muted)'))
-            // Another tab shown: its title over its note too.
-            await userEvent.click(rows(pane)[0])
-            await waitFor(() => pane.tabs.active()?.path === 'a.md' && Math.abs(title() - column()) <= 1, 3000)
-        })
-    }
 
     it('thirty tabs, the last one shown: its row is in the list’s box when the list is first drawn', async () => {
         const many = Array.from({ length: 29 }, (_, i) => `many/n${String(i + 1).padStart(2, '0')}.md`)

@@ -999,13 +999,16 @@ workspace.
   its note); Delete or Backspace closes it, the focus staying in the list
   on the row that took its place. `keys.newTab`, `closeTab`, `nextTab`
   and `previousTab` work as with the strip.
-- **The bar** then draws no tabs and no "+": the side panel's button
-  (on the rows' icons' centre line where the bar begins at the pane's
-  edge) and the shown tab's field, which is the note's title at rest, in
-  the muted ink, and the same palette when pressed. Its text starts on
-  the note's text column at any width (beside a file shown as code,
-  where the panel ends), so the list it opens hangs over the note, not
-  over the tabs.
+- **The bar** then draws no tab, no "+" and nothing that says the
+  note's name (the list beside it does): the side panel's button at its
+  start and, centred on the bar, a quiet **search pill** (a magnifier,
+  "Search files and commands", `keys.palette` as a keycap; 24px tall,
+  320px wide and never more than 40% of the bar; under 520px of bar the
+  magnifier alone). The pill is the toolbar's field at rest: pressed,
+  or focused by its key or by Tab, the field is drawn in its place as
+  it ever was (the path, its list, a rename, `settings/`), and the pill
+  is back when the field rests. Centred on the bar, not on the note's
+  column, so it stands in one place whichever tab is shown.
 - **The panel's place**: while it lists the tabs the panel is a column
   at the pane's start edge, as a window's sidebar is: a hairline down
   its inner edge for the body's whole height, its rows inset 8px on both
