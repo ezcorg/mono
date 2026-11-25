@@ -206,8 +206,9 @@ Both, each its half.
   store, the screen shown while there is no host. The demo and eznote
   both call it; eznote owns nothing but its Tauri glue.
 - Not inside the editor's package, for two reasons. The owner's rule in
-  the editor's `CLAUDE.md`: "The editor does not know icanhaz. It
-  consumes interfaces […] Keep that direction". And the editor is a
+  the editor's brief (`markdown-editor/docs/brief-editor-features.md`):
+  "The editor does not know icanhaz. It consumes interfaces […] Keep
+  that direction". And the editor is a
   published library: the daemon's client would ship to every embedder
   that never meets a daemon.
 - **`@joinezco/icanhaz-web` stays the daemon's browser client.** The SDK

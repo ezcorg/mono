@@ -192,6 +192,15 @@ demo. So, for any change that shows:
   settings mode, `schema.json` and the file's completion: nothing to add
   elsewhere.
 
+- **One host, or the options one by one** (`host.ts`; mission 11).
+  `createEditor({ host })` takes the files, the terminals and the model
+  from one `EditorHost` and throws on any of them given beside it from
+  elsewhere; the app menu's foot and Settings, Advanced say which host
+  it is. The editor never chooses a host and still does not know
+  icanhaz: a shell chooses, with `@joinezco/icanhaz-sdk`, which the demo
+  imports by path (a vite alias and a tsconfig path: a dependency back
+  would be a cycle). Nothing under `src/lib` imports the SDK.
+
 ## Gotchas that cost a round each
 
 - The TypeScript server (codeblock's, a dedicated `Worker`) stops a stop

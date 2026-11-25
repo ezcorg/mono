@@ -135,9 +135,12 @@ src/apps/icanhaz/
   app/            the tray app (Tauri): embeds the daemon, consent window,
                   grants, configuration, the component store
   web/            @joinezco/icanhaz-web: the browser client (wRPC over one
-                  multiplexed WebSocket or WebTransport), generated stubs,
-                  the VFS over the filesystem capability, the terminal block,
-                  the remote LSP provider, share bundles; browser tests
+                  multiplexed WebSocket or WebTransport, or a transport a
+                  native program carries), generated stubs, the VFS over
+                  the filesystem capability, the terminal block, the remote
+                  LSP provider, share bundles; a refusal (`Refused`) is told
+                  from a daemon that is not there (`Unreachable`) by type;
+                  browser tests
 ```
 
 ## Running it
@@ -204,6 +207,10 @@ A native application reaches a daemon through `icanhaz-client`: one
 call after the socket died), an in-memory transport to a daemon in the same
 process, or plain TCP, with every call bounded (`Client::call(deadline,
 fut)`: a daemon that is not there, went away or stalls is a `CallError`).
+A program that carries another wRPC client's calls to the daemon as
+itself (a native shell, for its page) opens a raw stream per call on its
+proved socket with `MuxClient::open_stream`; what it carries is its own
+to check, since the daemon takes it as that program's.
 
 To run the daemon itself, `daemon::run` takes a `DaemonConfig`:
 `DaemonConfig::embedded(dir, None)` (the shipped components from the
