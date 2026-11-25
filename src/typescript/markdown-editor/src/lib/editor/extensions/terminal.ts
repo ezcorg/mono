@@ -580,11 +580,22 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         serializer = new SerializeAddon()
         shown.loadAddon(serializer)
 
-        // The record, before the terminal is drawn (no frame of half of it)
-        // and before anything listens to what the terminal says back: a
-        // record that asks the terminal a question (a device status
-        // request, in a file from anywhere) gets its answer dropped here,
-        // never typed into a shell.
+        // Keys go to the session; the first one typed under a record
+        // starts it, and is typed into it. Nothing is heard until the
+        // record is in (`listening`): a record that asks the terminal a
+        // question (a device status request, in a file from anywhere)
+        // gets its answer dropped here, never typed into a shell.
+        let listening = false
+        shown.onData((data) => {
+            if (!listening || !terminal) return
+            if (handle && session === 'running') handle.write(data)
+            else if (session === 'waiting' || session === 'opening') {
+                typed += data
+                if (session === 'waiting') void open().catch(failed)
+            }
+        })
+
+        // The record, before the terminal is drawn: no frame of half of it.
         if (record) {
             await written(record.body)
             if (shown.buffer.active.type === 'alternate') await written('\x1b[?1049l')
@@ -635,15 +646,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         }
 
         if (!terminal) return
-        // Keys go to the session; the first one typed under a record
-        // starts it, and is typed into it.
-        shown.onData((data) => {
-            if (handle && session === 'running') handle.write(data)
-            else if (session === 'waiting' || session === 'opening') {
-                typed += data
-                if (session === 'waiting') void open().catch(failed)
-            }
-        })
+        listening = true
         if (record) session = 'waiting'
         else await open()
     })().catch((error) => failed(error))

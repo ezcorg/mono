@@ -209,8 +209,10 @@ describe('Terminal history', () => {
         const { host, sessions } = scriptedHost()
         const a = await open({ 'release.md': NOTE }, host)
         await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
-        // 600 rows of 600 bytes: under the rows' cap, well over the bytes'.
-        const wide = (i: number) => `${String(i).padStart(4, '0')} ${'é'.repeat(290)}`
+        // Rows heavy with bytes (a colour change every four characters,
+        // three bytes a character): whatever the terminal's width, the
+        // rows the scrollback holds weigh well over the bytes' cap.
+        const wide = (i: number) => `${String(i).padStart(4, '0')} ${Array.from({ length: 72 }, (_, j) => `\x1b[3${j % 8}m€€€€`).join('')}\x1b[0m`
         const path = await ran(a, sessions, `${Array.from({ length: 600 }, (_, i) => wide(i + 1)).join('\r\n')}\r\n$ `)
         const text = await a.fs.readFile(path)
         const record = parseRecord(text)!
@@ -371,8 +373,12 @@ describe('Terminal history', () => {
         await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
         sessions[0].print('vim notes.txt\r\n\x1b[?1049h\x1b[2J\x1b[H~ VIM ~ unsaved buffer')
         await waitFor(() => terminals(a.editor)[0].saves > 0 && !terminals(a.editor)[0].unsaved, 8000)
+        // The record says one was open, and holds none of its screen.
+        const stored = parseRecord(await a.fs.readFile(linkOf(getMarkdownContent(a.editor))!))!
+        expect(stored.alt).toBe(true)
+        expect(stored.body).not.toContain('VIM')
+        expect(stored.body).not.toContain('1049')
         a.editor.destroy()
-        // (Wide, so the rule is one row.)
         const b = await reopen(a, scriptedHost().host, { size: { width: 1500, height: 700, scroll: true } })
         await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
         const { lines } = terminals(b.editor)[0]
@@ -504,7 +510,7 @@ describe('Terminal history', () => {
         // A record from elsewhere that asks the terminal what it is (DA) and
         // where its cursor is (DSR), and switches mouse reporting on.
         const path = `${HISTORY_DIR}/crafted1.log`
-        const b0 = await open({ 'crafted.md': NOTE.replace('```terminal', `\`\`\`terminal ${path}`), [path]: encodeRecord({ cols: 80, rows: 16, cut: false, alt: false, body: 'hello\x1b[c\x1b[6n\x1b[?1000h\x1b[?2004h\r\n' }, '2026-11-20T10:00:00.000Z', 'crafted.md') }, undefined)
+        const b0 = await open({ 'crafted.md': NOTE.replace('```terminal', `\`\`\`terminal ${path}`), [path]: encodeRecord({ cols: 80, rows: 16, cut: false, alt: false, body: 'hello\x1b[c\x1b[6n\x1b[?1000h\x1b[?2004h\x1b[?1h\r\n' }, '2026-11-20T10:00:00.000Z', 'crafted.md') }, undefined)
         b0.editor.destroy()
         const second = scriptedHost()
         const b = await reopen(b0, second.host)
@@ -513,9 +519,12 @@ describe('Terminal history', () => {
         await userEvent.click(screenOf(b.container))
         await userEvent.keyboard('a')
         await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
+        // Its modes are off too: an arrow is the plain sequence, not the
+        // application one the record asked for.
         await userEvent.click(screenOf(b.container))
-        await waitFor(() => second.sessions[0].written.join('').length > 0, 3000)
-        expect(second.sessions[0].written.join('')).toBe('a')
+        await userEvent.keyboard('{ArrowUp}')
+        await waitFor(() => second.sessions[0].written.join('').length > 1, 3000)
+        expect(second.sessions[0].written.join('')).toBe('a\x1b[A')
     })
 
     it('deletes the record of a block taken out of the note when the note is closed, keeps it through an undo, and deletes a deleted note\'s', async () => {
