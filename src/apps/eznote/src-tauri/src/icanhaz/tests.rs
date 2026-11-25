@@ -383,6 +383,67 @@ async fn the_pipe_carries_a_hosts_interfaces_and_refuses_the_rest() {
     daemon.stop().await;
 }
 
+// ==============================================================================
+// The daemon stopped and started again under an open window
+// ==============================================================================
+
+#[tokio::test]
+async fn a_connection_that_ended_is_away_for_good_until_the_window_connects_again() {
+    let home = temp();
+    let daemon = Daemon::start(home.path(), "auto").await;
+    let link = daemon.link("keys");
+    link.connect().await.expect("a session");
+    let files = link
+        .grant("files", "open and save your notes", Some("/"))
+        .await
+        .expect("the files");
+    let opening = call("icanhaz:nocap/filesystem@0.1.0", "open", &files);
+    assert!(
+        link.open_stream(&opening).await.is_ok(),
+        "the files open on the first daemon"
+    );
+
+    // The tray is restarted under the window, with nothing asked of it
+    // meanwhile. The application and its grant outlive the restart, and
+    // the client would dial and prove a new socket by itself: but
+    // everything the window had open (the files' root, its watch) died
+    // with the old one, so the link does not carry on as if nothing
+    // happened.
+    daemon.stop().await;
+    let again = Daemon::start(home.path(), "auto").await;
+    let ended = link
+        .open_stream(&opening)
+        .await
+        .err()
+        .expect("the connection ended");
+    assert_eq!(ended.outcome, "away");
+    assert!(
+        ended.message.contains("its connection to icanhaz ended"),
+        "{ended:?}"
+    );
+    // For good: the daemon is there and would answer, and the link still
+    // says away, for a stream and for a grant alike.
+    assert_eq!(
+        link.open_stream(&opening).await.err().map(|f| f.outcome),
+        Some("away")
+    );
+    let grant = link
+        .grant("files", "open and save your notes", Some("/"))
+        .await;
+    assert_eq!(grant.err().map(|f| f.outcome), Some("away"));
+
+    // A window that starts again connects again, and holds the same grant.
+    link.connect().await.expect("a new session");
+    assert_eq!(
+        link.grant("files", "open and save your notes", Some("/"))
+            .await
+            .expect("held"),
+        files
+    );
+    assert!(link.open_stream(&opening).await.is_ok());
+    again.stop().await;
+}
+
 #[test]
 fn the_interface_of_a_call_is_read_from_its_first_bytes() {
     assert_eq!(

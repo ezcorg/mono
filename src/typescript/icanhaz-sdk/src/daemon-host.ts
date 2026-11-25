@@ -24,6 +24,9 @@ export interface DaemonFunctions {
     /** Is the files' grant still good? `false`: the daemon says no
      *  (revoked, lapsed). Throws when the daemon does not answer. */
     alive(grant: string): Promise<boolean>
+    /** Whether what `mount` returned still answers: the daemon keeps a
+     *  mounted root for the connection that opened it and no longer. */
+    mounted(files: VfsInterface): Promise<boolean>
     /** The host path a files' grant is rooted at. */
     root(grant: string): Promise<string>
     shell(grant: string, size: { cols: number; rows: number }): Promise<TerminalHandle>
@@ -34,6 +37,8 @@ export function overTransport(transport: Transport): DaemonFunctions {
     return {
         mount: (grant) => wrpcFilesystem(transport, grant),
         alive: (grant) => filesystemAlive(transport, grant),
+        // The root's own listing: one call on the mounted handle.
+        mounted: (files) => files.readDir('/').then(() => true, () => false),
         root: (grant) => workspaceRoot(transport, grant),
         shell: (grant, size) => openTerminal(transport, { ...size, grant }),
         model: (grant) => editorInference(transport, grant),
@@ -182,8 +187,16 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
     const diagnose = (): Promise<HostError | null> =>
         (checking ??= (async () => {
             try {
-                if (await functions.alive(filesGrant)) return null
-                return new HostError('refused', `Not saved: the files' grant for ${link.asker} is no longer good (revoked at the tray, or lapsed)`)
+                if (!(await functions.alive(filesGrant))) {
+                    return new HostError('refused', `Not saved: the files' grant for ${link.asker} is no longer good (revoked at the tray, or lapsed)`)
+                }
+                // The grant stands. If what was mounted at start no longer
+                // answers, the daemon was started again (it keeps a root
+                // for the connection that opened it): the grant outlived
+                // that, the window's files did not. Away, and for good:
+                // nothing here opens them again under a vault being read.
+                if (await functions.mounted(files)) return null
+                return new HostError('away', `${link.label} was started again under this window: what the window had open there is gone`)
             } catch (error) {
                 return asHostError(error, 'the files', link.asker)
             } finally {

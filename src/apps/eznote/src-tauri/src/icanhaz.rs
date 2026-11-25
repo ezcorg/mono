@@ -244,8 +244,22 @@ pub struct Link {
     home: PathBuf,
     /// eznote's own directory for its key and the daemon's pin.
     keys: PathBuf,
-    client: tokio::sync::Mutex<Option<MuxClient>>,
+    client: tokio::sync::Mutex<Option<Bound>>,
 }
+
+/// The session the windows share, and the socket it was proved on.
+#[derive(Clone)]
+struct Bound {
+    client: MuxClient,
+    /// How many sockets the client had opened when the session was
+    /// proved. The client dials and proves a new one by itself when its
+    /// socket dies; one more than this is a connection that ended.
+    sockets: u64,
+}
+
+/// What a window is told once its connection has ended.
+const ENDED: &str = "its connection to icanhaz ended (the daemon stopped, or was started again): \
+     what this window had open there is gone";
 
 impl Link {
     pub fn new(home: PathBuf, keys: PathBuf) -> Self {
@@ -407,8 +421,15 @@ impl Link {
     /// "Ask again" after a refusal asks again.
     pub async fn connect(&self) -> Result<(), Failure> {
         let mut slot = self.client.lock().await;
-        if slot.as_ref().is_some_and(|client| !client.is_closed()) {
+        if slot.as_ref().is_some_and(|bound| {
+            !bound.client.is_closed() && bound.client.sockets_opened() == bound.sockets
+        }) {
             return Ok(());
+        }
+        // (A session whose connection ended is not kept: its client is
+        // closed below, when it is replaced.)
+        if let Some(old) = slot.take() {
+            old.client.close().await;
         }
         let key = application_key(&self.keys)
             .map_err(|err| Failure::away(format!("eznote's key cannot be read: {err:#}")))?;
@@ -426,17 +447,44 @@ impl Link {
             client.close().await;
             return Err(session_failure(&err, &fingerprint, &pin_file));
         }
-        *slot = Some(client);
+        let sockets = client.sockets_opened();
+        *slot = Some(Bound { client, sockets });
         Ok(())
     }
 
-    async fn client(&self) -> Result<Client, Failure> {
-        self.client
+    /// The bound session, while its connection is the one it was proved
+    /// on. A connection that ended is **away for good** for this window:
+    /// the daemon forgot every handle the window held (the files' root,
+    /// its watch) with the socket, and a client that quietly proved a new
+    /// one would have every later call fail while the host read as fine.
+    /// Only [`Link::connect`], which a window calls when it starts again,
+    /// binds anew.
+    async fn bound(&self) -> Result<Bound, Failure> {
+        let bound = self
+            .client
             .lock()
             .await
             .clone()
-            .map(Client::from)
-            .ok_or_else(|| Failure::away("not connected to icanhaz"))
+            .ok_or_else(|| Failure::away("not connected to icanhaz"))?;
+        self.still(&bound).await?;
+        Ok(bound)
+    }
+
+    /// Whether `bound`'s connection is still the one its session was
+    /// proved on; if not, the client is closed (nothing dials again) and
+    /// the answer is "away". Asked before a call and after it: the call
+    /// itself is what makes the client dial again.
+    async fn still(&self, bound: &Bound) -> Result<(), Failure> {
+        if bound.client.is_closed() || bound.client.sockets_opened() != bound.sockets {
+            bound.client.close().await;
+            return Err(Failure::away(format!("eznote says {ENDED}")));
+        }
+        Ok(())
+    }
+
+    async fn client(&self) -> Result<(Client, Bound), Failure> {
+        let bound = self.bound().await?;
+        Ok((Client::from(bound.client.clone()), bound))
     }
 
     /// The grant of `kind` eznote holds for the editor, else one asked of
@@ -449,7 +497,22 @@ impl Link {
         reason: &str,
         path: Option<&str>,
     ) -> Result<String, Failure> {
-        let client = self.client().await?;
+        let (client, bound) = self.client().await?;
+        let answer = self.grant_on(&client, kind, reason, path).await;
+        // A grant asked on a socket the client dialled anew is not handed
+        // to a window whose connection ended.
+        self.still(&bound).await?;
+        answer
+    }
+
+    /// [`Link::grant`], on the bound session's client.
+    async fn grant_on(
+        &self,
+        client: &Client,
+        kind: &str,
+        reason: &str,
+        path: Option<&str>,
+    ) -> Result<String, Failure> {
         let path = path.unwrap_or("/");
         let want = match kind {
             // What the editor uses of the files: it reads, writes, makes,
@@ -491,7 +554,7 @@ impl Link {
         if kind != "look" {
             let held = Client::call(
                 icanhaz_client::CONTROL_DEADLINE,
-                applications::held(&client, ()),
+                applications::held(client, ()),
             )
             .await
             .map_err(|err| Failure::away(format!("{err}")))?
@@ -508,7 +571,7 @@ impl Link {
             when: "true".to_string(),
             allow: "true".to_string(),
         };
-        let asked = applications::request_for(&client, (), SUBJECT, &want, &scope, reason);
+        let asked = applications::request_for(client, (), SUBJECT, &want, &scope, reason);
         match Client::call(CONSENT_DEADLINE, asked).await {
             Ok(Ok(grant)) => Ok(grant.token),
             Ok(Err(denied)) => Err(denied_failure(kind, &denied)),
@@ -522,7 +585,7 @@ impl Link {
 
     /// Give a grant back (the glance at the root).
     pub async fn release(&self, token: &str) -> Result<(), Failure> {
-        let client = self.client().await?;
+        let (client, _) = self.client().await?;
         Client::call(
             icanhaz_client::CONTROL_DEADLINE,
             applications::release(&client, (), token),
@@ -549,16 +612,13 @@ impl Link {
                 ))
             }
         }
-        let client = self
-            .client
-            .lock()
-            .await
-            .clone()
-            .ok_or_else(|| Failure::away("not connected to icanhaz"))?;
-        let mut stream = client
-            .open_stream()
-            .await
-            .map_err(|err| Failure::away(format!("icanhaz is not answering ({err:#})")))?;
+        let bound = self.bound().await?;
+        let opened = bound.client.open_stream().await;
+        // Opening is what made the client dial again, if its socket had
+        // died: a stream on a new socket is not this window's to use.
+        self.still(&bound).await?;
+        let mut stream =
+            opened.map_err(|err| Failure::away(format!("icanhaz is not answering ({err:#})")))?;
         stream
             .tx
             .write_all(first)

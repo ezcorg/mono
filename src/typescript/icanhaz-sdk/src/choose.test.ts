@@ -28,6 +28,9 @@ interface Fake {
     /** Set: every read of the mounted files fails with it, as a mount
      *  whose grant or daemon went does. */
     broken: Error | null
+    /** Whether what was mounted at start still answers (false: the daemon
+     *  was started again and forgot it, though the grant lives). */
+    mounted: () => boolean
     probes: number
     connects: number
 }
@@ -39,6 +42,7 @@ function daemon(over: { probe?: Probe; root?: string } = {}): Fake {
         root: over.root ?? '/home/ada/Documents',
         alive: () => true,
         broken: null,
+        mounted: () => true,
         probes: 0,
         connects: 0,
         link: {
@@ -77,6 +81,7 @@ function daemon(over: { probe?: Probe; root?: string } = {}): Fake {
                 }
             },
             alive: async () => fake.alive(),
+            mounted: async () => fake.mounted(),
             // A grant is rooted at the daemon's root plus the path asked for.
             root: async (grant) => `${fake.root}${grant.split(':')[1] === '/' ? '' : grant.split(':')[1]}`.replace(/\/$/, ''),
             shell: async () => ({ onOutput() {}, onExit() {}, write() {}, resize() {}, close() {} }) as TerminalHandle,
@@ -344,6 +349,20 @@ describe('A daemon as the host, mid-session', () => {
         fake.alive = () => true
         expect(host.state!().status).toBe('away')
         expect(labels(host.actions!())).toEqual(['Choose the host again', 'Use this computer directly'])
+    })
+
+    it('the daemon started again under the window: the grant lives, what was open is gone, and that is away', async () => {
+        const fake = daemon()
+        const host = await onDaemon(fake)
+        // The new daemon knows the grant (an application's outlives a
+        // restart) and would open the files afresh; the root this window
+        // mounted died with the old connection, so every call on it fails.
+        fake.broken = new Error('the daemon closed the call without a reply')
+        fake.alive = () => true
+        fake.mounted = () => false
+        await expect(host.fs.readFile('/hello.md')).rejects.toMatchObject({ outcome: 'away' })
+        expect(host.state!().status).toBe('away')
+        expect(host.state!().detail).toContain('was started again')
     })
 
     it('a file that is simply not there is the file’s own error, not the host’s', async () => {
