@@ -225,24 +225,40 @@ export const bytesOf = (body: string) => new TextEncoder().encode(body).length
  * last, flipping between two unrelated screens; so the first view owns the
  * record and the other writes nothing until the owner is gone.
  *
- * Keyed by path alone: every editor wraps the vault's filesystem in its
- * own object, so there is no filesystem identity to key by, and a path
- * holds eight random characters.
- * TODO: nothing coordinates two windows or two devices (the last writer
- * wins there); a lock file would, at the price of stale locks.
+ * Keyed by the store and the path (`recordKey`): two vaults in one page
+ * that hold copies of one note (the demo's peers) name the same path in
+ * different stores, and each has its own writer.
+ * Across windows and devices nothing is shared; there a write is a
+ * compare and swap on the record itself (`write`).
  */
 const owners = new Map<string, object>()
 
-function claim(path: string, who: object): boolean {
-    const owner = owners.get(path)
+/** The stores seen in this page, numbered: a store is the filesystem a
+ *  host gave its editors, found under whatever wraps it (a wrapper names
+ *  what it wraps by the well-known symbol codeblock's change buses use,
+ *  `ezco.vfs.underlying`). Editors of one vault are given one store. */
+const stores = new WeakMap<object, number>()
+let storeCount = 0
+const UNDERLYING = Symbol.for('ezco.vfs.underlying')
+function storeOf(fs: VfsInterface): number {
+    let store = fs as unknown as Record<symbol, unknown>
+    for (let next = store[UNDERLYING]; next && next !== store; next = store[UNDERLYING]) store = next as Record<symbol, unknown>
+    if (!stores.has(store)) stores.set(store, ++storeCount)
+    return stores.get(store)!
+}
+/** A record's name in this page: which store, which path. */
+const recordKey = (fs: VfsInterface, path: string) => `${storeOf(fs)}\u0000${path}`
+
+function claim(key: string, who: object): boolean {
+    const owner = owners.get(key)
     if (owner && owner !== who) return false
-    owners.set(path, who)
+    owners.set(key, who)
     return true
 }
 
 /** Everything `who` claimed (a fence's link can change while it lives). */
 function release(who: object): void {
-    for (const [path, owner] of owners) if (owner === who) owners.delete(path)
+    for (const [key, owner] of owners) if (owner === who) owners.delete(key)
 }
 
 /**
@@ -397,10 +413,12 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
     const watch = () => {
         for (const [, views] of viewers) views.delete(who)
         const path = linked()
-        if (!path) return
-        const views = viewers.get(path) ?? new Map<object, () => void>()
+        const fs = options.fs()
+        if (!path || !fs) return
+        const key = recordKey(fs, path)
+        const views = viewers.get(key) ?? new Map<object, () => void>()
         views.set(who, forgotten)
-        viewers.set(path, views)
+        viewers.set(key, views)
     }
 
     // A fence with no link yet (or a copy's, naming the original's
@@ -438,7 +456,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
         }
         const path = link()
         if (!path) return false
-        if (!claim(path, who)) return false
+        if (!claim(recordKey(fs, path), who)) return false
         // Compare and swap, on the header's `saved`. This view's buffer is
         // the record as it last read or wrote it, plus its own session. A
         // record on disk that is newer than that, and not this view's
@@ -505,7 +523,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             judged = options.note()
             foreign = await anothersRecord(fs, path, record, judged)
             // A copy owns nothing of the original's: it will write its own.
-            return { record, owner: foreign || !writer ? true : claim(path, who) }
+            return { record, owner: foreign || !writer ? true : claim(recordKey(fs, path), who) }
         },
         save(snapshot) {
             queued = snapshot
@@ -545,7 +563,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
                 console.error('The terminal history could not be deleted:', error)
                 return 'failed'
             }
-            for (const [view, forget] of viewers.get(path) ?? []) if (view !== who) forget()
+            for (const [view, forget] of viewers.get(recordKey(fs, path)) ?? []) if (view !== who) forget()
             return 'cleared'
         },
         onCleared(heard) {
@@ -558,7 +576,8 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             if (wait) return wait
             // Another view of the page is this record's writer for now.
             const path = linked()
-            const owner = path ? owners.get(path) : undefined
+            const fs = options.fs()
+            const owner = path && fs ? owners.get(recordKey(fs, path)) : undefined
             return owner && owner !== who ? options.timing?.maxWait ?? HISTORY_SAVE_MAX_WAIT : 0
         },
         wrote: () => wrote,
@@ -681,7 +700,9 @@ export async function removeAllHistories(fs: VfsInterface): Promise<number> {
     // Listed before anything is told: a terminal told to forget deletes
     // its own record as well, and that one is counted all the same.
     const listed = await listHistories(fs)
-    for (const [, views] of viewers) for (const [, forget] of views) forget()
+    // (The terminals of this store alone: another vault in the page keeps its own.)
+    const ours = `${storeOf(fs)}\u0000`
+    for (const [key, views] of viewers) if (key.startsWith(ours)) for (const [, forget] of views) forget()
     // What a write cut short left beside a record goes too, uncounted.
     try {
         for (const [name] of await fs.readDir(HISTORY_DIR)) if (isHistoryPath(`${HISTORY_DIR}/${name.replace(/\.tmp$/, '')}`) && name.endsWith('.tmp')) await fs.unlink(`${HISTORY_DIR}/${name}`)

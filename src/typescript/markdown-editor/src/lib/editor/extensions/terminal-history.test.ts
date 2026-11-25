@@ -1401,6 +1401,36 @@ describe('Terminal history, after the critique', () => {
         }
     })
 
+    it('keeps one writer a record in each vault: two vaults of one page holding copies of a note both record', async () => {
+        // The demo's `?peer=2` shape: two vaults in one page, the same note
+        // in each, its fence naming the same record path.
+        const { files, path } = stored('shared past\r\n$ ')
+        const one = scriptedHost()
+        const two = scriptedHost()
+        const a = await open({ ...files }, one.host)
+        const b = await open({ ...files }, two.host)
+        await waitFor(() => terminals(a.editor)[0]?.session === 'waiting' && terminals(b.editor)[0]?.session === 'waiting', 5000)
+        // Neither is told another view keeps its history: they are not views of one record.
+        expect(ruleIn(terminals(a.editor)[0].lines)).not.toContain('anotherview')
+        expect(ruleIn(terminals(b.editor)[0].lines)).not.toContain('anotherview')
+        for (const [opened, host, said] of [[a, one, 'in the first vault'], [b, two, 'in the second vault']] as const) {
+            await press(opened.container)
+            await userEvent.keyboard('{Enter}')
+            await waitFor(() => host.sessions.length === 1 && terminals(opened.editor)[0].session === 'running', 5000)
+            host.sessions[0].print(`${said}\r\n$ `)
+        }
+        await waitFor(async () => parseRecord(await a.fs.readFile(path))!.body.includes('in the first vault'), 8000)
+        await waitFor(async () => parseRecord(await b.fs.readFile(path))!.body.includes('in the second vault'), 8000)
+        expect(parseRecord(await a.fs.readFile(path))!.body).not.toContain('second vault')
+        expect(terminals(a.editor)[0].recorded && terminals(b.editor)[0].recorded).toBe(true)
+        // Clearing one vault's leaves the other's.
+        await clearTerminalHistory(a.editor, blockAt(a.editor))
+        expect(await a.fs.exists(path)).toBe(false)
+        await new Promise((r) => setTimeout(r, 300))
+        expect(parseRecord(await b.fs.readFile(path))!.body).toContain('in the second vault')
+        expect(terminals(b.editor)[0].lines.join('\n')).toContain('in the second vault')
+    })
+
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {
         const ten = Array.from({ length: 10 }, (_, i) => `forged row ${i + 1}`)
         const { files } = stored(`${ten.join('\r\n')}\x1b[H`)
