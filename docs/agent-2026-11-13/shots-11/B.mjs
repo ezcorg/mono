@@ -253,6 +253,10 @@ export const SCENES = [
             const field = page.locator('.ezco-mde-comment-card .ezco-mde-comment-reply > .ezco-mde-comment-reply-field').last()
             if (await field.count()) {
                 await field.click()
+                // The field becomes an editor a frame after the press: keys
+                // typed before it holds the focus are lost.
+                await page.waitForFunction(() => !!document.activeElement?.closest('.ezco-mde-comment-card') && document.activeElement.isContentEditable, null, { timeout: 5000 })
+                await settle(page, 200)
                 await page.keyboard.type('Thanks. Saturday it is.')
                 await page.waitForFunction(() => [...document.querySelectorAll('.ezco-mde-comment-card')].some((card) => card.textContent.includes('Saturday it is.')), null, { timeout: 5000 })
                 await settle(page, 700)

@@ -286,11 +286,24 @@ settings, and its own sheet if it names one.
 ## Appearance and layout (`appearance`, `layout`)
 
 Declared in mission 10 for the window's menu and the settings page; the
-menu, the page and the files all write the same three.
+menu, the page and the files all write the same ones (`appearance.borders`
+came in mission 11).
 
 - `appearance.theme` (`auto`): `light`, `dark` or `auto` (the system's).
   The host applies it (a `data-theme` on its root, its window's theme);
   the editor only keeps it.
+- `appearance.borders` (`lines`): how the window's parts are told
+  apart. `lines` is hairlines round bars, panels, cards, menus and
+  fields; `none` is the borderless design: tints, space and shadow, with
+  a line only where nothing else will do ([borderless.md](borderless.md)
+  lists every line it keeps). The settings page (Appearance, "Borders":
+  Lines / Borderless) and the palette ("Use borderless design" / "Use
+  lines design") write it. The host applies it, as it does the theme:
+  `data-borders="none"` on the element that carries `data-theme`
+  (`applyBorders`), kept on the setting by `followBorders(settings, {
+  key })`, whose `key` names the host's own copy in `localStorage` for
+  the first paint (the settings are read after the first frame; eznote's
+  is `eznote-borders`, the demo's `ezco-demo-borders`).
 - `layout.sidePanel` (on): the side panel beside the note (the outline,
   the files, the tabs when they are kept there). `keys.sidePanel`
   (`Mod-Alt-b`), the button at the toolbar's start and the menu turn it.
