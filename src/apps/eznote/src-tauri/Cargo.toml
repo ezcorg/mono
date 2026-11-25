@@ -41,10 +41,14 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 url = "2"
 encoding_rs = "0.8"
-tokio = { version = "1", default-features = false, features = ["net", "time", "rt"] }
+tokio = { version = "1", default-features = false, features = ["net", "time", "rt", "io-util", "sync", "macros"] }
 anyhow = "1"
 clap = { version = "4.5", features = ["derive"] }
 dirs = "6"
+icanhaz-client = { version = "0.0.0", path = "../../icanhaz/client" }
+ezcap = { version = "0.1.0", path = "../../../rust/ezcap", default-features = false }
+hex = "0.4"
+bytes = "1"
 
 # Desktop-only: global shortcuts, and the terminal's PTY (src/terminal.rs),
 # are not available on mobile targets.
@@ -62,5 +66,6 @@ gtk = "0.18"
 webkit2gtk = { version = "2", features = ["v2_40"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt"] }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "rt-multi-thread"] }
 

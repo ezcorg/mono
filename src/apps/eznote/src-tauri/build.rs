@@ -48,6 +48,23 @@ fn main() {
                     .commands(&["open", "write", "resize", "close", "cwd"])
                     .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
             )
+            // The icanhaz link (src/icanhaz.rs), the same way.
+            .plugin(
+                "icanhaz",
+                tauri_build::InlinedPlugin::new()
+                    .commands(&[
+                        "probe",
+                        "connect",
+                        "grant",
+                        "release",
+                        "within_root",
+                        "open",
+                        "write",
+                        "end",
+                        "close",
+                    ])
+                    .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
+            )
             .app_manifest(tauri_build::AppManifest::new().commands(&[
                 "link_preview",
                 "launch",

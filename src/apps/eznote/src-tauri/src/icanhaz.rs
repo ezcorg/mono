@@ -1,0 +1,891 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! eznote as an application at the user's icanhaz daemon, and the pipe its
+//! page reaches that daemon through (`docs/agent-2026-11-13/sdk.md`,
+//! "eznote: its Rust side on the daemon's socket"; the page's half is
+//! `src/lib/icanhaz.ts`, over `@joinezco/icanhaz-sdk`).
+//!
+//! Why here and not from the page: a webview cannot open a Unix socket,
+//! and its origin (`tauri://localhost`) is every Tauri application's, so
+//! it is no identity. This side dials the daemon's `0600` socket, proves a
+//! key of eznote's own, and then **only carries byte streams**: the page
+//! speaks the daemon's wRPC itself, with the very client a browser page
+//! uses. There is no second client here.
+//!
+//! An inlined plugin, `icanhaz`, beside `terminal`, so its commands have
+//! permissions of their own (`icanhaz:default`; build.rs declares them)
+//! and only eznote's windows reach them.
+//!
+//! - `probe()` says whether the user's daemon is there, asking nothing of
+//!   anyone and never longer than [`ANSWER_DEADLINE`].
+//! - `connect()` binds a session as `eznote` (registering at the first
+//!   meeting, which waits on the person at the tray).
+//! - `grant(kind, reason, path?)` returns the grant eznote already holds
+//!   for the editor, else asks for it; `release(token)` gives one back.
+//! - `within(root, folder)` says where a folder of this machine is under
+//!   the daemon's root.
+//! - `open`, `write`, `end`, `close` carry one stream each way.
+//!
+//! Security posture. The daemon is found at one path
+//! ([`icanhaz_client::home`]) and trusted as `modes.md` trusts it: the
+//! identity file beside the socket read with its owner and mode checks,
+//! the socket's peer credentials before a byte is sent, then the
+//! handshake under the pinned identity. A stream is carried only when its
+//! first bytes name an interface a host is made of ([`CARRIED`]): the
+//! page cannot use eznote's session to register applications or ask the
+//! broker for other grants. Tokens pass through to the page (they are
+//! what its calls present) and are never logged or stored here.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use icanhaz_client::bindings::broker::ezco::ezcap::types::Scope;
+use icanhaz_client::bindings::broker::icanhaz::nocap::types::{
+    CapabilityKind, Denied, FsRequest, FsRights, InferenceRequest, PathGrant, TerminalRequest,
+};
+use icanhaz_client::{applications, Client, MuxClient, PinStore, Session};
+use serde::Serialize;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+// ==============================================================================
+// Names, limits and words
+// ==============================================================================
+
+/// The name eznote registers under: what the tray shows, with the key's
+/// fingerprint.
+pub const APPLICATION: &str = "eznote";
+
+/// Whom eznote holds its grants for: the editor in its windows. (A subject
+/// is an identifier at the daemon, shown as `editor (eznote)`.)
+const SUBJECT: &str = "editor";
+
+/// Shown at the tray when eznote first registers.
+const REGISTER_REASON: &str = "eznote, the notes app: to keep its notes, terminals and writing \
+     help on this icanhaz when it serves the notes folder (until you remove it)";
+
+/// How long the socket may take to accept: a daemon that is there answers
+/// at once. Past it the daemon is "found and not used", never waited for.
+pub const ANSWER_DEADLINE: Duration = Duration::from_secs(2);
+
+/// How long a grant may wait on the person at the tray. The page shows
+/// the way out meanwhile; this only bounds a prompt nobody will answer.
+const CONSENT_DEADLINE: Duration = Duration::from_secs(130);
+
+/// The interfaces a host is made of, and so the only ones carried: files
+/// (`wasi:filesystem` on the root `filesystem.open` gives), their watch
+/// and their host path, a terminal, the model, and the release of handles.
+/// Not carried: `applications`, `broker`, `components`, `configuration`,
+/// `operator`. What eznote asks of those it asks here, in Rust.
+const CARRIED: &[&str] = &[
+    "icanhaz:nocap/filesystem@",
+    "wasi:filesystem/types@",
+    "icanhaz:nocap/watch@",
+    "icanhaz:nocap/workspace@",
+    "icanhaz:nocap/terminal@",
+    "icanhaz:nocap/inference@",
+    "icanhaz:nocap/resources@",
+];
+
+/// Why the daemon gave nothing, as the page's SDK names it: `refused` (it
+/// is there and said no), `lacking` (it is there and cannot), `away` (it
+/// does not answer, or must not be used).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Failure {
+    pub outcome: &'static str,
+    pub message: String,
+}
+
+impl Failure {
+    fn refused(message: impl Into<String>) -> Self {
+        Failure {
+            outcome: "refused",
+            message: message.into(),
+        }
+    }
+    fn lacking(message: impl Into<String>) -> Self {
+        Failure {
+            outcome: "lacking",
+            message: message.into(),
+        }
+    }
+    fn away(message: impl Into<String>) -> Self {
+        Failure {
+            outcome: "away",
+            message: message.into(),
+        }
+    }
+}
+
+/// What a probe found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Probe {
+    pub there: bool,
+    /// Why not, for a person.
+    pub why: String,
+    /// Something is there and must not be used (another account's socket,
+    /// loose permissions, no identity file).
+    pub untrusted: bool,
+    /// eznote's key fingerprint, to match against the tray's prompt.
+    pub fingerprint: String,
+}
+
+// ==============================================================================
+// eznote's key and the daemon's pin
+// ==============================================================================
+
+const KEY_FILE: &str = "application.key";
+const PIN_FILE: &str = "daemon.pin";
+
+/// Create `path` with `contents`, `0600` from its first byte, never over
+/// an existing file (two windows starting together keep the first).
+fn write_new_secret(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("create {}", path.display()))?;
+    file.write_all(contents)
+        .with_context(|| format!("write {}", path.display()))?;
+    file.sync_all()
+        .with_context(|| format!("sync {}", path.display()))?;
+    Ok(())
+}
+
+/// eznote's Ed25519 key in `dir`, made on first use (`0600`, the directory
+/// `0700`). The daemon knows eznote by its public half.
+fn application_key(dir: &Path) -> anyhow::Result<ezcap::Keypair> {
+    use anyhow::Context as _;
+    let path = dir.join(KEY_FILE);
+    let read = |path: &Path| -> anyhow::Result<ezcap::Keypair> {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+        let seed = hex::decode(text.trim())
+            .ok()
+            .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+            .with_context(|| format!("{} is not a key (64 hex digits)", path.display()))?;
+        Ok(ezcap::Keypair::from_bytes(&seed))
+    };
+    if path.exists() {
+        return read(&path);
+    }
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .with_context(|| format!("restrict {}", dir.display()))?;
+    }
+    let key = ezcap::Keypair::generate()
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .context("generate eznote's application key")?;
+    match write_new_secret(&path, hex::encode(key.to_bytes()).as_bytes()) {
+        Ok(()) => Ok(key),
+        // Another window wrote one first: that one is eznote's key.
+        Err(_) if path.exists() => read(&path),
+        Err(err) => Err(err),
+    }
+}
+
+/// The daemon identity eznote trusts: the one it recorded when a session
+/// was first proved, else the daemon's own identity file beside its
+/// socket. Recorded, it outranks the file: a daemon that answers as
+/// another identity later is refused, not adopted.
+struct Pins {
+    file: PathBuf,
+    home: PathBuf,
+}
+
+impl PinStore for Pins {
+    fn pinned(&self) -> anyhow::Result<ezcap::PublicKey> {
+        use anyhow::Context as _;
+        match std::fs::read_to_string(&self.file) {
+            Ok(text) => text
+                .trim()
+                .parse::<ezcap::PublicKey>()
+                .map_err(|e| anyhow::anyhow!("{e}"))
+                .with_context(|| format!("read the pin in {}", self.file.display())),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                icanhaz_client::session::read_identity_file(&self.home)
+                    .context("read the daemon's identity file")
+            }
+            Err(err) => Err(err).with_context(|| format!("read {}", self.file.display())),
+        }
+    }
+
+    fn confirm(&self, identity: &ezcap::PublicKey) -> anyhow::Result<()> {
+        if self.file.exists() {
+            return Ok(());
+        }
+        match write_new_secret(&self.file, identity.to_string().as_bytes()) {
+            Ok(()) => Ok(()),
+            Err(_) if self.file.exists() => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+// ==============================================================================
+// The link: probe, connect, grants
+// ==============================================================================
+
+/// eznote's link to the user's daemon: where the daemon is, where eznote
+/// keeps its key and pin, and the one socket every window shares.
+pub struct Link {
+    /// The icanhaz home (`$ICANHAZ_DATA_DIR`, else `~/.icanhaz`).
+    home: PathBuf,
+    /// eznote's own directory for its key and the daemon's pin.
+    keys: PathBuf,
+    client: tokio::sync::Mutex<Option<MuxClient>>,
+}
+
+impl Link {
+    pub fn new(home: PathBuf, keys: PathBuf) -> Self {
+        Link {
+            home,
+            keys,
+            client: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    fn socket(&self) -> PathBuf {
+        icanhaz_client::home::socket_in(&self.home)
+    }
+
+    /// eznote's key fingerprint, as the tray shows it at registration.
+    pub fn fingerprint(&self) -> String {
+        application_key(&self.keys)
+            .map(|key| icanhaz_client::session::fingerprint(&key.public()))
+            .unwrap_or_default()
+    }
+
+    /// Whether the user's daemon is there: its socket exists, is this
+    /// user's alone, has its identity file beside it, and accepts within
+    /// [`ANSWER_DEADLINE`] from a process of this uid. Nothing is sent.
+    pub async fn probe(&self) -> Probe {
+        let fingerprint = self.fingerprint();
+        let found = |there: bool, untrusted: bool, why: String| Probe {
+            there,
+            why,
+            untrusted,
+            fingerprint: fingerprint.clone(),
+        };
+        #[cfg(not(unix))]
+        {
+            // TODO: Windows has no Unix socket the daemon serves; a named
+            // pipe there would be the daemon's to add first.
+            found(
+                false,
+                false,
+                "icanhaz is reached on a Unix socket, which this system has not".to_string(),
+            )
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
+            let socket = self.socket();
+            let meta = match std::fs::symlink_metadata(&socket) {
+                Ok(meta) => meta,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    return found(
+                        false,
+                        false,
+                        format!("no icanhaz socket at {}", socket.display()),
+                    );
+                }
+                Err(err) => {
+                    return found(
+                        false,
+                        true,
+                        format!("{} cannot be read ({err})", socket.display()),
+                    );
+                }
+            };
+            let own = match icanhaz_client::own_uid() {
+                Ok(own) => own,
+                Err(err) => {
+                    return found(
+                        false,
+                        true,
+                        format!("this process's user cannot be read ({err})"),
+                    )
+                }
+            };
+            if !meta.file_type().is_socket() {
+                return found(false, true, format!("{} is not a socket", socket.display()));
+            }
+            if meta.uid() != own {
+                return found(
+                    false,
+                    true,
+                    format!(
+                        "{} is owned by uid {}, not this user",
+                        socket.display(),
+                        meta.uid()
+                    ),
+                );
+            }
+            if meta.mode() & 0o077 != 0 {
+                return found(
+                    false,
+                    true,
+                    format!(
+                        "{} gives its group or others access (mode {:o})",
+                        socket.display(),
+                        meta.mode() & 0o777
+                    ),
+                );
+            }
+            // The identity beside it is the pin at a first meeting: a
+            // socket without one is not used.
+            if let Err(err) = icanhaz_client::session::read_identity_file(&self.home) {
+                return found(false, true, format!("{err:#}"));
+            }
+            let connecting = tokio::net::UnixStream::connect(&socket);
+            let stream = match tokio::time::timeout(ANSWER_DEADLINE, connecting).await {
+                Ok(Ok(stream)) => stream,
+                // A socket nobody serves: a daemon that stopped.
+                Ok(Err(err)) if err.kind() == std::io::ErrorKind::ConnectionRefused => {
+                    return found(
+                        false,
+                        false,
+                        format!(
+                            "nothing serves {} (the daemon is not running)",
+                            socket.display()
+                        ),
+                    );
+                }
+                Ok(Err(err)) => {
+                    return found(
+                        false,
+                        true,
+                        format!("{} cannot be connected to ({err})", socket.display()),
+                    )
+                }
+                Err(_) => {
+                    return found(
+                        false,
+                        true,
+                        format!(
+                            "{} did not answer within {ANSWER_DEADLINE:?}",
+                            socket.display()
+                        ),
+                    );
+                }
+            };
+            match stream.peer_cred() {
+                Ok(cred) if cred.uid() == own => found(true, false, String::new()),
+                Ok(cred) => found(
+                    false,
+                    true,
+                    format!(
+                        "the process serving {} runs as uid {}, not this user",
+                        socket.display(),
+                        cred.uid()
+                    ),
+                ),
+                Err(err) => found(
+                    false,
+                    true,
+                    format!("who serves {} cannot be told ({err})", socket.display()),
+                ),
+            }
+        }
+    }
+
+    /// Bind a session as `eznote` on the daemon's socket, registering at a
+    /// first meeting (the tray asks its person; this waits). A session
+    /// already bound is kept. Each call that has none builds a new one, so
+    /// "Ask again" after a refusal asks again.
+    pub async fn connect(&self) -> Result<(), Failure> {
+        let mut slot = self.client.lock().await;
+        if slot.as_ref().is_some_and(|client| !client.is_closed()) {
+            return Ok(());
+        }
+        let key = application_key(&self.keys)
+            .map_err(|err| Failure::away(format!("eznote's key cannot be read: {err:#}")))?;
+        let fingerprint = icanhaz_client::session::fingerprint(&key.public());
+        let pin_file = self.keys.join(PIN_FILE);
+        let pins = Pins {
+            file: pin_file.clone(),
+            home: self.home.clone(),
+        };
+        let session = Session::new(APPLICATION, key, pins).registering(REGISTER_REASON);
+        let url = format!("unix:{}", self.socket().display());
+        let client = MuxClient::authenticated(&url, session)
+            .map_err(|err| Failure::away(format!("{err:#}")))?;
+        if let Err(err) = client.establish().await {
+            client.close().await;
+            return Err(session_failure(&err, &fingerprint, &pin_file));
+        }
+        *slot = Some(client);
+        Ok(())
+    }
+
+    async fn client(&self) -> Result<Client, Failure> {
+        self.client
+            .lock()
+            .await
+            .clone()
+            .map(Client::from)
+            .ok_or_else(|| Failure::away("not connected to icanhaz"))
+    }
+
+    /// The grant of `kind` eznote holds for the editor, else one asked of
+    /// the person at the tray. `path` (files): the directory under the
+    /// daemon's root. `look` is never taken from what is held: it is a
+    /// read-only glance the caller gives back.
+    pub async fn grant(
+        &self,
+        kind: &str,
+        reason: &str,
+        path: Option<&str>,
+    ) -> Result<String, Failure> {
+        let client = self.client().await?;
+        let path = path.unwrap_or("/");
+        let want = match kind {
+            // What the editor uses of the files: it reads, writes, makes,
+            // deletes and renames, and follows outside changes.
+            "files" => CapabilityKind::Filesystem(FsRequest {
+                roots: vec![PathGrant {
+                    path: path.to_string(),
+                    rights: FsRights::READ
+                        | FsRights::WRITE
+                        | FsRights::CREATE
+                        | FsRights::DELETE
+                        | FsRights::WATCH,
+                }],
+            }),
+            "look" => CapabilityKind::Filesystem(FsRequest {
+                roots: vec![PathGrant {
+                    path: "/".to_string(),
+                    rights: FsRights::READ,
+                }],
+            }),
+            // The host's own shell, as eznote's own PTY is: a terminal
+            // block is "a shell as you".
+            "terminal" => CapabilityKind::Terminal(TerminalRequest {
+                shell: None,
+                jailed: false,
+            }),
+            // Any model the daemon has configured; a budget is the
+            // person's to set at the tray (narrow).
+            "model" => CapabilityKind::Inference(InferenceRequest { models: Vec::new() }),
+            other => {
+                return Err(Failure::lacking(format!(
+                    "eznote asks icanhaz for no `{other}`"
+                )))
+            }
+        };
+
+        // What is held already is used: an application's grants last
+        // until revoked, so the tray asks once, not at every start.
+        if kind != "look" {
+            let held = Client::call(
+                icanhaz_client::CONTROL_DEADLINE,
+                applications::held(&client, ()),
+            )
+            .await
+            .map_err(|err| Failure::away(format!("{err}")))?
+            .map_err(|denied| denied_failure(kind, &denied))?;
+            let found = held.grants.into_iter().find(|grant| {
+                grant.subject.as_deref() == Some(SUBJECT) && covers(&grant.kind, &want)
+            });
+            if let Some(grant) = found {
+                return Ok(grant.token);
+            }
+        }
+
+        let scope = Scope {
+            when: "true".to_string(),
+            allow: "true".to_string(),
+        };
+        let asked = applications::request_for(&client, (), SUBJECT, &want, &scope, reason);
+        match Client::call(CONSENT_DEADLINE, asked).await {
+            Ok(Ok(grant)) => Ok(grant.token),
+            Ok(Err(denied)) => Err(denied_failure(kind, &denied)),
+            Err(icanhaz_client::CallError::Deadline(_)) => Err(Failure::refused(format!(
+                "nobody answered icanhaz's question about {} for eznote within {CONSENT_DEADLINE:?}",
+                what(kind)
+            ))),
+            Err(err) => Err(Failure::away(format!("{err}"))),
+        }
+    }
+
+    /// Give a grant back (the glance at the root).
+    pub async fn release(&self, token: &str) -> Result<(), Failure> {
+        let client = self.client().await?;
+        Client::call(
+            icanhaz_client::CONTROL_DEADLINE,
+            applications::release(&client, (), token),
+        )
+        .await
+        .map_err(|err| Failure::away(format!("{err}")))?
+        .map_err(|denied| denied_failure("look", &denied))?;
+        Ok(())
+    }
+
+    /// A stream to the daemon for a call whose first bytes are `first`,
+    /// refused unless they name an interface in [`CARRIED`].
+    pub async fn open_stream(&self, first: &[u8]) -> Result<icanhaz_client::wire::Stream, Failure> {
+        match instance_of(first) {
+            Some(instance) if CARRIED.iter().any(|carried| instance.starts_with(carried)) => {}
+            Some(instance) => {
+                return Err(Failure::refused(format!(
+                    "eznote carries no calls to `{instance}` for its page"
+                )));
+            }
+            None => {
+                return Err(Failure::refused(
+                    "eznote carries only whole wRPC calls for its page",
+                ))
+            }
+        }
+        let client = self
+            .client
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| Failure::away("not connected to icanhaz"))?;
+        let mut stream = client
+            .open_stream()
+            .await
+            .map_err(|err| Failure::away(format!("{err:#}")))?;
+        stream
+            .tx
+            .write_all(first)
+            .await
+            .map_err(|err| Failure::away(format!("icanhaz went away mid-call ({err})")))?;
+        Ok(stream)
+    }
+}
+
+fn what(kind: &str) -> &'static str {
+    match kind {
+        "files" => "the files",
+        "look" => "a look at its files",
+        "terminal" => "a terminal",
+        _ => "a model",
+    }
+}
+
+/// Whether a held grant of `held` is the grant `want` asks for: the same
+/// kind, and for files the same directory with every right wanted (a
+/// grant over another folder, or a read-only one, is not it).
+fn covers(held: &CapabilityKind, want: &CapabilityKind) -> bool {
+    match (held, want) {
+        (CapabilityKind::Filesystem(held), CapabilityKind::Filesystem(want)) => {
+            match (held.roots.first(), want.roots.first()) {
+                (Some(held), Some(want)) => {
+                    held.path.trim_matches('/') == want.path.trim_matches('/')
+                        && held.rights.contains(want.rights)
+                }
+                _ => false,
+            }
+        }
+        (CapabilityKind::Terminal(held), CapabilityKind::Terminal(want)) => {
+            held.jailed == want.jailed
+        }
+        (CapabilityKind::Inference(_), CapabilityKind::Inference(_)) => true,
+        _ => false,
+    }
+}
+
+/// A broker's denial of a grant, in the words the page shows.
+fn denied_failure(kind: &str, denied: &Denied) -> Failure {
+    let what = what(kind);
+    match denied {
+        Denied::UserRejected => Failure::refused(format!("icanhaz refused {what} for eznote: it was declined at the tray")),
+        Denied::Revoked => Failure::refused(format!(
+            "icanhaz revoked {what} for eznote: change it under Grants in the tray, then ask again"
+        )),
+        // On a bound session this is the application gone from the daemon
+        // (removed at the tray) since the session was proved.
+        Denied::NotAuthorized => Failure::refused(format!(
+            "icanhaz no longer knows eznote (it was removed at the tray): {what} cannot be asked for"
+        )),
+        Denied::NoProvider => Failure::lacking(format!("this icanhaz has nothing that gives {what}")),
+        Denied::Unsupported(why) => Failure::lacking(format!("this icanhaz cannot give {what}: {why}")),
+        Denied::Quota => Failure::refused(format!("icanhaz refused {what} for eznote: too many grants are held")),
+        Denied::InvalidScope(why) | Denied::OutOfScope(why) => {
+            Failure::refused(format!("icanhaz refused {what} for eznote: {why}"))
+        }
+    }
+}
+
+/// Why a session could not be bound, in the words the page shows. The
+/// client's `Refused` is the daemon's answer (not a daemon that is gone),
+/// and its three cases have different remedies, so each is told apart.
+fn session_failure(err: &anyhow::Error, fingerprint: &str, pin_file: &Path) -> Failure {
+    let refused = err
+        .chain()
+        .find_map(|e| e.downcast_ref::<icanhaz_client::Refused>());
+    match refused {
+        // Another daemon answers than the one eznote first met here: not
+        // adopted, and not a refusal by anyone. Said, never used.
+        Some(refused) if refused.answered.is_some() => Failure::away(format!(
+            "icanhaz was found and not used: it is not the daemon eznote first met here ({}). If it \
+             was replaced on purpose, delete {} and start eznote again",
+            refused.message,
+            pin_file.display()
+        )),
+        Some(refused) if refused.message.contains("the human at the daemon refused") => {
+            Failure::refused("icanhaz refused eznote: registering it was declined at the tray")
+        }
+        // The name is taken under another key (or given to the daemon at
+        // its start): asking again cannot help, removing the other can.
+        Some(refused) if refused.message.contains("not-authorized") => Failure::refused(format!(
+            "this icanhaz already knows an application named eznote under another key than this \
+             one ({fingerprint}). If that one is not yours, remove it under Hosts in the tray, then \
+             ask again"
+        )),
+        Some(refused) => Failure::refused(format!("icanhaz refused eznote: {}", refused.message)),
+        None => Failure::away(format!("icanhaz stopped answering at this start ({err:#})")),
+    }
+}
+
+/// The interface a wRPC call is on, read from its first bytes as the
+/// daemon reads them: a version byte, then the instance as a
+/// length-prefixed string (the function follows).
+pub fn instance_of(first: &[u8]) -> Option<&str> {
+    let (&version, rest) = first.split_first()?;
+    if version != 0 {
+        return None;
+    }
+    // A LEB128 length: instance names are short, two bytes cover them.
+    let (length, rest) = match rest {
+        [low, rest @ ..] if low & 0x80 == 0 => (usize::from(*low), rest),
+        [low, high, rest @ ..] if high & 0x80 == 0 => {
+            (usize::from(low & 0x7f) | (usize::from(*high) << 7), rest)
+        }
+        _ => return None,
+    };
+    std::str::from_utf8(rest.get(..length)?).ok()
+}
+
+/// Where `folder` is under `root`, both directories of this machine: a
+/// relative path (empty when they are the same directory), or `None`
+/// when `folder` is not inside `root` or either cannot be resolved.
+/// Compared after resolving links on both, as the kernel would follow
+/// them: a root spelled through a link serves the folder all the same.
+pub fn within(root: &Path, folder: &Path) -> Option<String> {
+    let root = std::fs::canonicalize(root).ok()?;
+    let folder = std::fs::canonicalize(folder).ok()?;
+    let relative = folder.strip_prefix(&root).ok()?;
+    relative
+        .to_str()
+        .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"))
+}
+
+// ==============================================================================
+// The pipe: streams the page opened, by id
+// ==============================================================================
+
+/// A stream's write half as the table holds it: shared with the command
+/// that is writing on it, one write at a time.
+type WriteHalf = std::sync::Arc<tokio::sync::Mutex<icanhaz_client::wire::StreamTx>>;
+
+/// The write halves of the streams a page has open, each with the label
+/// of the webview that opened it: they go with that page.
+#[derive(Default)]
+struct Streams {
+    next: AtomicU32,
+    open: Mutex<HashMap<u32, (String, WriteHalf)>>,
+}
+
+impl Streams {
+    fn table(&self) -> std::sync::MutexGuard<'_, HashMap<u32, (String, WriteHalf)>> {
+        // A plain table: a panic while holding it leaves nothing half done.
+        self.open.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn insert(&self, webview: &str, tx: icanhaz_client::wire::StreamTx) -> u32 {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let half = std::sync::Arc::new(tokio::sync::Mutex::new(tx));
+        self.table().insert(id, (webview.to_string(), half));
+        id
+    }
+
+    fn get(&self, id: u32) -> Option<WriteHalf> {
+        self.table()
+            .get(&id)
+            .map(|(_, tx)| std::sync::Arc::clone(tx))
+    }
+
+    fn remove(&self, id: u32) {
+        self.table().remove(&id);
+    }
+
+    /// A page went (a reload, its window closed): its streams with it.
+    /// Dropping a write half ends its direction; the read half's task ends
+    /// when its channel has nobody left to hear it.
+    fn remove_webview(&self, webview: &str) {
+        self.table().retain(|_, (owner, _)| owner != webview);
+    }
+}
+
+/// How a stream ended, told to the page once.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "lowercase", tag = "how", content = "why")]
+enum Ended {
+    /// The daemon finished its direction.
+    End,
+    /// The stream was reset, or the daemon went away.
+    Error(String),
+}
+
+// ==============================================================================
+// The plugin
+// ==============================================================================
+
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::plugin::{Builder, TauriPlugin};
+use tauri::webview::PageLoadEvent;
+use tauri::{Manager, Runtime, State, Webview};
+
+#[tauri::command]
+async fn probe(link: State<'_, Link>) -> Result<Probe, ()> {
+    Ok(link.probe().await)
+}
+
+#[tauri::command]
+async fn connect(link: State<'_, Link>) -> Result<(), Failure> {
+    link.connect().await
+}
+
+#[tauri::command]
+async fn grant(
+    link: State<'_, Link>,
+    kind: String,
+    reason: String,
+    path: Option<String>,
+) -> Result<String, Failure> {
+    link.grant(&kind, &reason, path.as_deref()).await
+}
+
+#[tauri::command]
+async fn release(link: State<'_, Link>, token: String) -> Result<(), Failure> {
+    link.release(&token).await
+}
+
+#[tauri::command]
+fn within_root(root: PathBuf, folder: PathBuf) -> Option<String> {
+    within(&root, &folder)
+}
+
+/// Open a stream whose first bytes are `first`; with `end`, those are the
+/// whole call (one command, not three, for the many small calls a file
+/// read is). `bytes` hears what the daemon sends, `ended` how it ended.
+#[tauri::command]
+async fn open<R: Runtime>(
+    webview: Webview<R>,
+    link: State<'_, Link>,
+    streams: State<'_, Streams>,
+    first: Vec<u8>,
+    end: bool,
+    bytes: Channel<InvokeResponseBody>,
+    ended: Channel<Ended>,
+) -> Result<u32, Failure> {
+    // TODO: `first` and `write`'s `data` arrive as JSON arrays of numbers;
+    // a raw request body would spare large saves the encoding.
+    let stream = link.open_stream(&first).await?;
+    let icanhaz_client::wire::Stream { mut tx, mut rx, .. } = stream;
+    let id = if end {
+        let _ = tx.shutdown().await;
+        drop(tx);
+        // Nothing more is written: the id only names the stream to close.
+        streams.next.fetch_add(1, Ordering::Relaxed)
+    } else {
+        streams.insert(webview.label(), tx)
+    };
+    // The daemon's bytes to the page, in order, until it is done.
+    tauri::async_runtime::spawn(async move {
+        let mut buffer = vec![0u8; 64 * 1024];
+        let how = loop {
+            match rx.read(&mut buffer).await {
+                Ok(0) => break Ended::End,
+                Ok(n) => {
+                    if bytes
+                        .send(InvokeResponseBody::Raw(buffer[..n].to_vec()))
+                        .is_err()
+                    {
+                        // The page is gone: dropping `rx` resets the call.
+                        return;
+                    }
+                }
+                Err(err) => break Ended::Error(err.to_string()),
+            }
+        };
+        let _ = ended.send(how);
+    });
+    Ok(id)
+}
+
+#[tauri::command]
+async fn write(streams: State<'_, Streams>, id: u32, data: Vec<u8>) -> Result<(), Failure> {
+    let tx = streams
+        .get(id)
+        .ok_or_else(|| Failure::away("that stream is closed"))?;
+    let mut tx = tx.lock().await;
+    tx.write_all(&data)
+        .await
+        .map_err(|err| Failure::away(format!("icanhaz went away mid-call ({err})")))
+}
+
+#[tauri::command]
+async fn end(streams: State<'_, Streams>, id: u32) -> Result<(), ()> {
+    if let Some(tx) = streams.get(id) {
+        let _ = tx.lock().await.shutdown().await;
+    }
+    streams.remove(id);
+    Ok(())
+}
+
+#[tauri::command]
+fn close(streams: State<'_, Streams>, id: u32) {
+    streams.remove(id);
+}
+
+pub fn init<R: Runtime>() -> TauriPlugin<R> {
+    Builder::new("icanhaz")
+        .invoke_handler(tauri::generate_handler![
+            probe,
+            connect,
+            grant,
+            release,
+            within_root,
+            open,
+            write,
+            end,
+            close
+        ])
+        .setup(|app, _api| {
+            // eznote's key and pin beside its other data; the daemon by
+            // the one rule every icanhaz program shares.
+            let keys = app
+                .path()
+                .app_data_dir()
+                .map(|dir| dir.join("icanhaz"))
+                .unwrap_or_else(|_| PathBuf::from(".eznote-icanhaz"));
+            app.manage(Link::new(icanhaz_client::home::home(), keys));
+            app.manage(Streams::default());
+            Ok(())
+        })
+        .on_page_load(|webview, payload| {
+            if payload.event() == PageLoadEvent::Started {
+                webview.state::<Streams>().remove_webview(webview.label());
+            }
+        })
+        .build()
+}
+
+#[cfg(test)]
+mod tests;

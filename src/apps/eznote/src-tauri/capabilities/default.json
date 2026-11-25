@@ -37,6 +37,7 @@
     "fs:allow-watch",
     "fs:allow-unwatch",
     "terminal:default",
+    "icanhaz:default",
     {
       "identifier": "fs:scope",
       "allow": [

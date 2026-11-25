@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod cli;
 mod decorations;
+// eznote as an application at the user's icanhaz daemon (a Unix socket:
+// desktop only, like the terminal).
+#[cfg(desktop)]
+mod icanhaz;
 mod link_preview;
 mod measure;
 // The terminal's PTY is desktop-only (portable-pty has no mobile backend).
@@ -91,6 +95,9 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
         // The login shell in a PTY, for the editor's terminal blocks.
         builder = builder.plugin(terminal::init());
+        // The user's icanhaz daemon, when one is there: the editor's host
+        // is chosen in the page (`src/lib/icanhaz.ts`), this carries it.
+        builder = builder.plugin(icanhaz::init());
     }
 
     builder
