@@ -190,6 +190,12 @@ seconds it stands for any capability already remembered for that key,
 not only the one the page was asking for. Binding it needs the page to
 spell the want as the daemon's store does; not built.
 
+*Bounded:* the daemon holds at most 4,096 used proofs, each for the
+minute it could still be taken. An approved origin that burns that many
+in a minute makes the daemon take no page's proof until they age out;
+every request is then asked at the tray, which that origin could bring
+about anyway by asking.
+
 *On the wire:* no function added, no type changed. The `pairing`
 string of `request` means a proof where it meant a secret, and
 `grant.pairing` is a marker (`paired`) where it was the secret. A

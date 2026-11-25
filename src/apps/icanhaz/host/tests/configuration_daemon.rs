@@ -1349,7 +1349,10 @@ where
     if unsafe { libc::geteuid() } != 0 {
         return None;
     }
-    tokio::task::spawn_blocking(move || {
+    // A thread of its own, not one of the runtime's: it ends with `work`,
+    // so nothing else ever runs under the other account's fsuid.
+    let (done, result) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
         // SAFETY: `setfsuid` changes only the calling thread's filesystem
         // uid; it touches no memory. It reports the previous value, so the
         // second call says whether the first took.
@@ -1366,13 +1369,11 @@ where
             .enable_all()
             .build()
             .expect("a runtime for the other account's thread");
-        runtime.block_on(work())
-        // The thread goes back to the blocking pool with the other fsuid;
-        // nothing else in these tests uses the pool for sockets or files
-        // that the difference could reach.
-    })
-    .await
-    .ok()
+        // The receiver is only gone if the test already failed.
+        let _ = done.send(runtime.block_on(work()));
+    });
+    // `None` here would be the thread panicking: let the test say so.
+    Some(result.await.expect("the other account's thread ran"))
 }
 
 /// Fault (a), without an `Origin`: another account dialled the port and
