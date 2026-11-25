@@ -30,6 +30,10 @@ use tokio::sync::oneshot;
 const DEFAULT_TTL_SECS: u64 = 3600; // 1 hour
 const MIN_TTL_SECS: u64 = 60; // 1 minute
 const MAX_TTL_SECS: u64 = 7 * 24 * 3600; // 1 week
+/// How much of a request to the approval page is read: its head, and the
+/// form a decision posts.
+const MAX_REQUEST_HEAD: u64 = 16 * 1024;
+const MAX_REQUEST_BODY: u64 = 4 * 1024;
 
 /// A request awaiting the human's decision — what the approval UI displays.
 #[derive(Clone)]
@@ -247,8 +251,13 @@ async fn handle(
     pending: &PendingConsent,
     nonce: &str,
 ) -> anyhow::Result<()> {
+    // The address this page is served at: what a request's `Host` must be.
+    let port = stream.local_addr()?.port();
     let (rd, mut wr) = stream.split();
-    let mut rd = BufReader::new(rd);
+    // No request to this page is large: its head and its body are read
+    // within these bounds, and anything longer is cut off there (host
+    // review 25, finding 7: `Content-Length` sized an allocation).
+    let mut rd = BufReader::new(rd.take(MAX_REQUEST_HEAD + MAX_REQUEST_BODY));
 
     // Request line: METHOD PATH VERSION
     let mut line = String::new();
@@ -274,16 +283,36 @@ async fn handle(
     }
 
     // Body (by Content-Length).
-    let len: usize = headers
+    let len: u64 = headers
         .get("content-length")
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
-    let mut body = vec![0u8; len];
+    if len > MAX_REQUEST_BODY {
+        wr.write_all(&http_status(413, "Payload Too Large")).await?;
+        wr.flush().await?;
+        return Ok(());
+    }
+    let mut body = vec![0u8; usize::try_from(len).unwrap_or(0)];
     if len > 0 {
         rd.read_exact(&mut body).await?;
     }
 
-    let resp = route(&method, &path, &headers, &body, pending, nonce);
+    // Only a request that names this page by its own loopback address is
+    // answered (host review 25, finding 7). A hostile site can point a
+    // name of its own at 127.0.0.1 and have this user's browser fetch the
+    // page (and the nonce in it) as *that* site's: its `Host` is then the
+    // site's name, not ours.
+    let host = headers.get("host").map(String::as_str).unwrap_or_default();
+    let ours = [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        format!("[::1]:{port}"),
+    ];
+    let resp = if ours.iter().any(|o| o == host) {
+        route(&method, &path, &headers, &body, pending, nonce)
+    } else {
+        http_status(403, "Forbidden")
+    };
     wr.write_all(&resp).await?;
     wr.flush().await?;
     Ok(())
@@ -314,13 +343,15 @@ fn decide(
     pending: &PendingConsent,
     nonce: &str,
 ) -> Vec<u8> {
-    // CSRF: the page's nonce (a cross-origin site can't read it), plus — defence
-    // in depth — an `Origin` that is our own loopback (a site's POST carries its
-    // own origin, or none for a form, and lacks the nonce regardless).
+    // CSRF: the page's nonce (a cross-origin site can't read it), and an
+    // `Origin` that is this very page: `http://` and the `Host` the request
+    // came to, which `handle` already held to our own address. Required: a
+    // decision with no `Origin` was accepted, and any loopback port's page
+    // could post one (host review 25, finding 7).
     let csrf_ok = headers.get("x-csrf").map(|v| v == nonce).unwrap_or(false);
-    let origin_ok = match headers.get("origin") {
-        Some(o) => o.starts_with("http://127.0.0.1:") || o.starts_with("http://localhost:"),
-        None => true,
+    let origin_ok = match (headers.get("origin"), headers.get("host")) {
+        (Some(origin), Some(host)) => origin.strip_prefix("http://") == Some(host.as_str()),
+        _ => false,
     };
     if !csrf_ok || !origin_ok {
         return http_status(403, "Forbidden");
@@ -497,7 +528,7 @@ mod tests {
 
     async fn http_get(addr: SocketAddr, path: &str) -> String {
         let mut s = TcpStream::connect(addr).await.unwrap();
-        let req = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
         s.write_all(req.as_bytes()).await.unwrap();
         let mut buf = Vec::new();
         s.read_to_end(&mut buf).await.unwrap();
@@ -517,7 +548,7 @@ mod tests {
             .map(|o| format!("Origin: {o}\r\n"))
             .unwrap_or_default();
         let req = format!(
-            "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n{csrf}{origin}Connection: close\r\n\r\n{body}",
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n{csrf}{origin}Connection: close\r\n\r\n{body}",
             body.len(),
         );
         s.write_all(req.as_bytes()).await.unwrap();
@@ -585,17 +616,61 @@ mod tests {
             "foreign-origin decide should 403:\n{r}"
         );
 
+        // Host review 25, finding 7. The nonce and no `Origin` at all, or
+        // another loopback port's page: refused (both were accepted).
+        let own = format!("http://{addr}");
+        for origin in [
+            None,
+            Some("http://127.0.0.1:1"),
+            Some("http://localhost:5173"),
+        ] {
+            let r = http_post(addr, "/decide", "id=req-1&allow=true", Some(&nonce), origin).await;
+            assert!(
+                r.starts_with("HTTP/1.1 403"),
+                "a decide from {origin:?} should 403:\n{r}"
+            );
+        }
+        // A request that names the page by another host (a site's name
+        // pointed at 127.0.0.1) is not shown the page, its nonce or the list.
+        for path in ["/", "/pending"] {
+            let mut s = TcpStream::connect(addr).await.unwrap();
+            let req = format!(
+                "GET {path} HTTP/1.1\r\nHost: rebound.example:{}\r\nConnection: close\r\n\r\n",
+                addr.port()
+            );
+            s.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = Vec::new();
+            s.read_to_end(&mut buf).await.unwrap();
+            let r = String::from_utf8_lossy(&buf);
+            assert!(
+                r.starts_with("HTTP/1.1 403"),
+                "{path} for another host:\n{r}"
+            );
+            assert!(!r.contains(&nonce) && !r.contains("req-1"));
+        }
+        // A body it is told is huge is refused, not allocated.
+        {
+            let mut s = TcpStream::connect(addr).await.unwrap();
+            let req = format!(
+                "POST /decide HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 10000000000000\r\n\r\n"
+            );
+            s.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = Vec::new();
+            s.read_to_end(&mut buf).await.unwrap();
+            assert!(String::from_utf8_lossy(&buf).starts_with("HTTP/1.1 413"));
+        }
+
         // The request is still pending after the rejected attempts.
         assert!(http_get(addr, "/pending").await.contains("req-1"));
 
-        // A legitimate decide (page nonce, same-origin) approves it, and the
-        // broker's parked future resolves.
+        // A legitimate decide (page nonce, the page's own origin) approves
+        // it, and the broker's parked future resolves.
         let r = http_post(
             addr,
             "/decide",
             "id=req-1&allow=true&remember=1&ttl=28800",
             Some(&nonce),
-            None,
+            Some(&own),
         )
         .await;
         assert!(
