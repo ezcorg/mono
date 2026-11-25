@@ -223,10 +223,21 @@ under `eznote`, `editor` (or `icanhaz grants list`).
 What the tray refuses is not worked around. Refused at start, the
 window has no host: it says who refused and offers "Ask again" and "Use
 this computer directly"; it shows the same after a restart, until one is
-pressed. A grant revoked or a daemon gone while the window is open stops
-that function and says so; the window stays so until "Choose the host
-again" (which reloads it, and offers a note's unsaved text to the
-clipboard first). Nothing is taken from the other host meanwhile.
+pressed. A grant revoked while the window is open is remembered the same
+way (the next start shows the refusal whether or not the daemon runs). A
+question nobody answers at the tray (110 seconds) is said as that, and
+asked again at the next start. A daemon that is found and then fails
+unexplained is no host either; only a start that finds no daemon at all
+opens on this computer by itself.
+
+While a window's host is not ready (a grant revoked, the daemon stopped,
+or stopped and started again: its connection ended), or a save failed,
+the note says so in a line over itself that stays ("Not saved: …", with
+"Copy this note's text"), its tab keeps its unsaved mark and the menu's
+button carries a dot. Closing a tab or a window with such words, or
+"Choose the host again" (which reloads the window), asks first. Nothing
+is taken from the other host meanwhile, and nothing is mended behind
+the note: the window stays so until it is started again.
 
 Opening the vault through the daemon is slower than through Tauri (a
 read is three calls, each through the IPC and the socket): measured here
@@ -238,7 +249,8 @@ how long its vault took to open.
 Which host a window is on is the last line but one of its menu ("Host:
 icanhaz on this computer"), with the ways to change it under it, and a
 row under Settings, Advanced. A window on a folder named on the command
-line (another than eznote's own notes) is on this computer directly.
+line (another than eznote's own notes) is on this computer directly;
+`--read-only` asks the daemon for the files to read and follow only.
 
 The Rust side is the `icanhaz` plugin (`src-tauri/src/icanhaz.rs`): an
 application on the daemon's own Unix socket under a key kept in the

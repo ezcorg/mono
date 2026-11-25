@@ -547,6 +547,15 @@ supplies (`files`, `versions`, `search`, `links`) the editor cannot
 check, and is the host's when the vault was opened over the host's
 files.
 
+While the host's state is not `ready`, or a save failed, the editor says
+so in a line over the note that stays (the host's sentence, its actions,
+"Copy this note's text"); the note stays unsaved (a failed save no longer
+marks it saved), the app menu's button carries a dot, and a workspace
+asks before closing a tab whose words the host did not take
+(`askBeforeLosing`; `leaveSafely(editors, { proceed, verb })` for a
+shell's own closing or reloading; `lostWords(editor)` to ask whether
+there are any).
+
 The editor does not choose a host and knows nothing of what one is made
 of. `@joinezco/icanhaz-sdk`'s `chooseHost` does, once at start: an
 icanhaz daemon when one is there (and, for a shell with a folder of its
