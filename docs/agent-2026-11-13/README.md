@@ -2096,7 +2096,7 @@ daemon should is not something this branch changed or examined.
 
 ## Unfinished
 
-Known, and not fixed on this branch, as of mission 10. Each is in the
+Known, and not fixed on this branch, as of mission 11. Each is in the
 stream's note or SESSION.md with more detail. What a mission closed is
 struck from this list, not kept (mission 9: the release gate off Nix
 and the lost AppImage; the click on a shrunk tab at the strip's end;
@@ -2104,16 +2104,54 @@ the comment thread's test; `plain`'s resize edge over the scrollbar;
 the models endpoint reached; "judged alone, the model is milder" is
 question 15, answered with numbers).
 
+From mission 11 (each is said where it was found, in the mission's
+section above; C's own list is "Gaps and gotchas" there and is not
+repeated here):
+
+- **Not seen on his desktop.** The real eznote window was shot for
+  A1, A2, A6 and A7 under headless sway (`bare`) and under Xvfb with
+  openbox (`client`, `plain`), and for C and D under Xvfb: software
+  rendering, no Hyprland, no GPU, no pointer under sway (states are set
+  through the vault's settings files there), `system` not shot. B's
+  borderless design was seen in the browser demo and eznote's browser
+  harness only, not in the Tauri window. No Mac, no Windows, no
+  Safari, no Firefox by hand.
+- **A2**: the clipped field still holds the note's path, so a reader
+  of the accessibility tree is told the name in the bar.
+- **A4**: in the palette a fold's kinds take the list's place rather
+  than standing beside the row (the palette is one list).
+- **A6**: macOS's traffic lights moved by arithmetic, unseen; menu
+  rows keep a 16.9px line (menus were outside the sweep).
+- **D, not built**: the remote case (a local editor on a remote
+  daemon is designed in `sdk.md`; nothing connects off this machine);
+  language servers through `process`; Windows; a working directory for
+  a terminal on icanhaz (it starts in the daemon's home); a files'
+  grant over a directory the application names (so a default tray,
+  rooted at a demo tree, is passed over by eznote and says so).
+- **D, slow**: a vault through the daemon opens five to nine times
+  slower than through Tauri (300 notes about 2 to 3 s, 2,000 over ten
+  seconds, debug builds).
+- **D, known faults**: the demo on a daemon runs without sharing (with
+  sharing on, a save the daemon did not take was reported saved); a
+  session ended by a revocation reads as a shell's exit; narrowing a
+  grant in the tray makes eznote ask for it again at every start.
+- **The daemon off Linux** (item E): macOS and Windows keep the old
+  rule on the loopback listener (another local account can say an
+  approved page's origin, or register an application name and reach
+  the tray's prompt), because the kernel's record of a socket's owner
+  is read from `/proc` only; the same lookup through macOS's
+  `pcblist_n` is the fix and was not built (nothing here can run it).
+- **Whole suites were not rerun per item** (the window's budget): the
+  final gates ran what the last section lists, and the whole scenario
+  suite (831 Chromium scenarios) was not run on the final tip.
+
 From mission 10 (the editor and eznote; each is said where it was
 found, in the mission's section above):
 
-- **Not seen in a Tauri window.** Everything of mission 10 in eznote
-  (the menu's button in the four title rows, the settings tab, the
-  side panel's button, the tab list, the theme kept in the vault's
-  settings) was built, measured and shot in eznote's browser harness
-  and by `check-release.sh --only eznote --no-bundle`, not looked at
-  in the running desktop app, and not under Hyprland. No Mac, no
-  Safari, no touch.
+- *Seen since (mission 11): the title row, the side panel's button,
+  the tab list and the settings tab in the real eznote window, under
+  headless sway and Xvfb; the maintainer ran it on his desktop.* Still
+  not seen by the agents: Hyprland itself, a Mac, Safari, touch.
 - **The settings page leaves the keys read-only.** A key is changed in
   the settings file (the page says so and opens it); a key recorder on
   the page is a TODO. `editor.css`, `frontMatter.quiet` and
@@ -2340,9 +2378,58 @@ After mission 8 (mission 7's items 1 to 3 and 7 were this list's 1, 2, 3 and 7; 
 
 ## Questions for the maintainer
 
-Mission 10's, first; each is a reading or a decision taken so the work
-could go on, and would be taken back on a word. (Question 33, the
-panes branch, is answered: not taken.)
+Mission 11's, first; each is a reading or a decision taken so the work
+could go on, and would be taken back on a word. (Questions 34 to 38
+were not corrected: those readings stand.)
+
+39. **With the tabs in the side panel the bar holds a search pill**
+    (the toolbar's own field at rest: a magnifier, "Search files and
+    commands", the key; never the note's name). The alternative, a bar
+    with nothing between the side panel's button and the chevron, is
+    shot (`A2-alt-empty-bar-*.png`). The pill, or the empty bar?
+40. **Which design is the default**: `appearance.borders` is `lines`
+    (the look as it was) unless you choose `none` (borderless). Should
+    borderless be the default, now or after you have run it?
+41. **A restored terminal starts no shell until a key is typed in
+    it**, so a note reopened with ten terminals runs nothing nobody
+    asked for (a terminal with no record starts at once, as before).
+    Right, or should every terminal start its shell when its note
+    opens?
+42. **`terminal.history` is on by default**: what a terminal prints,
+    secrets included, is written to a hidden file in the vault
+    (`0600` in eznote, ignored by git, never sent with a share; it
+    does go with an export or an outside backup of the folder). You
+    asked for the history, so it is on; the host's reviewer advised
+    "not on by default yet" before the fixes that are now in. On, or
+    off until asked for?
+43. **In `auto` eznote uses an icanhaz daemon only if it serves the
+    notes' own folder**, so the notes are the same directory with and
+    without it; a default tray (rooted at a demo tree) is passed over
+    and the host line says so. One host for everything (your rule)
+    means the model and the consented terminals come only with the
+    files: someone who wants the daemon's model over their own folder
+    must start the tray with its root at or above that folder. Is that
+    the trade you meant, and should the daemon learn to grant a
+    directory the application names (`next.md`) so the default tray
+    works?
+44. **The terminal runs on the daemon's `terminal` capability, not
+    `process`** (which has no tty and runs one pinned program). Under
+    icanhaz it starts in the daemon's home, not the note's folder (no
+    working directory in the request yet). Acceptable until the
+    capability takes one?
+45. **The outline's H1 entries are no longer bold** (they were 600 at
+    rest and current alike: the level's weight, not the state's; a
+    fresh reader said a bold current row under the tab reads as A5 not
+    done). This goes beyond what you asked; one rule puts it back.
+    Keep it plain, or bold again?
+46. **A page's approval at the tray is remembered by a key the page
+    holds, never by a secret it says** (item E), and on macOS and
+    Windows the loopback listener keeps its old rule for other local
+    accounts. Should the Mac's lookup (`pcblist_n`) be built before
+    anyone runs the browser route on a shared Mac?
+
+Mission 10's (not corrected by the maintainer: the readings stand).
+(Question 33, the panes branch, is answered: not taken.)
 
 34. **Backspace in the composer closes it only when the input is
     empty** (the operator's reading of "pressing delete/backspace in
