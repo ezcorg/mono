@@ -3891,3 +3891,9 @@ Store busy (`store-busy`), found while fixing:
   limit"): every agent stopped mid-step and the lead with them, for
   ten hours. Nothing was lost because worktrees keep uncommitted
   files and each agent resumes by its id with its context.
+- `C-eznote.sh` ends the app with `xdotool windowclose`, which destroys
+  the window under it: GDK then aborts eznote with `BadDrawable` ("Aborted
+  (core dumped)" in the script's output, twice a run). Noise, not a
+  crash of the app's own; `windowquit` (the window manager's close)
+  would end it as a person does. Under a load of 30 the same script
+  once gave up waiting for the second start's window (60 s).
