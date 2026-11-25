@@ -91,5 +91,6 @@ cargo build --package eznote --example icanhaz-link
 # held and found again, the pipe's filter.
 env -u ICANHAZ_ANTHROPIC_API_KEY cargo test --package eznote --lib icanhaz
 
-# The editor: one host, and a mix refused (its browser suite's one file).
-(cd src/typescript/markdown-editor && pnpm exec vitest run src/lib/editor/host.test.ts)
+# The editor: one host, a mix refused, and a save the host did not take
+# said over the note (its browser suite's two files for the host).
+(cd src/typescript/markdown-editor && pnpm exec vitest run src/lib/editor/host.test.ts src/lib/editor/host-lost.test.ts)
