@@ -204,8 +204,11 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
                 icon: MENU_ICONS.text,
                 section: BLOCK,
                 key: { fixed: FIXED_KEYS.paragraph },
-                isCurrent: () => false,
-                isAvailable: (e) => inHeading && e.can().setParagraph(),
+                // Marked in a paragraph, where it is the block's own kind
+                // (A fix 8). Offered wherever a level is: in a heading, to
+                // turn it back; in a paragraph, to say what it is.
+                isCurrent: () => !inHeading,
+                isAvailable: (e) => (inHeading ? e.can().setParagraph() : HEADING_LEVELS.some((level) => e.can().setHeading({ level }))),
                 run: (e) => e.chain().focus().setParagraph().run(),
             },
         ],

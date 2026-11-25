@@ -90,7 +90,8 @@ export const HEADING_ICONS: Record<HeadingLevel, string> = {
 }
 
 /** The row that folds the heading levels for a block that is a heading of
- *  level `current`, or is none (`null`: no level marked, and no "Text"). */
+ *  level `current`, or is none (`null`: plain text, so "Text" is the one
+ *  marked: A fix 8, a paragraph's fold showed no row as its own). */
 function turnIntoHeading(current: number | null, section?: string): BlockAction {
     return {
         label: 'Turn into heading',
@@ -104,7 +105,7 @@ function turnIntoHeading(current: number | null, section?: string): BlockAction 
                 selected: level === current,
                 run: ({ editor }) => editor.chain().focus().setHeading({ level }).run(),
             })),
-            ...(current === null ? [] : [{ label: 'Text', icon: MENU_ICONS.text, selected: false, run: ({ editor }) => editor.chain().focus().setParagraph().run() } satisfies BlockAction]),
+            { label: 'Text', icon: MENU_ICONS.text, selected: current === null, run: current === null ? FOLDS : ({ editor }) => editor.chain().focus().setParagraph().run() },
         ],
     }
 }
@@ -1371,7 +1372,9 @@ class BlockActionsView {
             selected: l === level,
             onSelect: run(() => editor.chain().focus().setHeading({ level: l }).run()),
         }))
-        if (editor.can().setParagraph()) levels.push({ label: 'Text', icon: MENU_ICONS.text, selected: false, onSelect: run(() => editor.chain().focus().setParagraph().run()) })
+        // ("Text" marked where every spanned block is plain text already.)
+        const plain = level === null && editor.isActive('paragraph') && !editor.isActive('heading')
+        if (plain || editor.can().setParagraph()) levels.push({ label: 'Text', icon: MENU_ICONS.text, selected: plain, onSelect: run(() => editor.chain().focus().setParagraph().run()) })
         if (levels.length) items.push({ label: 'Turn into heading', icon: MENU_ICONS.heading, submenu: levels })
         // And the list kinds, folded as a paragraph's are.
         const can: Record<ListKind, boolean> = { bullets: editor.can().toggleBulletList(), dashes: editor.can().toggleBulletList(), numbers: editor.can().toggleOrderedList(), letters: editor.can().toggleOrderedList(), tasks: editor.can().toggleTaskList() }

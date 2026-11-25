@@ -626,7 +626,7 @@ describe('Selection menu', () => {
             open = await openMenu(para.container)
             expect(iconFaults([...open.querySelectorAll(':scope > .ezco-mde-context-menu-item')])).toEqual([])
             const levels = await unfold('Turn into heading')
-            expect(menuLabels(levels)).toEqual(['Heading 1', 'Heading 2', 'Heading 3', 'Heading 4', 'Heading 5', 'Heading 6'])
+            expect(menuLabels(levels)).toEqual(['Heading 1', 'Heading 2', 'Heading 3', 'Heading 4', 'Heading 5', 'Heading 6', 'Text'])
             expect(iconFaults([...levels.querySelectorAll('.ezco-mde-context-menu-item')])).toEqual([])
             // The rows are as tall as they were (the proposal's row height
             // was not asked for): 7px, a 1.3 line of 13px, 7px.
@@ -674,7 +674,7 @@ describe('Selection menu', () => {
             // The label is still the row's own text, the key apart from it.
             expect(itemLabel(bold)).toBe('Bold')
             const levels = await unfold('Turn into heading')
-            expect(menuLabels(levels).map((l) => shortcut(menuItem(l, levels)))).toEqual([1, 2, 3, 4, 5, 6].map((level) => keyLabel(`Mod-Alt-${level}`)))
+            expect(menuLabels(levels).map((l) => shortcut(menuItem(l, levels)))).toEqual([1, 2, 3, 4, 5, 6, 0].map((level) => keyLabel(`Mod-Alt-${level}`)))
             await userEvent.keyboard('{Escape}{Escape}')
             await waitFor(() => !menu(), 2000)
 
@@ -834,8 +834,12 @@ describe('Selection menu', () => {
             // Quote stays a row of its own, after the fold.
             expect(topLabels(open).indexOf('Quote')).toBe(topLabels(open).indexOf('Turn into heading') + 1)
             for (let i = 0; i < 30 && focused() !== 'Turn into heading'; i++) await userEvent.keyboard('{ArrowDown}')
+            // (The fold opens on the block's own kind: "Text", marked, in
+            // a paragraph. ↓ goes round to the first level.)
             await userEvent.keyboard('{ArrowRight}')
-            await waitFor(() => focused() === 'Heading 1', 2000)
+            await waitFor(() => focused() === 'Text', 2000)
+            await userEvent.keyboard('{ArrowDown}')
+            expect(focused()).toBe('Heading 1')
             await userEvent.keyboard('{ArrowDown}{Enter}')
             await waitFor(() => !menu(), 2000)
             expect(getMarkdownContent(editor)).toBe(`## ${PARA}`)
@@ -876,11 +880,11 @@ describe('Selection menu', () => {
                 expect(iconFaults([...submenu()!.querySelectorAll('.ezco-mde-context-menu-item')])).toEqual([])
             })
 
-            it('in a paragraph: the six, none marked, no Text; in an H2: Heading 2 marked', async () => {
+            it('in a paragraph: the six, and Text marked (it is what the block is); in an H2: Heading 2 marked', async () => {
                 const para = await make('# Title\n\nA paragraph of the note.\n\n## Part')
                 await select(para.editor, para.container, at(para.editor, 'A paragraph of the note.'), at(para.editor, 'A paragraph of the note.') + 4)
                 await openMenu(para.container)
-                expect(levelRows(await unfold('Turn into heading')).map(([label, marked]) => [label, marked])).toEqual(LEVELS.map((label) => [label, false]))
+                expect(levelRows(await unfold('Turn into heading')).map(([label, marked]) => [label, marked])).toEqual([...LEVELS.map((label) => [label, false]), ['Text', true]])
                 await userEvent.keyboard('{Escape}{Escape}')
                 await waitFor(() => !menu(), 2000)
                 const part = await make('# Title\n\nA paragraph of the note.\n\n## Part')

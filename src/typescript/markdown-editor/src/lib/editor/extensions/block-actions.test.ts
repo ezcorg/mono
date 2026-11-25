@@ -711,9 +711,11 @@ describe('Block actions', () => {
         // The keys went to the menu, not the note.
         expect(editor.state.doc.textContent).toBe('TitleA paragraph.')
         // → opens the levels (mission 11, A3), the first chosen.
+        // (On the block's own kind, "Text" in a paragraph; ↓ goes round
+        // to the first level.)
         await userEvent.keyboard('{Home}{ArrowRight}')
-        await waitFor(() => focused() === 'Heading 1', 2000)
-        await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}')
+        await waitFor(() => focused() === 'Text', 2000)
+        await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{Enter}')
         await waitFor(() => !menu(), 2000)
         expect(getMarkdownContent(editor)).toBe('# Title\n\n### A paragraph.')
         expect(editor.isFocused).toBe(true)
@@ -996,9 +998,9 @@ describe('The block menu’s rows, order and glyphs (m10 item 6b; the folds, m11
         }
     })
 
-    it('"Turn into heading" opens every level: none marked and no "Text" in a paragraph; the block’s own marked, and "Text", in a heading', async () => {
+    it('"Turn into heading" opens every level and "Text": "Text" marked in a paragraph, the block’s own level in a heading', async () => {
         await menuAt('One.\n\nTwo.', 'One.')
-        expect(await unfold('Turn into heading')).toEqual(LEVELS.map((label) => ['drawn', label, false]))
+        expect(await unfold('Turn into heading')).toEqual([...LEVELS.map((label) => ['drawn', label, false]), ['drawn', 'Text', true]])
         await close()
         // The maintainer's case: a note with one H1.
         await menuAt('# Title\n\nTwo.', 'Title')
@@ -1046,7 +1048,7 @@ describe('The block menu’s rows, order and glyphs (m10 item 6b; the folds, m11
         await userEvent.keyboard('{Control>}/{/Control}')
         await waitFor(() => !!menu() && focusedLabel() !== null, 2000)
         expect(menuLabels(menu()!).filter((label) => label.startsWith('Heading'))).toEqual([])
-        expect(await unfold('Turn into heading')).toEqual([...LEVELS.map((label) => ['drawn', label, false]), ['drawn', 'Text', false]])
+        expect(await unfold('Turn into heading')).toEqual([...LEVELS.map((label) => ['drawn', label, false]), ['drawn', 'Text', true]])
         await userEvent.click(menuItem('Heading 5', submenu()!)!)
         await waitFor(() => !menu(), 2000)
         expect(getMarkdownContent(editor)).toBe('##### One.\n\n##### Two.\n\nThree.')
