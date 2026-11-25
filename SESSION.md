@@ -3606,6 +3606,13 @@ Store busy (`store-busy`), found while fixing:
   The daemon-killed case has no browser test, only sockets driven by
   hand and the demo's picture; `icanhaz/web`'s browser suite starts a
   daemon and could kill one.
+- `icanhaz/web`'s browser suite is in no gate and has a failing case
+  at the mission tip: `inference-editor.browser.test.ts`, "rewrites a
+  selection in the editor with the answer", times out (the same before
+  and after D's second round; its other case, an answer streamed
+  through the daemon, passes). The file also fails to import now and
+  then when it is the first to load the editor (Vite optimizing its
+  dependencies again mid-run).
 - Two builders' capture scripts used the X display `:14` at once (D's
   Xvfb, another worktree's eznote windows on it): pointer and keys went
   to whichever window was on top. Each capture should start a display
