@@ -526,6 +526,7 @@ const host: EditorHost = {
     detail: 'Notes in ~/notes',  // more, for the settings page
     fs,                          // the files (necessary)
     terminal,                    // absent where the host runs no shell
+    noTerminal: 'Terminals are off here: turn them on in the menu.', // optional: said in a terminal block when `terminal` is absent
     inference,                   // absent where the host has no model
     state: () => ({ status: 'ready' }), // or 'away', 'refused', with a detail
     subscribe: (listener) => stop,
