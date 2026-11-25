@@ -629,26 +629,80 @@ export function noteMovedTo(from: string | undefined, to: string | undefined): b
 // ==============================================================================
 
 /**
- * Whether the record at `path` is another note's: `note` is then a copy
- * of the note that wrote it, which shows the record and never writes or
- * deletes it.
+ * Whether the record at `path` is not `note`'s to write or delete: `note`
+ * then shows it and, before its first write, takes a record of its own.
  *
- * Another note's: the record names a writer that is not `note`, that
- * exists, **and whose text still names this record**. Existing alone is
- * not enough: the record keeps its writer's old name until the next
- * output, so a note renamed, with a new note made under its old name
- * (`Untitled.md`, which a default name invites), was taken for a copy.
- * It was given a second record, and the first, named by no fence, was
- * never deleted.
+ * A record is one note's. Two notes come to name one when a note is
+ * copied (in the editor or outside it), and the record's header says who
+ * wrote it last, by a path that a rename leaves stale. So:
+ *
+ * - The header names this note: its own.
+ * - It names another note that exists **and whose text still names this
+ *   record**: that note's. (Existing alone is not enough: a note renamed,
+ *   with a new note made under its old name, was taken for a copy.)
+ * - It names a note that is gone, or one that no longer names the record:
+ *   a rename, if no other note names the record. If one does (a copy made
+ *   outside the editor, the original then renamed: nothing in the record
+ *   or in either file says which is which), the record is neither's to
+ *   write: each takes a record of its own, holding the past they share
+ *   and its own session from there, and the shared one is deleted when
+ *   the last of them has let go of it. So no session of one note lands in
+ *   the other's history, whichever is opened first.
+ *
+ * The last case walks the vault's notes (`namedElsewhere`): only then,
+ * once for a view, before its first write.
  */
 async function anothersRecord(fs: VfsInterface, path: string, record: TerminalRecord | null, note: string | undefined): Promise<boolean> {
     const writer = record?.note
-    if (!writer || !note || writer === note) return false
+    if (!record || !note || writer === note) return false
     try {
-        return (await fs.exists(writer)) && historyPathsIn(await fs.readFile(writer)).includes(path)
+        if (writer && (await fs.exists(writer)) && historyPathsIn(await fs.readFile(writer)).includes(path)) return true
     } catch {
-        return false
+        // The writer could not be read: looked for among the others below.
     }
+    return (await namedElsewhere(fs, path, note)) !== null
+}
+
+/** The most notes looked through for one that names a record. Past it, no
+ *  other is taken to (a vault of more notes than this pays no more). */
+const NOTES_LOOKED_THROUGH = 5000
+
+/**
+ * A note of the vault other than `except` whose terminal fences name the
+ * record at `path`, or null. A walk of the vault's Markdown files (hidden
+ * folders left out), each read and its fences looked at: as dear as the
+ * vault is large, so asked only where two notes may share a record.
+ */
+async function namedElsewhere(fs: VfsInterface, path: string, except: string | undefined): Promise<string | null> {
+    const skip = except?.replace(/^\/+/, '')
+    let looked = 0
+    const within = async (dir: string): Promise<string | null> => {
+        let entries: [string, FileType][]
+        try {
+            entries = await fs.readDir(dir)
+        } catch {
+            return null
+        }
+        for (const [name, type] of entries) {
+            if (name.startsWith('.')) continue
+            const at = dir ? `${dir}/${name}` : name
+            if (type === FileType.Directory) {
+                const found = await within(at)
+                if (found) return found
+            } else if (/\.(md|markdown)$/i.test(name) && at !== skip) {
+                if (++looked > NOTES_LOOKED_THROUGH) return null
+                try {
+                    const stat = await fs.stat(at)
+                    if (stat && typeof stat.size === 'number' && stat.size > RECORD_MAX_BYTES) continue
+                    if (historyPathsIn(await fs.readFile(at)).includes(path)) return at
+                } catch {
+                    // Unreadable: not a note that names it, as far as can be told.
+                }
+            }
+        }
+        return null
+    }
+    return within('')
 }
 
 /** The records the terminal fences of `markdown` name: for a note about to
@@ -662,15 +716,19 @@ export function historyPathsIn(markdown: string): string[] {
 /**
  * Delete the records `paths` name, for `note` (the note whose fences named
  * them). One already gone is no error. A record another note wrote and
- * still names (`anothersRecord`) is left alone: `note` is a copy that
- * never took a record of its own, and the record is the original's.
+ * still names (`anothersRecord`), or that any other note of the vault
+ * names (`namedElsewhere`), is left alone.
  */
 export async function removeHistories(fs: VfsInterface, paths: Iterable<string>, note: string | undefined): Promise<void> {
     for (const path of paths) {
         if (!isHistoryPath(path)) continue
         try {
             if (!(await fs.exists(path))) continue
+            // Another note's, or one another note still names (a copy that
+            // has not yet taken a record of its own): nothing a living
+            // note names is deleted.
             if (await anothersRecord(fs, path, await readRecord(fs, path), note)) continue
+            if (await namedElsewhere(fs, path, note)) continue
             await fs.unlink(path)
         } catch {
             // Left behind: an orphan, which harms nothing.

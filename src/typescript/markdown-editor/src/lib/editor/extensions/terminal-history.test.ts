@@ -1431,6 +1431,62 @@ describe('Terminal history, after the critique', () => {
         expect(terminals(b.editor)[0].lines.join('\n')).toContain('in the second vault')
     })
 
+    for (const first of ['the copy', 'the original'] as const) {
+        it(`puts neither note's session in the other's history when a note was copied outside the editor and the original then renamed (${first} opened first)`, async () => {
+            const host0 = scriptedHost()
+            const a = await open({ 'Untitled.md': NOTE }, host0.host)
+            const path = await ran(a, host0.sessions, 'the shared past\r\n$ ')
+            a.editor.destroy()
+            await waitFor(async () => parseRecord(await a.fs.readFile(path))?.body.includes('the shared past') === true, 3000)
+            // Outside the editor: the file copied, the original renamed. The
+            // record still names `Untitled.md`, which is gone.
+            await a.fs.writeFile('copy.md', await a.fs.readFile('Untitled.md'))
+            await a.fs.rename('Untitled.md', 'Plan.md')
+            const order = first === 'the copy' ? ['copy.md', 'Plan.md'] : ['Plan.md', 'copy.md']
+            const links: Record<string, string> = {}
+            for (const note of order) {
+                const host = scriptedHost()
+                const b = await open({}, host.host, { vault: a.vault, path: note })
+                await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+                // Each is shown the past they share.
+                expect(terminals(b.editor)[0].lines[0]).toBe('$ the shared past')
+                await press(b.container)
+                await userEvent.keyboard('{Enter}')
+                await waitFor(() => host.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
+                host.sessions[0].print(`typed in ${note}\r\n$ `)
+                await waitFor(() => terminals(b.editor)[0].saves > 0 && !terminals(b.editor)[0].unsaved, 8000)
+                links[note] = linkOf(getMarkdownContent(b.editor))!
+                await waitFor(async () => linkOf(await b.fs.readFile(note)) === links[note], 5000)
+                b.editor.destroy()
+                await new Promise((r) => setTimeout(r, 200))
+            }
+            // Two records, one each; each holds the shared past and its own note's session, never the other's.
+            expect(links['copy.md']).not.toBe(links['Plan.md'])
+            for (const [note, other] of [['copy.md', 'Plan.md'], ['Plan.md', 'copy.md']]) {
+                const record = parseRecord(await a.fs.readFile(links[note]))!
+                expect(record.note).toBe(note)
+                expect(record.body).toContain('the shared past')
+                expect(record.body).toContain(`typed in ${note}`)
+                expect(record.body).not.toContain(`typed in ${other}`)
+            }
+            // Nothing a living note names was deleted, and nothing is left that none names.
+            expect((await records(a.fs)).sort()).toEqual(Object.values(links).sort())
+        })
+    }
+
+    it('does not delete a record with a note while another note still names it, and does once none does', async () => {
+        const { files, path } = stored('the shared past\r\n$ ')
+        // A copy made outside the editor, never opened; the original deleted in the editor.
+        const o = await openVault({ ...files, 'copy.md': files['note.md'], 'plain.md': 'A note.' }, { path: 'plain.md', autoSave: true })
+        const ops = o.editor.extensionManager.extensions.find((e) => e.name === 'ezcodeBlock')!.options.files as FileOperations
+        await ops.remove('note.md')
+        expect(await o.fs.exists('note.md')).toBe(false)
+        expect(await o.fs.readFile(path)).toBe(files[path])
+        // The copy deleted too: no note names the record any more, and it goes.
+        await ops.remove('copy.md')
+        expect(await o.fs.exists(path)).toBe(false)
+    })
+
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {
         const ten = Array.from({ length: 10 }, (_, i) => `forged row ${i + 1}`)
         const { files } = stored(`${ten.join('\r\n')}\x1b[H`)
