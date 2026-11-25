@@ -227,6 +227,13 @@ describe('Mission 11, A6: the side panel’s rows', () => {
         const check = (kind: string, row: HTMLElement, parts: [string, Rect | null][]) => {
             if (!drawn(row)) return
             kinds.add(kind)
+            // A row is a whole number of pixels tall: a fraction of one is
+            // a line-height that is a fraction, whose half-leading the
+            // browser floors, and the words then stand off the middle by
+            // as much as the face's own metrics leave (the outline's rows
+            // were 27.59px in the demo, their words 0.8px high).
+            const tall = row.getBoundingClientRect().height
+            if (Math.abs(tall - Math.round(tall)) > 0.01) found.push(`${kind}: a row ${round(tall)}px tall`)
             found.push(...off(inner(row), parts, `${kind} “${row.textContent!.trim().slice(0, 16)}”`))
         }
         const boxOf = (element: Element | null | undefined) => (drawn(element) ? element.getBoundingClientRect() : null)

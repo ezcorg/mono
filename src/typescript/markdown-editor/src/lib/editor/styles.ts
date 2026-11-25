@@ -4234,7 +4234,12 @@ export const styleModule: StyleModule = new StyleModule({
         'border-radius': '5px',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         'text-decoration': 'none',
-        'line-height': 1.35,
+        // A whole number of pixels to a line (mission 11, A6): 1.35 of the
+        // outline's type is a fraction (21.59px of 16px in the demo), the
+        // half-leading Chromium floors, and a heading stood 0.8px over its
+        // row's middle in a row 27.59px tall. Rounded, the row is 28px
+        // and its words within half a pixel of its middle in any face.
+        'line-height': 'round(1.35em, 1px)',
         'white-space': 'nowrap',
         overflow: 'hidden',
         'text-overflow': 'ellipsis',
