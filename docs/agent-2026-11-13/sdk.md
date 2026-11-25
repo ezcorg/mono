@@ -743,7 +743,7 @@ against a real `icanhazd` (9: no daemon three ways, consent given, a
 terminal's history, denied, a page not known, revoked, killed), eznote's
 link against a real `icanhazd` (10: the probe's three ends, registration
 and grants held, declined, a name held by another key, another daemon at
-the socket, the pipe's filter), the editor's host file (10), and the
+the socket, the pipe's filter), the editor's host file (9), and the
 grep. The page route's cases run in Node with the `Origin` put on the
 socket by hand; the strict host list with no prompt is the tray's, held
 here by seeding `icanhazd`'s list. What only the real tray shows (its
