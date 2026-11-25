@@ -18,7 +18,7 @@
  * it serialised text and gets records back; codeblock.ts tells it which
  * note and which fence it is working for (`terminalHistory`).
  */
-import type { VfsInterface } from '@joinezco/storage'
+import { FileType, type VfsInterface } from '@joinezco/storage'
 
 // ==============================================================================
 // Limits
@@ -33,6 +33,9 @@ export const HISTORY_FORMAT = 1
 export const HISTORY_SCROLLBACK = 1000
 /** The most a record's body may weigh, in UTF-8 bytes. */
 export const HISTORY_MAX_BYTES = 256 * 1024
+/** The most a file may weigh to be read as a record at all: the body's
+ *  cap four times over (a megabyte), with room for a header. */
+export const RECORD_MAX_BYTES = 4 * HISTORY_MAX_BYTES
 /** A record is written this long after output stops… */
 export const HISTORY_SAVE_PAUSE = 1000
 /** …and at least this often while output keeps coming. */
@@ -143,9 +146,9 @@ export function encodeRecord(snapshot: TerminalSnapshot, saved: string, note?: s
  *  format's version, a header that does not parse): nothing is restored
  *  from it, and the next write replaces it. */
 export function parseRecord(text: string): TerminalRecord | null {
-    // Far over anything this editor writes (the body's cap, and room for a
-    // header): not ours, and not worth feeding to a terminal.
-    if (text.length > 4 * HISTORY_MAX_BYTES) return null
+    // Far over anything this editor writes: not ours, and not worth
+    // feeding to a terminal.
+    if (text.length > RECORD_MAX_BYTES) return null
     const end = text.indexOf('\n')
     if (end < 0) return null
     let header: Record<string, unknown>
@@ -178,6 +181,12 @@ export function parseRecord(text: string): TerminalRecord | null {
 async function readRecord(fs: VfsInterface, path: string): Promise<TerminalRecord | null> {
     try {
         if (!(await fs.exists(path))) return null
+        // What it is and what it weighs, asked before a byte is read: a
+        // link is no record (it could point at any file), and a file far
+        // over the cap (a sync conflict, a vault from elsewhere: two
+        // gigabytes read through a host's IPC hangs the page) is not ours.
+        const stat = await fs.stat(path)
+        if (stat && (stat.type !== FileType.File || (typeof stat.size === 'number' && stat.size > RECORD_MAX_BYTES))) return null
         return parseRecord(await fs.readFile(path))
     } catch {
         return null
@@ -581,7 +590,7 @@ export async function removeHistories(fs: VfsInterface, paths: Iterable<string>,
         if (!isHistoryPath(path)) continue
         try {
             if (!(await fs.exists(path))) continue
-            if (await anothersRecord(fs, path, parseRecord(await fs.readFile(path)), note)) continue
+            if (await anothersRecord(fs, path, await readRecord(fs, path), note)) continue
             await fs.unlink(path)
         } catch {
             // Left behind: an orphan, which harms nothing.

@@ -1165,6 +1165,32 @@ describe('Terminal history, after the critique', () => {
         expect(await a.fs.readFile(path)).toBe(original)
     })
 
+    it('reads no file over a megabyte as a record, to show it or to delete it: its size is asked first', async () => {
+        const { files, path } = stored('small\r\n$ ')
+        const inner = memoryVfs(files)
+        const read: string[] = []
+        // A file a sync conflict or a cloned vault left: two gigabytes, by its stat.
+        const fs: VfsInterface = {
+            ...inner,
+            stat: async (p) => (p === path ? { ...(await inner.stat(p))!, size: 2 * 1024 ** 3 } : inner.stat(p)),
+            readFile: async (p) => {
+                read.push(p)
+                return inner.readFile(p)
+            },
+        }
+        const { host, sessions } = scriptedHost()
+        const a = await open({}, host, { on: fs, path: 'note.md' })
+        // Not shown: a terminal with no record, its shell at once.
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        expect(terminals(a.editor)[0].restored).toBe(0)
+        // Nor read when its block goes and the note is closed.
+        const at = blockAt(a.editor)
+        a.editor.chain().focus().deleteRange({ from: at, to: at + a.editor.state.doc.nodeAt(at)!.nodeSize }).run()
+        a.editor.destroy()
+        await new Promise((r) => setTimeout(r, 400))
+        expect(read.filter((p) => p === path)).toEqual([])
+    })
+
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {
         const ten = Array.from({ length: 10 }, (_, i) => `forged row ${i + 1}`)
         const { files } = stored(`${ten.join('\r\n')}\x1b[H`)
