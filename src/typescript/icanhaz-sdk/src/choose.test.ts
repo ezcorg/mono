@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { memoryVfs } from '@joinezco/storage'
 import type { EditorHost, Inference, TerminalHandle } from '@joinezco/markdown-editor'
-import type { Transport } from '@joinezco/icanhaz-web'
+import { Refused, type Transport } from '@joinezco/icanhaz-web'
 import { chooseHost, type ChooseOptions } from './choose'
 import { memoryChoice, type HostChoice } from './choice'
 import type { DaemonFunctions } from './daemon-host'
@@ -434,6 +434,51 @@ describe('A daemon as the host, mid-session', () => {
         expect(host.state!()).toMatchObject({ status: 'refused' })
         expect(host.state!().detail).toContain('no longer good')
         expect(heard).toEqual(['refused'])
+    })
+
+    it('a revocation mid-session is remembered: the next start shows it, daemon or no daemon', async () => {
+        const fake = daemon()
+        const first = setup('auto', fake)
+        const host = (await chooseHost(first.options)).host!
+        // The files are revoked at the tray while the window is open.
+        fake.broken = new Error('read /hello.md: access')
+        fake.alive = () => false
+        await expect(host.fs.readFile('/hello.md')).rejects.toMatchObject({ outcome: 'refused' })
+        expect(first.store.refused()).toContain('no longer good')
+
+        // The tray is quit, eznote started again: not this computer's own
+        // files and shell as if nobody had said no.
+        const gone = daemon({ probe: { there: false, why: 'no socket' } })
+        const next = await chooseHost({ ...first.options, daemon: gone.link })
+        expect(next).toMatchObject({ host: null, why: 'refused' })
+        expect(first.own.made.count).toBe(0)
+        expect(labels(next.actions)).toEqual(['Ask again', 'Use this computer directly'])
+    })
+
+    it('a terminal revoked mid-session is remembered too; one declined when first asked is not', async () => {
+        const fake = daemon()
+        const { options, store } = setup('auto', fake)
+        const host = (await chooseHost(options)).host!
+        // Declined at its first asking: the block says so, nothing more.
+        fake.answer.terminal = () => {
+            throw new HostError('refused', 'icanhaz refused a terminal for notes-app: it was declined at the tray')
+        }
+        await expect(host.terminal!.open({ cols: 80, rows: 24 })).rejects.toMatchObject({ outcome: 'refused' })
+        expect(store.refused()).toBeNull()
+        // Granted, then revoked at the tray: the daemon refuses the grant
+        // it gave. That is a no to remember.
+        fake.answer.terminal = undefined
+        const functions = fake.functions
+        fake.functions = () => ({
+            ...functions(),
+            shell: async () => {
+                throw new Refused('terminal refused: revoked', 'revoked')
+            },
+        })
+        const fresh = setup('auto', fake)
+        const revoked = (await chooseHost(fresh.options)).host!
+        await expect(revoked.terminal!.open({ cols: 80, rows: 24 })).rejects.toMatchObject({ outcome: 'refused' })
+        expect(fresh.store.refused()).toContain('refused a terminal')
     })
 
     it('the daemon gone mid-session: away, and it stays away (no mending behind the editor)', async () => {

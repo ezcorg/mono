@@ -60,7 +60,7 @@ export interface ChooseOptions {
      *  SDK's own overlay unless given; a test gives a recorder). */
     ask?: (title: string, detail: string, actions: HostAction[]) => void
     /** Passed to the daemon's host. */
-    daemonOptions?: Omit<DaemonHostOptions, 'actions' | 'folder' | 'rootMemory'>
+    daemonOptions?: Omit<DaemonHostOptions, 'actions' | 'folder' | 'rootMemory' | 'refused'>
     /** The daemon's functions over a transport; the real ones unless a
      *  test gives others. */
     functions?: (transport: Awaited<ReturnType<DaemonLink['connect']>>) => DaemonFunctions
@@ -223,6 +223,10 @@ export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
             // the daemon's tree, as the person chose.
             folder: chosen === 'auto' ? options.folder : undefined,
             rootMemory: { get: () => choice.root(), set: (root) => choice.setRoot(root) },
+            // A revocation while the window is open is a refusal like one
+            // at start: the next start shows it, whether or not the
+            // daemon is up, and never another host without a press.
+            refused: (detail) => choice.setRefused(detail),
             actions: () => [again('Choose the host again'), usePlatform, ...(chosen === 'icanhaz' && useAuto ? [useAuto] : [])],
         })
         choice.setLast('icanhaz')

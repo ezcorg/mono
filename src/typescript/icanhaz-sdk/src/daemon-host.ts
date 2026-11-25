@@ -71,6 +71,13 @@ export interface DaemonHostOptions {
     /** How long each of its grants lasts, for the cards' words: "until
      *  you revoke it" (an application's), "for ten minutes" (a page's). */
     lasting?: string
+    /** Told when the daemon refuses, mid-session, something it had given
+     *  (a grant revoked at the tray): a no to remember across starts, so
+     *  the next one does not land on another host as if nobody had said
+     *  it. Not told of a prompt declined when first asked for a terminal
+     *  or the model: that function stops, and is asked again at its next
+     *  use. */
+    refused?: (detail: string) => void
     /** Rows after the host's own on its line's menu. */
     actions?: () => HostAction[]
 }
@@ -215,6 +222,7 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
             const why = await diagnose()
             if (!why) throw error
             become({ status: why.outcome === 'away' ? 'away' : 'refused', detail: why.message })
+            if (why.outcome === 'refused') options.refused?.(why.message)
             throw why
         }
     }
@@ -230,6 +238,12 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
         has: (_target, name: string) => name in files,
     })
 
+    /** A grant the daemon gave and now refuses: remembered, and thrown on. */
+    const revoked = (failure: HostError): HostError => {
+        if (failure.outcome === 'refused') options.refused?.(failure.message)
+        return failure
+    }
+
     // ==========================================================================
     // Terminals: a grant at the first block, a session per block
     // ==========================================================================
@@ -244,9 +258,10 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
             try {
                 return await functions.shell(token, { cols, rows })
             } catch (error) {
-                // The token was no good (revoked since): the next block asks.
+                // The token was no good (revoked since): the next block
+                // asks, and the revocation is remembered.
                 forget('terminal')
-                throw asHostError(error, 'a terminal', link.asker)
+                throw revoked(asHostError(error, 'a terminal', link.asker))
             }
         },
     }
@@ -269,7 +284,11 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
                 if (completion?.signal?.aborted) throw error
                 if (model === current) model = null
                 forget('model')
-                throw asHostError(error, 'a model', link.asker)
+                // A prompt declined just now comes as the link's own
+                // error; the daemon refusing a session it had granted is
+                // a revocation.
+                if (error instanceof HostError) throw error
+                throw revoked(asHostError(error, 'a model', link.asker))
             }
         },
     }
