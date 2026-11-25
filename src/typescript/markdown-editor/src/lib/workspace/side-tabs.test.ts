@@ -1092,6 +1092,59 @@ describe('The settings page beside the side panels (mission 11, A7)', () => {
     }
 })
 
+// ==============================================================================
+// Mission 11, A fix 6: the side panel's rules
+// ==============================================================================
+//
+// The reader: the rule under "New tab" was inset with 4px over it and 8
+// under, the next (over the files) ran the panel's whole width, and with
+// no outline the first hung over nothing. One rule style, equal gaps, and
+// no rule when nothing follows it.
+describe('The side panel’s rules (mission 11, A fix 6)', () => {
+    const files = (pane: WorkspacePane) => rail(pane).querySelector<HTMLElement>('.ezco-mde-files')!
+    const outline = (pane: WorkspacePane) => rail(pane).querySelector<HTMLElement>('.ezco-mde-sidebar')!
+    const px = (value: string) => parseFloat(value) || 0
+
+    it('the rule under the tab list and the rule over the files are one rule: a hairline of the section’s token, inset as the rows, 8px over it and 8px under', async () => {
+        const { pane } = await open()
+        ;(pane.editor.commands as unknown as { toggleFileTree: () => boolean }).toggleFileTree()
+        await waitFor(() => drawn(files(pane).querySelector('[role="treeitem"]')), 5000)
+        const line = token(pane.element, 'var(--ezco-mde-line-section)')
+        // Under "New tab": the list's last item.
+        const first = getComputedStyle(section(pane)!, '::after')
+        expect([first.content, first.height, first.backgroundColor]).toEqual(['""', '1px', line])
+        const gaps = {
+            'over the first': px(first.marginTop) + px(getComputedStyle(section(pane)!).paddingBottom),
+            'under the first': px(getComputedStyle(outline(pane)).paddingTop),
+            'over the second': px(getComputedStyle(outline(pane)).paddingBottom),
+            'under the second': px(getComputedStyle(files(pane)).paddingTop),
+        }
+        expect(gaps).toEqual({ 'over the first': 8, 'under the first': 8, 'over the second': 8, 'under the second': 8 })
+        // Over the files: the same hairline, no border across the panel,
+        // inset at both ends as the rows are (8px in a panel that lists
+        // the tabs), as the first is by the list's own padding.
+        const second = getComputedStyle(files(pane), '::before')
+        expect(getComputedStyle(files(pane)).borderTopWidth).toBe('0px')
+        expect([second.content, second.height, second.backgroundColor]).toEqual(['""', '1px', line])
+        expect([second.left, second.right, second.top]).toEqual(['8px', '8px', '0px'])
+        expect([getComputedStyle(section(pane)!).paddingLeft, getComputedStyle(section(pane)!).paddingRight]).toEqual(['8px', '8px'])
+    })
+
+    it('no rule under the tab list when nothing follows it: a note with no heading, the files closed', async () => {
+        const { pane } = await open({ tabs: ['plain.md'] })
+        await waitFor(() => pane.editor.getText().includes('text of plain'), 5000)
+        await frames(4)
+        expect(drawn(outline(pane).querySelector('.ezco-mde-sidebar-link'))).toBe(false)
+        expect(getComputedStyle(section(pane)!, '::after').content).toBe('none')
+        // The files opened: the rule is there, and the files 8px under it.
+        ;(pane.editor.commands as unknown as { toggleFileTree: () => boolean }).toggleFileTree()
+        await waitFor(() => drawn(files(pane).querySelector('[role="treeitem"]')), 5000)
+        expect(getComputedStyle(section(pane)!, '::after').content).toBe('""')
+        expect(getComputedStyle(files(pane)).paddingTop).toBe('8px')
+        expect(getComputedStyle(files(pane), '::before').content).toBe('none')
+    })
+})
+
 describe('Tabs in the side panel: the fix round', () => {
     for (const theme of ['light', 'dark'] as const) {
         it(`the shown tab is the strong mark and the outline’s current heading the quiet one; every name reads at 4.5:1 or better (${theme})`, async () => {

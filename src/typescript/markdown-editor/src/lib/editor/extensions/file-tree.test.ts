@@ -356,6 +356,11 @@ describe('The file tree’s own actions', () => {
         const { container } = await openVault(FILES, { path: 'index.md', autoSave: true, fileTree: { open: true }, sidebar: {} } as never)
         await waitFor(() => !!container.querySelector('.ezco-mde-sidebar-link') && shown(container).length > 0, 3000)
         const tree = container.querySelector<HTMLElement>('.ezco-mde-files')!
-        expect(getComputedStyle(tree).borderTopWidth).toBe('1px')
+        // (A rule drawn inset as the tree's rows are, not a border across
+        // the panel: mission 11, A fix 6.)
+        const rule = getComputedStyle(tree, '::before')
+        expect([rule.content, rule.height, rule.top]).toEqual(['""', '1px', '0px'])
+        expect(getComputedStyle(tree).borderTopWidth).toBe('0px')
+        expect(getComputedStyle(tree).paddingTop).toBe('8px')
     })
 })

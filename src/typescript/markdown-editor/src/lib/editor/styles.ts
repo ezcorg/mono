@@ -283,6 +283,9 @@ const FENCE_WINDOW = '.ezco-mde .ezco-mde-body .cm-editor[data-fence]'
 const PANE_HEAD = '.ezco-mde-workspace .ezco-mde-pane > .ezco-mde-pane-head'
 /** The shown tab's bar in a pane whose tabs are listed in its side panel. */
 const SIDE_BAR = '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head > .ezco-mde-pane-bar'
+/** What may follow a tab list in its side panel and so wants a rule over
+ *  it: an outline that lists a heading, the files, the links. */
+const AFTER_THE_TABS = '~ .ezco-mde-sidebar .ezco-mde-sidebar-link, ~ .ezco-mde-files:not([hidden]), ~ .ezco-mde-links:not([hidden])'
 /** A pane's tab bar: the toolbar's panel of the tab shown. */
 const BAR_PANEL = `${PANE_HEAD} > .ezco-mde-pane-bar > .cm-toolbar-panel.ezco-mde-toolbar.ezco-mde-tabbar`
 
@@ -6875,8 +6878,28 @@ export const styleModule: StyleModule = new StyleModule({
     // Under the outline when both show: a hairline between the two lists
     // (critique C+D 8: the outline's current row and the tree's open file,
     // both filled, read as one list once the heads went).
-    '.ezco-mde-rail > .ezco-mde-sidebar:not(.ezco-mde-sidebar--empty) ~ .ezco-mde-files:not([hidden])': {
-        'border-top': '1px solid var(--ezco-mde-line-section)',
+    // (Drawn as the rule under a tab list is, not as a border across the
+    // panel: inset as the rows are, 8px under the outline's last row and
+    // 8px over the tree's first. Mission 11, A fix 6. Under an outline
+    // that lists a heading: one with none is not marked empty until its
+    // first draw, and a second rule stood right under the tab list's.)
+    '.ezco-mde-rail > .ezco-mde-sidebar:has(.ezco-mde-sidebar-link) ~ .ezco-mde-files:not([hidden])': {
+        'padding-top': '8px',
+    },
+    '.ezco-mde-rail > .ezco-mde-sidebar:has(.ezco-mde-sidebar-link) ~ .ezco-mde-files:not([hidden])::before': {
+        content: '""',
+        position: 'absolute',
+        top: 0,
+        // The tree's rows' own insets (its padding at the start, none at
+        // the end; 8px at both in a panel that lists the tabs, below).
+        left: '0.7rem',
+        right: 0,
+        height: '1px',
+        background: 'var(--ezco-mde-line-section)',
+    },
+    '.ezco-mde-rail:has(> .ezco-mde-side-tabs) > .ezco-mde-sidebar:has(.ezco-mde-sidebar-link) ~ .ezco-mde-files:not([hidden])::before': {
+        left: '8px',
+        right: '8px',
     },
     // The vault's own actions (host review H10): a quiet "+" at the panel's
     // top right, the chrome's icon button, shown while the panel is pointed
@@ -7078,15 +7101,27 @@ export const styleModule: StyleModule = new StyleModule({
     // the rows are on both sides (a border ran from the window's edge and
     // stopped where the panel did). The section's last item, so it stays
     // under "New tab" while the rows scroll.
-    '.ezco-mde-side-tabs:has(~ :not([hidden], .ezco-mde-sidebar--empty))::after': {
+    //
+    // The panel's rules are one rule (mission 11, A fix 6): this one and
+    // the one over the files (`.ezco-mde-files::before`, above), each a
+    // hairline of the sections' token, inset as the rows, 8px over it and
+    // 8px under. And only where something follows: an outline with a
+    // heading in it, the files, the links. (It asked only that a sibling
+    // not be hidden, and hung over nothing under a note with no heading:
+    // an outline is not marked empty before its first draw.)
+    [`.ezco-mde-side-tabs:has(${AFTER_THE_TABS})::after`]: {
         content: '""',
         flex: 'none',
         height: '1px',
-        'margin-top': 'var(--ezco-mde-row-inset)',
+        'margin-top': '8px',
         background: 'var(--ezco-mde-line-section)',
     },
-    '.ezco-mde-side-tabs:has(~ :not([hidden], .ezco-mde-sidebar--empty))': {
+    [`.ezco-mde-side-tabs:has(${AFTER_THE_TABS})`]: {
         'padding-bottom': 0,
+    },
+    // The files right under the list (no outline between): the same 8px.
+    '.ezco-mde-rail > .ezco-mde-side-tabs ~ .ezco-mde-files:not([hidden])': {
+        'padding-top': '8px',
     },
     // ── The panel while it lists the tabs (the fix round's 4 and 1) ──
     // A real column: a hairline down its inner edge for the whole height
