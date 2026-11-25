@@ -41,10 +41,11 @@ const HAIRLINE_SOFT = 'var(--ezco-mde-divider)'
  * theme's are (a custom property is resolved where it is declared, and a
  * dark editor in a light page must not inherit the page's).
  *
- * Three tokens are left unset here on purpose (`--ezco-mde-surface-code`,
- * `--ezco-mde-surface-dropdown`, `--ezco-mde-line-code`): in `lines` a
- * code window's surface, a tab's list and the list's rule are codeblock's
- * own theme's, which stands wherever these are not given (`noneDesign`).
+ * Four tokens are left unset here on purpose (`--ezco-mde-surface-code`,
+ * `--ezco-mde-surface-code-tab`, `--ezco-mde-surface-dropdown`,
+ * `--ezco-mde-line-code`): in `lines` a code window's surface, its tabs'
+ * tint, a tab's list and the list's rule are codeblock's own theme's,
+ * which stands wherever these are not given (`noneDesign`).
  */
 const linesDesign: Record<string, string> = {
     // Separators: who the edge belongs to.
@@ -208,11 +209,12 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-surface-field-clear': 'var(--ezco-mde-flat-fill)',
     '--ezco-mde-surface-inset': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-surface-sheet': 'var(--ezco-mde-flat-raised)',
-    // The three a code window and a tab strip read, set here only (in
+    // The four a code window and a tab strip read, set here only (in
     // `lines` they are invalid on purpose, and codeblock's own theme
     // stands): a code window is a raised card whatever its code theme's
     // ground, a tab's list is a menu, and the list's rule is space.
     '--ezco-mde-surface-code': 'var(--ezco-mde-flat-raised)',
+    '--ezco-mde-surface-code-tab': 'transparent',
     '--ezco-mde-surface-dropdown': 'var(--ezco-mde-flat-overlay)',
     '--ezco-mde-line-code': 'transparent',
     '--ezco-mde-elevation-overlay': 'var(--ezco-mde-flat-elevation)',
@@ -1542,7 +1544,10 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-cb-tab-border': 'var(--ezco-mde-line-card)',
         '--ezco-mde-cb-theme-bg': 'var(--cm-background)',
         '--ezco-mde-cb-theme-gutter': 'var(--cm-gutter-background)',
-        '--ezco-mde-cb-tab-tint': 'color-mix(in srgb, var(--cm-foreground) 6%, var(--cm-background))',
+        // A tab that is not the shown one: the code theme's faint tint
+        // inside its hairline; in `none` no fill at all (a label), so the
+        // shown tab is the only one that is one piece with the code.
+        '--ezco-mde-cb-tab-tint': 'var(--ezco-mde-surface-code-tab, color-mix(in srgb, var(--cm-foreground) 6%, var(--cm-background)))',
         // The icon column of the tabs and the dropdown's rows. The first
         // tab's is the gutter's (`-gcol`, with the glyph in the line
         // numbers' column, `-glineno`): its glyph stands on the line

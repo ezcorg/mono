@@ -139,7 +139,9 @@ function parse(value: string): Rgb {
         const [r, g, b, a = 1] = srgb[1].split(/[\s/]+/).filter(Boolean).map(Number)
         return { r: r * 255, g: g * 255, b: b * 255, a }
     }
-    const [r, g, b, a = 1] = /rgba?\(([^)]+)\)/.exec(value)![1].split(/[\s,/]+/).filter(Boolean).map(Number)
+    const rgb = /rgba?\(([^)]+)\)/.exec(value)
+    if (!rgb) throw new Error(`not a colour the test reads: "${value}"`)
+    const [r, g, b, a = 1] = rgb[1].split(/[\s,/]+/).filter(Boolean).map(Number)
     return { r, g, b, a }
 }
 const over = (top: Rgb, under: Rgb): Rgb => ({ r: top.r * top.a + under.r * (1 - top.a), g: top.g * top.a + under.g * (1 - top.a), b: top.b * top.a + under.b * (1 - top.a), a: 1 })
@@ -481,6 +483,13 @@ describe('The `none` design', () => {
             await waitFor(() => !!element.querySelector('.ezco-mde-pane-body:not([hidden]) .cm-editor[data-fence] .cm-scroller'), 5000)
             expect(groundOf('.ezco-mde-pane-body:not([hidden]) .cm-editor[data-fence] .cm-scroller')).toBe(raised)
             expect(groundOf('.ezco-mde-pane-body:not([hidden]) .cm-editor[data-fence] .cm-toolbar-input-container')).toBe(raised)
+            // And the only one: a tab that is not shown has no fill (in
+            // light its tint was five levels from the shown tab's).
+            // (Waited for: a tab's ground changes over 120ms, and is read
+            // as a colour between the two on the way.)
+            const unshown = () => groundOf('.ezco-mde-pane-body:not([hidden]) .cm-editor[data-fence] .cm-toolbar-tab:not(.cm-toolbar-tab-add)')
+            await waitFor(() => /^rgba?\(/.test(unshown()), 3000)
+            expect(parse(unshown()).a).toBe(0)
             // A menu.
             await caretAt(workspace.focused().editor ?? editor, 'start')
             await userEvent.keyboard(mod('/'))
