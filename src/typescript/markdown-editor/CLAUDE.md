@@ -90,7 +90,11 @@ demo. So, for any change that shows:
   must differ in something the tokens cannot say, add a token.
   `borderless.test.ts` fails on a line outside the kept list
   (`scripts/visible-lines.mjs`); a line that should stay goes there with
-  its reason.
+  its reason. One thing moves between the designs, by tokens too: in
+  `none` the side panel is always a column of the bars' surface docked at
+  the pane's start edge (`--ezco-mde-panel-dock`, `-height`, `-inset`,
+  `--ezco-mde-surface-panel`), as it is in both designs with the tabs'
+  list in it; the note's column does not move.
 - Comments (the work is off for every editor until it ships: the switch is
   `extensions/comments-feature.ts`; the tests turn it on in
   `src/test/utils/setup.ts`, the demo unless its URL says `?nocomments`,
