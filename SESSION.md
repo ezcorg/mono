@@ -3354,3 +3354,36 @@ Store busy (`store-busy`), found while fixing:
   whole run, once "Delete on its selected card … the undo brings it
   back" run with one other file), and passed three times alone. Nothing
   of this pass touches the players.
+
+## Mission 10, the lead (found on the way)
+
+- A clean clone's submodules: wRPC's pin (`ed8b83c6`) is on no branch
+  GitHub serves, and `/work/handoff/wrpc.bundle` needs the commit
+  `8a625245` fetched by hash before it applies; an update that aborts
+  there leaves the three TypeScript submodules with empty work trees
+  until `submodule update --force` (the final pass, 2026-11-25).
+- Typing `settings.md` in the tab's field enters the settings mode
+  ("settings/s.md"): a file whose name begins "settings" cannot be
+  searched for by its name's start. The first `settings/` shows only
+  the scope's row for 1.5 to 3 s.
+- The whole scenario suite is 831 scenarios in Chromium now and took
+  75 to 85 minutes with three builders on the machine (a load of 20 to
+  40, at which eight `accept-live-components` cases fail that pass
+  alone). CI's time for it was not looked at.
+- The capture scripts under `docs/agent-2026-11-13/shots-10/` write to
+  `/work/handoff/shots-10` by default: run as the record's lines first
+  had them, they overwrite the hand-off's pictures (give `--out`).
+- A capture script written on one builder's base can stop working when
+  another item lands (item 5's pressed the theme switch item 1
+  removed): only running every script from one tip showed it.
+- In a single editor (no workspace) `keys.sidePanel` is heard only with
+  the focus in the note or on the panel's button; the workspace takes
+  it from anywhere in its element or with the focus on nothing.
+- With the file tree open under the side list of tabs, the tree's open
+  file is still a solid accent fill under the shown tab's: two strong
+  marks again (the operator's word named the outline alone).
+- White on the accent is 3.4:1 in light and 2.9:1 in dark (mission 9
+  measured it too): the shown tab in the side list, the outline's
+  current heading with the tabs in the bar, a menu's chosen row.
+- `AGENTS.md` at the repository's root is untracked (it was at the
+  mission's start; left as found).
