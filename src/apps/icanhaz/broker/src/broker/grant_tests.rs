@@ -362,11 +362,11 @@ async fn the_trays_narrow_forgets_the_pairing_that_covers_the_grant() {
         guest_chooses_argv: true,
     });
     let scope = EzScope::unrestricted();
-    let secret = pairings
+    let secret = super::pairing_tests::page_key();
+    assert!(pairings
         .lock()
         .unwrap()
-        .remember(None, origin, &want, &scope)
-        .expect("secret");
+        .remember(&secret, origin, &want, &scope));
     let token = grants.lock().unwrap().issue(
         want.clone(),
         "process".into(),
@@ -968,21 +968,16 @@ async fn no_entry_point_skips_the_canonical_scope() {
             },
         ),
         ("pairing check", |_, _, scope, _| {
-            let mut pairings = Pairings {
-                by_secret: HashMap::new(),
-                persist: Persist::None,
-            };
-            let secret = pairings
-                .remember(
-                    None,
-                    "https://a.example",
-                    &provided("proxy", "d1", KV),
-                    // The control's scope: a pairing covers only the very
-                    // text it approved (second host review, B1).
-                    &EzScope::allow(APPROVED)
-                        .narrowed(&Narrowing::allow(r#"call.args.key != "z""#)),
-                )
-                .expect("a secret");
+            let mut pairings = Pairings::empty();
+            let secret = super::pairing_tests::page_key();
+            assert!(pairings.remember(
+                &secret,
+                "https://a.example",
+                &provided("proxy", "d1", KV),
+                // The control's scope: a pairing covers only the very
+                // text it approved (second host review, B1).
+                &EzScope::allow(APPROVED).narrowed(&Narrowing::allow(r#"call.args.key != "z""#)),
+            ));
             pairings.check(
                 &secret,
                 "https://a.example",

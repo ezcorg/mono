@@ -3458,8 +3458,10 @@ async fn restore_json<T: serde::de::DeserializeOwned + Serialize + Default>(
     T::default()
 }
 
-/// Durable, per-origin trust: presenting a pairing secret for an origin skips the
-/// consent prompt for the **capabilities** that origin was approved for. A pairing
+/// Durable, per-origin trust: a page that proves it holds the key an
+/// approval was remembered for skips the consent prompt for the
+/// **capabilities** that key was approved for ([`Pairings::proved`]; mission
+/// 11, E(b)). A pairing
 /// covers each approved capability by identity — the want as it was approved
 /// (its canonical parameters: the program resolved to an absolute path, the
 /// roots and rights, the interface with its provider hash and source) together
@@ -3469,14 +3471,118 @@ async fn restore_json<T: serde::de::DeserializeOwned + Serialize + Default>(
 /// design). So an origin paired for
 /// `process(/usr/bin/rust-analyzer --stdio)` still prompts for
 /// `process(/bin/rm …)`, and one paired for a scoped grant prompts for a wider
-/// one. The secret is stored by the browser in **origin-partitioned** storage
-/// (only the paired origin's JS can read it) and bound here to that origin + the
-/// capabilities it covers — so a secret used from another origin (or with no
-/// origin) doesn't match.
+/// one.
+///
+/// **What a pairing is.** Not a secret on the wire: it was one, a bearer
+/// string the page sent in its first `request` to whatever answered on the
+/// port, and anyone who heard it could say it again. Now the page keeps an
+/// Ed25519 key for *this daemon* (non-extractable, in origin-partitioned
+/// storage) and each request carries a fresh signature by it
+/// ([`pairing_proof`] spells the bytes). What is recorded here is the public
+/// key, with the origin and the capabilities it covers.
 pub struct Pairings {
-    by_secret: HashMap<String, Pairing>,
+    /// The approvals each page key holds, by the key's text.
+    by_key: HashMap<String, Pairing>,
+    /// The proofs already used, each until it is too old to be taken
+    /// again: `(page key, nonce)`, with the time the proof named.
+    used: HashMap<(String, [u8; PROOF_NONCE]), u64>,
+    /// The latest time a proof was judged at, in milliseconds since the
+    /// epoch: the clock proofs are held to. It never goes back, so setting
+    /// the machine's clock back does not make a used proof fresh again.
+    latest_ms: u64,
     /// Where pairings persist across restarts.
     persist: Persist,
+}
+
+/// The row pairings persist under in the daemon's store. Not the row
+/// bearer secrets were kept in (`pairings`): an older daemon reading this
+/// one's rows as its own would take a public key for a secret.
+const PAIRING_KEYS: &str = "pairing-keys";
+
+/// The domain a page's pairing signature is made under.
+pub const PAIRING_DOMAIN: &[u8] = b"icanhaz-pairing-proof-v1";
+
+/// How far the time a proof names may be from the daemon's, either way.
+/// The page and the daemon read one clock (a page is served on loopback
+/// only), so this is how long a proof that never reached the daemon stays
+/// usable by whoever was sent it instead.
+pub const PROOF_WINDOW: Duration = Duration::from_secs(30);
+
+/// The random bytes that make each proof its own.
+pub const PROOF_NONCE: usize = 16;
+
+/// How many used proofs are remembered at once. Each is forgotten when it
+/// is too old to be taken anyway; with this many still fresh, no further
+/// proof is taken until some age out (the request is asked at the tray
+/// instead), so remembering them cannot grow the daemon.
+const MAX_USED_PROOFS: usize = 4096;
+
+/// What `grant.pairing` says when the approval was remembered for the key
+/// that asked. A marker, not a secret: saying it proves nothing.
+pub const PAIRED: &str = "paired";
+
+/// The proof a page presents in `request`'s `pairing` field: that this
+/// request is from the holder of `key`, made for the daemon whose identity
+/// is `daemon`, from `origin`, at `at`.
+///
+/// ```text
+/// v1.<page public key>.<milliseconds since the epoch>.<nonce>.<signature>
+/// ```
+///
+/// (base64url without padding, as keys are written everywhere). The
+/// signature is over [`PAIRING_DOMAIN`], then four fields of fixed width,
+/// so no two readings share a spelling: the daemon's identity as text (43
+/// bytes), the SHA-256 of the origin, the time as eight big-endian bytes,
+/// the nonce. The web client makes the same bytes with WebCrypto; this is
+/// for a test or a native program standing in for a page.
+pub fn pairing_proof(
+    key: &Keypair,
+    daemon: &ezcap::PublicKey,
+    origin: &str,
+    at: std::time::SystemTime,
+    nonce: [u8; PROOF_NONCE],
+) -> String {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let at_ms = unix_ms(at);
+    let signature = key.sign_message(
+        PAIRING_DOMAIN,
+        &proof_fields(daemon, origin, at_ms, &nonce)
+            .iter()
+            .map(Vec::as_slice)
+            .collect::<Vec<_>>(),
+    );
+    format!(
+        "v1.{}.{at_ms}.{}.{}",
+        key.public(),
+        b64.encode(nonce),
+        b64.encode(signature)
+    )
+}
+
+/// The four signed fields of a pairing proof (see [`pairing_proof`]).
+fn proof_fields(
+    daemon: &ezcap::PublicKey,
+    origin: &str,
+    at_ms: u64,
+    nonce: &[u8; PROOF_NONCE],
+) -> [Vec<u8>; 4] {
+    use sha2::{Digest, Sha256};
+    [
+        daemon.to_string().into_bytes(),
+        Sha256::digest(origin.as_bytes()).to_vec(),
+        at_ms.to_be_bytes().to_vec(),
+        nonce.to_vec(),
+    ]
+}
+
+/// `at` in milliseconds since the epoch (0 for a time before it, which no
+/// proof is fresh against).
+fn unix_ms(at: std::time::SystemTime) -> u64 {
+    at.duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or_default()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -3526,113 +3632,206 @@ impl Approved {
 }
 
 impl Pairings {
+    /// No pairing yet, persisting nowhere.
+    fn empty() -> Self {
+        Self {
+            by_key: HashMap::new(),
+            used: HashMap::new(),
+            latest_ms: 0,
+            persist: Persist::None,
+        }
+    }
+
     /// In-memory only (tests, or a daemon told not to persist).
     pub fn shared() -> Arc<Mutex<Self>> {
-        Arc::new(Mutex::new(Self {
-            by_secret: HashMap::new(),
-            persist: Persist::None,
-        }))
+        Arc::new(Mutex::new(Self::empty()))
     }
 
-    /// Load pairings from the legacy JSON `path` (empty if absent/unreadable)
-    /// and persist every later change back to it, until [`Pairings::restore`]
-    /// attaches the store.
+    /// The pairings of a daemon whose legacy JSON file is `path`: none, and
+    /// in memory until [`Pairings::restore`] attaches the store.
+    ///
+    /// The file is where a daemon from before mission 11 kept bearer
+    /// secrets. Nothing in it is a pairing any more (E(b)), and left in
+    /// place it would be one again to an older daemon started on the same
+    /// home: it is removed.
     pub fn load(path: PathBuf) -> Arc<Mutex<Self>> {
-        let by_secret = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        Arc::new(Mutex::new(Self {
-            by_secret,
-            persist: Persist::File(path),
-        }))
+        match std::fs::remove_file(&path) {
+            Ok(()) => tracing::info!(
+                path = %path.display(),
+                "removed the bearer pairings an older daemon stored: pages are asked again"
+            ),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => tracing::warn!(
+                ?err,
+                path = %path.display(),
+                "could not remove the bearer pairings an older daemon stored"
+            ),
+        }
+        Self::shared()
     }
 
-    /// Attach the daemon's store: pairings come from its `broker/pairings`
-    /// row from now on (importing the legacy file once, then deleting it),
-    /// and every change persists there.
+    /// Attach the daemon's store: pairings come from its
+    /// `broker/pairing-keys` row from now on and every change persists
+    /// there. The row an older daemon kept bearer secrets in
+    /// (`broker/pairings`) is deleted, for the reason [`Pairings::load`]
+    /// gives.
     pub async fn restore(this: &Arc<Mutex<Self>>, store: &crate::store::Store) {
-        let legacy = this.lock().unwrap().persist.legacy_file().cloned();
-        let by_secret: HashMap<String, Pairing> =
-            restore_json(store, "pairings", legacy.as_ref()).await;
+        match store.state_delete("broker", "pairings").await {
+            Ok(true) => tracing::info!(
+                "removed the bearer pairings an older daemon stored: pages are asked again"
+            ),
+            Ok(false) => {}
+            Err(err) => tracing::warn!(?err, "could not remove an older daemon's pairings"),
+        }
+        let mut by_key: HashMap<String, Pairing> = restore_json(store, PAIRING_KEYS, None).await;
+        // Only what is a key can ever be proved; anything else is not kept.
+        by_key.retain(|key, _| key.parse::<ezcap::PublicKey>().is_ok());
         let mut me = this.lock().unwrap();
-        me.by_secret = by_secret;
+        me.by_key = by_key;
         me.persist = Persist::Store {
             store: store.clone(),
-            key: "pairings",
+            key: PAIRING_KEYS,
         };
     }
 
     /// Best-effort persist. Called after every mutation.
     fn save(&self) {
-        match serde_json::to_string_pretty(&self.by_secret) {
+        match serde_json::to_string_pretty(&self.by_key) {
             Ok(json) => self.persist.save(json, "pairings"),
             Err(err) => tracing::warn!(?err, "failed to serialize pairings"),
         }
     }
 
-    /// Does `secret` pair `origin` for `want` under `scope`: was that very
-    /// capability approved for it, with this scope or a wider one?
-    fn check<K: GrantKind>(&self, secret: &str, origin: &str, want: &K, scope: &EzScope) -> bool {
+    /// **The one place a string offered as a pairing becomes "this request
+    /// is from the key that was paired"** (mission 11, E(b)). Everything
+    /// that rides an earlier approval, the skip and the remembering both,
+    /// goes by the key this returns and by nothing else a request says.
+    ///
+    /// `Some(key)` only when `presented` is a proof ([`pairing_proof`])
+    /// that:
+    ///
+    /// - names **this** daemon (`identity`): a proof made for another
+    ///   daemon, whoever heard it, is nothing here;
+    /// - names the origin of the connection it arrived on (`origin`, from
+    ///   the handshake, never from the request);
+    /// - is no older or newer than [`PROOF_WINDOW`] by this daemon's clock;
+    /// - carries a signature by the key it names;
+    /// - was not presented before. It is used up here, whatever the
+    ///   request then turns out to ask for.
+    ///
+    /// Anything else is `None` and the request is asked at the consent
+    /// surface as if it had presented nothing: a bearer secret an older
+    /// client stored, noise, a stale or replayed proof. Whether the key
+    /// holds an approval for what is asked is [`Pairings::check`]'s to say.
+    ///
+    /// A proof does not name the want (the page cannot spell it as the
+    /// store does): within its window it stands for any capability already
+    /// remembered for its key.
+    pub(crate) fn proved(
+        &mut self,
+        presented: Option<&str>,
+        origin: Option<&str>,
+        identity: &ezcap::PublicKey,
+        now: std::time::SystemTime,
+    ) -> Option<String> {
+        use base64::Engine as _;
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let (presented, origin) = (presented?, origin?);
+        let mut fields = presented.split('.');
+        let (Some("v1"), Some(key), Some(at), Some(nonce), Some(signature), None) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            tracing::info!(%origin, "a pairing that is not a proof was presented: asking");
+            return None;
+        };
+        let key: ezcap::PublicKey = key.parse().ok()?;
+        let at_ms: u64 = at.parse().ok()?;
+        let nonce: [u8; PROOF_NONCE] = b64.decode(nonce).ok()?.try_into().ok()?;
+        let signature = b64.decode(signature).ok()?;
+
+        // The clock proofs are held to: this daemon's, never going back.
+        self.latest_ms = self.latest_ms.max(unix_ms(now));
+        let now_ms = self.latest_ms;
+        let window = u64::try_from(PROOF_WINDOW.as_millis()).unwrap_or(u64::MAX);
+        if now_ms.abs_diff(at_ms) > window {
+            tracing::info!(%origin, "a pairing proof outside its window was presented: asking");
+            return None;
+        }
+        let signed = proof_fields(identity, origin, at_ms, &nonce);
+        if !key.verify_message(
+            PAIRING_DOMAIN,
+            &signed.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+            &signature,
+        ) {
+            tracing::info!(%origin, "a pairing proof that does not verify was presented: asking");
+            return None;
+        }
+        // Once. A used proof is remembered until it is too old to pass the
+        // window above, so the table holds only what could still be taken.
+        self.used
+            .retain(|_, named| named.saturating_add(window) >= now_ms);
+        let key = key.to_string();
+        if self.used.len() >= MAX_USED_PROOFS || self.used.contains_key(&(key.clone(), nonce)) {
+            tracing::info!(%origin, "a pairing proof was presented again (or too many at once): asking");
+            return None;
+        }
+        self.used.insert((key.clone(), nonce), at_ms);
+        Some(key)
+    }
+
+    /// Does the page key `key` pair `origin` for `want` under `scope`: was
+    /// that very capability approved for it, under this very scope?
+    fn check<K: GrantKind>(&self, key: &str, origin: &str, want: &K, scope: &EzScope) -> bool {
         let want = want.to_json();
-        self.by_secret.get(secret).is_some_and(|p| {
+        self.by_key.get(key).is_some_and(|p| {
             p.origin == origin && p.approved.iter().any(|a| a.covers(&want, scope))
         })
     }
 
-    /// Record that `origin` is trusted for `want` under `scope`, as approved. If
-    /// they presented a secret we already issued for this origin, extend it
-    /// (return `None`); otherwise mint a fresh secret for the client to store.
+    /// Record that the page key `key` (proved, [`Pairings::proved`]) is
+    /// trusted at `origin` for `want` under `scope`, as approved. `false`
+    /// when the key is already another origin's: a key is one page's.
     /// Persists the change.
     fn remember<K: GrantKind>(
         &mut self,
-        presented: Option<&str>,
+        key: &str,
         origin: &str,
         want: &K,
         scope: &EzScope,
-    ) -> Option<String> {
+    ) -> bool {
         let approved = Approved {
             kind: want.env_key(),
             want: want.to_json(),
             scope: scope.clone(),
         };
-        if let Some(s) = presented {
-            let extended = self.by_secret.get_mut(s).is_some_and(|p| {
-                if p.origin == origin {
-                    if !p.approved.contains(&approved) {
-                        p.approved.push(approved.clone());
-                    }
-                    true
-                } else {
-                    false
-                }
-            });
-            if extended {
-                self.save();
-                return None;
-            }
+        let pairing = self.by_key.entry(key.to_string()).or_insert_with(|| Pairing {
+            origin: origin.to_string(),
+            approved: Vec::new(),
+        });
+        if pairing.origin != origin {
+            return false;
         }
-        let secret = mint_token();
-        self.by_secret.insert(
-            secret.clone(),
-            Pairing {
-                origin: origin.to_string(),
-                approved: vec![approved],
-            },
-        );
+        if !pairing.approved.contains(&approved) {
+            pairing.approved.push(approved);
+        }
         self.save();
-        Some(secret)
+        true
     }
 
     /// Forget ALL remembered sites (the Settings "forget all sites" action).
     pub fn clear(&mut self) {
-        self.by_secret.clear();
+        self.by_key.clear();
         self.save();
     }
 
     /// Revoke every pairing for an origin. Persists the change.
     pub fn revoke_origin(&mut self, origin: &str) {
-        self.by_secret.retain(|_, p| p.origin != origin);
+        self.by_key.retain(|_, p| p.origin != origin);
         self.save();
     }
 
@@ -3642,7 +3841,7 @@ impl Pairings {
     /// makes the site re-consent for *that* capability without disturbing its
     /// other approvals.
     pub fn revoke_capability(&mut self, origin: &str, want: &serde_json::Value, scope: &EzScope) {
-        self.by_secret.retain(|_, p| {
+        self.by_key.retain(|_, p| {
             if p.origin == origin {
                 p.approved.retain(|a| !a.relates(want, scope));
                 !p.approved.is_empty()
@@ -3654,11 +3853,11 @@ impl Pairings {
     }
 
     /// The sites with durable trust, each with the capability kinds it covers
-    /// (aggregated across secrets and approvals) — for the app's "Sites" view.
+    /// (aggregated across page keys and approvals) — for the app's "Sites" view.
     pub fn list(&self) -> Vec<(String, Vec<String>)> {
         let mut by_origin: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
             std::collections::BTreeMap::new();
-        for p in self.by_secret.values() {
+        for p in self.by_key.values() {
             let kinds = by_origin.entry(p.origin.clone()).or_default();
             for a in &p.approved {
                 kinds.insert(a.kind.clone());
@@ -4417,17 +4616,32 @@ impl BrokerProvider {
             }
         }
 
-        // Fast path: an origin presenting a valid pairing for this very
-        // capability — the same want, under the approved scope or a narrowing
-        // of it — skips the consent prompt entirely; that is the durable,
-        // origin-bound trust. Another want of the same kind, or a wider
+        // Whose request this is, as far as an earlier approval goes: the
+        // page key the presented pairing proves, or nobody (E(b); the one
+        // place that says so is `Pairings::proved`). Asked once, after the
+        // host gate, so an unapproved origin's proof is not even read.
+        let identity = lock_store(&self.store).identity();
+        let paired = self
+            .pairings
+            .lock()
+            .expect("nothing panics while holding the pairings")
+            .proved(
+                pairing.as_deref(),
+                origin,
+                &identity,
+                std::time::SystemTime::now(),
+            );
+        // Fast path: a page key holding an approval for this very
+        // capability (the same want, under the approved scope, byte for
+        // byte) skips the consent prompt entirely; that is the durable,
+        // origin-bound trust. Another want of the same kind, or another
         // scope, is a different capability and prompts.
-        if let (Some(o), Some(s)) = (origin, pairing.as_deref()) {
+        if let (Some(o), Some(key)) = (origin, paired.as_deref()) {
             if self
                 .pairings
                 .lock()
                 .expect("nothing panics while holding the pairings")
-                .check(s, o, &want, &scope)
+                .check(key, o, &want, &scope)
             {
                 tracing::info!(origin = %o, kind, "paired — consent skipped");
                 // Under the approval's budget, so re-requesting is no way
@@ -4485,19 +4699,20 @@ impl BrokerProvider {
                 // its summary, not the original request's, is what the audit view
                 // shows, and it is the capability a pairing covers.
                 let grant = grant.unwrap_or(want);
-                // Pair the origin (if it has one AND the human chose to remember)
-                // for exactly this capability under this scope, so future requests
-                // for it skip consent; hand back a fresh secret only on the first
-                // pairing.
-                let new_secret = if remember {
-                    origin.and_then(|o| {
-                        self.pairings
-                            .lock()
-                            .expect("nothing panics while holding the pairings")
-                            .remember(pairing.as_deref(), o, &grant, &scope)
-                    })
-                } else {
-                    None
+                // Pair the page key that asked (if the request proved one AND
+                // the human chose to remember) for exactly this capability
+                // under this scope, so its future requests for it skip
+                // consent. What goes back is a marker that it was remembered,
+                // never a secret: a request that proved no key (an older web
+                // client, a page that keeps none) is remembered for nobody.
+                let new_secret = match (remember, origin, paired.as_deref()) {
+                    (true, Some(o), Some(key)) => self
+                        .pairings
+                        .lock()
+                        .expect("nothing panics while holding the pairings")
+                        .remember(key, o, &grant, &scope)
+                        .then(|| PAIRED.to_string()),
+                    _ => None,
                 };
                 let granted_summary = summarize_scoped(&grant, &scope);
                 tracing::info!(%requester, summary = %granted_summary, %reason, remember, paired = new_secret.is_some(), "consent granted");
@@ -4949,6 +5164,7 @@ mod pairing_tests;
 
 #[cfg(test)]
 mod tests {
+    use super::pairing_tests::{page_key, Page};
     use super::*;
 
     fn terminal_want() -> CapabilityKind {
@@ -5156,6 +5372,7 @@ mod tests {
         use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
         let store = GrantStore::shared();
         let pairings = Pairings::shared();
+        let page = Page::new(&store, "https://notes.example.com");
         let origin = crate::ReqCtx {
             channel: None,
             origin: Some("https://notes.example.com".to_string()),
@@ -5167,46 +5384,48 @@ mod tests {
             reset: None,
         };
 
-        // Approve once to pair the origin for `terminal`; a fresh secret comes back.
+        // Approve once to pair the page's key for `terminal`; a marker comes back.
         let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
-        let secret = approver
-            .request(origin.clone(), terminal_want(), "first".to_string(), None)
+        let paired = approver
+            .request(origin.clone(), terminal_want(), "first".to_string(), page.proof())
             .await
             .unwrap()
             .expect("granted")
             .pairing
-            .expect("a new pairing secret on first approval");
+            .expect("remembered for the page's key");
+        assert_eq!(paired, PAIRED, "a marker, never a secret");
 
         // A deny-everything broker sharing the same pairings: the paired origin
-        // still gets a grant (consent skipped), proving the secret carries trust.
+        // still gets a grant (consent skipped), proving the key carries trust.
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings);
         let g = denier
             .request(
                 origin.clone(),
                 terminal_want(),
                 "second".to_string(),
-                Some(secret.clone()),
+                page.proof(),
             )
             .await
             .unwrap()
             .expect("a paired request must skip the (denying) consent");
-        assert!(g.pairing.is_none(), "already paired ⇒ no new secret");
+        assert!(g.pairing.is_none(), "already paired: nothing new to say");
 
-        // Without the secret, the denier denies (consent runs).
+        // Without a proof, the denier denies (consent runs).
         assert!(denier
             .request(origin.clone(), terminal_want(), "n".to_string(), None)
             .await
             .unwrap()
             .is_err());
-        // Another capability with the secret: a pairing covers only what was
+        // Another capability with a proof: a pairing covers only what was
         // approved ⇒ consent ⇒ denied.
         let fs = CapabilityKind::Filesystem(FsRequest { roots: vec![] });
         assert!(denier
-            .request(origin.clone(), fs, "n".to_string(), Some(secret.clone()))
+            .request(origin.clone(), fs, "n".to_string(), page.proof())
             .await
             .unwrap()
             .is_err());
-        // Wrong origin with the secret: pairing is origin-bound ⇒ denied.
+        // Wrong origin with a proof made for the right one: the signature
+        // names the origin, and the key is that origin's ⇒ denied.
         let other = crate::ReqCtx {
             channel: None,
             origin: Some("https://evil.example.com".to_string()),
@@ -5218,7 +5437,7 @@ mod tests {
             reset: None,
         };
         assert!(denier
-            .request(other, terminal_want(), "n".to_string(), Some(secret))
+            .request(other, terminal_want(), "n".to_string(), page.proof())
             .await
             .unwrap()
             .is_err());
@@ -5261,6 +5480,7 @@ mod tests {
         use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
         let store = GrantStore::shared();
         let pairings = Pairings::shared();
+        let page = Page::new(&store, "https://notes.example.com");
         let origin = crate::ReqCtx {
             channel: None,
             origin: Some("https://notes.example.com".to_string()),
@@ -5275,20 +5495,21 @@ mod tests {
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
 
         // Paired for `process(sh)`.
-        let secret = approver
-            .request(origin.clone(), process_want("sh"), "lsp".to_string(), None)
+        let paired = approver
+            .request(origin.clone(), process_want("sh"), "lsp".to_string(), page.proof())
             .await
             .unwrap()
             .expect("granted")
             .pairing
-            .expect("a new pairing secret on first approval");
+            .expect("remembered for the page's key");
+        assert_eq!(paired, PAIRED, "a marker, never a secret");
         // The same want (resolved the same way) skips the denying consent.
         denier
             .request(
                 origin.clone(),
                 process_want("sh"),
                 "again".to_string(),
-                Some(secret.clone()),
+                page.proof(),
             )
             .await
             .unwrap()
@@ -5300,7 +5521,7 @@ mod tests {
                     origin.clone(),
                     process_want("ls"),
                     "rm -rf".to_string(),
-                    Some(secret.clone()),
+                    page.proof(),
                 )
                 .await
                 .unwrap()
@@ -5314,21 +5535,22 @@ mod tests {
                 origin.clone(),
                 fs_roots(&["/a"]),
                 "read /a".to_string(),
-                Some(secret.clone()),
+                page.proof(),
             )
             .await
             .unwrap()
             .expect("granted");
-        assert!(
-            g.pairing.is_none(),
-            "the presented secret is extended, not replaced"
+        assert_eq!(
+            g.pairing.as_deref(),
+            Some(PAIRED),
+            "this approval too is remembered, for the same key"
         );
         denier
             .request(
                 origin.clone(),
                 fs_roots(&["/a"]),
                 "again".to_string(),
-                Some(secret.clone()),
+                page.proof(),
             )
             .await
             .unwrap()
@@ -5338,7 +5560,7 @@ mod tests {
                 origin.clone(),
                 fs_roots(&["/b"]),
                 "other roots".to_string(),
-                Some(secret.clone()),
+                page.proof(),
             )
             .await
             .unwrap()
@@ -5348,7 +5570,7 @@ mod tests {
                 origin.clone(),
                 fs_roots(&["/a", "/b"]),
                 "more roots".to_string(),
-                Some(secret.clone()),
+                page.proof(),
             )
             .await
             .unwrap()
@@ -5360,7 +5582,7 @@ mod tests {
             }],
         });
         assert!(denier
-            .request(origin.clone(), rw, "more rights".to_string(), Some(secret))
+            .request(origin.clone(), rw, "more rights".to_string(), page.proof())
             .await
             .unwrap()
             .is_err());
@@ -5374,6 +5596,7 @@ mod tests {
         use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
         let store = GrantStore::shared();
         let pairings = Pairings::shared();
+        let page = Page::new(&store, "https://notes.example.com");
         let origin = crate::ReqCtx {
             channel: None,
             origin: Some("https://notes.example.com".to_string()),
@@ -5388,19 +5611,20 @@ mod tests {
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
 
         let approved = r#"call.method == "x""#;
-        let secret = approver
+        let paired = approver
             .request_scoped(
                 origin.clone(),
                 terminal_want(),
                 wire_scope(approved),
                 "scoped".to_string(),
-                None,
+                page.proof(),
             )
             .await
             .unwrap()
             .expect("granted")
             .pairing
-            .expect("a new pairing secret on first approval");
+            .expect("remembered for the page's key");
+        assert_eq!(paired, PAIRED, "a marker, never a secret");
 
         // The same scope skips.
         denier
@@ -5409,7 +5633,7 @@ mod tests {
                 terminal_want(),
                 wire_scope(approved),
                 "same".to_string(),
-                Some(secret.clone()),
+                page.proof(),
             )
             .await
             .unwrap()
@@ -5422,7 +5646,7 @@ mod tests {
                 terminal_want(),
                 wire_scope("(call.method=='x')"),
                 "respelled".to_string(),
-                Some(secret.clone()),
+                page.proof(),
             )
             .await
             .unwrap()
@@ -5438,7 +5662,7 @@ mod tests {
                     terminal_want(),
                     wire_scope(&narrower.allow),
                     "narrower".to_string(),
-                    Some(secret.clone()),
+                    page.proof(),
                 )
                 .await
                 .unwrap()
@@ -5452,7 +5676,7 @@ mod tests {
                     origin.clone(),
                     terminal_want(),
                     "wider".to_string(),
-                    Some(secret.clone()),
+                    page.proof(),
                 )
                 .await
                 .unwrap()
@@ -5466,7 +5690,7 @@ mod tests {
                 terminal_want(),
                 wire_scope(r#"call.method == "z""#),
                 "other".to_string(),
-                Some(secret),
+                page.proof(),
             )
             .await
             .unwrap()
@@ -5542,6 +5766,7 @@ mod tests {
         use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
         let store = GrantStore::shared();
         let pairings = Pairings::shared();
+        let page = Page::new(&store, "https://notes.example.com");
         let origin = crate::ReqCtx {
             origin: Some("https://notes.example.com".to_string()),
             ..Default::default()
@@ -5549,26 +5774,27 @@ mod tests {
         let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
         let approved = r#"call.method == "x" || 1.0 / -0.0 > 0.0"#;
-        let secret = approver
+        let paired = approver
             .request_scoped(
                 origin.clone(),
                 terminal_want(),
                 wire_scope(approved),
                 "scoped".to_string(),
-                None,
+                page.proof(),
             )
             .await
             .unwrap()
             .expect("granted")
             .pairing
-            .expect("a pairing secret");
+            .expect("remembered for the page's key");
+        assert_eq!(paired, PAIRED, "a marker, never a secret");
         let res = denier
             .request_scoped(
                 origin.clone(),
                 terminal_want(),
                 wire_scope(r#"call.method == "x" || 1.0 / 0.0 > 0.0"#),
                 "again".to_string(),
-                Some(secret.clone()),
+                page.proof(),
             )
             .await
             .unwrap();
@@ -5583,7 +5809,7 @@ mod tests {
                 terminal_want(),
                 wire_scope(approved),
                 "same".to_string(),
-                Some(secret.clone()),
+                page.proof(),
             )
             .await
             .unwrap();
@@ -5596,7 +5822,7 @@ mod tests {
                 terminal_want(),
                 wire_scope(&format!(r#"({approved}) && (call.method != "y")"#)),
                 "narrower".to_string(),
-                Some(secret.clone()),
+                page.proof(),
             )
             .await
             .unwrap();
@@ -5612,6 +5838,7 @@ mod tests {
         use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
         let store = GrantStore::shared();
         let pairings = Pairings::shared();
+        let page = Page::new(&store, "https://notes.example.com");
         let origin = crate::ReqCtx {
             origin: Some("https://notes.example.com".to_string()),
             ..Default::default()
@@ -5626,18 +5853,18 @@ mod tests {
                 want(),
                 wire_scope(budget),
                 "first".to_string(),
-                None,
+                page.proof(),
             )
             .await
             .unwrap()
             .expect("granted");
-        let secret = first.pairing.expect("a pairing secret");
+        assert_eq!(first.pairing.as_deref(), Some(PAIRED));
         store.lock().unwrap().charge(&first.token, "tokens", 60);
 
         let again = |reason: &'static str| {
             let denier = &denier;
             let origin = origin.clone();
-            let secret = secret.clone();
+            let proof = page.proof();
             async move {
                 denier
                     .request_scoped(
@@ -5645,7 +5872,7 @@ mod tests {
                         want(),
                         wire_scope(budget),
                         reason.to_string(),
-                        Some(secret),
+                        proof,
                     )
                     .await
                     .unwrap()
@@ -5693,6 +5920,7 @@ mod tests {
         use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
         let store = GrantStore::shared();
         let pairings = Pairings::shared();
+        let page = Page::new(&store, "https://notes.example.com");
         let origin = crate::ReqCtx {
             origin: Some("https://notes.example.com".to_string()),
             ..Default::default()
@@ -5700,19 +5928,20 @@ mod tests {
         let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
         let approved = r#"call.method == "x""#;
-        let secret = approver
+        let paired = approver
             .request_scoped(
                 origin.clone(),
                 terminal_want(),
                 wire_scope(approved),
                 "scoped".to_string(),
-                None,
+                page.proof(),
             )
             .await
             .unwrap()
             .expect("granted")
             .pairing
-            .expect("a pairing secret");
+            .expect("remembered for the page's key");
+        assert_eq!(paired, PAIRED, "a marker, never a secret");
         let widening = format!("({approved}) && (// (\ntrue) || (true\n// )\n|| true)");
         for allow in [
             widening.as_str(),
@@ -5725,7 +5954,7 @@ mod tests {
                     terminal_want(),
                     wire_scope(allow),
                     "again".to_string(),
-                    Some(secret.clone()),
+                    page.proof(),
                 )
                 .await
                 .unwrap();
@@ -5734,7 +5963,7 @@ mod tests {
         // The pairing's own check, directly.
         let p = pairings.lock().unwrap();
         assert!(!p.check(
-            &secret,
+            &page.key(),
             "https://notes.example.com",
             &terminal_want(),
             &EzScope {
@@ -5744,28 +5973,21 @@ mod tests {
         ));
     }
 
+    /// What a pairing is bound to: the key, its origin, the capability and
+    /// the scope. (Across a restart it lives in the store: see
+    /// `pairings_and_hosts_persist_in_the_store_and_drop_legacy_secrets`.)
     #[test]
-    fn pairings_persist_across_reload() {
-        // Persist to a throwaway file, then confirm a fresh Pairings loads the trust.
-        let path =
-            std::env::temp_dir().join(format!("icanhaz-pairings-{}.json", uuid::Uuid::new_v4()));
+    fn a_pairing_is_one_keys_at_one_origin_for_one_capability() {
         let scope = EzScope::allow(r#"call.method == "read""#);
-        let secret = {
-            let pairings = Pairings::load(path.clone());
-            let mut p = pairings.lock().unwrap();
-            p.remember(
-                None,
-                "https://notes.example.com",
-                &fs_roots(&["/a"]),
-                &scope,
-            )
-            .expect("a fresh secret")
-        };
-
-        // A brand-new Pairings reading the same file sees the origin-bound trust
-        // for exactly that capability.
-        let reloaded = Pairings::load(path.clone());
-        let p = reloaded.lock().unwrap();
+        let secret = page_key();
+        let pairings = Pairings::shared();
+        let mut p = pairings.lock().unwrap();
+        assert!(p.remember(
+            &secret,
+            "https://notes.example.com",
+            &fs_roots(&["/a"]),
+            &scope,
+        ));
         assert!(
             p.check(
                 &secret,
@@ -5773,8 +5995,25 @@ mod tests {
                 &fs_roots(&["/a"]),
                 &scope
             ),
-            "reloaded pairing lost"
+            "the pairing just made is lost"
         );
+        assert!(
+            !p.check(
+                &page_key(),
+                "https://notes.example.com",
+                &fs_roots(&["/a"]),
+                &scope
+            ),
+            "another key rode it"
+        );
+        // A key is one page's: another origin cannot take it over, nor
+        // add approvals under it.
+        assert!(!p.remember(
+            &secret,
+            "https://evil.example.com",
+            &fs_roots(&["/a"]),
+            &scope,
+        ));
         assert!(
             !p.check(
                 &secret,
@@ -5809,32 +6048,28 @@ mod tests {
                 vec!["filesystem".to_string()]
             )]
         );
-        drop(p);
-
-        let _ = std::fs::remove_file(&path);
     }
 
     #[tokio::test]
     async fn revoking_a_grant_forgets_its_pairing() {
         // Pair an origin for filesystem (as approve-with-remember does) + issue a grant
-        // bound to it; `revoke_and_unpair` must drop BOTH, so the origin's stored secret
+        // bound to it; `revoke_and_unpair` must drop BOTH, so the page's key
         // no longer skips consent (a page refresh re-prompts instead of re-granting).
         let grants = GrantStore::shared();
         let pairings = Pairings::shared();
         let origin = "https://site.example";
         let fs = CapabilityKind::Filesystem(FsRequest { roots: vec![] });
         let unrestricted = EzScope::unrestricted();
-        let secret = pairings
+        let secret = page_key();
+        assert!(pairings
             .lock()
             .unwrap()
-            .remember(None, origin, &fs, &unrestricted)
-            .expect("a fresh secret");
+            .remember(&secret, origin, &fs, &unrestricted));
         // Another approval on the same pairing survives the revocation below.
         assert!(pairings
             .lock()
             .unwrap()
-            .remember(Some(&secret), origin, &terminal_want(), &unrestricted)
-            .is_none());
+            .remember(&secret, origin, &terminal_want(), &unrestricted));
 
         let principal = Principal {
             kind: PrincipalKind::WebOrigin,
@@ -6454,60 +6689,65 @@ mod tests {
         .unwrap_or_else(|_| panic!("the {key} row never held {needle}"));
     }
 
-    /// Pairings and hosts persist in the store; a legacy JSON file is imported
-    /// once and then removed, since it held bearer secrets in plain text.
+    /// Pairings and hosts persist in the store. A hosts file from before
+    /// the store is imported once and removed; what an older daemon kept as
+    /// pairings is removed and not imported.
     #[tokio::test]
-    async fn pairings_and_hosts_persist_in_the_store_and_import_legacy_files() {
+    async fn pairings_and_hosts_persist_in_the_store_and_drop_legacy_secrets() {
         let dir = tempfile::tempdir().unwrap();
         let source = ezdb::KeySource::File(dir.path().join("k"));
         let store = crate::store::Store::open_with(dir.path().join("icanhaz.db"), &source)
             .await
             .unwrap();
 
+        // What a daemon from before mission 11 left: bearer secrets, in
+        // its dotfile and in its store row. Neither is a pairing now
+        // (E(b)), and both are removed, so an older daemon started on the
+        // same home does not take them up again.
         let legacy = dir.path().join("pairings.json");
         let unrestricted = EzScope::unrestricted();
-        std::fs::write(
-            &legacy,
-            r#"{"s1":{"origin":"https://a.example","approved":[{"kind":"terminal","want":{"terminal":{"shell":null,"jailed":false}},"scope":{"when":"true","allow":"true"}}]}}"#,
-        )
-        .unwrap();
+        let row = r#"{"s1":{"origin":"https://a.example","approved":[{"kind":"terminal","want":{"terminal":{"shell":null,"jailed":false}},"scope":{"when":"true","allow":"true"}}]}}"#;
+        std::fs::write(&legacy, row).unwrap();
+        store
+            .state_set("broker", "pairings", row.as_bytes())
+            .await
+            .unwrap();
         let pairings = Pairings::load(legacy.clone());
+        assert!(!legacy.exists(), "the legacy file is removed");
         Pairings::restore(&pairings, &store).await;
-        assert!(!legacy.exists(), "legacy file removed after import");
-        assert!(pairings.lock().unwrap().check(
+        assert_eq!(
+            store.state_get("broker", "pairings").await.unwrap(),
+            None,
+            "the row of bearer secrets is removed"
+        );
+        assert!(!pairings.lock().unwrap().check(
             "s1",
             "https://a.example",
             &terminal_want(),
             &unrestricted
         ));
+        assert!(pairings.lock().unwrap().list().is_empty());
 
         // A change persists to the store and a fresh instance restores it.
-        let secret = pairings
-            .lock()
-            .unwrap()
-            .remember(
-                None,
-                "https://b.example",
-                &process_want("/bin/sh"),
-                &unrestricted,
-            )
-            .expect("fresh secret");
+        let secret = page_key();
+        assert!(pairings.lock().unwrap().remember(
+            &secret,
+            "https://b.example",
+            &process_want("/bin/sh"),
+            &unrestricted,
+        ));
         // A change is persisted by a task of its own (fire and forget): wait
         // for the row to hold it, not a fixed 200 ms, which a loaded
         // machine passed (the hosts' half failed once so).
-        stored_with(&store, "pairings", "https://b.example").await;
+        stored_with(&store, PAIRING_KEYS, "https://b.example").await;
         let fresh = Pairings::shared();
         Pairings::restore(&fresh, &store).await;
-        {
-            let fresh = fresh.lock().unwrap();
-            assert!(fresh.check(
-                &secret,
-                "https://b.example",
-                &process_want("/bin/sh"),
-                &unrestricted
-            ));
-            assert!(fresh.check("s1", "https://a.example", &terminal_want(), &unrestricted));
-        }
+        assert!(fresh.lock().unwrap().check(
+            &secret,
+            "https://b.example",
+            &process_want("/bin/sh"),
+            &unrestricted
+        ));
 
         let hosts = Hosts::shared();
         Hosts::restore(&hosts, &store).await;
