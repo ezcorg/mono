@@ -514,6 +514,12 @@ describe('The `none` design', () => {
             await waitFor(() => !!element.querySelector('.ezco-mde-settings-page .ezco-mde-settings-card'), 5000)
             expect(groundOf('.ezco-mde-settings-side')).toBe(sunken)
             expect(groundOf('.ezco-mde-settings-card')).toBe(raised)
+            // A control on a card: white on the card's tint in light (a
+            // fill there was grey on grey), the fill in dark; told from
+            // its card either way.
+            const control = parse(groundOf('.ezco-mde-settings-card .ezco-mde-select > select'))
+            if (theme === 'light') expect(control).toMatchObject({ r: 255, g: 255, b: 255, a: 1 })
+            expect(Math.abs(lightness(over(control, colour(token('surface-raised')))) - lightness(colour(token('surface-raised'))))).toBeGreaterThanOrEqual(4)
         })
     }
 
@@ -792,6 +798,26 @@ describe('The `none` design', () => {
             expect(marked()).toMatchObject({ ring: true })
         }
         await userEvent.keyboard('{Escape}')
+    })
+
+    it('a reply being written in wears the accent’s ring in `none`, and keeps its neutral edge in `lines`', async () => {
+        const { workspace } = await open()
+        // The field as the composer draws it while it holds the caret.
+        const holder = document.createElement('div')
+        holder.setAttribute('data-borderless-probe', '')
+        holder.innerHTML = '<div class="ezco-mde-comment-reply"><div class="ezco-mde-comment-reply-field is-composing"><input></div></div>'
+        document.body.append(holder)
+        const field = holder.querySelector<HTMLElement>('.ezco-mde-comment-reply-field')!
+        holder.querySelector('input')!.focus()
+        const edge = () => ({ colour: getComputedStyle(field).borderTopColor, ring: getComputedStyle(field).boxShadow })
+        const accent = colour(token('accent'))
+        const isAccent = (value: string) => { const c = parse(value); return Math.abs(c.r - accent.r) < 2 && Math.abs(c.g - accent.g) < 2 && Math.abs(c.b - accent.b) < 2 && c.a === 1 }
+        await waitFor(() => { try { parse(edge().colour); return true } catch { return false } }, 3000)
+        expect(isAccent(edge().colour)).toBe(false)
+        expect(edge().ring).toBe('none')
+        await design(workspace, 'none')
+        await waitFor(() => { try { return isAccent(edge().colour) } catch { return false } }, 3000)
+        expect(edge().ring).not.toBe('none')
     })
 
     // --------------------------------------------------------------------------
