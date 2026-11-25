@@ -657,4 +657,94 @@ The attack's findings (`m11-d-attack-findings.md`), each answered.
 
 ## As built
 
-(Filled as it lands.)
+Built as designed above; what differs or was found on the way is said
+here.
+
+**Where things are.**
+
+| what | where |
+|---|---|
+| `EditorHost`, `overHost`, the mix refused, the host's line and word | `markdown-editor/src/lib/editor/host.ts`; the menu's foot in `ui/app-menu.ts`, the row in `extensions/settings-page.ts` |
+| `chooseHost`, the choice's store | `icanhaz-sdk/src/choose.ts`, `choice.ts` |
+| a daemon as a host (grants per function, the guard on the files) | `icanhaz-sdk/src/daemon-host.ts` |
+| the page's route, the relay's transport, the platform's host, the no-host screen | `icanhaz-sdk/src/page.ts`, `relay.ts`, `platform.ts`, `screen.ts` |
+| eznote's application, probe, grants and pipe | `eznote/src-tauri/src/icanhaz.rs` (plugin `icanhaz`), `eznote/src/lib/icanhaz.ts` |
+| the choice at start | `eznote/src/App.tsx`; the demo's `markdown-editor/src/App.tsx` |
+| the gate | `src/scripts/check-icanhaz-sdk.sh` |
+
+**Both shells connect, seen with the real tray.** eznote: the tray asks
+to register "eznote" with the key the waiting window shows, then for the
+glance, the notes' folder (`/eznote`), a terminal when the note's block
+is drawn and the model at the first prose action; its Grants tab lists
+them under `eznote`, `editor`, "until revoked", and Hosts lists the
+application. The demo: `?host=icanhaz`, the press, the address under
+Hosts ("requested access"), approved, the files' question, then the
+model's with "tokens so far is below 200000" on its card. Pictures:
+`shots-11/D-tray-*`, `D-both-*`, `D-demo-tray-*`, `D-demo-page-*`.
+
+**The terminal half is built.** eznote's and the demo's terminal blocks
+run on the daemon's `terminal` capability under an icanhaz host (the
+demo's only when turned on in its menu, and jailed). A terminal's
+history (item C, `terminal-history.ts`) needs nothing of its own: the
+record is a file of the notes, so on this host it is written and read
+through the daemon (`.terminal/<id>.log` under the root; a test with a
+real daemon holds it). The icanhaz terminal says no working directory,
+so a restored block starts in the daemon's home.
+
+**Measured** (this VM, debug builds, `eznote --verbose`, which prints
+the line):
+
+| | this computer (Tauri) | icanhaz on this computer |
+|---|---|---|
+| the probe, no daemon | 1 to 15 ms (the first start 10 to 15) | |
+| the probe, a daemon there | | 0 to 4 ms; 29 ms once at a tray |
+| the vault of 300 notes opened | 258 to 419 ms | 1.8 to 2.9 s |
+| the vault of 2,000 notes opened | 2.1 to 2.6 s | 10.5 to 13.5 s |
+
+The probe does not hold the first paint: without a daemon it is one
+`stat`. The files through the daemon cost five to nine times Tauri's:
+about 6 ms a note against about 1 ms, each read being three calls, each
+a trip through Tauri's IPC and the socket, one after another. **The
+number that fails it**: holding a start to three seconds, a vault past
+about 300 notes fails on icanhaz (2.9 s at 300; over ten seconds at
+2,000), where Tauri holds to about 2,000. Not mended here; what would
+mend it is one call that reads a file whole (a daemon change), or the
+vault's first read in parallel (the socket carries many streams). The
+first meeting's waits on the tray's person are beside this.
+
+**What differs from the design.**
+
+- **The demo on a daemon runs without sharing.** With sharing on (the
+  demo's default) and the daemon killed under the page, a typed sentence
+  was reported saved and the host heard no failed call: the share's path
+  does not surface a failed write. That is the editor's to mend
+  (`SESSION.md`); until then the page on a daemon is the plain one.
+- **The demo's stand-in shell** (item C) is this browser's host's
+  terminal, not an option beside the host: given beside it, the editor
+  refused the mix and the page did not open, which is the rule working.
+- **A session ended by a revocation reads as a shell's exit** in the
+  block (the daemon ends the output; the client is not told why). The
+  next block finds the grant refused and says so.
+- **The fourth meaning of `not-authorized`** and a wire-version
+  mismatch are not told apart (the table says so).
+- **`unsavedGuard`** is wired in both shells; its dialog was not driven
+  in a test or a picture.
+- **eznote's bytes to the daemon travel as JSON arrays** through Tauri's
+  IPC (a raw request body would spare large saves the encoding; a TODO).
+
+**Not built** (design only): the remote case (iroh for either shell);
+language servers through `process`; link previews turned off under a
+remote host; Windows (no Unix socket: the platform's host); a `cwd` for
+terminals and a files' grant over a named directory (`next.md`).
+
+**Tests.** `check-icanhaz-sdk.sh` runs: the SDK over fakes (the
+chooser's cases, the relay, the page route's words: 23), the SDK
+against a real `icanhazd` (9: no daemon three ways, consent given, a
+terminal's history, denied, a page not known, revoked, killed), eznote's
+link against a real `icanhazd` (10: the probe's three ends, registration
+and grants held, declined, a name held by another key, another daemon at
+the socket, the pipe's filter), the editor's host file (10), and the
+grep. The page route's cases run in Node with the `Origin` put on the
+socket by hand; the strict host list with no prompt is the tray's, held
+here by seeding `icanhazd`'s list. What only the real tray shows (its
+prompts, its Hosts tab) is in the pictures, not in a test.

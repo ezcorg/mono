@@ -3555,4 +3555,9 @@ Store busy (`store-busy`), found while fixing:
 - A terminal the daemon starts under the tray shows its prompt's escapes
   as text (`\[\][\[\]root@nixos:~]#\[\]`): the shell it starts does
   not read the prompt as the login shell would.
+- Opening a vault through the daemon costs about 6 ms a note against
+  Tauri's 1 (three calls a read, sequential, each through eznote's IPC
+  and the socket): 2,000 notes take over ten seconds. One call that
+  reads a file whole, or the vault's first walk in parallel, would mend
+  it.
 

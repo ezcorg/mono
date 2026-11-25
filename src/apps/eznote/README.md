@@ -220,6 +220,13 @@ that function and says so; the window stays so until "Choose the host
 again" (which reloads it, and offers a note's unsaved text to the
 clipboard first). Nothing is taken from the other host meanwhile.
 
+Opening the vault through the daemon is slower than through Tauri (a
+read is three calls, each through the IPC and the socket): measured here
+in a debug build, 300 notes open in two to three seconds against a third
+of one, 2,000 in ten to thirteen against two and a half. `eznote
+--verbose` prints which host a window is on, how long the probe took and
+how long its vault took to open.
+
 Which host a window is on is the last line but one of its menu ("Host:
 icanhaz on this computer"), with the ways to change it under it, and a
 row under Settings, Advanced. A window on a folder named on the command
