@@ -3851,17 +3851,3 @@ Store busy (`store-busy`), found while fixing:
   "+" beside "comments" stands 8px over its row. On the chosen row of a
   code window's list the file's icon is not drawn. (All in both designs,
   none of them B's.)
-
-- (fix 5) `check-icanhaz.sh` failed once in
-  `a_real_daemon_answers_configuration_only_to_sessions_and_grants`: a
-  local program's first call was reset, i.e. the daemon took this
-  user's own loopback socket for a stranger's. Not reproduced. The
-  lookup now counts a row the table shows twice as one socket; whether
-  that was the cause is not known.
-- (fix 5) Firefox 155's QUIC socket is bound and not connected, so on
-  Linux its pages get no WebTransport from the daemon (they use the
-  WebSocket).
-- (fix 5) The tray's "remember this site" box is also off for an
-  application's and a local program's prompts, where it never did
-  anything; the line beside it speaks of pages.
-
