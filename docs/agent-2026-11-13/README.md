@@ -475,9 +475,43 @@ no bearer pairing accepted anywhere. Its findings:
 | 2 | the consent page of `ICANHAZ_CONSENT=surface` was a second loopback listener that asked nobody who was there: any account could approve this user's prompts | `de7d9ea3`: the same owner question at its accept |
 | 3 | the lookup ran on the accept loop (352 ms a connection with 60,000 sockets held by anyone) | `044f675e`: in each connection's own task, off the loop |
 | 4 | the Mac's residue said less than is true | the sentence added (`53302d71`) |
-| 5 | the tray offers "remember" where no key was proved (it then does nothing) | **in E's second round** (it runs through the consent's decision, the pending request and the tray's page) |
+| 5 | the tray offers "remember" where no key was proved (it then does nothing) | second round, `cc5e610a`: the pending request says whether an approval could be kept; the tray's box is greyed with its reason, the `surface` page drops "Approve & remember", and the broker drops a "remember" sent anyway (`E5-remember-{key,nokey}-{before,after}.png`, the real tray) |
 | 6 | the tests of another account pass silently without root | `3ddc38e9`: the gate prints the count |
 | 7, 8 | the second reading untested; `tcp6` unreadable read as "no IPv6"; two first requests each made a key; a proof made on a transport with no origin; `Pairings::load` unlinked a path unread | `56a55ff8`, `2a79dfb6`, `bc221a09`, `2eed4e54` |
+
+**The host's security review of E** (review 25, operator message m135,
+an Opus reviewer at `c4205d14`, ten findings;
+`/work/handoff/review-25.md`). Its verdict: on Linux the owner lookup
+and `admit` hold against another account's own sockets and the proof
+names what it should, "but both fixes stop at the socket". E's second
+round took them in the operator's order (1, 4, 5, 3, 2, then the
+lower five):
+
+| # | finding | went |
+|---|---|---|
+| 1 | **a loopback origin belongs to whoever holds its port**: another account that binds an approved `http://localhost:<port>` (the demo's own port while the dev server is down) serves the script the user's tab reloads into; that script uses the stored key, and remembered grants were issued with no prompt | `d5ad6f05`: for an origin on `localhost`, `127.0.0.0/8` or `[::1]`, at each request the daemon reads the listeners on that port; **no proof is taken and nothing is remembered unless every listener on the port is this user's** (no listener counts as not this user's); at the pairing's one door. A test as another account failed first. **What remains**: a prompt still carries the origin's name whoever serves the port; a script another account served counts again once this user's server is back; a dev server published from a container (root's listener) is never remembered |
+| 4 | WebTransport refused only after the session was accepted, so a page never fell back to the WebSocket (the note's claim was false), and another account could force the refusal | `85f2b1c4`: the decision is made on the request and answered 403; the client makes a first call and falls back; only sockets that could send as the peer count. Firefox 155's QUIC socket is bound, not connected: its pages get no WebTransport from the daemon on Linux and fall back to the WebSocket (seen); Chromium 153 is served |
+| 5 | the root-only tests passed when skipped and the gate only printed a line | `85f2b1c4`: **the gate fails on a skip** unless `ICANHAZ_ALLOW_ROOT_SKIP=1` (CI's jobs, which are not root, set it: the tests of another account do not run in CI); refusals assert their kind; this user's side is checked under the same harness; a non-root test of the accept's wiring |
+| 3 | unbounded connections, each costing table scans | `85f2b1c4`, `0c6b9671`: a 10 s deadline on the handshake, 1,024 connections a listener, 8 lookups at once, strangers 8 streams, rows deduplicated by inode. **Not done**: `sock_diag` (the exact lookup), a cap per peer address; no test holds the caps |
+| 2 | **the page never authenticates the daemon** (a squatter on the port while the tray is down is taken for a new daemon) | **unfinished in the web client; built in the SDK**. Pages on the SDK (the demo) pin the first identity and prove it by a certificate over a fresh nonce (D's HF10). That check does not move into the web client as it is (it certifies a grant, so it comes after the first request; `certify` refuses a clause on a terminal; each check leaves a persisted grant). What fits every page is a new call, `broker.attest(nonce)`, signed under its own domain and checked before anything is sent: a new function in the broker's WIT, vendored into every guest, so by the operator's rule it is **designed in `loopback.md` and `next.md` and not landed** (question 47) |
+| 6 | one origin could fill the table of used proofs | `d5ad6f05`: 64 an origin, of 4,096 |
+| 7 | the consent page had no `Host` check (DNS rebinding), took a missing `Origin`, allocated unbounded | `b7e8479a` |
+| 8 | proofs dated in the future lived 60 s | `d5ad6f05`: from 30 s old to 2 s ahead |
+| 9 | a stranger's `hello` told which application names are registered | `ee602a55`: answered alike for every name |
+| 10 | bearer secrets left by the migration | `d5ad6f05`: the legacy file removed whenever it is a JSON object; the row's delete tried three times, then the daemon does not start |
+
+Gates after the round, as root, on the builder's tip: `check-icanhaz.sh`
+lib 52 + 27 + 187 + 30 + 250, daemon suites 21 + 18 + 5 + 3 + 3,
+`ROOT_TESTS: 7 ran as another account, 0 skipped for want of root`;
+`check-tray.sh`; `check-witmproxy.sh` 574 (581 with `remote`) and 12;
+the web client's `wrpc.browser.test.ts` 8 of 8 in Chromium. Findings
+1, 6, 8, 10 share one commit and 3, 4, 5 another (each group edits the
+same functions). One earlier gate run failed once in
+`a_real_daemon_answers_configuration_only_to_sessions_and_grants` (this
+user's own call reset) and not in eight runs since: not explained.
+Nothing changed on the wire's functions or types; seen from outside: a
+refused WebTransport session is a 403; a stranger's `hello` succeeds
+for unknown names; the consent page requires `Host` and `Origin`.
 
 **The residue, in plain words.** (1) A process of this user's is this
 user whatever origin it says (it can also read the daemon's store). So
@@ -2732,6 +2766,12 @@ were not corrected: those readings stand.)
     Windows the loopback listener keeps its old rule for other local
     accounts. Should the Mac's lookup (`pcblist_n`) be built before
     anyone runs the browser route on a shared Mac?
+47. **A page that is not built on the SDK cannot check that what
+    answers on the daemon's port is the daemon** (review 25's finding
+    2). The SDK's pages do (a pinned identity proved by a certificate
+    over a fresh nonce). The check that fits every page is a new call
+    in the broker's interface, `attest(nonce)`, which every guest
+    vendors: designed in `loopback.md`, not built. Add it?
 
 Mission 10's (not corrected by the maintainer: the readings stand).
 (Question 33, the panes branch, is answered: not taken.)
