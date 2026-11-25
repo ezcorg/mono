@@ -146,8 +146,11 @@ const linesDesign: Record<string, string> = {
  * overlay is the lightest surface and the shadow only anchors it.
  */
 const flatLight: Record<string, string> = {
-    '--ezco-mde-flat-sunken': '#f2f2f5',
-    '--ezco-mde-flat-raised': 'var(--ezco-mde-code-bg)',
+    // (Both 6.3 L* under the note's white: 4.4 and 4.9 read as timid on
+    // a washed panel, the first reader's word. One tint for the chrome
+    // and for a card, which never meet.)
+    '--ezco-mde-flat-sunken': '#ececef',
+    '--ezco-mde-flat-raised': '#ececee',
     '--ezco-mde-flat-overlay': '#ffffff',
     // The shown tab in its bar: the note's own white. One pointed at:
     // the field's fill.
@@ -155,11 +158,11 @@ const flatLight: Record<string, string> = {
     '--ezco-mde-flat-tab-hover': 'rgba(0, 0, 0, 0.055)',
     // Ink over whatever the field stands on, so it steps from a bar as
     // it does from the note or a card.
-    '--ezco-mde-flat-fill': 'rgba(0, 0, 0, 0.055)',
+    '--ezco-mde-flat-fill': 'rgba(0, 0, 0, 0.075)',
     '--ezco-mde-flat-elevation': '0 14px 36px rgba(0, 0, 0, 0.16), 0 3px 10px rgba(0, 0, 0, 0.10), 0 0 3px rgba(0, 0, 0, 0.10)',
 }
 const flatDark: Record<string, string> = {
-    '--ezco-mde-flat-sunken': '#141415',
+    '--ezco-mde-flat-sunken': '#101011',
     // (Not the code tint, `#2c2c2c`, as in light: at 6.7 L* over the
     // ground a code window was "about one step from the ground and hard
     // to see on an ordinary display" (the operator, m130). 9 L* now, and

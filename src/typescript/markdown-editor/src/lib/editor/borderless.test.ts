@@ -521,12 +521,15 @@ describe('The `none` design', () => {
     // The steps: adjacent surfaces are told apart, and text stays legible
     // --------------------------------------------------------------------------
 
-    // The floors (docs/borderless.md, "The steps"): CIELAB lightness between
-    // two surfaces that meet, 3.0 in light and 4.0 in dark (dark steps are
-    // crushed on ordinary panels).
-    const FLOOR = { light: 3.0, dark: 4.0 }
+    // The floors (docs/borderless.md, "The steps"), in CIELAB lightness,
+    // the same in both themes since the first reader found 4.4 to 4.9
+    // "timid": 6.0 between the note and anything that stands against it
+    // (a bar, a side panel, a card, a code window, a field, a menu in
+    // dark), 4.0 between two things inside the chrome (a hovered row or a
+    // field on its bar, card or menu; a tab pointed at).
+    const FLOOR = { note: 6.0, within: 4.0 }
     for (const theme of themes) {
-        it(`keeps the surfaces that meet at least ${FLOOR[theme]} L* apart, and text on each legible (${theme})`, async () => {
+        it(`keeps what stands against the note ${FLOOR.note} L* from it and the chrome’s own steps ${FLOOR.within} apart, text on each legible (${theme})`, async () => {
             const { workspace } = await open()
             setTheme(theme)
             await design(workspace, 'none')
@@ -561,7 +564,9 @@ describe('The `none` design', () => {
                 pairs['a menu over a bar'] = [overlay, sunken]
             }
             const steps = Object.fromEntries(Object.entries(pairs).map(([name, [a, b]]) => [name, Math.round(Math.abs(lightness(a) - lightness(b)) * 10) / 10]))
-            const close = Object.entries(steps).filter(([, step]) => step < FLOOR[theme])
+            // A pair with the note in it takes the note's floor.
+            const floorOf = (name: string) => (pairs[name].includes(ground) ? FLOOR.note : FLOOR.within)
+            const close = Object.entries(steps).filter(([name, step]) => step < floorOf(name))
             expect(close, JSON.stringify(steps, null, 1)).toEqual([])
 
             // Light: the overlay's shadow is there, and dark enough to be
@@ -590,7 +595,7 @@ describe('The `none` design', () => {
             // row and from the panel it is in, by more than a step.
             expect(Math.abs(lightness(accent) - lightness(hover(sunken)))).toBeGreaterThan(10)
             expect(Math.abs(lightness(accent) - lightness(sunken))).toBeGreaterThan(10)
-            expect(Math.abs(lightness(hover(sunken)) - lightness(sunken))).toBeGreaterThanOrEqual(FLOOR[theme])
+            expect(Math.abs(lightness(hover(sunken)) - lightness(sunken))).toBeGreaterThanOrEqual(FLOOR.within)
         })
     }
 
