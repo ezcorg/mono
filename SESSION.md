@@ -3627,3 +3627,30 @@ Store busy (`store-busy`), found while fixing:
   window; they check the asking webview now. The fs plugin's scope is
   the other half (not looked at here): whether a link out of the vault
   is refused by the scope itself was not tried in the running app.
+
+## Mission 11, A's fix round (found on the way)
+
+- WebKit has no CSS `overflow-anchor`, so ProseMirror stands in for
+  scroll anchoring there on every change that asks for no scroll
+  (`storeScrollPos`, `resetScrollPos`), with no exception for a scroller
+  at its top. `SteadyTop` covers the top. Anything else that changes a
+  note above what is in view (a peer's edit, a block's card growing) is
+  anchored in eznote by the view's stand-in and in Chromium by the
+  engine: the two may differ in which element they hold on to.
+- The real eznote window's opening scroll (noted above under "Mission
+  11, A") is fixed by that; the block menu's two icon families and the
+  outline's bold H1 are gone too.
+- A menu's nested list is kept inside the viewport. The demo's "window"
+  is a drawing inside the page, 20px in from the viewport's edge, so at
+  700px a list flipped to the left stands past the drawing's edge
+  (`A3-selection-h1-light-700`); in eznote the viewport is the window.
+  Not changed.
+- The editor's `pnpm typecheck` also checks `../icanhaz-sdk`, which
+  reads the editor's types from its `dist`: after a rebase it reports
+  `EditorHost`, `HostAction` and `HostState` missing until `pnpm build`
+  has been run in the editor.
+- The table's icons in the block menu (a row or a column with an arrow)
+  are small drawings in the 16px box: clear side by side, slight alone.
+- With "Text" marked in a paragraph's heading fold and a fold opening on
+  its marked row, the first level is one ↓ from where the fold opens
+  (the list goes round), not the row it opens on.
