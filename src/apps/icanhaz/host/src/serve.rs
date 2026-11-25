@@ -764,11 +764,6 @@ impl std::fmt::Display for Refusal {
 ///    which gets the application handshake (`anonymous_may_call`) where
 ///    the transport has one.
 pub fn admit(arrival: Arrival) -> Result<Locality, Refusal> {
-    let Arrival {
-        via,
-        origin,
-        browsers,
-    } = arrival;
     /// Whose the peer is, by what its listener can know.
     enum Peer {
         /// On the daemon's `0600` socket, from its own uid.
@@ -777,6 +772,11 @@ pub fn admit(arrival: Arrival) -> Result<Locality, Refusal> {
         Local,
         Stranger,
     }
+    let Arrival {
+        via,
+        origin,
+        browsers,
+    } = arrival;
     let peer = match via {
         Via::Unix { same_uid: true } => Peer::OnTheSocket,
         Via::Unix { same_uid: false } => Peer::Stranger,

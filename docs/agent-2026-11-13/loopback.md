@@ -1,7 +1,7 @@
 # `loopback`: who is on the daemon's loopback listener (mission 11, item E)
 
-Status: design (2026-11-25), written before the code. "As built" at the
-end is filled in as each part lands.
+Status: built (2026-11-25). The design was written and committed before
+the code; "As built" at the end says what the code is and what was seen.
 
 ## Problem
 
@@ -108,8 +108,12 @@ would cover native callers only and needs every client to find the
 file. The fix for macOS is the same lookup through `pcblist_n`.
 (3) **Something this user runs that forwards into loopback** (`ssh -L`,
 a container's port proxy run by this user) makes whoever is behind it
-this user. Before, that caller needed no forwarder. (4) On Linux a
-daemon without `/proc` serves no loopback TCP peer but as a stranger.
+this user. Before, that caller needed no forwarder. The same goes for
+a socket this user's process made and handed to another's, and for a
+set-uid program that makes its socket as this user (for a daemon run as
+root: any set-uid-root program another account can point at the port).
+(4) On Linux a daemon without `/proc` serves no loopback TCP peer but
+as a stranger.
 
 *On the wire:* nothing new is sent or expected. What changes is who is
 answered: on Linux another account's socket is closed (with an
@@ -193,13 +197,12 @@ only `icanhaz-web` (`wrpc.ts`) presents or stores a pairing;
 witmproxy, the command line and the Rust client pass `none`; the tray
 lists and forgets pairings in-process (by origin, as before).
 
-**What lands in this mission, and what does not.** The daemon's half,
-whole. In the web client: it stops presenting and storing the bearer
-secret and deletes the one it holds; whether it also makes the key
-and the proof in these hours is said in "As built". Until it does, a
-page's approval is **not remembered**: every grant of a page is asked
-at the tray (what the review of `sdk.md` asked of the browser route
-anyway), and "remember" in a page's prompt does nothing.
+**What lands in this mission.** Both halves: the daemon's, and the web
+client's (`wrpc.ts`: a key per daemon identity, a proof a request, the
+old secret deleted on sight). A page served by an older copy of the web
+client presents the old secret or nothing: its approval is **not
+remembered**, whatever the person chose at the prompt, and every grant
+is asked at the tray.
 
 **One entry.** `Pairings::proved` is the only place a string offered
 as a pairing becomes "this request is from the key that was paired":
@@ -229,3 +232,77 @@ reply carries anything that works as a pairing.
   presented again under the page's origin must reach the consent
   surface.
 - A property test each, as above.
+
+## As built
+
+**(a)** `host/src/peer_owner.rs` reads the owner of a loopback peer's
+socket (`peer_owner`); `serve::admit` is the one decision, asked by the
+WebSocket accept (TCP and Unix) and the WebTransport accept;
+`serve::caller_context` builds what each invocation carries from its
+answer. A stranger is `Locality::Remote`, so the mux's existing filter
+(`anonymous_may_call`) gives it the handshake only: no handler changed.
+WebTransport sessions no longer migrate (`allow_migration(false)`): a
+session is judged by the socket it started from.
+
+**(b)** `broker.rs`: `pairing_proof` (the bytes), `Pairings::proved`
+(the one door), pairings keyed by the page's public key in a new store
+row (`broker/pairing-keys`). The old row (`broker/pairings`) and the
+legacy file are deleted at start: an older daemon started on the same
+home finds neither its secrets nor a public key it would read as one.
+A daemon with no store keeps pairings in memory only. `wrpc.ts`:
+`pairingProof`.
+
+**Seen.**
+
+- By hand, before any code (`tmp/peeruid.py`, `tmp/fsuid.py`): the
+  facts under "What is real".
+- The two daemon tests for (a) failed first ("another account
+  registered an application", "another account was granted as the
+  page") and pass. The Unix-socket test (`setpriv`, the real command
+  line as uid 65534) now expects a stranger, on the socket and on the
+  TCP port. A WebTransport test (the `wtransport` client, the
+  certificate pinned by hash): this user's socket served, another
+  account's refused.
+- The test for (b) failed first ("a secret an older daemon stored
+  skipped consent") and passes. In Chromium 153 against a real daemon
+  (`wrpc.browser.test.ts`): an approval asked with the page's proof
+  comes back `paired`, the same proof said again does not.
+- The properties: `no_caller_without_this_users_proof_is_local` (5,000
+  callers against the old rule) and
+  `no_grant_without_consent_but_by_a_good_proof_of_a_remembered_key`
+  (300 runs of a two-daemon model, agreeing at every step).
+
+**Mutations** (the product code broken once each, the tests that then
+fail; `tmp/mutate.sh` in the builder's worktree). "daemon" is the suite
+against a real `icanhazd`, where the other account is tried.
+
+| Broken | Failing tests |
+| --- | --- |
+| `admit` takes another account's loopback socket for local | the property, the table; daemon: `register`, the forged origin, the command line as uid 65534, WebTransport |
+| `admit` takes another uid on the Unix socket for local | the property, the table; daemon: the command line as uid 65534 |
+| the TCP accept does not ask the kernel | daemon: `register`, the forged origin, the command line (no unit test: it is the wiring) |
+| a row with no inode, or not established, counts | `an_orphaned_row_is_nobodys`, `a_socket_this_process_made_is_this_users` (as root, a closed peer reads as root's) |
+| one socket of this user's on a UDP port is enough | `a_udp_port_shared_with_another_account_is_not_this_users` |
+| a UDP peer is not looked up | daemon: WebTransport; `a_socket_this_process_made_is_this_users` |
+| a proof is taken twice | the rule case by case, the model |
+| a proof of any age is taken | the rule case by case, the model, the clock set back |
+| a key rides at any origin | the rule case by case, the model, `a_pairing_is_one_keys_at_one_origin_for_one_capability` |
+| the signature does not name the daemon | the rule case by case, the model |
+| the signature does not name the origin | the model only, when first tried; the case test now tries it too |
+| the older daemon's file of secrets is left in place | `a_pairing_heard_on_the_port_buys_no_grant`, the store test |
+| (web) the page leaves its origin out of what it signs | the browser test: "expected undefined to be 'paired'" |
+
+**Not seen, not done.**
+
+- No browser was driven over WebTransport (nothing in the repository
+  does): Chromium's own QUIC socket is assumed to be bound like any
+  other UDP socket.
+- macOS and Windows: nothing built, nothing run. The lookup returns
+  `Unattributable` there and the listener is as it was.
+- A real second account's *process* was used only through `setpriv` and
+  the command line; the forged origin and `register` were tried from a
+  thread with another fsuid, which the kernel records the same way.
+- The tray's prompt still offers "remember" to a page that proved no
+  key (`next.md`).
+- The signed challenge, and binding a proof to the want: designed
+  above, not built.
