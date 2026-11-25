@@ -497,7 +497,10 @@ taken back on a word, and the first two are questions 41 and 42):
    this session is not recorded". Every write first compares the
    record on disk with the last one this view read or wrote, so two
    windows on one vault no longer overwrite each other in turn either:
-   the later one stays unrecorded and says so.
+   the later one stays unrecorded and says so. Within one page, when
+   the writer has closed (so its record is settled), the view that
+   outlives it **records on**: its record becomes the newer record, a
+   rule, then its own session from its start (the second round).
 7. **A renamed or moved note**: nothing changes (the link is a vault
    path). **A copy** shows the original's record and takes one of its
    own at its first output (told by the header's `note`).
@@ -560,17 +563,20 @@ or 256 KB.
 - **Two windows on one vault**: the first to write keeps the record;
   the other's session is not recorded, and says so. (A TODO: reload
   the newer record above the running session.)
-- **A terminal already running when the setting is turned on** stays
-  unrecorded until its note is reopened, if a record it never read
-  exists.
+- **A terminal already running when the setting is turned on** records
+  on from the record it never read (that record, a rule, its own
+  session); its screen is not redrawn, so the earlier history shows
+  when the note is reopened (the status line says so).
 - **A shell that was in `/srv`, `/tmp` or another volume** restarts in
   the note's folder (eznote takes a recorded directory only inside the
   vault or the home). The directory is the login shell's: a nested
   shell, `ssh` or `tmux` is not seen.
-- **A note copied outside the editor whose original is then renamed**
-  before either is opened: the copy is taken for the rename and writes
-  the record; they part at the original's next write, and the copy's
-  first session stays in the original's history.
+- **Two notes that name one record** (a copy made outside the editor,
+  whichever was renamed since): neither writes the shared record; each
+  takes its own at its first write (the shared past, then its own
+  session), and the shared one goes once neither names it. Telling a
+  rename from a copy walks the vault's Markdown files (5,000 at most)
+  when the note a record names is gone.
 - **Opening a note with a bare ```` ```terminal ```` fence and letting
   it print edits and saves the note** (the link word): a git diff from
   reading a note.
@@ -654,12 +660,25 @@ its view with no `update`, so a shell from one note kept running in
 another note's identical fence (`5d65eec1`); after Ctrl+L the terminal
 forgot which scrollback rows were the record's (`e9573127`); a terminal
 taken down the moment it was drawn threw from xterm's own timer
-(`95a189a7`). **Not closed**: H7's third case (a copy made outside the
-editor whose original is then renamed: above); the views' owner table
-is keyed by path alone across the vaults of one page (two vaults
-holding copies of one note share an owner: SESSION.md); no test runs
-two live peers, two real eznote windows, or a real symlinked
-`.terminal` in the running app. **The default is still on** after
+(`95a189a7`). **A short second round closed what the first left** (the operator's
+m134: every fix round to be done): H7's third case (`5b1d2499`: two
+notes that name one record each take their own); the owner table keyed
+by vault as well as path (`f3196b46`); a view recording on from the
+newer record it could not show, and a terminal running when the
+setting is turned on (`6b560a2f`); and, run once in the real app
+(`docs/agent-2026-11-13/shots-11/C-eznote-edges.sh`): two windows on
+one vault (the record keeps window one's later output, window two says
+it is not recorded: `C-eznote-two-windows-after.png`), `.terminal` as a
+link out of the vault (nothing written through it, the window says so),
+a record that is a link to a note (the note untouched). That run found
+two more: the file written beside the record was left behind after
+each refused move (`85082db8`), and **`eznote --new-window` handed to a
+running eznote opened no window** (the single-instance callback read
+GTK's decoration layout on the bus thread and panicked: `64b0ecc7`
+asks on the main thread). **Still not closed**: a second *window* (or
+device) never joins the other's record (that writer may still be
+writing; joining at each write would copy each session into the
+other's); no test runs two live peers. **The default is still on** after
 these fixes (the host's verdict was "not yet"; its findings 2 and 3
 are fixed): question 42 puts it to him.
 
