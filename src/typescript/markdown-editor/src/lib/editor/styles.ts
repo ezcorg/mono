@@ -3733,12 +3733,15 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-context-menu-item[role="menuitemradio"][aria-checked="true"] > .ezco-mde-context-menu-check': {
         opacity: 1,
     },
-    // In a row that also shows its key (a heading's level, mission 11's
-    // A3) the check stands right after the label and the key keeps the
-    // row's end: two parts pushed to the end each took half the room,
-    // and the check hung in the row's middle.
-    '.ezco-mde-context-menu-item:has(> .ezco-mde-context-menu-shortcut) > .ezco-mde-context-menu-check': {
-        'margin-left': '6px',
+    // One column for the check in every menu (mission 11, A fix 7): the
+    // end of the row's own room, which is the row's end where it shows
+    // no key and right before the key where it does. The key then
+    // follows it at a fixed 12px (pushed to the end too, each took half
+    // the spare room and the check hung in the row's middle; put right
+    // after the label, it stood at a different place in every row).
+    '.ezco-mde-context-menu-check + .ezco-mde-context-menu-shortcut': {
+        'margin-left': 0,
+        'padding-left': '12px',
     },
     // A setting's state at its item's end: a switch, filled with the accent
     // when the setting is on. On the focused row (the accent) the track is

@@ -178,7 +178,12 @@ export class ContextMenu {
      *  equivalent) so the focused item is actually in the DOM by the
      *  time `.focus()` runs. */
     focus(): void {
-        const first = this.firstEnabledIndex()
+        // The one in force of a set of choices, where the menu is one (a
+        // fold's kinds: a heading's level, a list's kind): the highlight
+        // and the check on one row, not on two (mission 11, A fix 7; the
+        // palette's kinds open so too).
+        const current = this.items.findIndex((item) => !('separator' in item) && item.selected === true && !item.disabled)
+        const first = current >= 0 ? current : this.firstEnabledIndex()
         if (first >= 0) {
             this.setFocus(first)
         } else {

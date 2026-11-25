@@ -864,10 +864,15 @@ describe('Selection menu', () => {
                 expect(current.getAttribute('role')).toBe('menuitemradio')
                 expect(getComputedStyle(current.querySelector('.ezco-mde-context-menu-check')!).opacity).toBe('1')
                 expect(getComputedStyle(menuItem('Heading 2', submenu()!)!.querySelector('.ezco-mde-context-menu-check')!).opacity).toBe('0')
-                // The check right after the level's name, the key at the row's end.
+                // The check before the key, the key at the row's end; and
+                // one column for the check down the list (A fix 7: after
+                // the label, it stood at a different place in every row).
                 const [check, key] = [current.querySelector('.ezco-mde-context-menu-check')!.getBoundingClientRect(), current.querySelector('.ezco-mde-context-menu-shortcut')!.getBoundingClientRect()]
                 expect(check.right).toBeLessThan(key.left)
                 expect(current.getBoundingClientRect().right - key.right).toBeCloseTo(10, 0)
+                const columns = [...submenu()!.querySelectorAll('.ezco-mde-context-menu-check')].map((mark) => Math.round(mark.getBoundingClientRect().left))
+                expect(columns.length).toBe(7)
+                expect(new Set(columns).size).toBe(1)
                 expect(iconFaults([...submenu()!.querySelectorAll('.ezco-mde-context-menu-item')])).toEqual([])
             })
 
@@ -882,6 +887,19 @@ describe('Selection menu', () => {
                 await select(part.editor, part.container, at(part.editor, 'Part'), at(part.editor, 'Part') + 4)
                 await openMenu(part.container)
                 expect(levelRows(await unfold('Turn into heading')).map(([label, marked]) => [label, marked])).toEqual([...LEVELS.map((label) => [label, label === 'Heading 2']), ['Text', false]])
+            })
+
+            it('opened by the keys, the fold’s highlight is on the block’s own level: one row says "this one", not two', async () => {
+                const { editor, container } = await make('# Title\n\nA paragraph of the note.\n\n### Part')
+                await select(editor, container, at(editor, 'Part'), at(editor, 'Part') + 4)
+                await openMenu(container)
+                for (let i = 0; i < 30 && focused() !== 'Turn into heading'; i++) await userEvent.keyboard('{ArrowDown}')
+                await userEvent.keyboard('{ArrowRight}')
+                await waitFor(() => focused() === 'Heading 3', 2000)
+                expect(document.activeElement!.getAttribute('aria-checked')).toBe('true')
+                // ↑ and ↓ from there, as in any list.
+                await userEvent.keyboard('{ArrowUp}')
+                expect(focused()).toBe('Heading 2')
             })
 
             it('a level chosen in a heading re-levels it, its own changes nothing, and Text turns it back', async () => {
