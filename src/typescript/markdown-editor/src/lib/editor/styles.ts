@@ -103,6 +103,18 @@ const linesDesign: Record<string, string> = {
     '--ezco-mde-outline-step-outer': '0.75rem',
     '--ezco-mde-outline-step-inner': '0rem',
     '--ezco-mde-gap-section': '0px',
+    // The doodle's tools: a band under the sheet's rule and a chosen tool
+    // ringed; in `none` the band is a step deeper than the sheet and the
+    // chosen tool a fill alone. The empty tip pad's dashed edge is its
+    // placeholder; in `none` the pad is a small sheet on the band.
+    '--ezco-mde-surface-band': 'transparent',
+    '--ezco-mde-surface-chosen': 'var(--ezco-mde-context-menu-item-bg-hover)',
+    '--ezco-mde-chosen-ring': 'inset 0 0 0 1.5px color-mix(in srgb, var(--ezco-mde-fg) 42%, transparent)',
+    '--ezco-mde-line-placeholder': 'color-mix(in srgb, var(--ezco-mde-fg) 30%, transparent)',
+    // A small floating button over the note (the selection's "…"): a
+    // light shadow under its hairline; in `none` the shadow carries it.
+    '--ezco-mde-elevation-button': '0 1px 4px rgba(0, 0, 0, 0.12)',
+    '--ezco-mde-elevation-button-hover': '0 2px 6px rgba(0, 0, 0, 0.16)',
     // A tab at rest in a bar (the shown one is the note's ground): a
     // faint tint inside its hairline; in `none` the bar itself, a label
     // until pointed at.
@@ -177,6 +189,8 @@ const flatLight: Record<string, string> = {
     // the field's fill.
     '--ezco-mde-flat-tab': '#ffffff',
     '--ezco-mde-flat-tab-hover': 'rgba(0, 0, 0, 0.055)',
+    // A chosen tool on a band of tools: ink strong enough without a ring.
+    '--ezco-mde-flat-chosen': 'rgba(0, 0, 0, 0.14)',
     // Ink over whatever the field stands on, so it steps from a bar as
     // it does from the note or a card.
     '--ezco-mde-flat-fill': 'rgba(0, 0, 0, 0.075)',
@@ -196,6 +210,7 @@ const flatDark: Record<string, string> = {
     // (Fainter than a field's fill, which on this bar would come within
     // 2.4 L* of the shown tab.)
     '--ezco-mde-flat-tab-hover': 'rgba(255, 255, 255, 0.045)',
+    '--ezco-mde-flat-chosen': 'rgba(255, 255, 255, 0.2)',
     '--ezco-mde-flat-fill': 'rgba(255, 255, 255, 0.08)',
     '--ezco-mde-flat-elevation': '0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.4)',
 }
@@ -235,6 +250,12 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-outline-step-outer': '0rem',
     '--ezco-mde-outline-step-inner': '0.75rem',
     '--ezco-mde-gap-section': '16px',
+    '--ezco-mde-surface-band': 'var(--ezco-mde-flat-fill)',
+    '--ezco-mde-surface-chosen': 'var(--ezco-mde-flat-chosen)',
+    '--ezco-mde-chosen-ring': 'none',
+    '--ezco-mde-line-placeholder': 'transparent',
+    '--ezco-mde-elevation-button': '0 3px 10px rgba(0, 0, 0, 0.22), 0 0 3px rgba(0, 0, 0, 0.18)',
+    '--ezco-mde-elevation-button-hover': '0 4px 14px rgba(0, 0, 0, 0.26), 0 0 3px rgba(0, 0, 0, 0.2)',
     '--ezco-mde-surface-tab': 'transparent',
     '--ezco-mde-surface-tab-shown': 'var(--ezco-mde-flat-tab)',
     '--ezco-mde-surface-tab-hover': 'var(--ezco-mde-flat-tab-hover)',
@@ -349,6 +370,15 @@ function windowTabStrip(S: string, panel: string, gutter: boolean): Record<strin
         // label, not a name the fence is written with.
         [`${S} .cm-toolbar-input::placeholder`]: {
             color: 'var(--ezco-mde-toolbar-muted, var(--ezco-mde-context-menu-item-color-muted))',
+        },
+        // A tab holding the keyboard's focus wears the accent's ring. The
+        // strip drew a focused tab exactly as a pointed-at one (a fill,
+        // `outline: none`): nothing said where the keyboard was, and in
+        // `none` that fill is as strong as the shown tab's pill. In both
+        // designs (it was missing in both).
+        [`${S} .cm-toolbar-tab:focus-visible`]: {
+            outline: '2px solid var(--ezco-mde-accent)',
+            'outline-offset': '-2px',
         },
     }
 }
@@ -1732,7 +1762,7 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-doodle-tool': 'color-mix(in srgb, var(--ezco-mde-fg) 72%, transparent)',
         // A tool chosen (a width, a tip, the brush while its panel is
         // open) stands on the menus' row tint; one pointed at on less.
-        '--ezco-mde-doodle-chosen': 'var(--ezco-mde-context-menu-item-bg-hover)',
+        '--ezco-mde-doodle-chosen': 'var(--ezco-mde-surface-chosen)',
         '--ezco-mde-doodle-hover': 'color-mix(in srgb, var(--ezco-mde-context-menu-item-bg-hover) 55%, transparent)',
     },
     // The block indicator beside a doodle keeps its glyph and draws no
@@ -1795,6 +1825,10 @@ export const styleModule: StyleModule = new StyleModule({
         height: '36px',
         padding: '0 8px',
         'box-sizing': 'border-box',
+        // A band of controls under the sheet: clear under the sheet's
+        // rule in `lines`; in `none` a step deeper than the sheet, which
+        // is the paper.
+        background: 'var(--ezco-mde-surface-band)',
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
         'line-height': '20px',
@@ -1921,7 +1955,9 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-width[aria-checked="true"], .ezco-mde .ezco-mde-body .ezco-mde-doodle-tools .ezco-mde-doodle-brush-button[aria-expanded="true"]': {
         background: 'var(--ezco-mde-doodle-chosen)',
         color: 'var(--ezco-mde-fg)',
-        'box-shadow': 'inset 0 0 0 1.5px color-mix(in srgb, var(--ezco-mde-fg) 42%, transparent)',
+        // The chosen tool: a faint fill inside a ring; in `none` a fill
+        // strong enough alone.
+        'box-shadow': 'var(--ezco-mde-chosen-ring)',
     },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button:disabled': {
         opacity: '0.4',
@@ -1999,6 +2035,8 @@ export const styleModule: StyleModule = new StyleModule({
     // The brush's panel: under the tools, on request, in the same type and
     // the same boxes.
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-brush': {
+        // (The same band as the tools' row it opens under.)
+        background: 'var(--ezco-mde-surface-band)',
         display: 'flex',
         'flex-wrap': 'wrap',
         'align-items': 'center',
@@ -2070,7 +2108,7 @@ export const styleModule: StyleModule = new StyleModule({
         display: 'block',
         width: '44px',
         height: '44px',
-        background: 'var(--ezco-mde-bg)',
+        background: 'var(--ezco-mde-surface-sheet)',
         border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '6px',
         cursor: 'crosshair',
@@ -2083,7 +2121,7 @@ export const styleModule: StyleModule = new StyleModule({
     // be drawn in.
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pad[data-empty]': {
         'border-style': 'dashed',
-        'border-color': 'color-mix(in srgb, var(--ezco-mde-fg) 30%, transparent)',
+        'border-color': 'var(--ezco-mde-line-placeholder)',
     },
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-pad-hint': {
         display: 'none',
@@ -4097,7 +4135,7 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         border: '1px solid var(--ezco-mde-line-overlay)',
         'border-radius': '6px',
-        'box-shadow': '0 1px 4px rgba(0, 0, 0, 0.12)',
+        'box-shadow': 'var(--ezco-mde-elevation-button)',
         cursor: 'pointer',
         // Over a code block's pinned toolbar (401), under the comments (500):
         // a selection ending just above a block still gets its menu.
@@ -4110,7 +4148,7 @@ export const styleModule: StyleModule = new StyleModule({
         background: 'var(--ezco-mde-context-menu-bg-hover)',
         'border-color': 'var(--ezco-mde-line-overlay)',
         color: 'var(--ezco-mde-context-menu-color)',
-        'box-shadow': '0 2px 6px rgba(0, 0, 0, 0.16)',
+        'box-shadow': 'var(--ezco-mde-elevation-button-hover)',
     },
     // Clear, visible focus ring so the Tab landing point is obvious.
     '.ezco-mde-selection-menu-btn:focus, .ezco-mde-selection-menu-btn:focus-visible': {

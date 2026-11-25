@@ -40,8 +40,6 @@ export const KEPT = [
     { match: '.ezco-mde-comment-avatar, .ezco-mde-live-avatar, .ezco-mde-live-dot, .ezco-mde-comment-tag', reason: 'a status ring on a disc (unread, waiting, a draft): the glyph itself' },
     // ---- Controls whose line is the control.
     { match: '.ezco-mde-doodle-ink', reason: 'a colour swatch’s edge (a white ink must show) and the chosen swatch’s ring' },
-    { match: '.ezco-mde-doodle-width, .ezco-mde-doodle-brush-button, .ezco-mde-doodle-tip', reason: 'the chosen tool’s ring in the doodle’s row' },
-    { match: '.ezco-mde-doodle-pad', reason: 'the empty tip pad’s dashed edge says “draw here”' },
     { match: '.ezco-mde-switch, .ezco-mde-context-menu-switch, .ezco-mde-range', reason: 'a switch’s track and thumb, a slider’s thumb: the control' },
     { match: '.ezco-mde-comment-input, .ezco-mde-ai-ask, .ezco-mde-link-popover-input, .ezco-mde-files-rename, .ezco-mde-share-link, .ezco-mde-emoji-search, .ezco-mde-settings-field, .ezco-mde-doodle-name-field', kind: 'ring', reason: 'the field being written in: its ring' },
     { match: '.ezco-mde-comment-reply-field.is-composing:focus-within, .ezco-mde-share-link:focus, .ezco-mde-files-rename, .ezco-mde-comment-input:focus-within, .ezco-mde-ai-ask:focus', reason: 'the field being written in: its ring (drawn as its edge, in the ink or the accent)' },
