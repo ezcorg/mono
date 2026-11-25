@@ -182,7 +182,7 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
         (checking ??= (async () => {
             try {
                 if (await functions.alive(filesGrant)) return null
-                return new HostError('refused', `not saved: the files' grant for ${link.asker} is no longer good (revoked at the tray, or lapsed)`)
+                return new HostError('refused', `Not saved: the files' grant for ${link.asker} is no longer good (revoked at the tray, or lapsed)`)
             } catch (error) {
                 return asHostError(error, 'the files', link.asker)
             } finally {

@@ -221,7 +221,7 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
             // What happened to it, or how the editor came to be on it:
             // a sentence, which wraps inside the menu's width (styles).
             const word = hostWord(host)
-            if (word) rows.push({ type: 'note', text: word.charAt(0).toUpperCase() + word.slice(1), wrap: true })
+            if (word) rows.push({ type: 'note', text: word, wrap: true })
             for (const action of host.actions?.() ?? []) {
                 rows.push({
                     label: action.label,
