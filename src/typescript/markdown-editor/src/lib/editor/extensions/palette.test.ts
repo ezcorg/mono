@@ -340,6 +340,108 @@ describe('Backspace or Delete on an empty field', () => {
 // A share link in the field
 // ==============================================================================
 
+// ==============================================================================
+// Mission 11, A4: a command that folds its kinds
+// ==============================================================================
+//
+// The maintainer: "'Nested list to <x>' (and anything similar) should have
+// the same treatment as the heading conversion". Mission 10 folded those
+// rows in the selection menu; in the palette they were still five commands
+// in a row. One command now, which opens its kinds in the list's place.
+describe('A command that folds its kinds (mission 11, A4)', () => {
+    const NOTE = '* one\n  * two\n  * three\n* four\n'
+    async function nested() {
+        const made = await openVault({ 'list.md': NOTE }, { path: 'list.md', identity: 'theo', settings: { instance: 'palette-fold' }, until: (editor) => editor.getText().includes('three') })
+        await frames(1)
+        let two = -1
+        made.editor.state.doc.descendants((node, pos) => {
+            if (two < 0 && node.isText && node.text === 'two') two = pos
+        })
+        made.editor.chain().focus().setTextSelection(two + 1).run()
+        await waitFor(() => made.editor.view.hasFocus(), 2000)
+        return made
+    }
+    /** The Commands, filtered to `name`. */
+    async function commands(c: HTMLElement, name: string) {
+        await userEvent.keyboard(mod('p'))
+        await waitFor(() => document.activeElement === input(c), 2000)
+        await userEvent.keyboard(`>${name}`)
+        await waitFor(() => labels(c).includes('Turn nested list into…'), 3000)
+    }
+    const mark = (r: HTMLElement | undefined) => r?.querySelector('.cm-search-result-mark')?.textContent ?? null
+    const selected = (c: HTMLElement) => rows(c).find((r) => r.classList.contains('selected'))?.querySelector('.cm-search-result-label')?.firstChild?.textContent ?? null
+
+    it('is one row with a chevron where five commands stood; → or Enter opens the kinds, the list’s own marked and selected', async () => {
+        const { container } = await nested()
+        await commands(container, 'nested')
+        // One row, and no kind beside it.
+        expect(labels(container).filter((label) => /nested list/i.test(label))).toEqual(['Turn nested list into…'])
+        const fold = row(container, 'Turn nested list into…')!
+        expect(mark(fold)).toBe('›')
+        expect(fold.getAttribute('aria-haspopup')).toBe('true')
+        expect(selected(container)).toBe('Turn nested list into…')
+        // → opens it: the kinds in the list's place, the field saying
+        // what they are for and taking no typing.
+        await userEvent.keyboard('{ArrowRight}')
+        await waitFor(() => labels(container).includes('Numbers'), 2000)
+        expect(labels(container)).toEqual(['Bullets', 'Dashes', 'Numbers', 'Letters', 'Tasks'])
+        expect(rows(container).map(mark)).toEqual(['✓', null, null, null, null])
+        expect(selected(container)).toBe('Bullets')
+        expect(input(container).placeholder).toBe('Turn nested list into…')
+        expect(input(container).value).toBe('')
+        expect(input(container).readOnly).toBe(true)
+        expect(document.activeElement).toBe(input(container))
+    })
+
+    it('← and Escape go back to the commands with the folding row selected; a kind chosen turns that list alone', async () => {
+        const { editor, container } = await nested()
+        await commands(container, 'nested')
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => labels(container).includes('Numbers'), 2000)
+        await userEvent.keyboard('{ArrowLeft}')
+        await waitFor(() => labels(container).includes('Turn nested list into…'), 2000)
+        expect(selected(container)).toBe('Turn nested list into…')
+        expect(input(container).readOnly).toBe(false)
+        expect(input(container).value).toBe('nested')
+        await userEvent.keyboard('{ArrowRight}')
+        await waitFor(() => labels(container).includes('Numbers'), 2000)
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => labels(container).includes('Turn nested list into…'), 2000)
+        expect(document.activeElement).toBe(input(container))
+        // Opened again, ↓ twice to Numbers, Enter: the nested list alone.
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => labels(container).includes('Numbers'), 2000)
+        await userEvent.keyboard('{ArrowDown}{ArrowDown}')
+        expect(selected(container)).toBe('Numbers')
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => getMarkdownContent(editor).includes('1. two'), 3000)
+        expect(getMarkdownContent(editor).trim()).toBe('* one\n  1. two\n  2. three\n* four')
+        expect(rows(container).length).toBe(0)
+        expect(input(container).readOnly).toBe(false)
+        // The kinds by a press too: the row pressed opens them, a kind
+        // pressed is taken, the one in force now marked.
+        await waitFor(() => editor.view.hasFocus(), 3000)
+        await commands(container, 'nested')
+        await userEvent.click(row(container, 'Turn nested list into…')!)
+        await waitFor(() => labels(container).includes('Tasks'), 2000)
+        expect(rows(container).map(mark)).toEqual([null, null, '✓', null, null])
+        expect(selected(container)).toBe('Numbers')
+        await userEvent.click(row(container, 'Tasks')!)
+        await waitFor(() => getMarkdownContent(editor).includes('[ ] two'), 3000)
+        expect(getMarkdownContent(editor).trim()).toBe('* one\n  * [ ] two\n  * [ ] three\n* four')
+    })
+
+    it('is not offered outside a nested list', async () => {
+        const { container } = await open()
+        await focusNote(container)
+        await userEvent.keyboard(mod('p'))
+        await waitFor(() => document.activeElement === input(container), 2000)
+        await userEvent.keyboard('>')
+        await waitFor(() => labels(container).length > 3, 3000)
+        expect(labels(container).filter((label) => /nested list/i.test(label))).toEqual([])
+    })
+})
+
 const shares: { editor: MarkdownEditor; container: HTMLElement; close: () => void }[] = []
 afterEach(() => {
     for (const { editor, container, close } of shares.splice(0)) {

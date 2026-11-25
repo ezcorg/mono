@@ -138,7 +138,13 @@ function matchCommands(commands: SlashCommand[], query: string, editor: unknown,
     return commands
         .filter((c) => c.kind !== 'insert' && (c.when?.(editor) ?? true))
         .filter((c) => !q || c.title.toLowerCase().includes(q) || c.description.toLowerCase().includes(q))
-        .map((c) => ({ id: c.title, keywords: [c.description], run: () => run(c) }))
+        .map((c) => ({
+            id: c.title,
+            keywords: [c.description],
+            run: () => run(c),
+            // A choice among kinds: the palette's fold (mission 11, A4).
+            ...(c.choices ? { choices: () => c.choices!(editor).map((kind) => ({ id: kind.title, current: kind.current, run: kind.run })) } : {}),
+        }))
 }
 
 /** Each editor's toolbar, and a line said before it was made. */

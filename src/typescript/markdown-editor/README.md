@@ -460,12 +460,16 @@ level, Heading 1 to Heading 6, in a nested list beside it, the block's
 own marked with a check, and "Text" where a heading is turned back; and
 Quote), the list's (its
 depth; with the selection in or over a nested list, or a list inside a
-quote or a callout, "Turn into list", whose nested list holds the kinds,
-Bullets, Dashes, Numbers, Letters and Tasks (each row's title and
+quote or a callout, "Turn into list", whose nested list holds every
+kind, Bullets, Dashes, Numbers, Letters and Tasks, the list's own marked
+with a check (each row's title and
 description say it whole: "Nested list to numbers"): each retypes that
 list alone, its parent and its own sub-lists kept (a selection from a
 parent's item to a later one retypes every nested list it covers); the palette's Commands
-list them too while the selection is in such a list), the rest (a footnote
+have it too while the selection is in such a list, as one command,
+"Turn nested list into…", that folds the same kinds: a `›` at its row's
+end, Enter, → or a press puts the kinds in the list's place (the list's
+own marked and selected), ← or Escape goes back to the commands), the rest (a footnote
 of it, a comment, a model's rewrite).
 
 The selection menu's rows (mission 10; of mission 9's proposal for it,

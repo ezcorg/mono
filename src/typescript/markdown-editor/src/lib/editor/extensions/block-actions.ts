@@ -575,9 +575,11 @@ function nestedListsOfSelection(editor: Editor): { pos: number; node: PMNode }[]
 
 /** A kind of list, by its markers: what a menu draws its icon from. */
 export type ListKind = 'bullets' | 'dashes' | 'numbers' | 'letters' | 'tasks'
+/** A kind's name as a row under a fold says it ("Turn into list": "Numbers"). */
+export const LIST_KIND_NAMES: Record<ListKind, string> = { bullets: 'Bullets', dashes: 'Dashes', numbers: 'Numbers', letters: 'Letters', tasks: 'Tasks' }
 
-/** The kinds a nested list may be turned into, less its own. */
-function listKinds(node: PMNode): Array<{ label: string; icon: string; kind: ListKind; type: ListTypeName; attrs: Record<string, unknown> }> {
+/** The kinds a list may be, each saying whether `node` is it. */
+function allListKinds(node: PMNode): Array<{ label: string; icon: string; kind: ListKind; type: ListTypeName; attrs: Record<string, unknown>; is: boolean }> {
     const attrs = node.attrs as { marker?: string; type?: string | null }
     const kinds = [
         { label: 'Nested list to bullets', icon: '•', kind: 'bullets' as const, type: 'bulletList' as const, attrs: { marker: 'bullet' }, is: node.type.name === 'bulletList' && attrs.marker !== 'dash' },
@@ -586,29 +588,40 @@ function listKinds(node: PMNode): Array<{ label: string; icon: string; kind: Lis
         { label: 'Nested list to letters', icon: 'a.', kind: 'letters' as const, type: 'orderedList' as const, attrs: { type: 'a' }, is: node.type.name === 'orderedList' && (attrs.type === 'a' || attrs.type === 'A') },
         { label: 'Nested list to tasks', icon: '☐', kind: 'tasks' as const, type: 'taskList' as const, attrs: {}, is: node.type.name === 'taskList' },
     ]
-    return kinds.filter((k) => !k.is)
+    return kinds
 }
 
-/** What the selection menu offers for the nested list the selection is in
- *  or over (none when it is in none): the other kinds, each found again at
- *  the press (the menu may stand a while). */
-export function nestedListActions(editor: Editor): Array<{ label: string; icon: string; kind: ListKind; run: (editor: Editor) => void }> {
+/** The kinds a nested list may be turned into, less its own. */
+const listKinds = (node: PMNode) => allListKinds(node).filter((k) => !k.is)
+
+/** What a menu offers for the nested list the selection is in or over
+ *  (none when it is in none): every kind, the one the list already is
+ *  marked `current` (mission 11, A4: a fold shows the kind in force with
+ *  a check; over two lists of different kinds, none is), each found again
+ *  at the press (the menu may stand a while). A kind every list already
+ *  is does nothing when chosen. */
+export function nestedListKinds(editor: Editor): Array<{ label: string; icon: string; kind: ListKind; current: boolean; run: (editor: Editor) => void }> {
     const lists = nestedListsOfSelection(editor)
     if (!lists.length) return []
-    // The kinds none of them already is (over two of one kind, not that).
+    // The kinds none of them already is (over two of one kind, not that),
+    // and the kind all of them are.
     const offered = new Set(lists.map((l) => listKinds(l.node).map((k) => k.label)).reduce((a, b) => a.filter((label) => b.includes(label))))
-    return listKinds(lists[0].node).filter((kind) => offered.has(kind.label)).map((kind) => ({
+    const isAll = (label: string) => lists.every((l) => allListKinds(l.node).find((k) => k.label === label)!.is)
+    return allListKinds(lists[0].node).filter((kind) => offered.has(kind.label) || isAll(kind.label)).map((kind) => ({
         label: kind.label,
         icon: kind.icon,
         // The kind by name, for a menu that draws its own icon for it
         // (the selection menu's family; `icon` is the character).
         kind: kind.kind,
+        current: isAll(kind.label),
         run: (editor: Editor) => {
             // Found again at the press, and converted from the last back,
             // so each one's position holds while the ones after it change.
             for (const now of nestedListsOfSelection(editor).reverse()) {
                 const current = editor.state.doc.nodeAt(now.pos)
                 if (!current || !isListType(current.type.name)) continue
+                // (The kind it already is: nothing to do, and nothing to undo.)
+                if (allListKinds(current).find((k) => k.label === kind.label)!.is) continue
                 // A numbered list keeps its start and delimiter when it only
                 // changes counting; any other kind starts afresh.
                 const attrs = kind.type === 'orderedList' && current.type.name === 'orderedList' ? { ...current.attrs, ...kind.attrs, ...(kind.attrs.type ? {} : { type: null }) } : kind.attrs
@@ -620,6 +633,10 @@ export function nestedListActions(editor: Editor): Array<{ label: string; icon: 
         },
     }))
 }
+
+/** The kinds the nested list of the selection can become: `nestedListKinds`
+ *  less the one it is. */
+export const nestedListActions = (editor: Editor) => nestedListKinds(editor).filter((kind) => !kind.current)
 
 /** The sections a block's menu is divided into, by what an action is for:
  *  what the block can become, what its own kind can do (a list's markers,

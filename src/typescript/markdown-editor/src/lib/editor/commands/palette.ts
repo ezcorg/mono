@@ -5,7 +5,7 @@ import { persistenceOf } from '../extensions/filesystem'
 import { settingsOf } from '../settings'
 import { setTabsPlacement, tabsPlacement } from '../ui/tabs-placement'
 import { foldsOf } from '../extensions/folding'
-import { nestedListActions } from '../extensions/block-actions'
+import { LIST_KIND_NAMES, nestedListKinds } from '../extensions/block-actions'
 
 // ==============================================================================
 // The palette's editor actions
@@ -23,6 +23,9 @@ import { nestedListActions } from '../extensions/block-actions'
 // the Commands mode after these.
 
 /** Whether `editor` has the command `name` (its extension is loaded). */
+/** The palette's command that folds a nested list's kinds. */
+export const NESTED_LIST_COMMAND = 'Turn nested list into…'
+
 const has = (editor: Editor, name: string) => typeof (editor.commands as unknown as Record<string, unknown>)[name] === 'function'
 
 /** A panel's toggle, offered when the panel's extension is there. */
@@ -111,17 +114,25 @@ export function paletteCommands(): SlashCommand[] {
         },
         // A nested list's kind, while the selection is in or over one (host
         // review H1: the selection menu's, reached from the keys here too).
-        ...['bullets', 'dashes', 'numbers', 'letters', 'tasks'].map((kind): SlashCommand => {
-            const title = `Nested list to ${kind}`
-            const action = (editor: Editor) => nestedListActions(editor).find((a) => a.label === title)
-            return {
-                title,
-                description: 'Turn the nested list the selection is in into another kind, the list around it kept',
-                kind: 'action',
-                when: (editor) => !!action(editor as Editor),
-                command: ({ editor }) => action(editor as Editor)?.run(editor as Editor),
-            }
-        }),
+        // One command that folds the kinds (mission 11, A4: they were up
+        // to five commands, "Nested list to bullets" and so on, flat in
+        // the list, which is where the maintainer still saw them after
+        // mission 10 folded the selection menu's): chosen, the list shows
+        // the kinds, the one the list is marked.
+        {
+            title: NESTED_LIST_COMMAND,
+            description: 'Turn the nested list the selection is in into another kind (bullets, dashes, numbers, letters, tasks), the list around it kept',
+            kind: 'action',
+            when: (editor) => nestedListKinds(editor as Editor).length > 0,
+            // (Its kinds are what run: the palette opens them.)
+            command: () => {},
+            choices: (editor) =>
+                nestedListKinds(editor as Editor).map((kind) => ({
+                    title: LIST_KIND_NAMES[kind.kind],
+                    current: kind.current,
+                    run: () => kind.run(editor as Editor),
+                })),
+        },
         // A new folder (the file tree's; host review H10, critique C+D 1):
         // the tree shown, the folder named in place. "Create new file" is
         // the toolbar's own.

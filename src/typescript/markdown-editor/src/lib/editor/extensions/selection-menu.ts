@@ -7,7 +7,7 @@ import { button, pressable } from '../ui/dom'
 import { MENU_ICONS } from '../ui/icons'
 import { menuPopover, type Popover } from '../ui/popover'
 import { FIXED_KEYS, keyFor, keyLabel, type KeyPath } from '../keys'
-import { HEADING_ICONS, HEADING_LEVELS, nestedListActions, type ListKind } from './block-actions'
+import { HEADING_ICONS, HEADING_LEVELS, LIST_KIND_NAMES, nestedListKinds } from './block-actions'
 import { linkSelection } from './mark-keys'
 
 /**
@@ -74,9 +74,6 @@ interface SelectionAction {
      *  it: the row is shown when any of them is available. */
     children?: SelectionAction[]
 }
-
-/** A list kind's row under "Turn into list". */
-const LIST_KIND_NAMES: Record<ListKind, string> = { bullets: 'Bullets', dashes: 'Dashes', numbers: 'Numbers', letters: 'Letters', tasks: 'Tasks' }
 
 /** The key of `action` as a person reads it, or nothing. */
 function shortcutOf(editor: Editor, action: SelectionAction): string | undefined {
@@ -271,7 +268,10 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
         // full sentence ("Nested list to numbers": it is the innermost
         // list that turns) is its title and its description, and the
         // palette's command of that name (m10's reader: redundant, wide).
-        children: nestedListActions(editor).map((action) => ({ label: LIST_KIND_NAMES[action.kind], description: action.label, icon: MENU_ICONS[action.kind], section: LIST, run: action.run })),
+        // Every kind, the list's own marked with the menus' check (mission
+        // 11, A4: as the heading fold marks the block's level; the kind
+        // the list already was used to be left out).
+        children: nestedListKinds(editor).map((kind) => ({ label: LIST_KIND_NAMES[kind.kind], description: kind.label, icon: MENU_ICONS[kind.kind], section: LIST, isCurrent: () => kind.current, run: kind.run })),
     })
 
     // The selected text made a footnote: moved into a numbered definition

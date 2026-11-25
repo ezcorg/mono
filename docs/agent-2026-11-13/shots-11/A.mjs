@@ -589,6 +589,12 @@ try {
             await page.keyboard.type('nested')
             await page.waitForTimeout(700)
             await shoot(page, `A4-palette-nested-list-${theme}`, await corner(page, 1000, 330))
+            // The fold opened (after mission 11): the kinds, the list's own marked.
+            if (await page.locator('.cm-search-result.cm-command-fold').count()) {
+                await page.keyboard.press('ArrowRight')
+                await page.waitForTimeout(500)
+                await shoot(page, `A4-palette-nested-list-${theme}-kinds`, await corner(page, 1000, 330))
+            }
             return page
         })
     }

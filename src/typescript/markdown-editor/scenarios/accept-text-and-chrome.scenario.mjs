@@ -309,8 +309,10 @@ export const scenarios = [
             const kinds = page.locator('.ezco-mde-selection-menu .ezco-mde-context-submenu')
             await kinds.waitFor({ timeout: 3000 })
             // Each row is its kind alone; its title keeps the sentence.
-            t.eq(await kinds.evaluate(itemLabels), ['Bullets', 'Dashes', 'Letters', 'Tasks'], 'the nested list’s kinds, less its own')
-            t.eq(await kinds.evaluate((m) => [...m.querySelectorAll('.ezco-mde-context-menu-item')].map((i) => i.title)), ['Nested list to bullets', 'Nested list to dashes', 'Nested list to letters', 'Nested list to tasks'], 'each row’s title says what it does')
+            // Every kind, the list's own marked (mission 11, A4: it was left out).
+            t.eq(await kinds.evaluate(itemLabels), ['Bullets', 'Dashes', 'Numbers', 'Letters', 'Tasks'], 'the nested list’s kinds')
+            t.eq(await kinds.evaluate((m) => [...m.querySelectorAll('.ezco-mde-context-menu-item')].filter((i) => i.getAttribute('aria-checked') === 'true').map((i) => i.title)), ['Nested list to numbers'], 'the list’s own kind is marked')
+            t.eq(await kinds.evaluate((m) => [...m.querySelectorAll('.ezco-mde-context-menu-item')].map((i) => i.title)), ['Nested list to bullets', 'Nested list to dashes', 'Nested list to numbers', 'Nested list to letters', 'Nested list to tasks'], 'each row’s title says what it does')
             await t.shot(page, 'menu')
             t.step('to tasks, by the keyboard')
             for (let i = 0; i < 20 && (await focusedLabel()) !== 'Tasks'; i++) await page.keyboard.press('ArrowDown')

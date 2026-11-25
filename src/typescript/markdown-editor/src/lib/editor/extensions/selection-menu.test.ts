@@ -263,9 +263,11 @@ describe('Selection menu', () => {
             await userEvent.keyboard('{Shift>}{Home}{/Shift}')
             await waitFor(() => btnOpacity(container) === '1', 2000)
         }
-        /** The kinds offered: the rows behind "Turn into list" (pressed
-         *  open, and left open), none when the menu has no such row. No
-         *  kind is a row of the menu itself any more. */
+        /** The kinds the list can become: the rows behind "Turn into list"
+         *  (pressed open, and left open) less the one marked as the list's
+         *  own (mission 11, A4: the kind in force is shown with a check,
+         *  one at most), none when the menu has no such row. No kind is a
+         *  row of the menu itself any more. */
         async function nestedLabels(open: HTMLElement): Promise<string[]> {
             expect(topLabels(open).filter((l) => l.startsWith('Nested list to'))).toEqual([])
             expect(topLabels(open).filter((l) => l === 'Turn into list').length).toBeLessThanOrEqual(1)
@@ -276,9 +278,13 @@ describe('Selection menu', () => {
             for (const row of rows) {
                 expect(row.title).toBe(`Nested list to ${itemLabel(row).toLowerCase()}`)
                 expect(row.getAttribute('aria-description')).toBe(row.title)
+                expect(row.getAttribute('role')).toBe('menuitemradio')
             }
-            return rows.map((row) => row.title)
+            expect(rows.filter((row) => row.getAttribute('aria-checked') === 'true').length).toBeLessThanOrEqual(1)
+            return rows.filter((row) => row.getAttribute('aria-checked') !== 'true').map((row) => row.title)
         }
+        /** The kind marked as the list's own in the open fold, by its label. */
+        const marked = () => [...(submenu()?.querySelectorAll<HTMLElement>('.ezco-mde-context-menu-item[aria-checked="true"]') ?? [])].map(itemLabel)
 
         it('is offered for a selection in a nested list, the other kinds after Indent and Outdent; each converts that list alone', async () => {
             const { editor, container } = await typed('* one{Enter}{Tab}two{Enter}three{Enter}{Shift>}{Tab}{/Shift}four')
@@ -291,12 +297,22 @@ describe('Selection menu', () => {
             const labels = topLabels(open)
             expect(labels.indexOf('Turn into list')).toBe(labels.indexOf('Outdent') + 1)
             expect(await nestedLabels(open)).toEqual(['Nested list to dashes', 'Nested list to numbers', 'Nested list to letters', 'Nested list to tasks'])
+            // The list's own kind is in the fold, first, marked.
+            expect(menuLabels(submenu()!)).toEqual(['Bullets', 'Dashes', 'Numbers', 'Letters', 'Tasks'])
+            expect(marked()).toEqual(['Bullets'])
             await choose('Nested list to numbers')
             expect(getMarkdownContent(editor)).toBe('* one\n  1. two\n  2. three\n* four')
             expect(editor.state.selection.$from.parent.textContent).toBe('two')
             await waitFor(() => btnOpacity(container) === '1', 2000)
             open = await openMenu(container)
             expect(await nestedLabels(open)).toEqual(['Nested list to bullets', 'Nested list to dashes', 'Nested list to letters', 'Nested list to tasks'])
+            expect(marked()).toEqual(['Numbers'])
+            // The kind it already is, chosen: nothing changes.
+            await userEvent.click(menuItem('Numbers', submenu()!)!)
+            await waitFor(() => !menu(), 2000)
+            expect(getMarkdownContent(editor)).toBe('* one\n  1. two\n  2. three\n* four')
+            await waitFor(() => btnOpacity(container) === '1', 2000)
+            open = await openMenu(container)
             await choose('Nested list to tasks')
             expect(getMarkdownContent(editor)).toBe('* one\n  * [ ] two\n  * [ ] three\n* four')
         })
@@ -339,41 +355,42 @@ describe('Selection menu', () => {
             // to the kind, Enter.
             for (let i = 0; i < 30 && focused() !== 'Turn into list'; i++) await userEvent.keyboard('{ArrowDown}')
             expect(focused()).toBe('Turn into list')
+            // (The fold's first row is the list's own kind, marked: Bullets.)
             await userEvent.keyboard('{ArrowRight}')
-            await waitFor(() => focused() === 'Dashes', 2000)
-            await userEvent.keyboard('{ArrowDown}')
+            await waitFor(() => focused() === 'Bullets', 2000)
+            await userEvent.keyboard('{ArrowDown}{ArrowDown}')
             expect(focused()).toBe('Numbers')
             await userEvent.keyboard('{Enter}')
             await waitFor(() => !menu(), 2000)
             expect(getMarkdownContent(editor)).toBe('* one\n  1. two\n  2. three\n* four')
         })
 
-        it('is in the palette while the selection is in a nested list, and not elsewhere', async () => {
-            const { paletteCommands } = await import('../commands/palette')
-            const offered = (editor: MarkdownEditor) => paletteCommands().filter((c) => c.title.startsWith('Nested list to') && (!c.when || c.when(editor as never))).map((c) => c.title)
+        it('is in the palette while the selection is in a nested list, and not elsewhere: one command that folds the kinds', async () => {
+            const { paletteCommands, NESTED_LIST_COMMAND } = await import('../commands/palette')
+            const command = paletteCommands().find((c) => c.title === NESTED_LIST_COMMAND)!
+            // No kind is a command of its own any more (mission 11, A4).
+            expect(paletteCommands().filter((c) => c.title.startsWith('Nested list to'))).toEqual([])
             const { editor } = await typed('* one{Enter}{Tab}two{Enter}three')
             await userEvent.keyboard('{Shift>}{Home}{/Shift}')
-            expect(offered(editor)).toEqual(['Nested list to dashes', 'Nested list to numbers', 'Nested list to letters', 'Nested list to tasks'])
-            // The caret in the top-level item: nothing offered (set, not
+            expect(command.when!(editor as never)).toBe(true)
+            expect(command.choices!(editor as never).map((kind) => [kind.title, !!kind.current])).toEqual([['Bullets', true], ['Dashes', false], ['Numbers', false], ['Letters', false], ['Tasks', false]])
+            // The caret in the top-level item: not offered (set, not
             // keyed: what is tested is the palette's `when`).
             let one = -1
             editor.state.doc.descendants((node, pos) => {
                 if (one < 0 && node.isText && node.text === 'one') one = pos
             })
             editor.commands.setTextSelection(one + 1)
-            expect(offered(editor)).toEqual([])
-            const run = paletteCommands().find((c) => c.title === 'Nested list to tasks')!
+            expect(command.when!(editor as never)).toBe(false)
             let three = -1
             editor.state.doc.descendants((node, pos) => {
                 if (three < 0 && node.isText && node.text === 'three') three = pos
             })
             editor.commands.setTextSelection(three + 1)
-            run.command({ editor } as never)
+            command.choices!(editor as never).find((kind) => kind.title === 'Tasks')!.run()
             expect(getMarkdownContent(editor)).toBe('* one\n  * [ ] two\n  * [ ] three')
         })
 
-        // Critique C+D 10: "in or over": a selection from a parent's item
-        // to a later one runs over the nested list between them.
         it('is offered for a selection over a nested list from the parent’s items; over two, it converts both', async () => {
             const one = await make('* one\n  * two\n  * three\n* four')
             const at = (editor: MarkdownEditor, text: string) => {
@@ -599,7 +616,7 @@ describe('Selection menu', () => {
             expect(topLabels(open)).toEqual(['Bold', 'Italic', 'Strikethrough', 'Inline code', 'Link', 'Clear formatting', 'Outdent', 'Turn into list', 'Footnote', 'Comment'])
             expect(iconFaults([...open.querySelectorAll(':scope > .ezco-mde-context-menu-item')])).toEqual([])
             const kinds = await unfold('Turn into list')
-            expect(menuLabels(kinds).length).toBe(4)
+            expect(menuLabels(kinds)).toEqual(['Bullets', 'Dashes', 'Numbers', 'Letters', 'Tasks'])
             expect(iconFaults([...kinds.querySelectorAll('.ezco-mde-context-menu-item')])).toEqual([])
             await userEvent.keyboard('{Escape}{Escape}')
             await waitFor(() => !menu(), 2000)
@@ -768,17 +785,19 @@ describe('Selection menu', () => {
             expect(submenu()).toBeNull()
             for (let i = 0; i < 30 && focused() !== 'Turn into list'; i++) await userEvent.keyboard('{ArrowDown}')
             await userEvent.keyboard('{ArrowRight}')
-            await waitFor(() => focused() === 'Dashes', 2000)
+            await waitFor(() => focused() === 'Bullets', 2000)
             expect(fold.getAttribute('aria-expanded')).toBe('true')
-            // The rows are the kinds alone, no wider than they need be.
-            expect(menuLabels(submenu()!)).toEqual(['Dashes', 'Numbers', 'Letters', 'Tasks'])
+            // The rows are the kinds alone, no wider than they need be:
+            // every kind, the list's own (the first here) marked.
+            expect(menuLabels(submenu()!)).toEqual(['Bullets', 'Dashes', 'Numbers', 'Letters', 'Tasks'])
+            expect([...submenu()!.querySelectorAll('.ezco-mde-context-menu-item')].map((row) => row.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false', 'false'])
             expect(submenu()!.getAttribute('role')).toBe('menu')
             expect(submenu()!.getAttribute('aria-label')).toBe('Turn into list')
             // ↑/↓ stay within it, round its ends.
             await userEvent.keyboard('{ArrowUp}')
             expect(focused()).toBe('Tasks')
             await userEvent.keyboard('{ArrowDown}')
-            expect(focused()).toBe('Dashes')
+            expect(focused()).toBe('Bullets')
             // ← back to the row.
             await userEvent.keyboard('{ArrowLeft}')
             expect(focused()).toBe('Turn into list')
@@ -786,7 +805,7 @@ describe('Selection menu', () => {
             expect(fold.getAttribute('aria-expanded')).toBe('false')
             // Enter opens it too; Escape steps back, the menu still open.
             await userEvent.keyboard('{Enter}')
-            await waitFor(() => focused() === 'Dashes', 2000)
+            await waitFor(() => focused() === 'Bullets', 2000)
             await userEvent.keyboard('{Escape}')
             expect(focused()).toBe('Turn into list')
             expect(menu()).not.toBeNull()
@@ -801,7 +820,7 @@ describe('Selection menu', () => {
             await waitFor(() => !!menu() && focused() !== null, 2000)
             for (let i = 0; i < 30 && focused() !== 'Turn into list'; i++) await userEvent.keyboard('{ArrowDown}')
             await userEvent.keyboard('{Enter}')
-            await waitFor(() => focused() === 'Dashes', 2000)
+            await waitFor(() => focused() === 'Bullets', 2000)
             await userEvent.keyboard('{End}{Enter}')
             await waitFor(() => !menu(), 2000)
             expect(getMarkdownContent(editor)).toBe('* one\n  * [ ] two\n  * [ ] three\n* four')

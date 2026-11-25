@@ -20,6 +20,11 @@ export interface SlashCommand {
      *  the palette's Commands alone. Unmarked, a command is an action in
      *  the palette (a host's `toolbar.commands`) and offered in `/` too. */
     kind?: 'insert' | 'action'
+    /** The command is one choice among kinds (a nested list's): the
+     *  palette folds them behind its row (codeblock's
+     *  `HostCommand.choices`), the one in force marked. `command` is not
+     *  run for such a command. */
+    choices?: (editor: any) => Array<{ title: string; current?: boolean; run: () => void }>
 }
 
 export interface SlashCommandsOptions {

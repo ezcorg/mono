@@ -40,6 +40,11 @@ export interface CommandResult {
     prompting?: boolean;
     /** A quiet second line of the row (`HostCommand.detail`). */
     detail?: string;
+    /** A host command's kinds (`HostCommand.choices`): the row folds them. */
+    choices?: HostCommand['choices'];
+    /** A mark at the row's end: a fold's chevron, the check of the kind
+     *  in force. */
+    aside?: string;
 }
 
 export interface FileActionEntry {
@@ -106,6 +111,26 @@ export interface HostCommand {
     prompt?: string;
     /** A quiet line beside the label (what a link grants, say). */
     detail?: string;
+    /**
+     * The command is one choice among kinds (a nested list turned into
+     * bullets, numbers, letters…): its row folds them, as a menu's
+     * "Turn into list" does. A chevron stands at the row's end; Enter, →
+     * or a press replaces the list with the kinds, the one in force
+     * (`current`) marked with a check and selected; Enter or a press
+     * takes one, ← or Escape goes back to the commands. Asked when the
+     * row is opened, so the kinds are the state's then. `run` is not
+     * called for such a command.
+     */
+    choices?(): HostChoice[];
+    run(): void;
+}
+
+/** One kind of a `HostCommand` with `choices`. */
+export interface HostChoice {
+    id: string;
+    icon?: string;
+    /** The kind in force now. */
+    current?: boolean;
     run(): void;
 }
 
@@ -571,6 +596,12 @@ const toolbarStyleModule = new StyleModule({
             whiteSpace: 'nowrap',
             alignSelf: 'center',
         },
+        // A fold's chevron or the check of the kind in force: a mark, at
+        // the row's own size.
+        '& > .cm-search-result-aside.cm-search-result-mark': {
+            fontSize: '1em',
+            padding: '0 8px 0 12px',
+        },
         // A content hit: the line it matched, under its path.
         '& .cm-search-result-snippet': {
             display: 'block',
@@ -614,6 +645,12 @@ function mountToolbarStyles() {
 // ToolbarCore
 // ---------------------------------------------------------------------------
 const SHOW_MORE_SENTINEL: unique symbol = Symbol('show-more');
+/** The mark at the end of a row that folds its kinds, and of the kind in force. */
+const FOLD_MARK = '›';
+const CHECK_MARK = '✓';
+/** What makes a host command's row a fold (`HostCommand.choices`). */
+const folding = (command: HostCommand): Pick<CommandResult, 'choices' | 'aside'> =>
+    command.choices ? { choices: () => command.choices!(), aside: FOLD_MARK } : {};
 type VisibleItem = SearchResult | typeof SHOW_MORE_SENTINEL;
 const MAX_COLLAPSED_FILE_RESULTS = 3;
 
@@ -1004,7 +1041,7 @@ export class ToolbarCore {
             }
         }
         for (const command of hosted) {
-            commands.push({ id: command.id, type: 'host-command', icon: command.icon ?? COMMAND_ICON, query, lead: command.lead, prompt: command.prompt, detail: command.detail, action: () => command.run() });
+            commands.push({ id: command.id, type: 'host-command', icon: command.icon ?? COMMAND_ICON, query, lead: command.lead, prompt: command.prompt, detail: command.detail, action: () => command.run(), ...folding(command) });
         }
         if (this.host.buildSettingsEntries) {
             commands.push({ id: 'Settings', type: 'settings', icon: COG_ICON, query: '' });
@@ -1244,6 +1281,16 @@ export class ToolbarCore {
             aside.textContent = result.detail;
             li.appendChild(aside);
         }
+        // A fold's chevron, or the check of the kind in force.
+        if (isCommandResult(result) && result.aside) {
+            const aside = document.createElement("div");
+            aside.className = "cm-search-result-aside cm-search-result-mark";
+            aside.setAttribute("aria-hidden", "true");
+            aside.textContent = result.aside;
+            li.appendChild(aside);
+            if (result.choices) { li.classList.add("cm-command-fold"); li.setAttribute("aria-haspopup", "true"); }
+            else li.setAttribute("aria-current", "true");
+        }
 
         if (i === this.selectedIndex) li.classList.add("selected");
         li.addEventListener("mousedown", (ev) => ev.preventDefault());
@@ -1443,7 +1490,10 @@ export class ToolbarCore {
             this.triggerFileImport(true);
         } else if (command.type === 'vault-command' && command.vault) {
             void this.runVaultCommand(command.vault);
+        } else if (command.type === 'host-command' && command.choices) {
+            this.enterChoiceMode(command);
         } else if ((command.type === 'file-action' || command.type === 'host-command') && command.action) {
+            if (this.choiceMode.active) this.exitChoiceMode();
             if (this.commandMode.active) this.exitCommandMode();
             this.setResults([]);
             this.resetInputToCurrentFile();
@@ -1807,7 +1857,7 @@ export class ToolbarCore {
      *  offers, each running as it does there. */
     private commandResults(name: string): CommandResult[] {
         const hosted = (this.host.commands?.(`>${name}`) ?? []).map((command) => ({
-            id: command.id, type: 'host-command' as const, icon: command.icon ?? COMMAND_ICON, query: name, detail: command.detail, action: () => command.run(),
+            id: command.id, type: 'host-command' as const, icon: command.icon ?? COMMAND_ICON, query: name, detail: command.detail, action: () => command.run(), ...folding(command),
         }));
         const q = name.trim().toLowerCase();
         const own: CommandResult[] = this.host.fileless ? [] : [
@@ -1860,6 +1910,7 @@ export class ToolbarCore {
         if (this.deleteMode.active) this.exitDeleteMode();
         if (this.overwriteMode.active) this.exitOverwriteMode();
         if (this.clearFilesystemPending) this.exitClearFilesystemConfirm();
+        if (this.choiceMode.active) this.exitChoiceMode();
         if (this.commandMode.active) this.exitCommandMode();
         this.promptDeclined = false;
         this.lastPromptable = false;
@@ -1956,6 +2007,77 @@ export class ToolbarCore {
     // "notes/a long na…"). Enter takes the selected row, the arrows move,
     // a click takes any, Escape (or a click elsewhere) is the last, the "no".
 
+    // -----------------------------------------------------------------------
+    // A command's kinds (`HostCommand.choices`)
+    // -----------------------------------------------------------------------
+    //
+    // The palette's fold. A menu folds a family of sibling choices behind
+    // one row with a nested list beside it; this list has no "beside", so
+    // the kinds take the list's place (as a question's answers do) and ←
+    // or Escape puts the commands back as they were. The field says the
+    // command while its kinds stand, and takes no typing.
+
+    private choiceMode: { active: boolean; back: (() => void) | null } = { active: false, back: null };
+
+    private enterChoiceMode(command: CommandResult) {
+        const kinds = command.choices?.() ?? [];
+        if (!kinds.length) return;
+        // The way back: the list this row stood in, asked for again.
+        const typed = this.input.value;
+        const wasCommands = this.commandMode.active;
+        const placeholder = this.input.placeholder;
+        this.choiceMode = {
+            active: true,
+            back: () => {
+                this.input.placeholder = placeholder;
+                if (wasCommands) this.enterCommandMode(typed);
+                else {
+                    this.input.value = typed;
+                    this.input.dispatchEvent(new Event("input", { bubbles: true }));
+                }
+                // The row left is the row come back to.
+                const at = this.results.findIndex((r) => isCommandResult(r) && r.id === command.id);
+                if (at >= 0) { this.selectedIndex = at; this.highlightSelection(true); }
+            },
+        };
+        if (wasCommands) this.commandMode = { active: false };
+        this.setGlyph(command.icon);
+        this.input.value = '';
+        this.input.readOnly = true;
+        this.input.placeholder = command.id;
+        if (this.askLabel === null) this.askLabel = this.input.getAttribute('aria-label') ?? '';
+        this.input.setAttribute('aria-label', `${command.id}: choose one, Escape to go back`);
+        this.input.focus();
+        this.selectedIndex = Math.max(0, kinds.findIndex((kind) => kind.current));
+        this.setResults(kinds.map((kind): CommandResult => ({
+            id: kind.id,
+            type: 'host-command',
+            icon: kind.icon ?? command.icon,
+            query: '',
+            action: () => kind.run(),
+            ...(kind.current ? { aside: CHECK_MARK } : {}),
+        })));
+        this.dom.dataset.asking = command.id;
+        document.addEventListener("click", this.handleClickOutsideBound);
+    }
+
+    /** The kinds put away: the field its own again. Nothing is listed. */
+    private exitChoiceMode() {
+        this.choiceMode = { active: false, back: null };
+        this.input.readOnly = this.holding > 0;
+        this.input.placeholder = this.restingPlaceholder();
+        this.restoreAskLabel();
+        delete this.dom.dataset.asking;
+        this.updateStateIcon();
+    }
+
+    /** ← or Escape among the kinds: the commands again, the folding row selected. */
+    private leaveChoices() {
+        const back = this.choiceMode.back;
+        this.exitChoiceMode();
+        back?.();
+    }
+
     /** The field says `word` (or keeps `keep`, read-only: the file a
      *  delete names); `answers` are the rows, the first selected. */
     private askInList(word: string, glyph: string, answers: Array<{ label: string; icon: string; run: () => void | Promise<void> }>, detail?: string, keep?: string) {
@@ -1992,11 +2114,12 @@ export class ToolbarCore {
 
     /** Whether a question stands in the list. */
     private isAsking(): boolean {
-        return this.deleteMode.active || this.overwriteMode.active || this.clearFilesystemPending;
+        return this.deleteMode.active || this.overwriteMode.active || this.clearFilesystemPending || this.choiceMode.active;
     }
 
     /** The question put away unanswered: nothing done, the field as it was. */
     private cancelConfirmation() {
+        if (this.choiceMode.active) this.exitChoiceMode();
         if (this.deleteMode.active) this.exitDeleteMode();
         if (this.overwriteMode.active) this.exitOverwriteMode();
         if (this.clearFilesystemPending) this.exitClearFilesystemConfirm();
@@ -2522,6 +2645,7 @@ export class ToolbarCore {
             if (event.key === "ArrowDown" && results.length) { this.selectedIndex = mod(this.selectedIndex + 1, results.length); this.highlightSelection(true); }
             else if (event.key === "ArrowUp" && results.length) { this.selectedIndex = mod(this.selectedIndex - 1, results.length); this.highlightSelection(true); }
             else if (event.key === "Enter" && results[this.selectedIndex]) this.selectResult(results[this.selectedIndex]);
+            else if (this.choiceMode.active && (event.key === "Escape" || event.key === "ArrowLeft")) this.leaveChoices();
             else if (event.key === "Escape") this.cancelConfirmation();
             event.preventDefault();
             return;
@@ -2569,6 +2693,17 @@ export class ToolbarCore {
             }
             else if (event.key === "Escape") { event.preventDefault(); this.exitBrowseMode(); this.setResults([]); this.resetInputToCurrentFile(); this.input.blur(); }
             return;
+        }
+        // → on a row that folds its kinds opens them, as in a menu (with
+        // the caret at the end of what is typed: inside it, the arrow is
+        // the text's).
+        if (event.key === "ArrowRight" && this.input.selectionStart === this.input.value.length && this.input.selectionEnd === this.input.value.length) {
+            const item = this.visibleItems[this.selectedIndex];
+            if (item && item !== SHOW_MORE_SENTINEL && isCommandResult(item) && item.choices) {
+                event.preventDefault();
+                this.selectResult(item);
+                return;
+            }
         }
         // Normal search mode — navigate visibleItems
         if (event.key === "ArrowDown") {
@@ -2637,6 +2772,6 @@ export class ToolbarCore {
     isAnyModeActive(): boolean {
         return this.namingMode.active || this.settingsMode.active || this.commandMode.active ||
             this.browseMode.active || this.deleteMode.active || this.overwriteMode.active ||
-            this.clearFilesystemPending;
+            this.clearFilesystemPending || this.choiceMode.active;
     }
 }
