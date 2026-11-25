@@ -6,7 +6,7 @@ import { shareClosure } from '@joinezco/vault'
 import type { TerminalHandle, TerminalHost, TerminalState } from './terminal'
 import { clearTerminalHistory, TERMINAL_ROWS } from './terminal'
 import { SECTIONS } from './settings-page'
-import { CUT_MARK, encodeRecord, HISTORY_DIR, HISTORY_MAX_BYTES, HISTORY_SCROLLBACK, historyPathsIn, isHistoryPath, parseRecord } from './terminal-history'
+import { listHistories, removeAllHistories, CUT_MARK, encodeRecord, HISTORY_DIR, HISTORY_MAX_BYTES, HISTORY_SCROLLBACK, historyPathsIn, isHistoryPath, parseRecord } from './terminal-history'
 import { getMarkdownContent, menuItem, trackEditors, waitFor } from '../../../test/utils'
 import { settingsOf, type MarkdownEditor } from '..'
 
@@ -100,7 +100,7 @@ const linkOf = (markdown: string) => /```terminal (\S+)/.exec(markdown)?.[1] ?? 
 /** The rule's text, however many rows it wrapped to (spaces left out: a
  *  row's trailing blank is not in `lines`). */
 const ruleIn = (lines: string[]) => lines.slice(lines.findIndex((line) => line.startsWith('── restored'))).join('').replace(/\s+/g, '')
-const records = async (fs: VfsInterface) => ((await fs.exists(HISTORY_DIR)) ? (await fs.readDir(HISTORY_DIR)).map(([name]) => `${HISTORY_DIR}/${name}`) : [])
+const records = (fs: VfsInterface) => listHistories(fs)
 
 type Opened = Awaited<ReturnType<typeof openVault>>
 
@@ -888,8 +888,25 @@ describe('Terminal history, after the critique', () => {
         expect(row.label).toBe('Keep terminal history')
         expect(row.hint).toContain('secrets included')
         expect(row.hint).not.toMatch(/never shared/i)
-        expect(row.hint).toContain('not sent with a share or a live session')
-        expect(row.hint).toContain('an export or a backup of the vault’s folder includes it')
+        expect(row.hint).toContain('does not send it with a share or a live session')
+        expect(row.hint).toContain('an export, a backup or a sync tool of the vault’s folder includes it')
+        expect(row.hint).toContain('git is told to ignore it')
+    })
+
+    it('tells git to ignore the records\' folder: an ignore file beside the first record, which is no record and is left by every deletion', async () => {
+        const { host, sessions } = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, host)
+        const path = await ran(a, sessions, 'export TOKEN=hunter2\r\n$ ')
+        expect(await a.fs.readFile(`${HISTORY_DIR}/.gitignore`)).toBe('*\n')
+        // Not a record: not counted, not listed, not deleted with them.
+        expect(await listHistories(a.fs)).toEqual([path])
+        expect(await removeAllHistories(a.fs)).toBe(1)
+        expect(await a.fs.readFile(`${HISTORY_DIR}/.gitignore`)).toBe('*\n')
+        // A folder from before the ignore file (an earlier build's) gets one at the next write.
+        await a.fs.unlink(`${HISTORY_DIR}/.gitignore`)
+        sessions[0].print('more\r\n$ ')
+        await waitFor(async () => (await a.fs.exists(path)) && parseRecord(await a.fs.readFile(path))!.body.includes('more'), 8000)
+        expect(await a.fs.readFile(`${HISTORY_DIR}/.gitignore`)).toBe('*\n')
     })
 
     it('says in the rule where the new shell really started when the directory it was in is gone, and nothing where the host cannot say', async () => {

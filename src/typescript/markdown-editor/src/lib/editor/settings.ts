@@ -125,7 +125,7 @@ export const EditorSettingsSchema = z.object({
     // (extensions/terminal-history.ts, docs/terminal-history.md).
     terminal: z
         .object({
-            history: z.boolean().default(true).describe('Keep what a terminal block showed, so it is there when the note is reopened. What the terminal prints (commands and their output, secrets included) is written to a hidden file in the vault, `.terminal/<id>.log`, which the block’s fence names; it is never sent with a share, a live session or the note’s versions. Off: nothing is written, records already there are not shown and stay until cleared (the block’s menu, “Clear history”).'),
+            history: z.boolean().default(true).describe('Keep what a terminal block showed, so it is there when the note is reopened. What the terminal prints (commands and their output, secrets included) is written to a hidden file in the vault, `.terminal/<id>.log`, which the block’s fence names. The editor never sends it with a share, a live session or the note’s versions; an export, a backup or a sync tool of the vault’s folder includes it, and git is told to ignore the folder (`.terminal/.gitignore`). Off: nothing is written, records already there are not shown and stay until cleared (the block’s menu, “Clear history”).'),
         })
         .meta({ title: 'Terminal' }),
     // Read by the history panel (extensions/history.ts).

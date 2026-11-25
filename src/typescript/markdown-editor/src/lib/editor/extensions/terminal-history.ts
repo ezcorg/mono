@@ -60,6 +60,25 @@ export function isHistoryPath(word: unknown): word is string {
     return typeof word === 'string' && /^\.terminal\/[A-Za-z0-9_-]{1,64}\.log$/.test(word)
 }
 
+/** The folder's own ignore file: everything in it, itself included. */
+export const HISTORY_IGNORE = `${HISTORY_DIR}/.gitignore`
+
+/**
+ * The records' folder, made if it is not there, with an ignore file in it.
+ *
+ * A vault is often a git repository, and the setting is on by default: a
+ * `git add -A` after the first terminal prints would otherwise commit
+ * whatever it printed. `.terminal/.gitignore` holding `*` keeps the whole
+ * folder (the ignore file too) out of git with nothing asked of the
+ * reader. Written whenever it is missing, so a folder from a build before
+ * it gets one at its next write; to commit records on purpose, change
+ * what the file says rather than deleting it.
+ */
+export async function ensureFolder(fs: VfsInterface): Promise<void> {
+    if (!(await fs.exists(HISTORY_DIR))) await fs.mkdir(HISTORY_DIR, { recursive: true })
+    if (!(await fs.exists(HISTORY_IGNORE))) await fs.writeFile(HISTORY_IGNORE, '*\n')
+}
+
 /** A new record's path: eight random characters, so two notes (or two
  *  blocks of one) never share a record by accident. */
 export function newHistoryPath(): string {
@@ -328,7 +347,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
         const path = link()
         if (!fs || !path) return false
         if (!claim(path, who)) return false
-        if (!(await fs.exists(HISTORY_DIR))) await fs.mkdir(HISTORY_DIR, { recursive: true })
+        await ensureFolder(fs)
         await fs.writeFile(path, encodeRecord(snapshot, new Date().toISOString(), options.note()))
         return true
     }
