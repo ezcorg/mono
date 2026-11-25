@@ -11,7 +11,6 @@ import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { memoryVfs } from '@joinezco/storage'
 import type { EditorHost, TerminalHandle } from '@joinezco/markdown-editor'
-import { wrpcFilesystem } from '@joinezco/icanhaz-web'
 import { chooseHost, memoryChoice, type ChoiceStore, type Chosen } from './index'
 import { ICANHAZD, startDaemon, type TestDaemon } from '../test-setup/daemon'
 import { LINK, startRelay, type Relay } from '../test-setup/relay'
@@ -50,12 +49,12 @@ function platform() {
 }
 
 /** A daemon, the notes' folder (under its root, or beside it), and eznote. */
-async function setup(consent: 'auto' | 'deny', served: boolean) {
+async function setup(consent: 'auto' | 'deny', served: boolean, readOnly = false) {
     daemon = await startDaemon({ consent })
     const notes = served ? join(daemon.root, 'notes') : join(daemon.dir, 'notes-elsewhere')
     mkdirSync(notes, { recursive: true })
     writeFileSync(join(notes, 'trip.md'), '# Trip\n')
-    relay = startRelay(daemon.dir, join(daemon.dir, 'eznote-keys'))
+    relay = startRelay(daemon.dir, join(daemon.dir, 'eznote-keys'), { vault: notes, readOnly })
     return { d: daemon, notes, eznote: relay }
 }
 
@@ -99,8 +98,11 @@ describe('eznote under `auto`, on its own path', () => {
         const chosen = await choose(eznote, notes, own)
         expect(chosen).toMatchObject({ on: 'icanhaz', why: 'chosen' })
         const host = chosen.host!
-        // A glance at the root, then the folder itself.
-        expect(eznote.asked).toEqual(['look', 'files'])
+        // The page asks for its notes and names no folder: the Rust side
+        // looked at the daemon's root (and remembers it beside the key),
+        // then asked for the launch's folder under it.
+        expect(eznote.asked).toEqual(['files'])
+        expect(readFileSync(join(d.dir, 'eznote-keys', 'daemon.root'), 'utf8')).toBe(d.root)
         expect(host.detail).toContain(`Notes in ${notes} there`)
         // The daemon knows eznote as an application, holding one grant
         // over the folder (the glance was given back).
@@ -126,7 +128,7 @@ describe('eznote under `auto`, on its own path', () => {
         // A later start asks nothing: the grant is held, the root remembered.
         const store = memoryChoice('auto')
         store.setRoot(d.root)
-        const later = startRelay(d.dir, join(d.dir, 'eznote-keys'))
+        const later = startRelay(d.dir, join(d.dir, 'eznote-keys'), { vault: notes })
         try {
             const again = await choose(later, notes, own, store)
             expect(again.on).toBe('icanhaz')
@@ -143,13 +145,13 @@ describe('eznote under `auto`, on its own path', () => {
         const chosen = await choose(eznote, notes, own)
         expect(chosen).toMatchObject({ on: 'platform', why: 'lacking' })
         expect(chosen.detail).toBe(`icanhaz on this computer serves ${d.root}, not your notes in ${notes}: start it with its root at or above that folder`)
-        expect(eznote.asked).toEqual(['look'])
+        expect(eznote.asked).toEqual(['files'])
         expect(own.used.made).toBe(1)
         expect(holds(d.icanhaz('grants', 'list'), 'filesystem')).toBe(0)
     })
 
     it('a window that only reads asks for no more than reading', async () => {
-        const { notes, eznote } = await setup('auto', true)
+        const { notes, eznote } = await setup('auto', true, true)
         const chosen = await choose(eznote, notes, platform(), memoryChoice('auto'), { terminals: false, readOnly: true })
         const host = chosen.host!
         expect(await host.fs.readFile('/trip.md')).toBe('# Trip\n')
@@ -159,15 +161,14 @@ describe('eznote under `auto`, on its own path', () => {
         expect(readFileSync(join(notes, 'trip.md'), 'utf8')).toBe('# Trip\n')
     })
 
-    it('eznote’s glance at where the files are is read-only', async () => {
-        const { d, eznote } = await setup('auto', true)
-        writeFileSync(join(d.root, 'hello.md'), 'there\n')
-        const transport = await eznote.link.connect()
-        const look = await eznote.link.grant('look', 'see where the files are')
-        const files = await wrpcFilesystem(transport, look)
-        expect(await files.readFile('/hello.md')).toBe('there\n')
-        await expect(files.writeFile('/hello.md', 'changed\n')).rejects.toThrow()
-        expect(readFileSync(join(d.root, 'hello.md'), 'utf8')).toBe('there\n')
+    it('the page names no folder and no kind of files: a script in it asks for nothing but a terminal or the model', async () => {
+        // (HF7.) The link's page-facing questions are `files` (the
+        // launch's own folder) and `grant` of a terminal or the model.
+        const { eznote } = await setup('auto', true)
+        await eznote.link.connect()
+        for (const kind of ['files', 'look'] as const) {
+            await expect(eznote.link.grant(kind, 'whatever a script says')).rejects.toMatchObject({ outcome: 'refused' })
+        }
     })
 
     it('refused at the tray: no host, and this computer is not used behind it', async () => {
@@ -226,7 +227,7 @@ describe('Revoked or killed under an eznote window', () => {
         // computer's files and shell.
         expect(choice.refused()).toContain('no longer good')
         await d.kill()
-        const next = startRelay(d.dir, join(d.dir, 'eznote-keys'))
+        const next = startRelay(d.dir, join(d.dir, 'eznote-keys'), { vault: notes })
         try {
             expect(await choose(next, notes, own, choice)).toMatchObject({ host: null, why: 'refused' })
         } finally {
@@ -284,7 +285,7 @@ describe('The daemon stopped and started again under an eznote window', () => {
 
         // The window started again ("Choose the host again"): a new
         // connection, the same notes, nothing asked.
-        const again = startRelay(d.dir, join(d.dir, 'eznote-keys'))
+        const again = startRelay(d.dir, join(d.dir, 'eznote-keys'), { vault: notes })
         try {
             const store = memoryChoice('auto')
             store.setRoot(d.root)

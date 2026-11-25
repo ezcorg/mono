@@ -243,6 +243,11 @@ function App() {
     /** What stands in the panes' place while there is no host. */
     const say = (title: string, detail: string, actions: { label: string; run(): void }[]) =>
       workspaceHost.replaceChildren(hostScreen(title, detail, actions));
+    // The Rust side holds each window to the host it chooses
+    // (src-tauri/src/windows.rs), and to none while its page loads: the
+    // choice waits for it to have seen this page finish loading.
+    // (No such command where there is no daemon to reach: mobile.)
+    await invoke("plugin:icanhaz|ready").catch(() => {});
     const chosen = await chooseHost({
       platform: () =>
         platformHost({
@@ -269,6 +274,10 @@ function App() {
       waiting: say,
       daemonOptions: { terminals: writable, readOnly: !writable, lasting: "until you revoke it" },
     });
+    // On this computer: said to the Rust side before a note is shown.
+    // From here it refuses this window everything of the daemon, and only
+    // now lets it open this computer's shell.
+    if (chosen.on === "platform") await invoke("plugin:icanhaz|decline").catch(() => {});
     // For a report, and for the tests: which host, and why.
     (window as unknown as { __EZNOTE_HOST__?: unknown }).__EZNOTE_HOST__ = { on: chosen.on, why: chosen.why, detail: chosen.detail, probeMs: chosen.probeMs };
     /** Said on the app's terminal under `--verbose` (src-tauri/src/windows.rs). */

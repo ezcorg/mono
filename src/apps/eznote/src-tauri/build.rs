@@ -53,15 +53,8 @@ fn main() {
                 "icanhaz",
                 tauri_build::InlinedPlugin::new()
                     .commands(&[
-                        "probe",
-                        "connect",
-                        "grant",
-                        "release",
-                        "within_root",
-                        "open",
-                        "write",
-                        "end",
-                        "close",
+                        "ready", "decline", "probe", "connect", "files", "grant", "open", "write",
+                        "end", "close",
                     ])
                     .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
             )

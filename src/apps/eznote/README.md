@@ -211,6 +211,15 @@ design is `docs/agent-2026-11-13/sdk.md`):
   started with no root serves a demo tree under the temp directory) is
   passed over, and the host's line says so.
 
+Each window is held to its one host on the Rust side too
+(`src-tauri/src/windows.rs`): a window on icanhaz is refused eznote's
+own PTY, a window on this computer is refused every command that
+reaches the daemon, until the window's page is loaded anew. The page
+names no folder to the daemon (the grant is over the folder the window
+was launched on, placed under the daemon's root in Rust) and none of
+the words the tray shows. A window whose folder was named on the
+command line is on this computer from its launch.
+
 eznote looks for the daemon by itself at each start (the choice
 `Automatic`). The first time it meets one, the tray asks three times:
 to register the application `eznote` (the waiting window shows the key

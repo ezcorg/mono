@@ -20,9 +20,10 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..
 const TARGET = process.env.CARGO_TARGET_DIR ?? join(REPO, 'target')
 export const LINK = join(TARGET, 'debug', 'examples', 'icanhaz-link')
 
-type Failure = { outcome: Outcome | 'unanswered'; message: string }
+type Failure = { outcome: Outcome | 'unanswered'; message: string; served?: string }
 /** The link's failure as the SDK's error (as `eznote/src/lib/icanhaz.ts` maps it). */
-const hostError = (failure: Failure) => (failure.outcome === 'unanswered' ? new HostError('refused', failure.message, { unanswered: true }) : new HostError(failure.outcome, failure.message))
+const hostError = (failure: Failure) =>
+    Object.assign(failure.outcome === 'unanswered' ? new HostError('refused', failure.message, { unanswered: true }) : new HostError(failure.outcome, failure.message), { served: failure.served })
 type Reply = { id: number; ok?: unknown; err?: Failure }
 type Event = { stream: number; bytes?: string; ended?: 'end' | 'error'; why?: string }
 type Handlers = Parameters<RelayPipe['open']>[1]
@@ -32,22 +33,25 @@ const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex')
 export interface Relay {
     /** eznote at the daemon whose home was given. */
     link: DaemonLink
-    /** Every grant asked for through the link, in order. */
+    /** What the page asked the link for, in order (`files`, `terminal`,
+     *  `model`). */
     asked: string[]
     /** The link's process, as a window of eznote that started again:
      *  the same key, a new connection. */
     stop(): void
 }
 
-/** Start eznote's link for the daemon in `home`, its key kept in `keys`. */
-export function startRelay(home: string, keys: string): Relay {
+/** Start eznote's link for the daemon in `home`, its key kept in `keys`,
+ *  as a window launched on `launch.vault` (the notes' folder is the
+ *  launch's on the Rust side, never the page's to say). */
+export function startRelay(home: string, keys: string, launch: { vault: string; readOnly?: boolean }): Relay {
     if (!existsSync(LINK)) throw new Error(`${LINK} is not built: run src/scripts/check-icanhaz-sdk.sh, which builds it first`)
     mkdirSync(keys, { recursive: true })
     const env = { ...process.env }
     // The child reads nothing of the real user's daemon or model.
     delete env.ICANHAZ_ANTHROPIC_API_KEY
     delete env.ICANHAZ_DATA_DIR
-    const child = spawn(LINK, [home, keys], { env, stdio: ['pipe', 'pipe', 'inherit'] })
+    const child = spawn(LINK, [home, keys, launch.vault, ...(launch.readOnly ? ['read-only'] : [])], { env, stdio: ['pipe', 'pipe', 'inherit'] })
     const waiting = new Map<number, (reply: Reply) => void>()
     const streams = new Map<number, Handlers>()
     let next = 1
@@ -114,12 +118,21 @@ export function startRelay(home: string, keys: string): Relay {
                 await request<void>('connect')
                 return relayTransport(pipe)
             },
-            grant(kind, reason, options) {
-                asked.push(kind)
-                return request<string>('grant', { kind: kind === 'files' && options?.readOnly ? 'files-read' : kind, reason, ...(options?.path === undefined ? {} : { path: options.path }) })
+            async files({ tree, fresh, served }) {
+                asked.push('files')
+                try {
+                    const given = await request<{ token: string; root: string; served: string }>('files', { tree, fresh })
+                    served?.(given.served)
+                    return given
+                } catch (error) {
+                    if (error instanceof HostError && error.outcome === 'lacking') served?.((error as HostError & { served?: string }).served ?? null)
+                    throw error
+                }
             },
-            release: (token) => request<void>('release', { token }).catch(() => {}),
-            within: (root, folder) => request<string | null>('within', { root, folder }),
+            grant(kind) {
+                asked.push(kind)
+                return request<string>('grant', { kind })
+            },
         },
         stop: () => void child.kill(),
     }

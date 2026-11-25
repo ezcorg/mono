@@ -318,6 +318,12 @@ async fn open<R: Runtime>(
     output: Channel<InvokeResponseBody>,
     exit: Channel<u32>,
 ) -> Result<u32, String> {
+    // One host a window (src/windows.rs): a shell of this computer's own
+    // is the platform host's. A window on the user's icanhaz daemon has
+    // that daemon's terminals, behind its consent, and none from here.
+    app.state::<crate::windows::Windows>()
+        .may_use_platform(webview.label())
+        .map_err(|why| format!("eznote: {why}"))?;
     let pair = native_pty_system()
         .openpty(size(cols, rows))
         .map_err(|e| format!("while attempting to open a pty: {e}"))?;

@@ -175,6 +175,53 @@ describe('Choosing the one host', () => {
         expect(waited[1]).toBe('Waiting for icanhaz on this computer | It has not answered yet: if its tray is asking about notes-app, answer it there. Its key is ab12-cd34. | Use this computer directly')
     })
 
+    it('a link that places the notes itself is asked for them whole: the page names no folder, no words, no look', async () => {
+        // (HF7: eznote's Rust side.) The folder is that side's to know;
+        // the chooser passes only whether a person chose the daemon's own
+        // tree, and whether to look anew at the daemon's root.
+        const fake = daemon()
+        const placed: { tree: boolean; fresh: boolean }[] = []
+        fake.link.files = async ({ tree, fresh, served }) => {
+            placed.push({ tree, fresh })
+            served?.('/home/ada/Documents')
+            return { token: 'files:placed', root: tree ? '/home/ada/Documents' : NOTES }
+        }
+        fake.link.within = async () => {
+            throw new Error('the page is not asked where the folder is')
+        }
+        const { options, store } = setup('auto', fake)
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ on: 'icanhaz', why: 'chosen' })
+        expect(chosen.host!.detail).toContain(`Notes in ${NOTES} there`)
+        expect(placed).toEqual([{ tree: false, fresh: true }])
+        expect(fake.asked).toEqual([])
+        // The daemon's root is kept for the page's words only; a later
+        // start does not ask for a new look.
+        expect(store.root()).toBe('/home/ada/Documents')
+        await chooseHost(options)
+        expect(placed[1]).toEqual({ tree: false, fresh: false })
+        // A person who chose the daemon's own files: its tree, said so.
+        store.set('icanhaz')
+        await chooseHost(options)
+        expect(placed[2]).toEqual({ tree: true, fresh: false })
+        expect(fake.asked).toEqual([])
+    })
+
+    it('what such a link lacks is said with the root it serves, and what it remembered wrongly is forgotten', async () => {
+        const fake = daemon()
+        let lacking: string | null = '/tmp/icanhaz-demo-root'
+        fake.link.files = async ({ served }) => {
+            served?.(lacking)
+            throw new HostError('lacking', 'icanhaz on this computer serves another folder')
+        }
+        const { options, store } = setup('auto', fake)
+        expect(await chooseHost(options)).toMatchObject({ on: 'platform', why: 'lacking' })
+        expect(store.root()).toBe('/tmp/icanhaz-demo-root')
+        lacking = null
+        await chooseHost(options)
+        expect(store.root()).toBeNull()
+    })
+
     it('the root is asked for once: a later start looks nowhere', async () => {
         const fake = daemon()
         const { options, store } = setup('auto', fake)

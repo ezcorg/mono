@@ -67,6 +67,21 @@ export interface DaemonLink {
      *  Throws a `HostError`. `path` (files): the directory under the
      *  daemon's root; `readOnly` (files): to read and follow them only. */
     grant(kind: GrantKind, reason: string, options?: { path?: string; readOnly?: boolean }): Promise<string>
+    /**
+     * The notes' files, by a link whose own trusted side knows which
+     * folder the shell was opened on (eznote's Rust side: the page that
+     * chooses the host is where a note's script runs, so it names no
+     * path and no reason). `tree`: the daemon's whole tree in place of
+     * the notes, a person's explicit choice. `fresh`: look anew at where
+     * the daemon keeps its files. Given, the link's own side holds the
+     * shell to this host. Answers the grant and the directory it is
+     * rooted at; `served` hears the daemon's root when it is learned
+     * (null: what was remembered is no longer so). Throws a `HostError`
+     * (`lacking` when the daemon does not serve the folder).
+     *
+     * A link with `files` is never asked `grant('files' | 'look')`.
+     */
+    files?(options: { tree: boolean; fresh: boolean; served?: (root: string | null) => void }): Promise<{ token: string; root: string }>
     /** Give a grant back (the glance at the root). */
     release?(token: string): Promise<void>
     /** Where `folder`, a directory of this machine, is under `root`, the

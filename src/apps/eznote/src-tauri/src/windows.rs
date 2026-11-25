@@ -25,6 +25,8 @@ use crate::cli::{self, Launch};
 #[derive(Default)]
 pub struct Windows {
     inner: Mutex<Registry>,
+    /// Told when a window's page has finished loading ([`Windows::loaded`]).
+    loaded: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -43,6 +45,205 @@ struct Opened {
     launch: Launch,
     ready: bool,
     pending: Vec<String>,
+    /// Which host the window's page is on, as this side holds it.
+    host: On,
+}
+
+// ==============================================================================
+// One host a window, held on this side
+// ==============================================================================
+
+// "One host for everything" (docs/agent-2026-11-13/sdk.md) is chosen in
+// the page, and a page is where a note's script runs. So the choice is
+// also held here, by the window's label, and the commands of the host the
+// window is *not* on refuse it: a window on the daemon gets no shell of
+// this computer's own, a window on this computer asks the daemon nothing.
+//
+// What is intentionally not here: the Tauri fs plugin's scope. It is
+// given to a window as a capability when the window is made, before its
+// page has chosen, and Tauri has no way to take a capability back.
+
+/// Which host a window's page is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum On {
+    /// A page is loading: nothing of either host is the window's yet. The
+    /// page that is going may still be running its last script, so this
+    /// lasts until the new page has finished loading.
+    Loading,
+    /// The page is there and has not chosen: it may look for the daemon
+    /// and ask for its notes there, or say it stays on this computer.
+    Undecided,
+    /// On the daemon, since this side handed the page its notes' grant.
+    Daemon,
+    /// On this computer directly: the page said so, or the launch named
+    /// its folder on the command line.
+    Platform,
+}
+
+impl Windows {
+    fn registry(&self) -> std::sync::MutexGuard<'_, Registry> {
+        // A plain table: a panic while holding it leaves nothing half done.
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What the window `label` was opened on.
+    pub fn launch_of(&self, label: &str) -> Option<Launch> {
+        self.registry()
+            .windows
+            .get(label)
+            .map(|opened| opened.launch.clone())
+    }
+
+    /// The host of the window `label` (a window nobody opened has none to
+    /// choose: it reads as loading for good).
+    pub fn host_of(&self, label: &str) -> On {
+        self.registry()
+            .windows
+            .get(label)
+            .map_or(On::Loading, |opened| opened.host)
+    }
+
+    /// A page began to load in the window: whatever host the last page
+    /// was on, this one has none until it has loaded.
+    pub fn page_started(&self, label: &str) {
+        if let Some(opened) = self.registry().windows.get_mut(label) {
+            if !opened.launch.named {
+                opened.host = On::Loading;
+            }
+        }
+    }
+
+    /// The page has loaded (the one before it is gone): it may choose.
+    pub fn page_finished(&self, label: &str) {
+        if let Some(opened) = self.registry().windows.get_mut(label) {
+            if opened.host == On::Loading {
+                opened.host = On::Undecided;
+            }
+        }
+        self.loaded.notify_waiters();
+    }
+
+    /// Wait until the window's page has loaded, `patience` at most.
+    /// Whether it has.
+    pub async fn loaded(&self, label: &str, patience: std::time::Duration) -> bool {
+        let wait = async {
+            loop {
+                // Listening before looking: a page that finishes between
+                // the two is not missed.
+                let finished = self.loaded.notified();
+                tokio::pin!(finished);
+                finished.as_mut().enable();
+                if self.host_of(label) != On::Loading {
+                    return;
+                }
+                finished.await;
+            }
+        };
+        tokio::time::timeout(patience, wait).await.is_ok()
+    }
+
+    /// Fix the window's host: once a page load, from undecided. Saying
+    /// the same again changes nothing; the other host is refused with
+    /// where the window is.
+    pub fn settle(&self, label: &str, on: On) -> Result<(), On> {
+        let mut registry = self.registry();
+        let Some(opened) = registry.windows.get_mut(label) else {
+            return Err(On::Loading);
+        };
+        match opened.host {
+            On::Undecided => {
+                opened.host = on;
+                Ok(())
+            }
+            held if held == on => Ok(()),
+            held => Err(held),
+        }
+    }
+
+    /// Whether the window may look for the daemon and ask to be its
+    /// notes' host (`probe`, `connect`, the notes' grant): while it has
+    /// not chosen, and for the first two once it is on the daemon.
+    pub fn may_reach_daemon(&self, label: &str) -> Result<(), String> {
+        match self.host_of(label) {
+            On::Undecided | On::Daemon => Ok(()),
+            other => Err(not_this_host(other, "asks icanhaz nothing")),
+        }
+    }
+
+    /// Whether the window may ask the daemon for its notes: once a page
+    /// load, while it has not chosen. (Given them, it is on the daemon;
+    /// a second asking could only be for other files than it shows.)
+    pub fn may_ask_notes(&self, label: &str) -> Result<(), String> {
+        match self.host_of(label) {
+            On::Undecided => Ok(()),
+            On::Daemon => Err(
+                "this window has its notes from icanhaz already: they are asked for once"
+                    .to_string(),
+            ),
+            other => Err(not_this_host(other, "asks icanhaz nothing")),
+        }
+    }
+
+    /// Whether the window may use the daemon (its streams, a terminal's
+    /// or the model's grant): only once it is on it.
+    pub fn may_use_daemon(&self, label: &str) -> Result<(), String> {
+        match self.host_of(label) {
+            On::Daemon => Ok(()),
+            other => Err(not_this_host(other, "uses nothing of icanhaz")),
+        }
+    }
+
+    /// Whether the window may use this computer's own shell: only once it
+    /// is on this computer directly.
+    pub fn may_use_platform(&self, label: &str) -> Result<(), String> {
+        match self.host_of(label) {
+            On::Platform => Ok(()),
+            other => Err(not_this_host(
+                other,
+                "opens no shell of this computer's own",
+            )),
+        }
+    }
+
+    /// A registry holding one window, for the tests of what a window is
+    /// refused.
+    #[cfg(test)]
+    pub fn of(label: &str, launch: Launch) -> Self {
+        let windows = Windows::default();
+        let host = first_host(&launch);
+        windows.registry().windows.insert(
+            label.to_string(),
+            Opened {
+                seq: 0,
+                launch,
+                ready: false,
+                pending: Vec::new(),
+                host,
+            },
+        );
+        windows
+    }
+}
+
+/// The host a window starts with: a folder named on the command line is a
+/// folder of this computer, whatever its page says later.
+fn first_host(launch: &Launch) -> On {
+    if launch.named {
+        On::Platform
+    } else {
+        On::Loading
+    }
+}
+
+/// Why a window on `held` is refused what the other host gives.
+fn not_this_host(held: On, refusal: &str) -> String {
+    let held = match held {
+        On::Loading => "is still loading its page",
+        On::Undecided => "has not chosen its host yet",
+        On::Daemon => "is on icanhaz",
+        On::Platform => "is on this computer directly",
+    };
+    format!("this window {held}: it {refusal} (one host for everything in a window)")
 }
 
 /// The answer to the page's `launch`: its vault, its first note, and the
@@ -243,6 +444,7 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, launch: Launch) -> tauri::Result<()>
     }
     let vault = launch.vault.clone();
     let seq = registry.next;
+    let host = first_host(&launch);
     registry.windows.insert(
         label.clone(),
         Opened {
@@ -250,6 +452,7 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, launch: Launch) -> tauri::Result<()>
             launch,
             ready: false,
             pending: Vec::new(),
+            host,
         },
     );
     // Built with the lock released: building a window runs the event loop's
@@ -449,7 +652,125 @@ pub fn second_launch<R: Runtime>(app: &AppHandle<R>, argv: Vec<String>, cwd: Str
 
 #[cfg(test)]
 mod tests {
-    use super::window_title;
+    use super::{window_title, On, Windows};
+    use crate::cli::Launch;
+
+    fn launch(named: bool) -> Launch {
+        Launch {
+            vault: "/home/ada/Documents/eznote".into(),
+            note: None,
+            read_only: false,
+            named,
+            new_window: false,
+            notes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_window_has_no_host_until_its_page_has_loaded() {
+        // HF7: the page that is going may still run a script while the
+        // next one loads, so neither host's commands are the window's
+        // between the two.
+        let windows = Windows::of("main", launch(false));
+        assert_eq!(windows.host_of("main"), On::Loading);
+        assert!(windows.may_reach_daemon("main").is_err());
+        assert!(windows.may_use_daemon("main").is_err());
+        assert!(windows.may_use_platform("main").is_err());
+        assert_eq!(windows.settle("main", On::Platform), Err(On::Loading));
+
+        windows.page_finished("main");
+        assert_eq!(windows.host_of("main"), On::Undecided);
+        // Undecided: it may look and ask, and use neither host yet.
+        assert!(windows.may_reach_daemon("main").is_ok());
+        assert!(windows.may_use_daemon("main").is_err());
+        assert!(windows.may_use_platform("main").is_err());
+    }
+
+    #[test]
+    fn a_window_on_the_daemon_is_refused_this_computers_shell() {
+        let windows = Windows::of("main", launch(false));
+        windows.page_finished("main");
+        assert!(windows.may_ask_notes("main").is_ok());
+        assert_eq!(windows.settle("main", On::Daemon), Ok(()));
+        assert!(windows.may_use_daemon("main").is_ok());
+        // Its notes are asked for once: not again for other files.
+        assert!(windows.may_ask_notes("main").is_err());
+        let refusal = windows
+            .may_use_platform("main")
+            .expect_err("no local shell");
+        assert!(refusal.contains("is on icanhaz"), "{refusal}");
+        // And it cannot say it is on this computer after all.
+        assert_eq!(windows.settle("main", On::Platform), Err(On::Daemon));
+        assert!(windows.may_use_platform("main").is_err());
+    }
+
+    #[test]
+    fn a_window_on_this_computer_is_refused_the_daemon() {
+        let windows = Windows::of("main", launch(false));
+        windows.page_finished("main");
+        assert_eq!(windows.settle("main", On::Platform), Ok(()));
+        assert!(windows.may_use_platform("main").is_ok());
+        for refusal in [
+            windows.may_reach_daemon("main"),
+            windows.may_ask_notes("main"),
+            windows.may_use_daemon("main"),
+        ] {
+            let refusal = refusal.expect_err("nothing of icanhaz");
+            assert!(refusal.contains("on this computer directly"), "{refusal}");
+        }
+        assert_eq!(windows.settle("main", On::Daemon), Err(On::Platform));
+    }
+
+    #[test]
+    fn a_new_page_chooses_anew_and_only_once_loaded() {
+        let windows = Windows::of("main", launch(false));
+        windows.page_finished("main");
+        windows.settle("main", On::Daemon).expect("undecided");
+        // The window starts again: until the new page is there, the old
+        // one's script gets nothing, and cannot settle the next page.
+        windows.page_started("main");
+        assert!(windows.may_use_daemon("main").is_err());
+        assert_eq!(windows.settle("main", On::Platform), Err(On::Loading));
+        windows.page_finished("main");
+        assert_eq!(windows.settle("main", On::Platform), Ok(()));
+    }
+
+    #[test]
+    fn a_folder_named_on_the_command_line_is_this_computers_for_good() {
+        let windows = Windows::of("main-1", launch(true));
+        assert_eq!(windows.host_of("main-1"), On::Platform);
+        windows.page_started("main-1");
+        windows.page_finished("main-1");
+        assert_eq!(windows.host_of("main-1"), On::Platform);
+        assert!(windows.may_reach_daemon("main-1").is_err());
+        assert_eq!(windows.settle("main-1", On::Daemon), Err(On::Platform));
+    }
+
+    #[test]
+    fn a_window_nobody_opened_has_no_host() {
+        let windows = Windows::of("main", launch(false));
+        windows.page_finished("other");
+        assert!(windows.may_reach_daemon("other").is_err());
+        assert!(windows.may_use_platform("other").is_err());
+    }
+
+    #[tokio::test]
+    async fn waiting_for_the_page_ends_when_it_has_loaded() {
+        let windows = std::sync::Arc::new(Windows::of("main", launch(false)));
+        let short = std::time::Duration::from_millis(50);
+        assert!(!windows.loaded("main", short).await, "still loading");
+        let waiting = {
+            let windows = std::sync::Arc::clone(&windows);
+            tokio::spawn(async move {
+                windows
+                    .loaded("main", std::time::Duration::from_secs(5))
+                    .await
+            })
+        };
+        tokio::time::sleep(short).await;
+        windows.page_finished("main");
+        assert!(waiting.await.expect("the wait does not panic"));
+    }
 
     #[test]
     fn names_the_vault_alone() {

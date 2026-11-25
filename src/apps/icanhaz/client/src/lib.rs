@@ -316,6 +316,48 @@ pub async fn release_handle(client: &Client, handle: Bytes) -> anyhow::Result<bo
     Ok(released)
 }
 
+/// The wRPC instance of the `workspace` capability (`workspace.wit`).
+pub const WORKSPACE_INSTANCE: &str = "icanhaz:nocap/workspace@0.1.0";
+
+/// The host path a filesystem grant is rooted at, as the daemon's
+/// `workspace` capability answers it (`open`, `root-path`, then the handle
+/// released): for an application that must know where the daemon keeps a
+/// grant's files before it asks for a folder among them. The outer error
+/// is the transport's; the inner one the daemon's own sentence (an
+/// unknown or revoked grant, a wrong kind).
+pub async fn files_root(client: &Client, grant: &str) -> anyhow::Result<Result<String, String>> {
+    use anyhow::Context as _;
+    use wrpc_transport::InvokeExt as _;
+    let no_paths: [&[Option<usize>]; 0] = [];
+    let ((opened,), _) = client
+        .invoke_values::<_, (&str,), (Result<Bytes, String>,), _>(
+            (),
+            WORKSPACE_INSTANCE,
+            "open",
+            (grant,),
+            no_paths,
+        )
+        .await
+        .context("invoke workspace.open")?;
+    let handle = match opened {
+        Ok(handle) => handle,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    let ((root,), _) = client
+        .invoke_values::<_, (Bytes,), (Result<String, String>,), _>(
+            (),
+            WORKSPACE_INSTANCE,
+            "workspace.root-path",
+            (handle.clone(),),
+            no_paths,
+        )
+        .await
+        .context("invoke workspace.root-path")?;
+    // Best effort: an unreleased handle goes with the connection.
+    let _ = release_handle(client, handle).await;
+    Ok(root)
+}
+
 impl From<MuxClient> for Client {
     fn from(c: MuxClient) -> Self {
         Client::Mux(c)

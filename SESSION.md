@@ -3563,9 +3563,7 @@ Store busy (`store-busy`), found while fixing:
   and the socket): 2,000 notes take over ten seconds. One call that
   reads a file whole, or the vault's first walk in parallel, would mend
   it.
-- (D's fix round; left as they are.) **N4**: eznote's pipe takes any
-  stream id on `write`, `end` and `close`: one eznote window can write
-  on another's stream. All eznote's own pages. **N7**: a grant narrowed
+- (D's fix round; left as they are.) **N7**: a grant narrowed
   at the tray no longer has every right `covers` wants, so eznote asks
   for the files again at each start. **N8**: the demo keeps its choice
   in `localStorage`; another server on that port could set it, and the
@@ -3585,10 +3583,20 @@ Store busy (`store-busy`), found while fixing:
 - The broker answers `user-rejected` for a prompt nobody answered in
   two minutes: a client cannot tell that from a person saying no unless
   it ends its own wait first.
-- HF7, HF10, HF11 of the host's review 24 are not done (see the record's
-  Unfinished): the window's host is not fixed in Rust, the page route
-  pins no daemon identity, and `icanhaz/web` still holds the
-  editor-typed adapters.
+- Tauri gives a window its fs scope as a capability when the window is
+  made (`windows.rs`, `add_capability`) and has no way to take one back:
+  an eznote window on the icanhaz host keeps the fs plugin over its
+  vault's folder, so a files' grant revoked at the tray does not stop a
+  script in that page from writing there. Holding it would take eznote's
+  own file commands (checked per window) in place of the fs plugin.
+- eznote's host choice is kept in the page's `localStorage`: a script
+  in the page can write another and reload, and the next page lands on
+  that host (whole, and said on the host's line). A choice kept by the
+  Rust side and changed through a native question would close it.
+- WebKit reports a page load's start while the page that is going can
+  still run script and send commands: any per-page state reset at
+  `PageLoadEvent::Started` can be claimed by the old page. eznote's
+  window host stays "loading" (everything refused) until `Finished`.
 
 ## Mission 11, B (found on the way)
 

@@ -11,12 +11,17 @@
  * streams, and this page speaks the daemon's protocol with the client a
  * browser page uses. What needs eznote's standing as an application (the
  * registration, its grants) is asked of the Rust side by name.
+ *
+ * A note's script runs in this page, so the Rust side takes little on
+ * the page's word: the notes' folder and whether it is only read are the
+ * launch's, the words at the tray are fixed there, and the window is held
+ * there to the one host it chose (`src-tauri/src/windows.rs`).
  */
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { HostError, relayTransport, type DaemonLink, type Outcome, type RelayPipe } from '@joinezco/icanhaz-sdk'
 
 /** What the Rust side rejects with (`Failure` there). */
-type Failure = { outcome: Outcome | 'unanswered'; message: string }
+type Failure = { outcome: Outcome | 'unanswered'; message: string; served?: string }
 
 const isFailure = (value: unknown): value is Failure =>
     typeof value === 'object' && value !== null && 'outcome' in value && 'message' in value
@@ -81,10 +86,23 @@ export function tauriDaemon(): DaemonLink {
             await invoke<void>('plugin:icanhaz|connect').catch((error) => Promise.reject(failed(error)))
             return relayTransport(pipe)
         },
-        grant: (kind, reason, options) =>
-            // (A window that only reads asks for the files to read and follow.)
-            invoke<string>('plugin:icanhaz|grant', { kind: kind === 'files' && options?.readOnly ? 'files-read' : kind, reason, path: options?.path ?? null }).catch((error) => Promise.reject(failed(error))),
-        release: (token) => invoke<void>('plugin:icanhaz|release', { token }).catch(() => {}),
-        within: (root, folder) => invoke<string | null>('plugin:icanhaz|within_root', { root, folder }),
+        // The notes' own grant: the folder is the launch's, placed under
+        // the daemon's root on the Rust side, which then holds this
+        // window to the daemon.
+        async files({ tree, fresh, served }) {
+            try {
+                const given = await invoke<{ token: string; root: string; served: string }>('plugin:icanhaz|files', { tree, fresh })
+                served?.(given.served)
+                return given
+            } catch (error) {
+                // The daemon's root, when the refusal knows it; forgotten
+                // when what was remembered turned out not to be so.
+                if (isFailure(error) && error.outcome === 'lacking') served?.(error.served ?? null)
+                throw failed(error)
+            }
+        },
+        // A terminal's or the model's; the words at the tray are the Rust
+        // side's, so the reason given here goes nowhere.
+        grant: (kind) => invoke<string>('plugin:icanhaz|grant', { kind }).catch((error) => Promise.reject(failed(error))),
     }
 }

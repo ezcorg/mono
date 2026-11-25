@@ -122,7 +122,17 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
     // ==========================================================================
 
     let path = options.path ?? '/'
-    if (options.folder !== undefined) {
+    // A link that places the notes itself (`DaemonLink.files`) is asked
+    // for them whole: which directory, in which words, and whether it is
+    // the notes' folder are its trusted side's to say, not this page's.
+    const given = link.files
+        ? await link.files({
+              tree: options.folder === undefined,
+              fresh: (options.rootMemory?.get() ?? null) === null,
+              served: (root) => options.rootMemory?.set(root),
+          })
+        : null
+    if (!given && options.folder !== undefined) {
         const folder = options.folder
         if (!link.within) throw new HostError('lacking', `${link.label} cannot be checked for the folder ${folder} from here`)
         // Where the daemon keeps its files: remembered, else learned by
@@ -172,10 +182,10 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
     let files: VfsInterface
     let root: string
     try {
-        filesGrant = await grant('files', path)
+        filesGrant = given ? given.token : await grant('files', path)
         files = await functions.mount(filesGrant)
         // As a person writes a folder: no slash at its end.
-        root = (await functions.root(filesGrant)).replace(/(.)\/+$/, '$1')
+        root = given ? given.root : (await functions.root(filesGrant)).replace(/(.)\/+$/, '$1')
     } catch (error) {
         forget('files')
         throw asHostError(error, 'the files', link.asker)
@@ -183,7 +193,7 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
     // The grant is over the folder asked for: what the daemon says it is
     // rooted at must be the notes' folder itself. A root that moved since
     // it was remembered is found here, before a note is read.
-    if (options.folder !== undefined && (await link.within!(root, options.folder)) !== '') {
+    if (!given && options.folder !== undefined && (await link.within!(root, options.folder)) !== '') {
         options.rootMemory?.set(null)
         await link.release?.(filesGrant).catch(() => {})
         throw new HostError('lacking', `${link.label} serves ${root} there, not your notes in ${options.folder}`)

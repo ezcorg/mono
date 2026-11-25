@@ -171,7 +171,7 @@ probeMs }`.
 
 ### Who enforces it
 
-Both, each its half.
+The SDK, the editor, and for eznote its Rust side: each its part.
 
 - **The SDK chooses**: `chooseHost` returns one `EditorHost` or none,
   never parts.
@@ -187,6 +187,20 @@ Both, each its half.
   the host's when the vault was opened over the host's files, and
   `overHost(host, (fs) => view)` is how a shell says so: the view is
   built from the host's own files. A test holds the limit as a limit.
+- **eznote's Rust side holds each window to its host** (host review 24,
+  HF7). The choice is made in the page, and the page is where a note's
+  script would run, so `src-tauri/src/windows.rs` keeps it too, by the
+  window: *loading* (from a page's start until it has finished loading:
+  nothing of either host, so the page that is going cannot settle the
+  next one), *undecided* (it may look for the daemon and ask for its
+  notes there), *on the daemon* (from the moment the Rust side hands it
+  its notes' grant), *on this computer* (the page said so, once; or the
+  folder was named on the command line, at launch and for good). A
+  window on the daemon is refused `terminal:open`, the local PTY; a
+  window on this computer is refused every command of the `icanhaz`
+  plugin; a second asking for notes is refused. Only a new page load
+  chooses again. **Not held**: Tauri's fs scope, which a window is given
+  as a capability when it is made and which Tauri cannot take back.
 - **The editor says which host it is on**: `host.label` and
   `host.state()` on a line at the foot of the app's menu, and a row
   under Advanced on the settings page with what the host gives, what it
@@ -401,8 +415,20 @@ So the Rust side (`src-tauri/src/icanhaz.rs`, an inlined plugin beside
 - **Grants** are asked by the Rust side (`applications.held`, else
   `request-for`), for the subject `editor`, and handed to the webview as
   tokens: an application's grants do not lapse and are found again at
-  the next start, so the tray asks once. Their reasons say "until you
-  revoke it". Tokens are bearer: they are never logged or stored.
+  the next start, so the tray asks once. Tokens are bearer: they are
+  never logged or stored.
+- **The page says little** (HF7). `files(tree, fresh)` is the notes'
+  grant: the folder and read-only-ness are the window's launch's, the
+  daemon's root is looked at and remembered on the Rust side
+  (`icanhaz/daemon.root`), the folder is placed under it by resolving
+  both on this disk, and the grant's own root is checked to be the
+  folder before the token is handed over. `grant(kind)` takes `terminal`
+  or `model` and nothing else (no terminal for a read-only window). The
+  words at the tray are constants in Rust, one sentence a kind, ending
+  "until you revoke it"; the daemon's whole tree has a sentence of its
+  own. A stream is written and closed only by the window that opened it.
+  (`DaemonLink.files` is how the SDK asks such a link; a page's route
+  has no trusted side and keeps `grant` with a path.)
 
 Not on Windows (no Unix socket there: the platform's host). A remote
 daemon for eznote is `icanhaz-client`'s `iroh` feature behind the same
@@ -529,9 +555,29 @@ is said plainly here and where the page asks to be approved.
 - **eznote's own page** can make a host's calls as the application
   `eznote` (that is the feature) and nothing else of an application's:
   the pipe carries seven interfaces and refuses `applications`,
-  `broker`, `components`, `configuration` and `operator`. A script
-  injected into eznote's page already had a PTY through the terminal
-  plugin; it now also has the grants eznote holds.
+  `broker`, `components`, `configuration` and `operator`.
+- **A hostile note's script in that page** (none should run: the editor
+  sanitizes; this is the layer under it). It is held to the window's
+  one host by the Rust side: on the daemon it gets no local PTY, on this
+  computer nothing of icanhaz, and it names no folder, no kind of files
+  and no words for the tray. What it **can still do**:
+  - on the daemon, what the window itself can: read and write the notes'
+    folder with the token the page holds, and ask for the terminal's or
+    the model's grant, which is handed over silently if eznote already
+    holds it (a person approved a terminal for eznote once: the shell is
+    that daemon's, as the user), else asked at the tray in eznote's
+    fixed words;
+  - on this computer, what it always could: the local PTY;
+  - on either, read and write the vault's folder through Tauri's fs
+    plugin, whose scope cannot be taken from a window. On the daemon
+    under `auto` that is the same folder; it does mean a files' grant
+    revoked at the tray does not stop such a script writing there;
+  - write another choice into the page's storage and reload. The next
+    page lands whole on the other host (never a mix), the host line says
+    which, and if the note is opened again there its script has that
+    host. The choice is not held outside the page: that would be the
+    next step (a choice kept by the Rust side, changed by a native
+    question).
 - **A plugin** of the editor's: nothing. It is handed neither the
   transport nor a token.
 - **A remote peer**: nothing. No listener is added; `eznote` is not
@@ -771,7 +817,10 @@ daemon started again under the window); eznote's link in Rust (the
 probe's ends, the socket's owner and its peer as root, registration and
 grants held, a question nobody answers, declined, a name held by another
 key, another daemon at the socket, the pipe's filter, a connection that
-ended); the editor's host files; and the grep. The counts are the
+ended; and what the page cannot say: the notes' grant placed from the
+launch's folder, a remembered root that moved, a reading window's
+rights, the two kinds a page may name, a stream another window opened,
+and the window's host table with each refusal); the editor's host files; and the grep. The counts are the
 gate's own output, in the record. What only the real tray shows (its
 prompts, its Hosts tab) is in the pictures, not in a test; the editor's
 line over the note is tested with a host that goes (a fake), not with a
@@ -779,17 +828,16 @@ daemon under a browser.
 
 **Unfinished, from the host's review 24 and the critic.**
 
-- **HF7**: the one-host rule is enforced in the page only. eznote's
-  webview keeps the local PTY's commands while on the daemon and the
-  icanhaz plugin's while on the platform; the grant's kind, path and
-  reason come from the page. Fixing each window's host in Rust at
-  launch was not reached.
+- **HF7**: done (see "Who enforces it" and the security statement, which
+  says what a note's script can still do). Left: the stored choice is
+  the page's, and Tauri's fs scope stays with a window on the daemon.
 - **HF10**: the page route pins no daemon identity: with the demo's
   choice remembered, it talks to whatever holds the port.
 - **HF11**: `icanhaz/web` still holds the editor-typed adapters
   (`editorInference`, `icanhazTerminal`) and depends on the editor; the
   gate's grep holds `eznote` and the SDK's name, not `markdown-editor`.
-- **N4, N7, N8, N10**: left as they are, a line each in `SESSION.md`.
+- **N4**: done with HF7 (a stream is its window's). **N7, N8, N10**:
+  left as they are, a line each in `SESSION.md`.
 - The pictures: eznote's and the tray's were taken again after this
   round (the line over the note and the button's dot are in
   `D-eznote-daemon-gone-…` and `D-eznote-files-revoked-…`); the demo's

@@ -19,11 +19,23 @@
 //!   anyone and never longer than [`ANSWER_DEADLINE`].
 //! - `connect()` binds a session as `eznote` (registering at the first
 //!   meeting, which waits on the person at the tray).
-//! - `grant(kind, reason, path?)` returns the grant eznote already holds
-//!   for the editor, else asks for it; `release(token)` gives one back.
-//! - `within(root, folder)` says where a folder of this machine is under
-//!   the daemon's root.
-//! - `open`, `write`, `end`, `close` carry one stream each way.
+//! - `ready()` waits for the window's page to have loaded; `decline()`
+//!   says the window stays on this computer.
+//! - `files(tree, fresh)` returns the grant over the window's own notes
+//!   (the folder is the launch's, placed under the daemon's root here),
+//!   and with it the window is on the daemon.
+//! - `grant(kind)` returns a terminal's or the model's grant: the one
+//!   eznote holds for the editor, else asked for.
+//! - `open`, `write`, `end`, `close` carry one stream each way, each for
+//!   the window that opened it.
+//!
+//! One host a window (`src/windows.rs`, [`crate::windows::On`]). The page
+//! chooses its host, and a note's script runs in the page, so what the
+//! page may ask here follows where this side holds the window to be: a
+//! window on this computer is refused every command but `ready`; one on
+//! the daemon is refused the notes' grant a second time and the local
+//! shell (`src/terminal.rs`). What a question at the tray says, and which
+//! folder a files' grant is over, are fixed here: the page passes neither.
 //!
 //! Security posture. The daemon is found at one path
 //! ([`icanhaz_client::home`]) and trusted as `modes.md` trusts it: the
@@ -99,6 +111,11 @@ const CARRIED: &[&str] = &[
 pub struct Failure {
     pub outcome: &'static str,
     pub message: String,
+    /// The daemon's root, when the failure is about a daemon whose root
+    /// is known (it serves another folder than the notes'): the page
+    /// names it when it offers that daemon's own files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub served: Option<String>,
 }
 
 impl Failure {
@@ -106,12 +123,14 @@ impl Failure {
         Failure {
             outcome: "refused",
             message: message.into(),
+            served: None,
         }
     }
     fn lacking(message: impl Into<String>) -> Self {
         Failure {
             outcome: "lacking",
             message: message.into(),
+            served: None,
         }
     }
     /// Nobody answered the daemon's question in time: not a host (nobody
@@ -123,12 +142,18 @@ impl Failure {
                 "nobody answered at the tray: icanhaz asked about {what} for eznote and waited {} s",
                 waited.as_secs()
             ),
+            served: None,
         }
+    }
+    fn serving(mut self, root: &str) -> Self {
+        self.served = Some(root.to_string());
+        self
     }
     fn away(message: impl Into<String>) -> Self {
         Failure {
             outcome: "away",
             message: message.into(),
+            served: None,
         }
     }
 }
@@ -286,6 +311,44 @@ struct Bound {
     /// proved. The client dials and proves a new one by itself when its
     /// socket dies; one more than this is a connection that ended.
     sockets: u64,
+}
+
+/// Where the daemon's root is remembered beside eznote's key, so the
+/// glance at it is asked once and not at every start.
+const ROOT_FILE: &str = "daemon.root";
+
+// What each question at the tray says: fixed here, per kind. The page
+// passes no words of its own, so a note's script cannot have the tray ask
+// in eznote's name for something it describes itself.
+const LASTING: &str = "(until you revoke it)";
+const LOOK_REASON: &str = "see where this icanhaz keeps its files, to know whether your notes \
+     folder is among them (read-only, given back at once)";
+
+fn reason(kind: &str, tree: bool) -> String {
+    match (kind, tree) {
+        ("files", false) => format!("open and save your notes {LASTING}"),
+        ("files-read", false) => format!("open your notes, to read them {LASTING}"),
+        ("files", true) => format!(
+            "show this icanhaz's own files in an eznote window, in place of its notes, and save them {LASTING}"
+        ),
+        ("files-read", true) => format!(
+            "show this icanhaz's own files in an eznote window, in place of its notes, to read them {LASTING}"
+        ),
+        ("terminal", _) => format!("a terminal block in a note {LASTING}"),
+        ("model", _) => {
+            format!("writing help in a note: rewrite, summarize, continue, ask {LASTING}")
+        }
+        _ => LOOK_REASON.to_string(),
+    }
+}
+
+/// The files a window was given: the grant, the directory it is rooted
+/// at, and the daemon's own root.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Files {
+    pub token: String,
+    pub root: String,
+    pub served: String,
 }
 
 /// What a window is told once its connection has ended.
@@ -570,26 +633,156 @@ impl Link {
         Ok((Client::from(bound.client.clone()), bound))
     }
 
-    /// The grant of `kind` eznote holds for the editor, else one asked of
-    /// the person at the tray (`files`, `files-read` for a window that
-    /// only reads, `terminal`, `model`, `look`). `path` (files): the
-    /// directory under the daemon's root. `look` is never taken from what is held: it is a
-    /// read-only glance the caller gives back.
-    pub async fn grant(
-        &self,
-        kind: &str,
-        reason: &str,
-        path: Option<&str>,
-    ) -> Result<String, Failure> {
+    /// A terminal's or the model's grant (`terminal`, `model`): the one
+    /// eznote holds for the editor, else one asked of the person at the
+    /// tray, in this side's words. The files' grant is [`Link::files`]'s
+    /// alone: the folder it is over is never the caller's to say.
+    pub async fn grant(&self, kind: &str) -> Result<String, Failure> {
+        if !matches!(kind, "terminal" | "model") {
+            return Err(Failure::refused(format!(
+                "eznote asks icanhaz for no `{kind}` on its page's word"
+            )));
+        }
         let (client, bound) = self.client().await?;
-        let answer = self.grant_on(&client, kind, reason, path).await;
+        let answer = self
+            .grant_on(&client, kind, &reason(kind, false), None)
+            .await;
         // A grant asked on a socket the client dialled anew is not handed
         // to a window whose connection ended.
         self.still(&bound).await?;
         answer
     }
 
-    /// [`Link::grant`], on the bound session's client.
+    /// The notes of a window through the daemon: the grant over `vault`,
+    /// a folder of this machine, if the daemon serves it. With `tree`,
+    /// the daemon's whole tree instead (a person chose its files in place
+    /// of the notes). `read_only`: to read and follow, not to write.
+    ///
+    /// Everything that decides which directory is granted happens here:
+    /// the daemon's root is learned by a read-only glance (remembered in
+    /// [`ROOT_FILE`]; `fresh` looks again), the folder is placed under it
+    /// by resolving both on this machine's disk, and what the daemon then
+    /// says the grant is rooted at must be the folder itself. A daemon
+    /// rooted elsewhere **lacks** the notes.
+    pub async fn files(
+        &self,
+        vault: &Path,
+        read_only: bool,
+        tree: bool,
+        fresh: bool,
+    ) -> Result<Files, Failure> {
+        let (client, bound) = self.client().await?;
+        let answer = self.files_on(&client, vault, read_only, tree, fresh).await;
+        self.still(&bound).await?;
+        answer
+    }
+
+    async fn files_on(
+        &self,
+        client: &Client,
+        vault: &Path,
+        read_only: bool,
+        tree: bool,
+        fresh: bool,
+    ) -> Result<Files, Failure> {
+        let kind = if read_only { "files-read" } else { "files" };
+        if tree {
+            let token = self
+                .grant_on(client, kind, &reason(kind, true), Some("/"))
+                .await?;
+            let root = self.root_of(client, &token).await?;
+            return Ok(Files {
+                token,
+                served: root.clone(),
+                root,
+            });
+        }
+
+        // Where the daemon keeps its files. It says so only through a
+        // files' grant, so learning it costs one question, once.
+        let memory = self.keys.join(ROOT_FILE);
+        let remembered = (!fresh)
+            .then(|| std::fs::read_to_string(&memory).ok())
+            .flatten()
+            .filter(|root| !root.is_empty());
+        let served = match remembered {
+            Some(root) => root,
+            None => {
+                let look = self.grant_on(client, "look", LOOK_REASON, None).await?;
+                let root = self.root_of(client, &look).await;
+                let _ = self.release_on(client, &look).await;
+                let root = root?;
+                // (The directory is there: the key was written to it.)
+                let _ = std::fs::write(&memory, &root);
+                root
+            }
+        };
+        let folder = vault.display();
+        let Some(relative) = within(Path::new(&served), vault) else {
+            return Err(Failure::lacking(format!(
+                "icanhaz on this computer serves {served}, not your notes in {folder}: start it \
+                 with its root at or above that folder"
+            ))
+            .serving(&served));
+        };
+        let token = self
+            .grant_on(
+                client,
+                kind,
+                &reason(kind, false),
+                Some(&format!("/{relative}")),
+            )
+            .await
+            .map_err(|failure| failure.serving(&served))?;
+        // The grant is over the folder asked for: what the daemon says it
+        // is rooted at must be the notes' folder itself. A root that
+        // moved since it was remembered is found here, before a note is
+        // read, and looked at anew at the next start.
+        let root = self.root_of(client, &token).await?;
+        if within(Path::new(&root), vault).as_deref() != Some("") {
+            let _ = std::fs::remove_file(&memory);
+            let _ = self.release_on(client, &token).await;
+            return Err(Failure::lacking(format!(
+                "icanhaz on this computer serves {root} there, not your notes in {folder}"
+            )));
+        }
+        Ok(Files {
+            token,
+            root,
+            served,
+        })
+    }
+
+    /// The directory a files' grant is rooted at, as the daemon says it
+    /// (as a person writes a folder: no slash at its end).
+    async fn root_of(&self, client: &Client, grant: &str) -> Result<String, Failure> {
+        let asked = icanhaz_client::files_root(client, grant);
+        let root = tokio::time::timeout(icanhaz_client::CONTROL_DEADLINE, asked)
+            .await
+            .map_err(|_| Failure::away("icanhaz is not answering (where its files are)"))?
+            .map_err(|err| Failure::away(format!("icanhaz is not answering ({err:#})")))?
+            .map_err(|why| {
+                Failure::refused(format!("icanhaz refused the files for eznote: {why}"))
+            })?;
+        let trimmed = root.trim_end_matches('/');
+        Ok(if trimmed.is_empty() { "/" } else { trimmed }.to_string())
+    }
+
+    /// A grant of `kind` over `path` in the words `reason`, whatever the
+    /// kind: what the tests of the session and of what is held ask with.
+    #[cfg(test)]
+    async fn ask(&self, kind: &str, reason: &str, path: Option<&str>) -> Result<String, Failure> {
+        let (client, bound) = self.client().await?;
+        let answer = self.grant_on(&client, kind, reason, path).await;
+        self.still(&bound).await?;
+        answer
+    }
+
+    /// The grant of `kind` eznote holds for the editor, else one asked of
+    /// the person at the tray (`files`, `files-read` for a window that
+    /// only reads, `terminal`, `model`, `look`). `path` (files): the
+    /// directory under the daemon's root. `look` is never taken from what
+    /// is held: it is a read-only glance the caller gives back.
     async fn grant_on(
         &self,
         client: &Client,
@@ -676,11 +869,10 @@ impl Link {
     }
 
     /// Give a grant back (the glance at the root).
-    pub async fn release(&self, token: &str) -> Result<(), Failure> {
-        let (client, _) = self.client().await?;
+    async fn release_on(&self, client: &Client, token: &str) -> Result<(), Failure> {
         Client::call(
             icanhaz_client::CONTROL_DEADLINE,
-            applications::release(&client, (), token),
+            applications::release(client, (), token),
         )
         .await
         .map_err(|err| Failure::away(format!("{err}")))?
@@ -866,14 +1058,21 @@ impl Streams {
         id
     }
 
-    fn get(&self, id: u32) -> Option<WriteHalf> {
+    /// The stream `id`, for the webview that opened it and no other: a
+    /// stream is its window's (another window's terminal is not written
+    /// to by guessing its number).
+    fn get(&self, id: u32, webview: &str) -> Option<WriteHalf> {
         self.table()
             .get(&id)
+            .filter(|(owner, _)| owner == webview)
             .map(|(_, tx)| std::sync::Arc::clone(tx))
     }
 
-    fn remove(&self, id: u32) {
-        self.table().remove(&id);
+    fn remove(&self, id: u32, webview: &str) {
+        let mut table = self.table();
+        if table.get(&id).is_some_and(|(owner, _)| owner == webview) {
+            table.remove(&id);
+        }
     }
 
     /// A page went (a reload, its window closed): its streams with it.
@@ -903,42 +1102,118 @@ use tauri::plugin::{Builder, TauriPlugin};
 use tauri::webview::PageLoadEvent;
 use tauri::{Manager, Runtime, State, Webview};
 
+use crate::windows::{On, Windows};
+
+/// How long `ready` waits for the window's page to have loaded.
+const LOAD_PATIENCE: Duration = Duration::from_secs(10);
+
+/// A window refused what the host it is not on gives.
+fn other_host(why: String) -> Failure {
+    Failure::refused(format!("eznote: {why}"))
+}
+
+/// Wait until this window's page has loaded: before then it has no host
+/// to choose (the page before it may still be running a script).
 #[tauri::command]
-async fn probe(link: State<'_, Link>) -> Result<Probe, ()> {
+async fn ready<R: Runtime>(webview: Webview<R>, windows: State<'_, Windows>) -> Result<bool, ()> {
+    Ok(windows.loaded(webview.label(), LOAD_PATIENCE).await)
+}
+
+/// The page stays on this computer: from here to its next load the window
+/// is refused everything of the daemon, and may open this computer's
+/// shell (`src/terminal.rs`).
+#[tauri::command]
+fn decline<R: Runtime>(webview: Webview<R>, windows: State<'_, Windows>) -> Result<(), Failure> {
+    windows
+        .settle(webview.label(), On::Platform)
+        .map_err(|held| {
+            other_host(format!(
+                "this window cannot be put on this computer now ({held:?})"
+            ))
+        })
+}
+
+#[tauri::command]
+async fn probe<R: Runtime>(
+    webview: Webview<R>,
+    windows: State<'_, Windows>,
+    link: State<'_, Link>,
+) -> Result<Probe, Failure> {
+    windows
+        .may_reach_daemon(webview.label())
+        .map_err(other_host)?;
     Ok(link.probe().await)
 }
 
 #[tauri::command]
-async fn connect(link: State<'_, Link>) -> Result<(), Failure> {
+async fn connect<R: Runtime>(
+    webview: Webview<R>,
+    windows: State<'_, Windows>,
+    link: State<'_, Link>,
+) -> Result<(), Failure> {
+    windows
+        .may_reach_daemon(webview.label())
+        .map_err(other_host)?;
     link.connect().await
 }
 
+/// The window's notes through the daemon ([`Link::files`]): the folder
+/// and whether it is only read are the launch's, not the page's. Asked
+/// once a page load, while the window has not chosen; given, the window
+/// is on the daemon.
 #[tauri::command]
-async fn grant(
+async fn files<R: Runtime>(
+    webview: Webview<R>,
+    windows: State<'_, Windows>,
+    link: State<'_, Link>,
+    tree: bool,
+    fresh: bool,
+) -> Result<Files, Failure> {
+    let label = webview.label();
+    windows.may_ask_notes(label).map_err(other_host)?;
+    let launch = windows
+        .launch_of(label)
+        .ok_or_else(|| other_host("this window was opened on no notes".to_string()))?;
+    let given = link
+        .files(&launch.vault, launch.read_only, tree, fresh)
+        .await?;
+    // (Refused if the page said "this computer" while the tray was asked.)
+    windows
+        .settle(label, On::Daemon)
+        .map_err(|held| other_host(format!("this window chose otherwise meanwhile ({held:?})")))?;
+    Ok(given)
+}
+
+#[tauri::command]
+async fn grant<R: Runtime>(
+    webview: Webview<R>,
+    windows: State<'_, Windows>,
     link: State<'_, Link>,
     kind: String,
-    reason: String,
-    path: Option<String>,
 ) -> Result<String, Failure> {
-    link.grant(&kind, &reason, path.as_deref()).await
-}
-
-#[tauri::command]
-async fn release(link: State<'_, Link>, token: String) -> Result<(), Failure> {
-    link.release(&token).await
-}
-
-#[tauri::command]
-fn within_root(root: PathBuf, folder: PathBuf) -> Option<String> {
-    within(&root, &folder)
+    let label = webview.label();
+    windows.may_use_daemon(label).map_err(other_host)?;
+    // A shell writes: a window that only shows its notes has none.
+    if kind == "terminal"
+        && windows
+            .launch_of(label)
+            .is_none_or(|launch| launch.read_only)
+    {
+        return Err(Failure::refused(
+            "eznote: a read-only window opens no terminal",
+        ));
+    }
+    link.grant(&kind).await
 }
 
 /// Open a stream whose first bytes are `first`; with `end`, those are the
 /// whole call (one command, not three, for the many small calls a file
 /// read is). `bytes` hears what the daemon sends, `ended` how it ended.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn open<R: Runtime>(
     webview: Webview<R>,
+    windows: State<'_, Windows>,
     link: State<'_, Link>,
     streams: State<'_, Streams>,
     first: Vec<u8>,
@@ -946,6 +1221,9 @@ async fn open<R: Runtime>(
     bytes: Channel<InvokeResponseBody>,
     ended: Channel<Ended>,
 ) -> Result<u32, Failure> {
+    windows
+        .may_use_daemon(webview.label())
+        .map_err(other_host)?;
     // TODO: `first` and `write`'s `data` arrive as JSON arrays of numbers;
     // a raw request body would spare large saves the encoding.
     let stream = link.open_stream(&first).await?;
@@ -982,9 +1260,18 @@ async fn open<R: Runtime>(
 }
 
 #[tauri::command]
-async fn write(streams: State<'_, Streams>, id: u32, data: Vec<u8>) -> Result<(), Failure> {
+async fn write<R: Runtime>(
+    webview: Webview<R>,
+    windows: State<'_, Windows>,
+    streams: State<'_, Streams>,
+    id: u32,
+    data: Vec<u8>,
+) -> Result<(), Failure> {
+    windows
+        .may_use_daemon(webview.label())
+        .map_err(other_host)?;
     let tx = streams
-        .get(id)
+        .get(id, webview.label())
         .ok_or_else(|| Failure::away("that stream is closed"))?;
     let mut tx = tx.lock().await;
     tx.write_all(&data)
@@ -993,31 +1280,27 @@ async fn write(streams: State<'_, Streams>, id: u32, data: Vec<u8>) -> Result<()
 }
 
 #[tauri::command]
-async fn end(streams: State<'_, Streams>, id: u32) -> Result<(), ()> {
-    if let Some(tx) = streams.get(id) {
+async fn end<R: Runtime>(
+    webview: Webview<R>,
+    streams: State<'_, Streams>,
+    id: u32,
+) -> Result<(), ()> {
+    if let Some(tx) = streams.get(id, webview.label()) {
         let _ = tx.lock().await.shutdown().await;
     }
-    streams.remove(id);
+    streams.remove(id, webview.label());
     Ok(())
 }
 
 #[tauri::command]
-fn close(streams: State<'_, Streams>, id: u32) {
-    streams.remove(id);
+fn close<R: Runtime>(webview: Webview<R>, streams: State<'_, Streams>, id: u32) {
+    streams.remove(id, webview.label());
 }
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("icanhaz")
         .invoke_handler(tauri::generate_handler![
-            probe,
-            connect,
-            grant,
-            release,
-            within_root,
-            open,
-            write,
-            end,
-            close
+            ready, decline, probe, connect, files, grant, open, write, end, close
         ])
         .setup(|app, _api| {
             // eznote's key and pin beside its other data; the daemon by
@@ -1032,8 +1315,16 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             Ok(())
         })
         .on_page_load(|webview, payload| {
-            if payload.event() == PageLoadEvent::Started {
-                webview.state::<Streams>().remove_webview(webview.label());
+            // A page going takes its streams and its host with it; the
+            // next one has a host to choose once it has loaded (by then
+            // the last page's scripts have stopped).
+            let windows = webview.state::<Windows>();
+            match payload.event() {
+                PageLoadEvent::Started => {
+                    webview.state::<Streams>().remove_webview(webview.label());
+                    windows.page_started(webview.label());
+                }
+                PageLoadEvent::Finished => windows.page_finished(webview.label()),
             }
         })
         .build()

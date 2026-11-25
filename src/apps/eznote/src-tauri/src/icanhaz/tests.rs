@@ -310,26 +310,29 @@ async fn eznote_registers_once_and_finds_its_grants_again() {
     // The files of the notes' folder, asked once: the second ask is the
     // grant already held, not a new prompt.
     let files = link
-        .grant("files", "open and save your notes", Some("/notes"))
+        .ask("files", "open and save your notes", Some("/notes"))
         .await
         .expect("the files");
     let again = link
-        .grant("files", "open and save your notes", Some("/notes"))
+        .ask("files", "open and save your notes", Some("/notes"))
         .await
         .expect("the files");
     assert_eq!(files, again);
     // Another folder is another grant; a glance is never one that is held.
     let other = link
-        .grant("files", "the whole root", Some("/"))
+        .ask("files", "the whole root", Some("/"))
         .await
         .expect("the root");
     assert_ne!(files, other);
     let look = link
-        .grant("look", "see where the files are", None)
+        .ask("look", "see where the files are", None)
         .await
         .expect("a glance");
     assert_ne!(look, other);
-    link.release(&look).await.expect("given back");
+    {
+        let (client, _) = link.client().await.expect("bound");
+        link.release_on(&client, &look).await.expect("given back");
+    }
 
     // A later start of eznote (a new link, the same key) proves the same
     // key and holds the same grant: the tray asked once.
@@ -337,7 +340,7 @@ async fn eznote_registers_once_and_finds_its_grants_again() {
     later.connect().await.expect("the same application");
     assert_eq!(
         later
-            .grant("files", "open and save your notes", Some("/notes"))
+            .ask("files", "open and save your notes", Some("/notes"))
             .await
             .expect("held"),
         files
@@ -472,7 +475,7 @@ async fn the_pipe_carries_a_hosts_interfaces_and_refuses_the_rest() {
     let link = daemon.link("keys");
     link.connect().await.expect("a session");
     let files = link
-        .grant("files", "open and save your notes", Some("/"))
+        .ask("files", "open and save your notes", Some("/"))
         .await
         .expect("the files");
 
@@ -539,7 +542,7 @@ async fn a_connection_that_ended_is_away_for_good_until_the_window_connects_agai
     let link = daemon.link("keys");
     link.connect().await.expect("a session");
     let files = link
-        .grant("files", "open and save your notes", Some("/"))
+        .ask("files", "open and save your notes", Some("/"))
         .await
         .expect("the files");
     let opening = call("icanhaz:nocap/filesystem@0.1.0", "open", &files);
@@ -573,14 +576,14 @@ async fn a_connection_that_ended_is_away_for_good_until_the_window_connects_agai
         Some("away")
     );
     let grant = link
-        .grant("files", "open and save your notes", Some("/"))
+        .ask("files", "open and save your notes", Some("/"))
         .await;
     assert_eq!(grant.err().map(|f| f.outcome), Some("away"));
 
     // A window that starts again connects again, and holds the same grant.
     link.connect().await.expect("a new session");
     assert_eq!(
-        link.grant("files", "open and save your notes", Some("/"))
+        link.ask("files", "open and save your notes", Some("/"))
             .await
             .expect("held"),
         files
@@ -683,4 +686,200 @@ fn a_folder_is_placed_under_the_daemons_root_or_not_at_all() {
     assert_eq!(within(&link, &notes).as_deref(), Some("eznote"));
     // A folder that is not there is not served.
     assert_eq!(within(&root, &root.join("missing")), None);
+}
+
+// ==============================================================================
+// One host a window: what the page cannot say (host review 24, HF7)
+// ==============================================================================
+
+/// A daemon rooted at `<home>/root`, with a notes folder in it; the
+/// folder's path as the kernel resolves it.
+async fn daemon_with_notes(home: &Path) -> (Daemon, PathBuf) {
+    let notes = home.join("root/notes");
+    std::fs::create_dir_all(&notes).expect("the notes folder");
+    let daemon = Daemon::start(home, "auto").await;
+    let notes = std::fs::canonicalize(notes).expect("the folder is there");
+    (daemon, notes)
+}
+
+#[tokio::test]
+async fn the_notes_grant_is_over_the_windows_own_folder_placed_here() {
+    let home = temp();
+    let (daemon, notes) = daemon_with_notes(home.path()).await;
+    let link = daemon.link("keys");
+    link.connect().await.expect("a session");
+
+    // The caller names a folder of this machine (the launch's vault), no
+    // path under the daemon's root: that is worked out here.
+    let given = link
+        .files(&notes, false, false, false)
+        .await
+        .expect("the notes");
+    assert_eq!(Path::new(&given.root), notes, "rooted at the notes' folder");
+    assert_eq!(
+        Path::new(&given.served),
+        notes.parent().expect("the daemon's root")
+    );
+    // The root is remembered beside the key, and the grant is held: a
+    // second asking is the same grant.
+    assert_eq!(
+        std::fs::read_to_string(home.path().join("keys").join(ROOT_FILE)).expect("remembered"),
+        given.served
+    );
+    let again = link
+        .files(&notes, false, false, false)
+        .await
+        .expect("the notes");
+    assert_eq!(again, given);
+
+    // A folder the daemon does not serve is lacking, with the root it
+    // does serve for the page's words; nothing is granted for it.
+    let elsewhere = home.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("another folder");
+    let lacking = link
+        .files(&elsewhere, false, false, false)
+        .await
+        .expect_err("not served");
+    assert_eq!(lacking.outcome, "lacking");
+    assert_eq!(lacking.served.as_deref(), Some(given.served.as_str()));
+    assert!(lacking.message.contains("not your notes in"), "{lacking:?}");
+
+    // The daemon's whole tree is another grant, asked only by `tree`.
+    let tree = link
+        .files(&notes, false, true, false)
+        .await
+        .expect("the tree");
+    assert_ne!(tree.token, given.token);
+    assert_eq!(tree.root, given.served);
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn a_window_that_only_reads_is_given_no_right_to_write() {
+    let home = temp();
+    let (daemon, notes) = daemon_with_notes(home.path()).await;
+    let link = daemon.link("keys");
+    link.connect().await.expect("a session");
+    let reading = link
+        .files(&notes, true, false, false)
+        .await
+        .expect("to read");
+    let writing = link
+        .files(&notes, false, false, false)
+        .await
+        .expect("to write");
+    // Asked first, the reading grant is its own: it is not the writing
+    // one under another name.
+    assert_ne!(reading.token, writing.token);
+    let (client, _) = link.client().await.expect("bound");
+    let held = Client::call(
+        icanhaz_client::CONTROL_DEADLINE,
+        applications::held(&client, ()),
+    )
+    .await
+    .expect("answered")
+    .expect("held");
+    let rights = |token: &str| {
+        held.grants
+            .iter()
+            .find(|grant| grant.token == token)
+            .and_then(|grant| match &grant.kind {
+                CapabilityKind::Filesystem(files) => files.roots.first().map(|root| root.rights),
+                _ => None,
+            })
+            .expect("a files' grant")
+    };
+    assert!(!rights(&reading.token).contains(FsRights::WRITE));
+    assert!(rights(&writing.token).contains(FsRights::WRITE));
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn a_remembered_root_that_moved_is_found_before_a_note_is_read() {
+    let home = temp();
+    let (daemon, notes) = daemon_with_notes(home.path()).await;
+    let link = daemon.link("keys");
+    link.connect().await.expect("a session");
+    // What was remembered says the daemon is rooted at the notes' folder
+    // itself (it was, once): the grant would be over its root, which is
+    // now the folder above.
+    let memory = home.path().join("keys").join(ROOT_FILE);
+    std::fs::write(&memory, notes.to_str().expect("a utf-8 path")).expect("written");
+    let moved = link
+        .files(&notes, false, false, false)
+        .await
+        .expect_err("not the notes' folder");
+    assert_eq!(moved.outcome, "lacking");
+    assert!(moved.message.contains("there, not your notes"), "{moved:?}");
+    assert!(!memory.exists(), "forgotten, to be looked at anew");
+    // The grant over the wrong directory was given back, not kept.
+    let (client, _) = link.client().await.expect("bound");
+    let held = Client::call(
+        icanhaz_client::CONTROL_DEADLINE,
+        applications::held(&client, ()),
+    )
+    .await
+    .expect("answered")
+    .expect("held");
+    assert!(held.grants.is_empty(), "{} held", held.grants.len());
+    // The next asking looks again and finds the folder.
+    let given = link
+        .files(&notes, false, false, false)
+        .await
+        .expect("the notes");
+    assert_eq!(Path::new(&given.root), notes);
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn the_page_names_a_terminal_or_the_model_and_nothing_else() {
+    // No daemon is needed to refuse: the kind is judged first.
+    let home = temp();
+    let link = Link::new(home.path().to_path_buf(), home.path().join("keys"));
+    for kind in ["files", "files-read", "look", "process", ""] {
+        let refused = link.grant(kind).await.expect_err("not the page's to name");
+        assert_eq!(refused.outcome, "refused", "{kind}");
+    }
+    // The two it may name get as far as the daemon (there is none here).
+    for kind in ["terminal", "model"] {
+        assert_eq!(
+            link.grant(kind).await.expect_err("no daemon").outcome,
+            "away"
+        );
+    }
+}
+
+#[test]
+fn what_the_tray_is_told_is_fixed_here_per_kind() {
+    // The page passes no reason: each kind has one sentence, and the
+    // daemon's own files in place of the notes are never asked for in the
+    // notes' words.
+    assert!(reason("files", false).starts_with("open and save your notes"));
+    assert!(reason("files-read", false).starts_with("open your notes, to read them"));
+    assert!(reason("files", true).contains("this icanhaz's own files"));
+    assert!(reason("files-read", true).contains("to read them"));
+    assert!(reason("terminal", false).starts_with("a terminal block in a note"));
+    assert!(reason("model", false).starts_with("writing help in a note"));
+    assert_eq!(reason("look", false), LOOK_REASON);
+}
+
+#[tokio::test]
+async fn a_stream_is_written_and_closed_only_by_the_window_that_opened_it() {
+    let home = temp();
+    let daemon = Daemon::start(home.path(), "auto").await;
+    let link = daemon.link("keys");
+    link.connect().await.expect("a session");
+    let stream = link
+        .open_stream(&call("icanhaz:nocap/workspace@0.1.0", "open", "x"))
+        .await
+        .expect("carried");
+    let streams = Streams::default();
+    let id = streams.insert("main", stream.tx);
+    // Another window guessing the number gets nothing, and closes nothing.
+    assert!(streams.get(id, "main-1").is_none());
+    streams.remove(id, "main-1");
+    assert!(streams.get(id, "main").is_some());
+    streams.remove(id, "main");
+    assert!(streams.get(id, "main").is_none());
+    daemon.stop().await;
 }

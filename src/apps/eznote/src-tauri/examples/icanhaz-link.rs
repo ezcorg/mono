@@ -10,20 +10,26 @@
 //! pipe's filter) against a real daemon from Node, with no window.
 //!
 //!   icanhaz-link <the daemon's home> <a directory for eznote's key>
+//!                <the notes' folder> [read-only]
+//!
+//! The notes' folder and whether it is only read are the launch's in the
+//! app, never the page's: here they are the command line's, never a
+//! request's. (Which window may ask what, `src/windows.rs`, is not here:
+//! this is one window that chose the daemon; the Rust tests hold that.)
 //!
 //! One JSON object a line each way. A request is `{"id", "op", …}` and is
 //! answered `{"id", "ok": …}` or `{"id", "err": {"outcome", "message"}}`;
 //! a stream's bytes and its end arrive unasked as `{"stream", "bytes"}`
 //! and `{"stream", "ended", "why"?}`. Bytes are hex. The operations are
-//! the plugin's commands (`src/icanhaz.rs`): `probe`, `connect`, `grant`,
-//! `release`, `within`, `open`, `write`, `end`, `close`.
+//! the plugin's commands (`src/icanhaz.rs`): `probe`, `connect`, `files`,
+//! `grant`, `open`, `write`, `end`, `close`.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use eznotelib::icanhaz::{within, Failure, Link};
+use eznotelib::icanhaz::{Failure, Link};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::sync::{mpsc, Mutex};
@@ -33,6 +39,9 @@ type WriteHalf = Arc<Mutex<icanhaz_client::wire::StreamTx>>;
 /// What every request's task shares.
 struct Shared {
     link: Link,
+    /// The window's launch: its notes' folder, and whether it only reads.
+    vault: PathBuf,
+    read_only: bool,
     streams: Mutex<HashMap<u64, WriteHalf>>,
     next: AtomicU64,
     out: mpsc::UnboundedSender<Value>,
@@ -50,7 +59,7 @@ fn bytes(request: &Value, name: &str) -> Vec<u8> {
 }
 
 fn failed(failure: Failure) -> Value {
-    json!({ "outcome": failure.outcome, "message": failure.message })
+    serde_json::to_value(failure).expect("a failure serializes")
 }
 
 /// One request, answered as `Ok(value)` or `Err(failure as JSON)`.
@@ -63,25 +72,21 @@ async fn answer(shared: &Arc<Shared>, request: &Value) -> Result<Value, Value> {
             .await
             .map(|()| Value::Null)
             .map_err(failed),
-        "grant" => {
-            let path = request.get("path").and_then(Value::as_str);
+        "files" => {
+            let flag = |name: &str| request.get(name).and_then(Value::as_bool) == Some(true);
             shared
                 .link
-                .grant(text(request, "kind"), text(request, "reason"), path)
+                .files(&shared.vault, shared.read_only, flag("tree"), flag("fresh"))
                 .await
-                .map(Value::from)
+                .map(|files| serde_json::to_value(files).expect("the files serialize"))
                 .map_err(failed)
         }
-        "release" => shared
+        "grant" => shared
             .link
-            .release(text(request, "token"))
+            .grant(text(request, "kind"))
             .await
-            .map(|()| Value::Null)
+            .map(Value::from)
             .map_err(failed),
-        "within" => Ok(json!(within(
-            Path::new(text(request, "root")),
-            Path::new(text(request, "folder"))
-        ))),
         "open" => {
             let stream = shared
                 .link
@@ -150,10 +155,13 @@ async fn answer(shared: &Arc<Shared>, request: &Value) -> Result<Value, Value> {
 #[tokio::main]
 async fn main() {
     let mut args = std::env::args().skip(1);
-    let (Some(home), Some(keys)) = (args.next(), args.next()) else {
-        eprintln!("usage: icanhaz-link <the daemon's home> <a directory for eznote's key>");
+    let (Some(home), Some(keys), Some(vault)) = (args.next(), args.next(), args.next()) else {
+        eprintln!(
+            "usage: icanhaz-link <the daemon's home> <a directory for eznote's key> <the notes' folder> [read-only]"
+        );
         std::process::exit(64);
     };
+    let read_only = args.next().as_deref() == Some("read-only");
     let (out, mut lines_out) = mpsc::unbounded_channel::<Value>();
     // One writer: a line is never cut by another.
     let writer = tokio::spawn(async move {
@@ -171,6 +179,8 @@ async fn main() {
     });
     let shared = Arc::new(Shared {
         link: Link::new(PathBuf::from(home), PathBuf::from(keys)),
+        vault: PathBuf::from(vault),
+        read_only,
         streams: Mutex::new(HashMap::new()),
         next: AtomicU64::new(1),
         out,
