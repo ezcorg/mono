@@ -34,7 +34,7 @@ export const KEPT = [
     { match: 'input[type="checkbox"], .ezco-mde-body li[data-checked] > label, .ezco-mde-task-checkbox', reason: 'a checkbox’s box is the control' },
     // ---- Marks of state: what is chosen, shown, or where the pointer is.
     { match: '.ezco-mde-block-action-btn', reason: 'the block mark in the margin: the 2px bar says which block the menu is for' },
-    { match: '.ezco-mde-sidebar-link.is-active', reason: 'the outline’s current heading: a 2px accent bar beside a faint tint (the side list keeps the one solid fill)' },
+    { match: '.ezco-mde-sidebar-link.is-active, .ezco-mde-files-item.is-current, .ezco-mde-settings-tab[aria-selected="true"]', kind: 'ring', reason: 'a panel’s current row that is not its one solid row (the outline’s heading, the open file beside the tabs’ list, the settings’ chosen section): a 2px accent bar beside a pale tint' },
     { match: '.ezco-mde-comment-bubble.is-anchor, .ezco-mde-history-bubble', reason: 'the thread looked at, the version shown: an accent ring on the one card' },
     { match: '.ezco-mde-comment-reaction[aria-pressed="true"]', reason: 'a reaction you gave: the accent ring on its chip' },
     { match: '.ezco-mde-comment-avatar, .ezco-mde-live-avatar, .ezco-mde-live-dot, .ezco-mde-comment-tag', reason: 'a status ring on a disc (unread, waiting, a draft): the glyph itself' },

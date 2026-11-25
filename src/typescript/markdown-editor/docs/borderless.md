@@ -78,17 +78,16 @@ Three steps beside the note's ground (`--ezco-mde-bg`).
 | token | what stands on it | `lines` | `none`, light | `none`, dark |
 |---|---|---|---|---|
 | `--ezco-mde-bg` | the note | `#ffffff` / `#1e1e1e` | the same | the same |
-| `--ezco-mde-surface-sunken` | bars and side panels | the note's ground | `#f2f2f5` | `#141415` |
-| `--ezco-mde-surface-raised` | cards, code windows, frames | `#ffffff` / `#252525` | `#f1f1f1` | `#313133` |
+| `--ezco-mde-surface-sunken` | bars and side panels | the note's ground | `#ececef` | `#101011` |
+| `--ezco-mde-surface-raised` | cards, code windows, frames | `#ffffff` / `#252525` | `#ececee` | `#313133` |
 | `--ezco-mde-surface-overlay` | menus, popovers, dialogs | `#ffffff` / `#252525` | `#ffffff` | `#3e3e41` |
-| `--ezco-mde-surface-field` | a field or quiet button | as the card it is in | ink at 5.5% | white at 8% |
+| `--ezco-mde-surface-field` | a field or quiet button | as the card it is in | ink at 7.5% | white at 8% |
 
-In light, raised is `--ezco-mde-code-bg`, the tint inline code already
-had, so cards, code windows and inline code are one tint. In dark it
-was too (`#2c2c2c`, 6.7 L\* over the ground): over the floor, but a
-code window was "hard to see on an ordinary display" (the operator's
-first look), so dark's raised is a step higher and the overlay with
-it. A field is ink over whatever it stands on, so it steps from a bar
+The first reader found the first pass's steps "timid" (the chrome 4.4
+L\* from the note in light, 4.9 in dark), and the operator had said the
+same of dark's cards. Every surface that stands against the note is now
+6 L\* or more from it, in both themes. In light the chrome's tint and a
+card's are the same lightness; they never meet. A field is ink over whatever it stands on, so it steps from a bar
 as it does from the note or a card; it is not a fourth surface.
 
 Aliases, each one of the three steps (or the fill) in `none` and what
@@ -104,11 +103,17 @@ its component drew before in `lines`:
 | `--ezco-mde-surface-tab-shown` | the shown tab | the note's ground | the note's white (light); raised (dark) |
 | `--ezco-mde-surface-tab-hover` | a tab pointed at | a stronger tint | a faint fill, never stronger than the shown tab |
 | `--ezco-mde-surface-panel` | the side panel with the tabs in the bar | none (it is part of the page) | sunken |
+| `--ezco-mde-surface-band` | a band of controls in a card (the doodle's tools) | clear, under the sheet's rule | the fill: a step deeper than the sheet |
+| `--ezco-mde-surface-chosen` | a chosen tool on a band | a faint tint inside a ring (`--ezco-mde-chosen-ring`) | a fill strong enough alone, no ring |
 
-Three tokens are set only in `none`: `--ezco-mde-surface-code`,
-`--ezco-mde-surface-dropdown`, `--ezco-mde-line-code`. In `lines` a code
-window's ground, a tab's list and the list's rule belong to codeblock's
-own theme, and stand wherever these are not given.
+Five tokens are set only in `none`: `--ezco-mde-surface-code`,
+`--ezco-mde-surface-code-tab` (a code window's tab that is not shown:
+no fill, so the shown one is the only tab joined to the code),
+`--ezco-mde-surface-dropdown`, `--ezco-mde-line-code`, and
+`--ezco-mde-surface-host-bar` (the chrome's one tint, for a title bar a
+host draws itself). In `lines` a code window's ground and tabs, a tab's
+list and its rule belong to codeblock's own theme, and a host's bar to
+the host; they stand wherever these are not given.
 
 ### Elevation
 
@@ -119,6 +124,7 @@ own theme, and stand wherever these are not given.
 | `--ezco-mde-elevation-control` | a control's raised part (the chosen segment) | a 1px hairline ring | a soft 1px shadow | the same |
 | `--ezco-mde-elevation-inset` | an embedded note's inner shade | a soft inner shadow | none | none |
 | `--ezco-mde-elevation-tab` | the shown tab off its bar | none (its hairline does) | a soft 1px shadow | the same |
+| `--ezco-mde-elevation-button` | a small button floating over the note (the selection's "…") | a light shadow under its hairline | `0 3px 10px` at 22%, `0 0 3px` at 18% | the same |
 
 In light an overlay is the ground's own white: its shadow alone carries
 it, so the shadow is stronger than `lines`' and reaches a little above
@@ -177,13 +183,20 @@ little.
   shadow (in dark, a step over the note's ground, which is too near the
   bar's to be the strongest thing in it); the others are labels on the
   bar, and one pointed at takes a faint fill.
-- **The side list and the files.** The shown tab is the accent's solid
-  fill, a row pointed at the hover tint, the outline's current heading
-  a faint tint with its 2px bar: as in `lines`. Sections are separated
-  by their own space.
+- **The side panel's rows: one solid row at most.** With the tabs'
+  list in the panel its shown tab is the accent's solid fill, and the
+  outline's current heading and the file tree's open file are a pale
+  tint with a 2px bar. Without the list the open file keeps the fill
+  and the heading is pale. Every selected row is one box (a heading's
+  depth is inside it) with one radius, and the sections are parted by
+  room: 16px more than in `lines` (`--ezco-mde-gap-section`), over a
+  row between two lists. The keyboard's ring on the open file is the
+  accent's, outside the row.
 - **Cards** (a code window, the doodle's frame, a comment's bubble, a
   link's card, a settings card) are the raised tint with no shadow;
-  **fields** are fills that take a ring when focused.
+  **fields** are fills that take a ring when focused. A code window's
+  shown tab is the only filled one. The doodle's sheet is the card and
+  its tools a band a step deeper; a chosen tool is a fill.
 - **Menus, popovers, dialogs, the drawer** are overlays: shadow in
   light, the lightest surface in dark. A menu's groups are 9px apart.
 - **A split** is two sheets with a groove between them.
@@ -198,42 +211,42 @@ little.
 
 CIELAB lightness (L\*) of each surface, the difference between the pairs
 that meet in the app, and the pair's WCAG contrast ratio. The floors,
-checked in the browser from the computed colours: **3.0 L\* in light,
-4.0 in dark** (dark steps are crushed on ordinary panels).
+checked in the browser from the computed colours, the same in both
+themes: **6.0 L\* between the note and whatever stands against it** (a
+bar, a side panel, a card, a code window, a field; a menu in dark), and
+**4.0 between two things inside the chrome** (a hovered row or a field
+on its bar, card or menu; a tab pointed at).
 
 | | light L\* | dark L\* |
 |---|---:|---:|
 | the note's ground | 100.0 | 11.3 |
-| sunken | 95.6 | 6.4 |
-| raised | 95.1 | 20.4 |
+| sunken | 93.5 | 4.7 |
+| raised | 93.4 | 20.4 |
 | overlay | 100.0 | 26.3 |
 
 | pair that meets | light ΔL\* (ratio) | dark ΔL\* (ratio) |
 |---|---:|---:|
-| a bar or side panel against the note | 4.4 (1.12) | 4.9 (1.10) |
-| a card or code window on the note | 4.9 (1.13) | 9.1 (1.28) |
-| a field on the note | 4.9 (1.13) | 8.6 (1.26) |
-| a field in a bar | 4.7 (1.13) | 9.2 (1.23) |
-| a field in a card | 4.6 (1.13) | 7.4 (1.28) |
-| a field in a menu | 4.9 (1.13) | 6.7 (1.27) |
-| a hovered row in a side panel | 5.1 (1.14) | 11.0 (1.29) |
+| a bar or side panel against the note | 6.5 (1.18) | 6.6 (1.14) |
+| a card or code window on the note | 6.6 (1.18) | 9.1 (1.28) |
+| a field on the note | 6.6 (1.18) | 8.6 (1.26) |
+| a field in a bar | 6.2 (1.18) | 9.1 (1.21) |
+| a field in a card | 6.2 (1.18) | 7.4 (1.28) |
+| a field in a menu | 6.6 (1.18) | 6.7 (1.27) |
+| a hovered row in a side panel | 5.0 (1.14) | 10.9 (1.27) |
 | a hovered row in a menu | 5.3 (1.14) | 7.9 (1.33) |
 | a menu over the note | 0 (shadow) | 15.0 (1.56) |
-| a menu over a card or code | 4.9 (1.13) | 5.9 (1.22) |
-| a menu over a bar | 4.4 (1.12) | 20.0 (1.73) |
-| the shown tab in its bar | 4.4 (1.12) | 14.0 (1.42) |
-| a tab pointed at, in its bar | 4.7 (1.13) | 5.2 (1.11) |
-| the shown tab beside a tab pointed at | 9.1 (1.26) | 8.8 (1.27) |
+| a menu over a card or code | 6.6 (1.18) | 5.9 (1.22) |
+| a menu over a bar | 6.5 (1.18) | 21.6 (1.78) |
+| the shown tab in its bar | 6.5 (1.18) | 15.7 (1.47) |
+| a tab pointed at, in its bar | 4.6 (1.13) | 5.0 (1.10) |
+| the shown tab beside a tab pointed at | 11.1 (1.33) | 10.7 (1.33) |
 
-Raised and sunken are 0.4 L\* apart in light and are never put side by
-side: what stands in a bar or a side panel is a field (the fill), a row
-(the hover tint) or the note's own white (the shown tab). The bar was
-first `#f5f5f7` (3.4 L\* under the note, macOS's own step); with a
-white pill on it for the shown tab it has to be clearly a surface of
-its own, and is `#f2f2f5`.
+Raised and sunken are the same lightness in light and are never put
+side by side: what stands in a bar or a side panel is a field (the
+fill), a row (the hover tint) or the note's own white (the shown tab).
 
-Text: the ink is 14.9:1 or better on every surface in light and 8.4:1
-or better in dark; muted ink is 3.9:1 or better in light (4.0 on white,
+Text: the ink is 14.3:1 or better on every surface in light and 8.4:1
+or better in dark; muted ink is 3.8:1 or better in light (4.0 on white,
 today's value) and 4.2:1 or better in dark. A selected row (the
 accent's fill) is 32 L\* from a hovered row in light and 46 in dark.
 
@@ -250,61 +263,65 @@ component added later with a hard-coded border fails
 
 <!-- census:begin -->
 Elements that draw a line, summed over the capture's 26 scenes and
-every state each is shot in, both themes (as counted on 2026-11-25:
-`node B-census.mjs --base …` prints this table and exits 1 on a line
-`none` draws that the kept list does not name):
+every state each is shot in, both themes (as counted on 2026-11-25,
+after the first reader's fix round: `node B-census.mjs --base …` prints
+this table and exits 1 on a line `none` draws that the kept list does
+not name):
 
-**1,604 in `lines`, 669 in `none`.** Of the 669 kept: 374 are the
+**1,636 in `lines`, 741 in `none`.** Of the 741 kept: 374 are the
 writer's content (a table's rows, typed dividers, a callout's and a
-quote's rule), 256 are the doodle's controls (a swatch's edge and the
-chosen one's ring, the chosen tool's ring), 25 are marks of state (the
-block mark, the outline's current heading, the version shown), 12 are
-focus rings and fields being written in, 2 are the code's caret. No
-region, card, menu, field or bar draws one.
+quote's rule), 248 are the doodle's colour swatches (each one's edge,
+the chosen one's ring), 88 are the 2px bar of a panel's current row
+that is not its solid one (the outline's heading in every window, the
+open file, the settings' chosen section), 17 the block mark, 10 focus
+rings and a field being written in, 2 the version shown, 2 the code's
+caret. No region, card, menu, field or bar draws one.
 
 | component | line | `lines` | `none` | kept in `none` because |
 |---|---|---:|---:|---|
+| `.ezco-mde-doodle-ink::before` | ring | 186 | 248 | a colour swatch’s edge (a white ink must show) and the chosen swatch’s ring |
 | `.ezco-mde-body tr` | border | 186 | 186 | a table’s grid is the writer’s content |
-| `.ezco-mde-doodle-ink::before` | ring | 186 | 186 | a colour swatch’s edge (a white ink must show) and the chosen swatch’s ring |
-| `.cm-toolbar-input-container` | border | 150 | 0 |  |
+| `.cm-toolbar-input-container` | border | 154 | 0 |  |
 | `.ezco-mde-doodle-separator` | rule | 124 | 0 |  |
 | `.ezco-mde-keycap` | border | 110 | 0 |  |
-| `.ezco-mde-pane-head` | border | 88 | 0 |  |
+| `.ezco-mde-pane-head` | border | 92 | 0 |  |
 | `.cm-toolbar-tab` | border | 82 | 0 |  |
 | `.ezco-mde-body hr` | border | 62 | 62 | a divider the writer typed (`---`) |
 | `.ezco-mde-body hr` | rule | 62 | 62 | a divider the writer typed (`---`) |
 | `.ezco-mde-callout` | border | 62 | 62 | a callout’s rule is content: its colour says its kind |
-| `.ezco-mde-doodle-width` | ring | 62 | 62 | the chosen tool’s ring in the doodle’s row |
 | `.cm-scroller` | border | 62 | 0 |  |
 | `.ezco-mde-doodle` | border | 62 | 0 |  |
 | `.ezco-mde-doodle-sheet` | border | 62 | 0 |  |
+| `.ezco-mde-doodle-width` | ring | 62 | 0 |  |
 | `.ezco-mde-settings-row::before` | rule | 48 | 0 |  |
 | `.ezco-mde-settings-card` | border | 20 | 0 |  |
-| `.ezco-mde-block-action-btn` | border | 16 | 17 | the block mark in the margin: the 2px bar says which block the menu is for |
-| `.ezco-mde-context-menu-separator` | rule | 12 | 0 |  |
+| `.ezco-mde-block-action-btn` | border | 18 | 17 | the block mark in the margin: the 2px bar says which block the menu is for |
+| `.ezco-mde-context-menu-separator` | rule | 14 | 0 |  |
 | `.ezco-mde-context-menu` | border | 10 | 0 |  |
+| `.ezco-mde-nav` | border | 10 | 0 |  |
 | `.ezco-mde-segment` | ring | 10 | 0 |  |
-| `.ezco-mde-nav` | border | 8 | 0 |  |
+| `.ezco-mde-sidebar-link` | ring | 8 | 78 | a panel’s current row that is not its one solid row (the outline’s heading, the open file beside the tabs’ list, the settings’ chosen section): a 2px accent bar beside a pale tint |
+| `.ezco-mde-settings-tab` | ring | 8 | 8 | a panel’s current row that is not its one solid row (the outline’s heading, the open file beside the tabs’ list, the settings’ chosen section): a 2px accent bar beside a pale tint; focus ring |
+| `.ezco-mde-bar-search-key` | border | 8 | 0 |  |
+| `.ezco-mde-files::before` | rule | 8 | 0 |  |
 | `.ezco-mde-settings-side` | border | 8 | 0 |  |
+| `.ezco-mde-side-tabs::after` | rule | 8 | 0 |  |
 | `.ezco-mde-switch::after` | ring | 8 | 0 |  |
-| `.ezco-mde-sidebar-link` | ring | 6 | 6 | the outline’s current heading: a 2px accent bar beside a faint tint (the side list keeps the one solid fill) |
 | `.cm-search-results` | border | 6 | 0 |  |
-| `.ezco-mde-bar-search-key` | border | 6 | 0 |  |
 | `.ezco-mde-comment-card` | border | 6 | 0 |  |
-| `.ezco-mde-side-tabs::after` | rule | 6 | 0 |  |
-| `.ezco-mde-doodle-brush-button` | ring | 4 | 4 | the chosen tool’s ring in the doodle’s row |
-| `.ezco-mde-doodle-pad` | border | 4 | 4 | the empty tip pad’s dashed edge says “draw here” |
-| `.ezco-mde-files-item` | ring | 4 | 4 | focus ring |
 | `.ezco-mde-comment-reply-field` | border | 4 | 2 | the field being written in: its ring (drawn as its edge, in the ink or the accent) |
 | `.cm-search-separator` | rule | 4 | 0 |  |
 | `.ezco-mde-doodle-brush` | border | 4 | 0 |  |
-| `.ezco-mde-files` | border | 4 | 0 |  |
+| `.ezco-mde-doodle-brush-button` | ring | 4 | 0 |  |
+| `.ezco-mde-doodle-pad` | border | 4 | 0 |  |
 | `.ezco-mde-select select` | border | 4 | 0 |  |
 | `.ezco-mde-selection-menu-btn` | border | 4 | 0 |  |
 | `.ezco-mde-split-handle::before` | rule | 4 | 0 |  |
 | `.cm-cursor` | border | 2 | 2 | inside code: the caret, a selection, a fold’s mark (the code theme’s own) |
+| `.cm-toolbar-tab` | ring | 2 | 2 | focus ring |
 | `.ezco-mde-comment-quoted` | border | 2 | 2 | a comment’s quoted words: a quote’s rule, in the comments’ amber |
 | `.ezco-mde-doodle-name-field` | ring | 2 | 2 | focus ring |
+| `.ezco-mde-files-item` | ring | 2 | 2 | a panel’s current row that is not its one solid row (the outline’s heading, the open file beside the tabs’ list, the settings’ chosen section): a 2px accent bar beside a pale tint |
 | `.ezco-mde-history-bubble` | border | 2 | 2 | the thread looked at, the version shown: an accent ring on the one card |
 | `.ezco-mde-link-popover-input` | ring | 2 | 2 | focus ring |
 | `.ezco-mde-settings-field` | ring | 2 | 2 | focus ring |
@@ -319,7 +336,7 @@ region, card, menu, field or bar draws one.
 | `.ezco-mde-share-group` | border | 2 | 0 |  |
 | `.ezco-mde-slash-menu` | border | 2 | 0 |  |
 | `.ezco-mde-wikilink-menu` | border | 2 | 0 |  |
-| **all** | | **1604** | **669** | |
+| **all** | | **1636** | **741** | |
 <!-- census:end -->
 
 ## The lines `none` keeps, and why
@@ -336,16 +353,17 @@ Content, which is the writer's:
 Marks of state, one at a time:
 
 - the block mark in the margin (a 2px bar: which block the menu is for);
-- the outline's current heading (a 2px accent bar beside a faint tint);
+- a panel's current row that is not its one solid row: the outline's
+  heading, the open file beside the tabs' list, the settings' chosen
+  section (a 2px accent bar beside a pale tint);
 - the thread looked at and the version shown (an accent ring on that one
   card); a reaction you gave (an accent ring on its chip);
 - status rings on a disc (unread, waiting, a draft).
 
 Controls whose line is the control:
 
-- a colour swatch's edge (a white ink must show on a light sheet), the
-  chosen swatch's ring and the chosen tool's ring in the doodle's row;
-  the empty tip pad's dashed edge ("draw here");
+- a colour swatch's edge (a white ink must show on a light sheet) and
+  the chosen swatch's ring (a ring round a colour is the control);
 - a slider's thumb (its 1px edge, `--ezco-mde-line-strong`: a white
   disc on a pale track has no other).
 
@@ -353,7 +371,11 @@ Focus:
 
 - every focus ring. A field being written in keeps its ring (an input
   in `none` is a filled field, ringed while focused); a control reached
-  by the keyboard keeps its outline.
+  by the keyboard keeps its outline. A tab had none in either design
+  (it was drawn as a pointed-at tab): it has the accent's now, in both.
+- the reply's field while it is written in keeps a neutral edge in the
+  ink, not the accent's ring: the maintainer asked in mission 10 that
+  no composer keep a coloured border.
 
 Inside code: the caret, a selection, a fold's mark (the code theme's
 own).
@@ -370,6 +392,22 @@ own).
 3. Run `borderless.test.ts`: it fails on any line outside the kept
    list. A line that should be kept goes in `scripts/visible-lines.mjs`
    with its reason.
+
+## The first reader's findings left as they are
+
+- The comments' column has no surface of its own: its cards are margin
+  notes on the note's ground, in both designs.
+- A popover or the "…" button over half a line of text: where they
+  stand is older than this item and not its to move (the "…" now
+  carries a shadow in `none`, so it reads as floating).
+- The shown tab is the note's white in light and a step over the
+  note's ground in dark: one idea (the strongest thing in its bar),
+  two colours, because dark's ground is too near the bar's.
+- Not reached in the fix round, still as the reader found them: the
+  drawer in dark at the overlay step while the docked panel is the
+  darkest surface; the slash menu's icon tiles nearly white on white in
+  light; the history's shown entry a filled card with a 1px accent
+  outline.
 
 ## Not covered
 

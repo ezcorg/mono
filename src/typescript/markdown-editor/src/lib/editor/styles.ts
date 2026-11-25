@@ -168,11 +168,10 @@ const linesDesign: Record<string, string> = {
  *
  * The steps, as CIELAB lightness (docs/borderless.md has the table and
  * `borderless.test.ts` measures them in the browser): light ground 100,
- * sunken 95.6, raised 95.1; dark ground 11.3, sunken 6.4, raised 20.4,
+ * sunken 93.5, raised 93.4; dark ground 11.3, sunken 4.7, raised 20.4,
  * overlay 26.3. The note is the brightest (light) or the calm middle
- * (dark) and the chrome recedes from it. In light, raised is the code
- * tint the palette already had, so cards, code and inline code are one
- * tint.
+ * (dark) and the chrome recedes from it: everything that stands against
+ * the note is 6 L* or more from it, in both themes.
  *
  * An overlay in light is the ground's own white, carried by its shadow
  * alone; in dark a black shadow on a dark page shows little, so the
