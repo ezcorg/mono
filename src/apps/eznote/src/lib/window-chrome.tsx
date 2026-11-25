@@ -3,9 +3,9 @@
  * The window's top row (m8 D2): the top panes' heads *are* the title bar,
  * as in the markdown editor's demo. The workspace draws them
  * (`createWorkspace({ chrome: 'window' })`: as tall as
- * `--ezco-mde-head-height`, the tabs on the floor, their names centred 15px
- * above it); this module lays what the window adds over them, on the same
- * line: at the start the room for macOS's traffic lights (drawn by the OS
+ * `--ezco-mde-head-height`, the tabs, their names and the bar's buttons
+ * on the centre line of the row over its hairline); this module lays what
+ * the window adds over them, on the same line: at the start the room for macOS's traffic lights (drawn by the OS
  * over the page: `titleBarStyle: Overlay`), at the end the app's menu
  * button (the theme toggle's place until mission 10).
  * The room they take is given to the heads as the library's insets

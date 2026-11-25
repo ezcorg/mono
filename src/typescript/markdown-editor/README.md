@@ -939,12 +939,16 @@ const workspace = createWorkspace({
   pane's head and the end of the top-end pane's: nothing of the strip or
   "+" stands in that room. `chrome: 'window'` (`ezco-mde-workspace--window`)
   makes the top heads a window's title bar: `--ezco-mde-head-height` tall
-  (40px), the tabs on its floor, their names centred 15px above its
-  bottom edge: a host whose own controls are centred C px down its bar
-  sets the height to C + 15px, and the names, the controls and the tabs
-  are one line. The demo sets the insets from its lights (72px) and
-  the menu's button (46px) and the height (35px, for controls centred 20px
-  down its 40px bar), nothing else of the heads.
+  (40px) with its hairline. Everything a head holds is **vertically
+  centred** in it, on the middle of the row over its hairline: the tabs
+  (boxes 26px tall with the same air over and under them, the shown one
+  on the note's surface), their names, "+", the side panel's button and
+  the search pill. A host centres its own controls over the bar on the
+  same line, half of `--ezco-mde-head-height - 1px` down, and they are
+  one line with the names. (A code window's bar in a note keeps its tabs
+  standing on its floor.) The demo sets the insets from its lights
+  (72px) and the menu's button (46px) and the height (35px), nothing
+  else of the heads.
 - The demo's window is a workspace by default (`?notabs`, or the
   header's "single editor" link, for the one editor), its title bar the
   top panes' heads; eznote's window is one.

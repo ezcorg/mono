@@ -678,11 +678,15 @@ describe('The settings page’s layout', () => {
             expect(new Set(rights).size).toBe(1)
             // A pop-up is 148px at least (one width in a section).
             expect(box(rowAt(page, 'frontMatter.summary').querySelector('select')!).width).toBeGreaterThanOrEqual(148)
-            // A switch is level with its label's line; the type is the chrome's.
+            // A switch is on its row's centre line, as the row's words are
+            // as one block (mission 11, A6: it was level with the label's
+            // line, over the row's middle); the type is the chrome's.
             const row = rowAt(page, 'files.autosave')
-            const label = box(row.querySelector('.ezco-mde-settings-label')!)
+            const words = box(row.querySelector('.ezco-mde-settings-row-text')!)
             const control = box(row.querySelector('[role="switch"]')!)
-            expect(Math.abs(label.top + label.height / 2 - (control.top + control.height / 2))).toBeLessThanOrEqual(1)
+            const middle = box(row).top + box(row).height / 2
+            expect(Math.abs(words.top + words.height / 2 - middle)).toBeLessThanOrEqual(0.5)
+            expect(Math.abs(control.top + control.height / 2 - middle)).toBeLessThanOrEqual(0.5)
             expect([control.width, control.height]).toEqual([36, 20])
             expect(getComputedStyle(row.querySelector('.ezco-mde-settings-label')!).fontSize).toBe('13px')
             expect(getComputedStyle(page.querySelector('.ezco-mde-settings-title')!).fontSize).toBe('20px')

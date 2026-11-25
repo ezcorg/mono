@@ -31,17 +31,18 @@ install that stored a theme before the settings held it has it written
 into the first vault's settings once, as a choice (`src/lib/theme.ts`,
 `src/theme.browser.ts`).
 
-The menu's button and the window controls stand on the tabs' names'
-line, 20px down the 35px row, and are sized from the row: 20px tall, 4px
-clear of the row's bottom border (10px under its top, the line being
-below the row's middle), each taking a press over 24px of height. The
+Everything in the row is vertically centred in it: the tabs, their
+names, "+", the side panel's button and the search pill (the library's),
+the menu's button and the window controls (the app's: 20px tall whatever
+the font or the scale, 7px of air over and under them in the 34px over
+the row's hairline, each taking a press over 24px of height). The
 browser suite measures it.
 
 `pnpm test:browser` lays the row out in Chromium
 (`src/title-row.browser.tsx`: no overlap, the button's line, the insets,
-the handles, at 900, 700 and 480 px; the menu opened from the row; the button's gap of 4px or more
-over and under it in every title-bar mode, both themes, with a larger
-root font, a taller UI font and at 125%, 150% and 200% scale); `pnpm test` runs the unit tests;
+the handles, at 900, 700 and 480 px; the menu opened from the row; every control and tab within
+half a pixel of the row's centre line, 4px or more over and under it, in every title-bar mode, both themes, with a larger
+root font, a taller UI font and at 125%, 150% and 200% scale; the side panel's button in one place in every state); `pnpm test` runs the unit tests;
 `pnpm test:all` runs both, and is what CI's `eznote` job runs
 (`.github/workflows/pr-tests.yml`, with `CHROMIUM_BIN` as the editor's
 job sets it). Notes are real files on disk, in `~/Documents/eznote/` unless the

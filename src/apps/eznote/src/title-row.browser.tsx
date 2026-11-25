@@ -406,14 +406,19 @@ describe("eznote's title row", () => {
     expect(calls).toEqual(["move"]);
   });
 
-  // m9 E2: the theme toggle's gaps in the row. The row is the end pane's
-  // head inside its bottom border (the line the maintainer saw the toggle
-  // touch); the toggle stands on the tabs' names' line (C2), sized from
-  // the row, so its gap below is GAP whatever the font, the zoom or the
-  // window's scale, and its gap above (the line is below the row's middle)
-  // is larger. Measured in every mode, both themes, at 900, 700 and 480,
-  // and under each condition below (the maintainer's desktop: Wayland at a
-  // HiDPI or fractional scale, its own UI font).
+  // m11 A6: everything interactive in the row is vertically centred in
+  // it. The maintainer: "more padding above the interactive elements than
+  // below (they should appear vertically centered)". Mission 9 (E2) had
+  // the menu's button and the window controls on the tabs' names' line,
+  // below the row's middle: 10px over them and 4px under, and the tabs
+  // themselves on the row's floor. Now each part's box has its middle
+  // within half a pixel of the row's, the row being the end pane's head
+  // inside its bottom border (the line E2's toggle touched): the menu's
+  // button, each window control, the side panel's button, every tab and
+  // "+". And E2's own ask still holds: GAP or more under and over each.
+  // Measured in every mode, both themes, at 900, 700 and 480, and under
+  // each condition below (the maintainer's desktop: Wayland at a HiDPI or
+  // fractional scale, its own UI font).
   const GAP = 4;
   /** The DevTools protocol of the page under test. Its `send` is typed by
    *  the Playwright provider's own declarations, which eznote's tsconfig
@@ -451,22 +456,32 @@ describe("eznote's title row", () => {
     })),
   ];
 
-  /** The toggle's gaps to the row, and what is wrong with them. */
-  function gapProblems(app: HTMLElement, where: string): string[] {
+  /** What in the row is off its centre line, or too near its edges. */
+  function centreProblems(app: HTMLElement, where: string): string[] {
     const pane = [...app.querySelectorAll<HTMLElement>('.ezco-mde-pane[data-edges~="top"][data-edges~="end"]')][0];
     const head = pane.querySelector<HTMLElement>(":scope > .ezco-mde-pane-head")!;
     const h = head.getBoundingClientRect();
     const rowTop = h.top + head.clientTop;
     const rowBottom = rowTop + head.clientHeight;
+    const centre = (rowTop + rowBottom) / 2;
     const out: string[] = [];
-    // The toggle, and the window controls where the mode draws them
-    // (m100 H2: they ended on the border as the toggle had).
+    // The row's own parts (the menu's button, the window controls where
+    // the mode draws them) and the library's (the side panel's button,
+    // the tabs, "+").
     const parts: [string, Element][] = [["the menu's button", app.querySelector(MENU_BUTTON)!]];
     for (const control of app.querySelectorAll(".window-control")) parts.push([`the control ${control.getAttribute("aria-label")}`, control]);
+    const b = bar(pane)!;
+    const toggle = b.querySelector(".ezco-mde-side-toggle");
+    if (toggle && toggle.getClientRects().length) parts.push(["the side panel's button", toggle]);
+    [...b.querySelectorAll(".cm-toolbar-tab:not(.cm-toolbar-tab-add), .cm-toolbar-input-container")].forEach((tab, i) => parts.push([`tab ${i + 1}`, tab]));
+    parts.push(['"+"', b.querySelector(".cm-toolbar-tab-add")!]);
     for (const [what, part] of parts) {
       const t = part.getBoundingClientRect();
+      if (!t.height) continue;
       const above = t.top - rowTop;
       const below = rowBottom - t.bottom;
+      const off = (t.top + t.bottom) / 2 - centre;
+      if (Math.abs(off) > EPS) out.push(`${where}: ${what} is ${off.toFixed(2)}px off the row's centre line (${above.toFixed(2)} over it, ${below.toFixed(2)} under)`);
       if (below < GAP - EPS) out.push(`${where}: ${below.toFixed(2)}px under ${what} (row ${rowTop.toFixed(2)}..${rowBottom.toFixed(2)}, ${t.top.toFixed(2)}..${t.bottom.toFixed(2)})`);
       if (above < GAP - EPS) out.push(`${where}: ${above.toFixed(2)}px over ${what}`);
     }
@@ -474,9 +489,9 @@ describe("eznote's title row", () => {
   }
 
   for (const mode of ["client", "plain", "bare", "system"] as DecorationMode[]) {
-    it(`leaves a gap of ${GAP}px or more under and over the menu's button and the window controls in \`${mode}\`, both themes, at 900, 700 and 480, whatever the font and the scale`, async () => {
+    it(`centres the menu's button, the window controls, the side panel's button, the tabs and "+" in the row in \`${mode}\`, ${GAP}px or more over and under each, both themes, at 900, 700 and 480, whatever the font and the scale`, async () => {
       const found: string[] = [];
-      const { app } = await windowWith(900, [EIGHT.slice(0, 3)], false, { mode, layout: UBUNTU });
+      const { app } = await windowWith(900, [EIGHT.slice(0, 3)], false, { mode, layout: UBUNTU }, undefined, false, true);
       try {
         for (const condition of CONDITIONS) {
           const undo = await condition.apply();
@@ -487,7 +502,7 @@ describe("eznote's title row", () => {
                 app.style.width = `${width}px`;
                 await still(app);
                 const where = `${mode}, ${condition.name}, ${theme}, ${width}px`;
-                found.push(...gapProblems(app, where));
+                found.push(...centreProblems(app, where));
                 // The row's rules (D2) under the same condition: nothing
                 // overlaps, the names on the toggle's line.
                 found.push(...problems(app, where));

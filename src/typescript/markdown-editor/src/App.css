@@ -377,12 +377,15 @@
   pointer-events: auto;
 }
 /* The heads keep room for the lights and the menu's button: the library's insets
-   (`--ezco-mde-head-inset-*`, added to the head's own 8px). The tabs'
-   names on the lights' and the button's centre line (m8 C2): in
-   `chrome: 'window'` they are centred 15px above the head's bottom edge,
-   and the controls stand where the single editor has them, centred 20px
-   down the bar, so the heads are 35px tall (the bar, 40px and
-   transparent, lets every press through to them). */
+   (`--ezco-mde-head-inset-*`, added to the head's own 8px). The lights
+   and the button on the row's centre line, with the tabs and their names
+   (mission 11, A6): the heads are 35px tall with their hairline, and
+   what the row holds is centred in the 34px over it, so the bar over the
+   heads (transparent, letting every press through to them) is 34px tall
+   and centres its two parts. */
+.mac-window--tabs > .mac-titlebar {
+  height: calc(var(--ezco-mde-head-height) - 1px);
+}
 .mac-window--tabs {
   --ezco-mde-head-height: 35px;
   /* The bar's 14px, three lights of 12px 8px apart, 14px clear: 80px. */

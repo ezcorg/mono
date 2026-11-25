@@ -138,9 +138,14 @@ describe('A workspace’s tabs', () => {
         }
         const ours = metrics(paneHead)
         const theirs = metrics(fence)
-        expect(ours).toEqual(theirs)
-        expect(ours.tabHeight).toBe(28)
-        expect(ours.shownHeight).toBe(31)
+        // A code window's tabs stand on its bar's floor, the shown one
+        // joined to the code across the hairline; a pane's are boxes on
+        // the row's centre line, equal air over and under (mission 11,
+        // A6). What the two differ in is said here, and nothing else.
+        const standing = { tabHeight: 28, tabRadius: '7px', tabBorder: ['1px', '1px', '0px'], shownHeight: 31, shownRadius: '7px', shownBorder: ['1px', 'none'], shownMarginBottom: '-1px', addHeight: theirs.addHeight }
+        const centred = { tabHeight: 26, tabRadius: '6px', tabBorder: ['1px', '1px', '1px'], shownHeight: 26, shownRadius: '6px', shownBorder: ['1px', 'solid'], shownMarginBottom: '0px', addHeight: 22 }
+        expect(theirs).toEqual({ ...theirs, ...standing })
+        expect(ours).toEqual({ ...theirs, ...centred })
         // The tab after the shown one stands in the tabs' own 26px column.
         expect(ours.iconWidth).toBe(26)
     })

@@ -218,7 +218,9 @@ describe('The file tree’s look', () => {
         await userEvent.keyboard('{Shift>}{F10}{/Shift}')
         await waitFor(() => !!document.querySelector('.ezco-mde-files-menu .ezco-mde-context-menu-item'), 2000)
         const item = document.querySelector<HTMLElement>('.ezco-mde-files-menu .ezco-mde-context-menu-item')!
-        expect(top.getBoundingClientRect().height).toBeCloseTo(item.getBoundingClientRect().height, 1)
+        // (To the pixel: a tree row's line is a whole 17px since mission
+        // 11's A6, a menu row's still 1.3 of 13px, 16.9.)
+        expect(Math.abs(top.getBoundingClientRect().height - item.getBoundingClientRect().height)).toBeLessThanOrEqual(0.15)
         expect(px(getComputedStyle(item).paddingTop)).toBe(padY)
         expect(px(getComputedStyle(item).borderTopLeftRadius)).toBe(radius)
         await userEvent.keyboard('{Escape}')

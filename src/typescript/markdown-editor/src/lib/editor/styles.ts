@@ -64,6 +64,8 @@ const FENCE_WINDOW = '.ezco-mde .ezco-mde-body .cm-editor[data-fence]'
 const PANE_HEAD = '.ezco-mde-workspace .ezco-mde-pane > .ezco-mde-pane-head'
 /** The shown tab's bar in a pane whose tabs are listed in its side panel. */
 const SIDE_BAR = '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head > .ezco-mde-pane-bar'
+/** A pane's tab bar: the toolbar's panel of the tab shown. */
+const BAR_PANEL = `${PANE_HEAD} > .ezco-mde-pane-bar > .cm-toolbar-panel.ezco-mde-toolbar.ezco-mde-tabbar`
 
 /**
  * A window's tab strip: codeblock's (`tabStripStyles`, panels/tab-strip.ts),
@@ -1848,14 +1850,20 @@ export const styleModule: StyleModule = new StyleModule({
         position: 'relative',
         'z-index': 2,
         display: 'flex',
-        'align-items': 'flex-end',
+        // Everything in the row stands on one line: the middle of the
+        // row's box over its hairline (mission 11, A6; "The row's centre
+        // line" below).
+        'align-items': 'center',
         gap: '6px',
         'min-width': 0,
         // The bar's room (the head's content box: what a host's insets
         // leave), for what is sized from it (the search pill below).
         'container-type': 'inline-size',
         'container-name': 'ezco-mde-head',
-        padding: '6px 8px 0',
+        // 36px over the hairline (what the head was while the tabs stood
+        // on its floor under 6px of padding).
+        'min-height': '36px',
+        padding: '0 8px',
         'border-bottom': '1px solid var(--ezco-mde-cb-tab-border)',
         background: 'var(--ezco-mde-bg)',
     },
@@ -1875,7 +1883,10 @@ export const styleModule: StyleModule = new StyleModule({
         'border-radius': 0,
         'box-shadow': 'none',
         background: 'transparent',
-        'min-height': '30px',
+        // As tall as the row over its hairline: the strip's tabs are
+        // centred in it, and the field's list hangs from its foot.
+        'align-self': 'stretch',
+        'min-height': 0,
         padding: 0,
         top: 'auto',
         // It fills the bar whatever its tabs: the field's cap (m8 C6) reads
@@ -1912,11 +1923,11 @@ export const styleModule: StyleModule = new StyleModule({
     },
     [`${PANE_HEAD} .cm-toolbar-tabs-before > .cm-toolbar-tab`]: {
         'margin-inline-end': '3px',
-        'align-self': 'flex-end',
+        'align-self': 'center',
     },
     [`${PANE_HEAD} .cm-toolbar-tabs-after > .cm-toolbar-tab`]: {
         'margin-inline-start': '3px',
-        'align-self': 'flex-end',
+        'align-self': 'center',
     },
     // The strip as wide as its tabs (so "+" follows the last), no wider
     // than the bar leaves it (so "+" stays in view): "+" is the strip's
@@ -1927,9 +1938,11 @@ export const styleModule: StyleModule = new StyleModule({
     },
     [`${PANE_HEAD} .cm-toolbar-panel.ezco-mde-tabbar > .cm-toolbar-tab.cm-toolbar-tab-add`]: {
         flex: 'none',
-        'align-self': 'flex-end',
+        'align-self': 'center',
         'margin-inline-start': '3px',
-        'margin-bottom': '1px',
+        'margin-bottom': 0,
+        // A button of the bar's (the side panel's is 28 by 22).
+        height: '22px',
     },
     // A tab: shrinks with the others, to its floor. Until measured (a tab
     // drawn in a hidden strip) the floor is the four characters and the
@@ -1992,6 +2005,62 @@ export const styleModule: StyleModule = new StyleModule({
     [`${PANE_HEAD} .cm-toolbar-strip`]: {
         '--cm-tab-pad': 'calc(var(--cm-tab-col, 26px) - var(--cm-tab-lineno, 26px) + var(--cm-tab-gap, 13px) + 4px)',
     },
+    // ── The row's centre line (mission 11, A6) ──
+    // The maintainer: "more padding above the interactive elements than
+    // below (they should appear vertically centered)". The tabs stood on
+    // the row's floor (6px of air over them, none under), and the
+    // buttons on the names' line, 3px under the row's middle (mission 9
+    // measured 10px over the app's menu and 4px under it and left it:
+    // question 23). Now everything in the row is a box with equal air
+    // over and under it, its middle the middle of the row's box over its
+    // hairline: the tabs 26px (4px of air in a 35px head), the search
+    // pill 24px, the buttons 22 and 20px. The tabs keep their tint, their
+    // hairline, their icon column and their names; what they give up is
+    // standing on the floor, the shown one joined to the note across the
+    // hairline. Full-height tabs (the other way to centre them) keep the
+    // join but put a tab's edge on the window's own, and the field that
+    // opens in the search pill's place would be a lone full-height box
+    // in the bar's middle.
+    // (Selectors of their own: a rule with one of `windowTabStrip`'s
+    // selectors would replace it whole. A code window's bar in the note
+    // keeps the tabs on its floor: this is the pane's head alone.)
+    [`${BAR_PANEL} > .cm-toolbar-strip`]: {
+        // The row's whole height, so a tab's ring and shadow are not cut
+        // by the strip (it clips, to scroll sideways).
+        'align-self': 'stretch',
+        'align-items': 'center',
+        'padding-bottom': 0,
+        'margin-bottom': 0,
+    },
+    [`${BAR_PANEL} > .cm-toolbar-strip .cm-toolbar-tab:not(.cm-toolbar-tab-add)`]: {
+        height: '26px',
+        // A whole number of pixels to a line: at the strip's 1.4 (18.2px
+        // for 13px type) Chromium floors the half-leading and the name
+        // stood 0.6px over the tab's middle.
+        'line-height': '17px',
+        'border-bottom': '1px solid var(--cm-tab-border, color-mix(in srgb, var(--cm-foreground, currentColor) 18%, transparent))',
+        'border-radius': '6px',
+    },
+    [`${BAR_PANEL} > .cm-toolbar-strip > .cm-toolbar-input-container`]: {
+        height: '26px',
+        'margin-bottom': 0,
+        'border-bottom': '1px solid var(--cm-tab-border, color-mix(in srgb, var(--cm-foreground, currentColor) 18%, transparent))',
+        'border-radius': '6px',
+    },
+    // The field's text on the tabs' names' line: the same 17px line, and
+    // padding to fill the tab's 24px so a press anywhere in it is the
+    // field's (a 24px line put the text half a pixel over the names).
+    [`${BAR_PANEL} > .cm-toolbar-strip > .cm-toolbar-input-container > .cm-toolbar-input`]: {
+        'line-height': '17px',
+        'padding-block': '3.5px',
+    },
+    // The field's list: a list under the row, 4px clear of its hairline,
+    // every corner round (it hung from a tab on the floor, square at the
+    // corner the tab stood on).
+    [`${BAR_PANEL} > .cm-search-results`]: {
+        'margin-top': '4px',
+        'border-start-start-radius': '8px',
+    },
     // ── The room a host keeps (m8 C6) ──
     // A top pane's head leaves room at its ends for what the host draws
     // over it (a window's controls, a theme switch): the host sets
@@ -2006,15 +2075,16 @@ export const styleModule: StyleModule = new StyleModule({
         'padding-inline-end': 'calc(8px + var(--ezco-mde-head-inset-end, 0px))',
     },
     // `createWorkspace({ chrome: 'window' })`: the top panes' heads are the
-    // window's title bar, `--ezco-mde-head-height` tall (40px), the tabs
-    // standing on its floor. The tabs' labels are centred 15px above the
-    // head's bottom edge: a host whose controls in the bar (a window's
-    // lights, a switch) are centred C px down sets the height to C + 15px
-    // (the demo: 35px for its 20px), and the three are one line (m8 C2).
+    // window's title bar, `--ezco-mde-head-height` tall (40px) with its
+    // hairline. Everything in it is centred on the middle of the row over
+    // that hairline (mission 11, A6): a host centres what it draws over
+    // the bar (a window's lights, the app's menu) at half of
+    // `--ezco-mde-head-height - 1px` down, and they are one line with the
+    // tabs' names (m8 C2 had the names 15px above the head's floor, and a
+    // host's controls C px down a head of C + 15px: below the middle).
     '.ezco-mde-workspace.ezco-mde-workspace--window > .ezco-mde-pane[data-edges~="top"] > .ezco-mde-pane-head': {
         'box-sizing': 'border-box',
         'min-height': 'var(--ezco-mde-head-height, 40px)',
-        'padding-top': 'calc(var(--ezco-mde-head-height, 40px) - 31px)',
     },
     // A tab's bar (its toolbar and indicators): laid out as the head's own
     // children, drawn only while its tab is shown (workspace.ts keeps an
@@ -2025,9 +2095,8 @@ export const styleModule: StyleModule = new StyleModule({
     [`${PANE_HEAD} > .ezco-mde-pane-bar[hidden]`]: {
         display: 'none',
     },
-    // The side panel's button at the head's start, on the tab names' line
-    // (their centre is 15px above the head's bottom edge; the button is
-    // 22px tall: 4px over the edge).
+    // The side panel's button at the head's start, on the row's centre
+    // line as the tab names are.
     //
     // One place in every state (mission 11, A1): mission 10's fix round
     // moved it 4px in only while the tabs were listed in the panel (to
@@ -2038,12 +2107,8 @@ export const styleModule: StyleModule = new StyleModule({
     // the pane's edge, where a bar begins at it) whether the list is
     // drawn or not, and nothing about the panel or the tabs moves it.
     [`${PANE_HEAD} > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
-        'align-self': 'flex-end',
+        'align-self': 'center',
         'margin-inline-start': '4px',
-        // (The head's 1px floor line is under its content box. A pixel
-        // over the names' own centre line reads level with their letters,
-        // which sit high in their boxes.)
-        'margin-bottom': '4px',
     },
     // A pane that does not begin at the window's start begins at a split's
     // divider: the button keeps a little more clear of it.
@@ -2162,15 +2227,12 @@ export const styleModule: StyleModule = new StyleModule({
     // The field, in the pill's place; at rest laid out and not drawn.
     [`${SIDE_BAR} > .cm-toolbar-panel.ezco-mde-toolbar.ezco-mde-tabbar`]: {
         '--part-width': 'var(--ezco-mde-bar-field-width)',
+        top: 0,
         bottom: 0,
         flex: 'none',
         'padding-inline': 0,
     },
-    // The head keeps the height the toolbar gave it while that stood in
-    // the flow (30px over its hairline; a window's head has its own).
-    '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head': {
-        'min-height': '30px',
-    },
+
     [`${SIDE_BAR} > .cm-toolbar-panel.ezco-mde-toolbar.ezco-mde-tabbar:not(:focus-within):not(:has(> .cm-search-results:not(:empty)))`]: {
         // (Clipped to nothing, not made transparent: the toolbar fades
         // its opacity, and the strip faded in whenever the tabs came back
@@ -2869,7 +2931,10 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-settings-row': {
         position: 'relative',
         display: 'flex',
-        'align-items': 'flex-start',
+        // The control on the row's centre line, as its words are as one
+        // block (mission 11, A6: it stood on the label's line, 9 to 18px
+        // over the middle of a row with a hint under its label).
+        'align-items': 'center',
         gap: '16px',
         'min-height': '44px',
         'box-sizing': 'border-box',
@@ -6419,7 +6484,10 @@ export const styleModule: StyleModule = new StyleModule({
         padding: 'var(--ezco-mde-row-inset) 0 var(--ezco-mde-row-inset) 0.7rem',
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
-        'line-height': 1.3,
+        // A whole number of pixels (mission 11, A6): at 1.3 the line was
+        // 16.9px, Chromium floored the 0.95px of half-leading to nothing,
+        // and every name stood a pixel over its row's middle.
+        'line-height': '17px',
         color: 'var(--ezco-mde-fg)',
     },
     // Under the outline when both show: a hairline between the two lists
@@ -6718,6 +6786,9 @@ export const styleModule: StyleModule = new StyleModule({
         gap: '6px',
         'min-width': 0,
         padding: '0 var(--ezco-mde-row-pad-x)',
+        // (A whole number of pixels to a line, as the file tree's rows:
+        // the name stood a pixel over the row's middle. Mission 11, A6.)
+        'line-height': '17px',
         'border-radius': 'var(--ezco-mde-row-radius)',
         // A name: the ink at 82% (the muted ink was 4.0:1 on the page,
         // and the same grey as the folder after it: the fix round's 2).
@@ -6736,6 +6807,8 @@ export const styleModule: StyleModule = new StyleModule({
         border: 0,
         background: 'transparent',
         font: 'inherit',
+        // (After `font`, which takes the list's line with it.)
+        'line-height': '17px',
         'text-align': 'start',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
