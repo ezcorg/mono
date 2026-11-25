@@ -1551,3 +1551,101 @@ async fn an_origin_claimed_by_another_account_is_refused() {
     assert!(mine.is_ok(), "this user's page is served: {mine:?}");
     daemon.child.kill().await.expect("stop icanhazd");
 }
+
+/// E(a) on the WebTransport port: the same rule as on the WebSocket's. A
+/// session from a socket this user made is served as before (a page with
+/// an `Origin`, a local program without); one from another account's
+/// socket is refused whatever it says, since there is no application
+/// handshake here to leave it. The daemon learns whose the session is from
+/// the UDP socket bound to the peer's port (`/proc/net/udp`).
+///
+/// The client is the `wtransport` crate's, pinning the daemon's
+/// certificate by its hash as a page does; a browser's QUIC stack is not
+/// driven here.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn webtransport_serves_this_users_socket_and_not_another_accounts() {
+    const ORIGIN: &str = "https://notes.example.com";
+    /// Open a session (as a page at `origin`, or with none) and ask what
+    /// the caller holds: the count, or why there was no answer.
+    async fn ask(
+        port: u16,
+        hash: wtransport::tls::Sha256Digest,
+        origin: Option<&str>,
+    ) -> Result<usize, String> {
+        let wait = Duration::from_secs(30);
+        let config = wtransport::ClientConfig::builder()
+            .with_bind_default()
+            .with_server_certificate_hashes([hash])
+            .build();
+        let endpoint = wtransport::Endpoint::client(config).map_err(|e| format!("{e:#}"))?;
+        let mut options =
+            wtransport::endpoint::ConnectOptions::builder(format!("https://127.0.0.1:{port}"));
+        if let Some(origin) = origin {
+            options = options.add_header("origin", origin);
+        }
+        let session = tokio::time::timeout(wait, endpoint.connect(options.build()))
+            .await
+            .map_err(|_| "the session was not answered".to_string())?
+            .map_err(|e| format!("{e:#}"))?;
+        let client = wrpc_webtransport::Client::from(session);
+        let held = tokio::time::timeout(wait, broker::granted(&client, ()))
+            .await
+            .map_err(|_| "the call was not answered".to_string())?
+            .map_err(|e| format!("{e:#}"))?;
+        Ok(held.len())
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    // The certificate a page would pin by its hash.
+    let identity =
+        wtransport::Identity::self_signed(["localhost", "127.0.0.1"]).expect("an identity");
+    let leaf = &identity.certificate_chain().as_slice()[0];
+    let cert = dir.path().join("wt-cert.pem");
+    let key = dir.path().join("wt-key.pem");
+    std::fs::write(&cert, leaf.to_pem()).expect("write the certificate");
+    std::fs::write(&key, identity.private_key().to_secret_pem()).expect("write the key");
+    let hash = leaf.hash();
+    // A UDP port that was free a moment ago.
+    let port = std::net::UdpSocket::bind("127.0.0.1:0")
+        .expect("bind")
+        .local_addr()
+        .expect("addr")
+        .port();
+    let mut daemon = start_with(
+        dir.path(),
+        &[],
+        &[
+            ("ICANHAZ_WT_BIND", &format!("127.0.0.1:{port}")),
+            ("ICANHAZ_CERT", cert.to_str().expect("utf-8")),
+            ("ICANHAZ_KEY", key.to_str().expect("utf-8")),
+            ("ICANHAZ_BROWSERS", "1"),
+        ],
+    )
+    .await;
+
+    // This user's sockets: served, with an origin and without.
+    assert_eq!(ask(port, hash.clone(), Some(ORIGIN)).await, Ok(0), "a page");
+    assert_eq!(ask(port, hash.clone(), None).await, Ok(0), "a local program");
+
+    // Another account's.
+    let theirs = hash.clone();
+    let tried = as_another_account(move || async move {
+        (
+            ask(port, theirs.clone(), Some(ORIGIN)).await,
+            ask(port, theirs, None).await,
+        )
+    })
+    .await;
+    let Some((as_page, bare)) = tried else {
+        eprintln!("not root: another account's side of the port is not tried");
+        daemon.child.kill().await.expect("stop icanhazd");
+        return;
+    };
+    assert!(
+        as_page.is_err(),
+        "another account was served as the page: {as_page:?}"
+    );
+    assert!(bare.is_err(), "another account was served: {bare:?}");
+    daemon.child.kill().await.expect("stop icanhazd");
+}
