@@ -3782,3 +3782,9 @@ Store busy (`store-busy`), found while fixing:
   `rename` onto it, `remove`. Safe for terminal records; it also means
   a linked note inside the vault cannot be renamed or deleted from the
   app (`ext.md -> ../outside/x.md` in the CLI test's vault).
+
+- A typed `---` is drawn 2px and near-white in dark, the loudest stroke
+  on a page (both designs; the second reader, B). In the side panel the
+  "+" beside "comments" stands 8px over its row. On the chosen row of a
+  code window's list the file's icon is not drawn. (All in both designs,
+  none of them B's.)

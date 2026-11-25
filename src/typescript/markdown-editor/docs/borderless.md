@@ -77,17 +77,25 @@ Three steps beside the note's ground (`--ezco-mde-bg`).
 
 | token | what stands on it | `lines` | `none`, light | `none`, dark |
 |---|---|---|---|---|
-| `--ezco-mde-bg` | the note | `#ffffff` / `#1e1e1e` | the same | the same |
-| `--ezco-mde-surface-sunken` | bars and side panels | the note's ground | `#ececef` | `#101011` |
-| `--ezco-mde-surface-raised` | cards, code windows, frames | `#ffffff` / `#252525` | `#ececee` | `#313133` |
+| `--ezco-mde-bg` | the note | `#ffffff` / `#1e1e1e` | the same | `#232325` (lifted, so the frame reads) |
+| `--ezco-mde-surface-sunken` | bars and side panels | the note's ground | `#e9e9ed` | `#101011` |
+| `--ezco-mde-surface-raised` | cards, code windows, frames | `#ffffff` / `#252525` | `#f1f1f3` | `#313133` |
 | `--ezco-mde-surface-overlay` | menus, popovers, dialogs | `#ffffff` / `#252525` | `#ffffff` | `#3e3e41` |
 | `--ezco-mde-surface-field` | a field or quiet button | as the card it is in | ink at 7.5% | white at 8% |
 
-The first reader found the first pass's steps "timid" (the chrome 4.4
-L\* from the note in light, 4.9 in dark), and the operator had said the
-same of dark's cards. Every surface that stands against the note is now
-6 L\* or more from it, in both themes. In light the chrome's tint and a
-card's are the same lightness; they never meet. A field is ink over whatever it stands on, so it steps from a bar
+Two readers pulled on the steps. The first found the first pass
+"timid" (the chrome 4.4 L\* from the note in light, 4.9 in dark), so
+everything went to 6 or more. The second found that in light this made
+one grey of the chrome and of every block inside the note ("a note with
+code, a doodle and an embed is half grey slab"). The lead's decision,
+as built: **the chrome is the deepest tint** (7.6 L\* under the note in
+light, 9.1 under it in dark), **a block inside the note is a lighter
+tint of its own** in light (4.8 under the note, 2.7 lighter than the
+chrome; in dark 6.6 over the note, as it was), and **the doodle's sheet
+is the note's own white** on a 6px mat of the block's tint. In dark the
+note's ground is lifted in `none` (`#232325` for `#1e1e1e`): the frame
+was 14 levels and "thin for a laptop panel", and with it the shown tab
+can be the note's own colour, as in light. A field is ink over whatever it stands on, so it steps from a bar
 as it does from the note or a card; it is not a fourth surface.
 
 Aliases, each one of the three steps (or the fill) in `none` and what
@@ -97,15 +105,16 @@ its component drew before in `lines`:
 |---|---|---|---|
 | `--ezco-mde-surface-field-clear` | a field or button that was only its hairline | clear | the fill |
 | `--ezco-mde-surface-inset` | an embedded note, a player's card | ink at 3.5% | raised |
-| `--ezco-mde-surface-sheet` | the doodle's sheet | the note's ground, inside a hairline | raised (the tint is the frame) |
+| `--ezco-mde-surface-sheet` | the doodle's sheet | the note's ground, inside a hairline | the note's white on a 6px mat of the block's tint (light); the block's own surface, no mat (dark) |
+| `--ezco-mde-surface-control` | a control on a card (the settings' selects, fields, buttons, keycaps) | as a field | white on the card's tint (light); the fill (dark) |
 | `--ezco-mde-surface-group` | a card that groups controls (the settings page's) | ink at 3%, inside a hairline | raised |
 | `--ezco-mde-surface-tab` | a tab at rest in a bar | a faint tint inside its hairline | the bar itself: a label |
-| `--ezco-mde-surface-tab-shown` | the shown tab | the note's ground | the note's white (light); raised (dark) |
+| `--ezco-mde-surface-tab-shown` | the shown tab, in the bar and in the side list | the note's ground (the side list's: the accent's fill) | the note's own colour, in both themes |
 | `--ezco-mde-surface-tab-hover` | a tab pointed at | a stronger tint | a faint fill, never stronger than the shown tab |
 | `--ezco-mde-surface-panel` | the side panel with the tabs in the bar | none (it is part of the page) | sunken |
 | `--ezco-mde-surface-band` | a band of controls in a card (the doodle's tools) | clear, under the sheet's rule | the fill: a step deeper than the sheet |
 | `--ezco-mde-surface-chosen` | a chosen tool on a band | a faint tint inside a ring (`--ezco-mde-chosen-ring`) | a fill strong enough alone, no ring |
-| `--ezco-mde-surface-drawer` | the side panel as a drawer over a narrow pane | the menus' surface | white (light); raised (dark), so the darkest panel docked is not the lightest as a drawer |
+| `--ezco-mde-surface-drawer` | the side panel as a drawer over a narrow pane | the menus' surface | the chrome's tint (light), raised (dark): the docked panel's rows, tint and insets, under the overlay's shadow |
 | `--ezco-mde-surface-tile` | an icon's tile in a menu's row (the slash menu's) | a near-white wash | the field's fill |
 | `--ezco-mde-surface-selected`, `-shown` | a card moved to, a card shown (the history's entries) | the card's own, inside an accent hairline (`--ezco-mde-line-selected`, `-shown`) | a tint of the accent, and for the one shown a 2px bar (`--ezco-mde-mark-shown`) |
 
@@ -182,26 +191,27 @@ little.
   is the brightest thing in light and the calm middle in dark. The
   side panel is a docked column whether it holds the tabs' list or only
   the outline and the files (above, "the side panel is docked").
-- **Tabs.** The shown tab is a pill of the note's white with a soft
-  shadow (in dark, a step over the note's ground, which is too near the
-  bar's to be the strongest thing in it); the others are labels on the
-  bar, and one pointed at takes a faint fill.
-- **The side panel's rows: one solid row at most.** With the tabs'
-  list in the panel its shown tab is the accent's solid fill, and the
-  outline's current heading and the file tree's open file are a pale
-  tint with a 2px bar. Without the list the open file keeps the fill
-  and the heading is pale. Every selected row is one box (a heading's
-  depth is inside it) with one radius, and the sections are parted by
-  room: 16px more than in `lines` (`--ezco-mde-gap-section`), over a
-  row between two lists. The keyboard's ring on the open file is the
-  accent's, outside the row.
+- **Selection, one way a kind.** *A tab is a lifted pill of the note's
+  own colour* with a soft shadow, in the bar and in the side list
+  alike; the others are labels until pointed at. *A list's current
+  item is a pale tint of the accent with a 2px bar*: the outline's
+  heading, the open file, the settings' section, the history's shown
+  entry. *The solid accent is the keyboard's cursor* in a menu or a
+  list, and nothing else. One radius a kind (6px a tab, 4px a row),
+  a heading's depth inside its row's box, and the side panel's
+  sections parted by room (16px more than in `lines`: over a row).
 - **Cards** (a code window, the doodle's frame, a comment's bubble, a
   link's card, a settings card) are the raised tint with no shadow;
-  **fields** are fills that take a ring when focused. A code window's
-  shown tab is the only filled one. The doodle's sheet is the card and
-  its tools a band a step deeper; a chosen tool is a fill.
-- **Menus, popovers, dialogs, the drawer** are overlays: shadow in
-  light, the lightest surface in dark. A menu's groups are 9px apart.
+  **fields** are fills that take a ring when focused (a reply being
+  written in too); a control on a card is white in light. A code
+  window's shown tab is the only filled one. The doodle's sheet is
+  paper: the note's white on a mat of the block's tint in light, its
+  tools a band a step deeper, a chosen tool a fill.
+- **Menus, popovers and dialogs** are overlays: shadow in light, the
+  lightest surface in dark. A menu's groups are 9px apart. A dialog
+  has a ring on its focused control and one filled primary at most
+  (the unsaved-words question's "Copy this note's text"). The narrow
+  **drawer** is the docked panel under the overlay's shadow.
 - **A split** is two sheets with a groove between them.
 - **eznote's four title-bar modes.** The row is the shell's surface in
   all four. In `client` and `plain` it meets the compositor's or GTK's
@@ -214,41 +224,49 @@ little.
 
 CIELAB lightness (L\*) of each surface, the difference between the pairs
 that meet in the app, and the pair's WCAG contrast ratio. The floors,
-checked in the browser from the computed colours, the same in both
-themes: **6.0 L\* between the note and whatever stands against it** (a
-bar, a side panel, a card, a code window, a field; a menu in dark), and
-**4.0 between two things inside the chrome** (a hovered row or a field
-on its bar, card or menu; a tab pointed at).
+checked in the browser from the computed colours: **6.0 L\* between
+the note and the chrome or a field**, in both themes; **a block inside
+the note 4.5 in light** (a lighter tint of its own, at least 2 lighter
+than the chrome: one grey for both was "half grey slab") **and 6.0 in
+dark**; **4.0 between two things inside the chrome** (a hovered row or
+a field on its bar, card or menu; a tab pointed at).
 
 | | light L\* | dark L\* |
 |---|---:|---:|
-| the note's ground | 100.0 | 11.3 |
-| sunken | 93.5 | 4.7 |
-| raised | 93.4 | 20.4 |
+| the note's ground | 100.0 | 13.8 |
+| sunken (the chrome) | 92.4 | 4.7 |
+| raised (a block in the note) | 95.2 | 20.4 |
 | overlay | 100.0 | 26.3 |
 
 | pair that meets | light ΔL\* (ratio) | dark ΔL\* (ratio) |
 |---|---:|---:|
-| a bar or side panel against the note | 6.5 (1.18) | 6.6 (1.14) |
-| a card or code window on the note | 6.6 (1.18) | 9.1 (1.28) |
-| a field on the note | 6.6 (1.18) | 8.6 (1.26) |
+| a bar or side panel against the note | 7.6 (1.21) | 9.1 (1.21) |
+| a card or code window on the note | 4.8 (1.13) | 6.6 (1.21) |
+| a field on the note | 6.6 (1.18) | 8.3 (1.27) |
 | a field in a bar | 6.2 (1.18) | 9.1 (1.21) |
-| a field in a card | 6.2 (1.18) | 7.4 (1.28) |
+| a field in a card | 6.4 (1.18) | 7.4 (1.28) |
 | a field in a menu | 6.6 (1.18) | 6.7 (1.27) |
-| a hovered row in a side panel | 5.0 (1.14) | 10.9 (1.27) |
-| a hovered row in a menu | 5.3 (1.14) | 7.9 (1.33) |
-| a menu over the note | 0 (shadow) | 15.0 (1.56) |
-| a menu over a card or code | 6.6 (1.18) | 5.9 (1.22) |
-| a menu over a bar | 6.5 (1.18) | 21.6 (1.78) |
-| the shown tab in its bar | 6.5 (1.18) | 15.7 (1.47) |
-| a tab pointed at, in its bar | 4.6 (1.13) | 5.0 (1.10) |
-| the shown tab beside a tab pointed at | 11.1 (1.33) | 10.7 (1.33) |
+| a hovered row in a side panel | 7.0 (1.21) | 10.9 (1.27) |
+| a hovered row in a menu | 7.5 (1.21) | 7.9 (1.33) |
+| a menu over the note | 0 (shadow) | 12.5 (1.47) |
+| a menu over a card or code | 4.8 (1.13) | 5.9 (1.22) |
+| a menu over a bar | 7.6 (1.21) | 21.6 (1.78) |
+| the shown tab in its bar | 7.6 (1.21) | 9.1 (1.21) |
+| a tab pointed at, in its bar | 7.0 (1.21) | 6.8 (1.15) |
+| the shown tab beside a tab pointed at | 14.6 (1.46) | 2.3 (1.06) |
 
-Raised and sunken are the same lightness in light and are never put
-side by side: what stands in a bar or a side panel is a field (the
-fill), a row (the hover tint) or the note's own white (the shown tab).
+In dark a tab pointed at is 2.3 L\* under the shown one: a hover that
+can be seen on the dark bar and a shown tab that is the note's own
+colour leave no more room, and the shown tab also carries its shadow
+and its ink. The reader's suggested hover (`#28282a`) would have been
+the lighter of the two.
 
-Text: the ink is 14.3:1 or better on every surface in light and 8.4:1
+In light a block in the note is 2.7 L\* lighter than the chrome; the
+two are never put side by side: what stands in a bar or a side panel
+is a field (the fill), a row (the hover tint) or the note's own colour
+(the shown tab).
+
+Text: the ink is 13.9:1 or better on every surface in light and 8.4:1
 or better in dark; muted ink is 3.8:1 or better in light (4.0 on white,
 today's value) and 4.2:1 or better in dark. A selected row (the
 accent's fill) is 32 L\* from a hovered row in light and 46 in dark.
@@ -378,9 +396,10 @@ Focus:
   in `none` is a filled field, ringed while focused); a control reached
   by the keyboard keeps its outline. A tab had none in either design
   (it was drawn as a pointed-at tab): it has the accent's now, in both.
-- the reply's field while it is written in keeps a neutral edge in the
-  ink, not the accent's ring: the maintainer asked in mission 10 that
-  no composer keep a coloured border.
+- a reply's field while it is written in wears the same ring in `none`
+  (two readers asked; a focus ring is not the coloured border the
+  maintainer had taken off composers in mission 10). `lines` keeps its
+  neutral edge.
 
 Inside code: the caret, a selection, a fold's mark (the code theme's
 own).
@@ -421,9 +440,12 @@ as the demo does. `borderless.test.ts` holds all of them.
 - A popover or the "…" button over half a line of text: where they
   stand is older than this item and not its to move (the "…" now
   carries a shadow in `none`, so it reads as floating).
-- The shown tab is the note's white in light and a step over the
-  note's ground in dark: one idea (the strongest thing in its bar),
-  two colours, because dark's ground is too near the bar's.
+- A callout is square-cornered among rounded blocks, and a typed
+  `---` is a 2px near-white stroke in dark: both are the writer's
+  content, drawn alike in both designs.
+- Older, and in both designs: the "+" by "comments" 8px over its row,
+  the "…" chip over letters, the TS icon gone on the list's chosen row,
+  emoji as boxes on the machine the shots were taken on (SESSION.md).
 
 ## Not covered
 
