@@ -261,12 +261,19 @@ describe('The `lines` design', () => {
     }
 
     it('keeps a code window on its code theme’s own ground, its edge the hairline', async () => {
-        const { element } = await open()
+        const { element, workspace } = await open()
         const scroller = element.querySelector<HTMLElement>('.cm-editor[data-fence] .cm-scroller')!
         const window = scroller.closest<HTMLElement>('.cm-editor')!
         // The theme's own, whichever it is: the parts follow the window.
         expect(getComputedStyle(scroller).backgroundColor).toBe(parseToRgb(getComputedStyle(window).getPropertyValue('--cm-background')))
         expect(getComputedStyle(scroller).borderTopColor).toBe('rgba(0, 0, 0, 0.12)')
+        // A host may run the code theme apart from the note's (dark code
+        // in a light note): the window is then the code theme's dark, not
+        // a surface of the note's.
+        workspace.focused().editor.commands.setCodeblockTheme({ dark: true })
+        await waitFor(() => getComputedStyle(scroller).backgroundColor === 'rgb(30, 30, 30)', 3000)
+        const tab = element.querySelector<HTMLElement>('.cm-editor[data-fence] .cm-toolbar-input-container')!
+        expect(getComputedStyle(tab).backgroundColor).toBe('rgb(30, 30, 30)')
     })
 })
 

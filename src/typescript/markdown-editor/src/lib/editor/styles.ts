@@ -89,6 +89,9 @@ const linesDesign: Record<string, string> = {
     // Elevation: what lifts an overlay, and a card, off what is under it.
     '--ezco-mde-elevation-overlay': 'var(--ezco-mde-chrome-shadow)',
     '--ezco-mde-elevation-card': 'var(--ezco-mde-bubble-shadow)',
+    // What marks the raised part of a control (the chosen segment's
+    // pill): a hairline ring here, a soft shadow in `none`.
+    '--ezco-mde-elevation-control': `0 0 0 1px ${HAIRLINE}`,
 }
 
 /**
@@ -154,6 +157,7 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-elevation-overlay': 'var(--ezco-mde-flat-elevation)',
     // A card is a tint on the note, not a sheet over it: no shadow.
     '--ezco-mde-elevation-card': 'none',
+    '--ezco-mde-elevation-control': '0 1px 2px rgba(0, 0, 0, 0.16), 0 0 1px rgba(0, 0, 0, 0.12)',
 }
 
 const darkModeStyles: Record<string, string> = {
@@ -2847,9 +2851,9 @@ export const styleModule: StyleModule = new StyleModule({
     // own foreground is the theme's white in both themes), so it is the
     // lighter of the two in dark as in light; a hairline round it.
     '.ezco-mde-segment[aria-checked="true"]': {
-        background: 'color-mix(in srgb, var(--ezco-mde-accent-fg) 16%, var(--ezco-mde-context-menu-bg))',
+        background: 'color-mix(in srgb, var(--ezco-mde-accent-fg) 16%, var(--ezco-mde-surface-overlay))',
         color: 'var(--ezco-mde-context-menu-color)',
-        'box-shadow': '0 0 0 1px var(--ezco-mde-context-menu-border)',
+        'box-shadow': 'var(--ezco-mde-elevation-control)',
     },
     // The ring on the segment's own edge: 2px, which is the track's
     // padding, so it stays inside the track (1px out, it poked past the
@@ -6074,7 +6078,7 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '6px 10px',
         'border-left': '3px solid var(--ezco-mde-warning)',
         'border-radius': '6px',
-        background: 'color-mix(in srgb, var(--ezco-mde-warning) 9%, var(--ezco-mde-context-menu-bg))',
+        background: 'color-mix(in srgb, var(--ezco-mde-warning) 9%, var(--ezco-mde-surface-raised))',
         'font-size': '12.5px',
     },
     '.ezco-mde-comment-orphan .ezco-mde-comment-link': {
