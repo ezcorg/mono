@@ -890,8 +890,13 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
             if (history && term && serializer && dirty && history.enabled() && history.mayWrite() !== 'never') void history.save(snapshot(lastCwd)).finally(() => history.release())
             else history?.release()
             handle?.close()
-            term?.dispose()
+            // Disposed a tick later: xterm sizes its scroll area from a
+            // timer it sets as it is opened, and a terminal disposed before
+            // that timer runs (a block removed, a note left, the moment it
+            // was drawn) throws from it.
+            const gone = term
             term = null
+            setTimeout(() => gone?.dispose())
         },
         async clearHistory() {
             unschedule()
