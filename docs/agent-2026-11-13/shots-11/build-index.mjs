@@ -92,6 +92,7 @@ const figure = (shot, label) =>
 // ==============================================================================
 
 let body = ''
+const suspects = []
 let nav = ''
 for (const item of items) {
   const subjects = byItem.get(String(item.id)) ?? new Map()
@@ -112,6 +113,14 @@ for (const item of items) {
     inner += `<h3>${esc(title)}</h3>`
     if (item.notes?.[what]) inner += `<p class="note">${item.notes[what]}</p>`
     for (const key of pairs) {
+      // A capture that misses its element shoots the whole page and says
+      // nothing (the final pass found one such picture on the sheet): a
+      // pair whose two sizes are far apart is named here, to be looked
+      // at. Item B's pairs are two designs of one scene and may differ
+      // by a docked panel, never by this much either.
+      const [b, a] = [scenes.get(key).before, scenes.get(key).after]
+      const ratio = (a.width * a.height) / (b.width * b.height)
+      if (ratio > 1.6 || ratio < 1 / 1.6) suspects.push(`${b.name} ${b.width}x${b.height} / ${a.name} ${a.width}x${a.height}`)
       inner += `<div class="pair"><div class="scene">${esc(words(key))}</div>${figure(scenes.get(key).before, item.sides?.[0] ?? 'before')}${figure(scenes.get(key).after, item.sides?.[1] ?? 'after')}</div>`
     }
     if (afterOnly.length) {
@@ -181,3 +190,4 @@ ${body}
 `
 fs.writeFileSync(path.join(dir, 'index.html'), html)
 console.log(`wrote ${path.join(dir, 'index.html')}: ${shots.length} shots, ${items.length} items`)
+if (suspects.length) console.log(`pairs whose sizes are far apart (look at each):\n  ${suspects.join('\n  ')}`)
