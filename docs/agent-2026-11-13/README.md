@@ -280,6 +280,43 @@ failed, one commit a finding:
 | smaller | `SettingsPage.onCreate`'s persistence subscription is never removed | `97c57788` | landed, with a test that found the listener still there after `destroy()` |
 | smaller | many tests assert exact pixels and radii rather than behaviour, and none covers a held key | the held-key tests come with 1 and 9 | the pixel assertions stand where the item was a measured layout (the brief asked for measures); not reworked |
 
+### Mission 10: the shots, the last gates
+
+**Every "after" is from one tip.** The operator noticed a shot of item
+4 that still showed the old theme toggle (m117): it predated item 1's
+landing. `docs/agent-2026-11-13/shots-10/retake-all.sh` deletes the
+afters, runs each item's capture script against one served demo, takes
+eznote's rows from its browser harness and rebuilds the sheet; it was
+run on the final code (`8c55eb4f`, 00:21Z to 00:29Z on 25 November):
+241 afters, 368 pictures with the befores, the three candidates of item
+3 and one rejected variant. Running it found one script that could no
+longer run (item 5's pressed the theme switch that item 1 removed:
+fixed, `b422c685`). The sheet was opened from a `file://` URL and from
+`python3 -m http.server`: 368 images in each, none broken. The afters
+of items 1, 3, 4 and 6 are taken on `?tabs&nopeer` and item 2's on
+`?notabs&nopeer`, the pages their befores were taken on (the plain
+page now shares, which gives a note an `id:` line the befores do not
+have); item 5's are the plain page itself. eznote's rows are its
+browser harness, not the Tauri window, and `bare` and `system`,
+`client` and `plain`, cannot differ there.
+
+**The last gates**, on the final tip (`c0d719b4`: `8c55eb4f`'s code,
+docs after), run by the lead under systemd with nothing else in the
+lock (00:29Z to 00:33Z):
+
+| gate | result |
+|---|---|
+| markdown-editor `pnpm typecheck` | clean |
+| the whole Chromium suite (`vitest run`) | **1,504 passed, 3 failed**, 7 expected fails, 135 skipped (105 files). **The three are the three mission 9 left**: `codeblock-shadow.test.ts`, "keeps the fence's code when its stand-in's write fails" (once, and always), which fail on the base's sources too; and `live/components.test.ts`, "a second fence as a tab", which fails only in whole runs: rerun alone it passed 3 of 3, and its file 62 of 62. Still not explained |
+| `pnpm test:node` | 20 passed |
+| eznote `tsc --noEmit` | clean |
+| eznote `pnpm test:all` | 3 unit, 27 browser passed (2 skipped: the shot-taking cases, which run only when asked) |
+
+Suites run on the way, by the builders, are in each item's row. The
+whole scenario suite (831 Chromium scenarios, well over an hour on this
+machine) was run before and after item 5 by its builder and not again
+on the final tip; the groups each later change touched were.
+
 ## Mission 9 (2026-11-18): measure the model, close the list, sketch the panes
 
 Four streams, in the brief's order: **E**, what the maintainer saw of
