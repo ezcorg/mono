@@ -26,6 +26,7 @@
 import type { EditorHost, HostAction } from '@joinezco/markdown-editor'
 import { daemonHost, overTransport, type DaemonFunctions, type DaemonHostOptions } from './daemon-host'
 import { asHostError, HostError, type DaemonLink } from './link'
+import { askOver } from './screen'
 import type { ChoiceStore, HostChoice } from './choice'
 
 export interface ChooseOptions {
@@ -55,6 +56,9 @@ export interface ChooseOptions {
     /** Shown while the daemon's person is deciding: what is waited for,
      *  what to check there, and the way out, from its first frame. */
     waiting?: (title: string, detail: string, actions: HostAction[]) => void
+    /** Ask a question over the window, with its answers as buttons (the
+     *  SDK's own overlay unless given; a test gives a recorder). */
+    ask?: (title: string, detail: string, actions: HostAction[]) => void
     /** Passed to the daemon's host. */
     daemonOptions?: Omit<DaemonHostOptions, 'actions' | 'folder' | 'rootMemory'>
     /** The daemon's functions over a transport; the real ones unless a
@@ -93,6 +97,8 @@ export interface Chosen {
 export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
     const { choice, daemon, platformName, restart } = options
     const chosen: HostChoice = choice.get() ?? options.fallback ?? 'auto'
+    /** The start before this one was on the daemon (read now: this start's landing is recorded over it). */
+    const lastOnDaemon = choice.last() === 'icanhaz'
 
     // ==========================================================================
     // What a person can do about the choice
@@ -108,11 +114,23 @@ export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
     // "Automatic" where the notes can be the same folder on either host;
     // else the daemon's own files, said as that.
     const useAuto: HostAction | null = daemon && options.folder !== undefined ? { label: 'Use icanhaz when it serves these notes', run: set('auto', () => choice.setRoot(null)) } : null
+    // The daemon's own files in place of these notes is never one press:
+    // the row asks first, naming the daemon's root when it is known (fix1:
+    // "showing its root before it is chosen"). "Show them" is the choice.
+    const ask = options.ask ?? askOver
     const useDaemonTree = (): HostAction | null =>
         daemon
             ? {
-                  label: 'Show icanhaz’s own files instead',
-                  run: set('icanhaz'),
+                  label: 'Show icanhaz’s own files instead…',
+                  run() {
+                      const root = choice.root()
+                      const whose = root ? `${daemon.label} serves ${root}` : `${daemon.label} will be asked for its files`
+                      const instead = options.folder !== undefined ? `, not your notes in ${options.folder}` : `, not the notes ${platformName} keeps`
+                      ask(`Show the files of ${daemon.label} in this window?`, `${whose}. This window will show those files${instead}; its terminals and its model will be that daemon’s too.`, [
+                          { label: 'Show them', run: set('icanhaz') },
+                          { label: 'Stay', run: () => {} },
+                      ])
+                  },
               }
             : null
     const again = (label: string): HostAction => ({
@@ -128,17 +146,29 @@ export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
     // The platform's host, with its line's words and the ways elsewhere
     // ==========================================================================
 
-    const onPlatform = async (why: Why, detail: string, probeMs = 0): Promise<Chosen> => {
+    /** `found`: a daemon answered the probe at this start. */
+    const onPlatform = async (why: Why, detail: string, probeMs = 0, found = false): Promise<Chosen> => {
         const own = await options.platform()
         const actions = (): HostAction[] => {
             const rows = [...(own.actions?.() ?? [])]
             if (why === 'pinned' || !daemon) return rows
-            // Under `auto` the daemon is looked for at every start: the
-            // way to it is to start it (or move its root), then look again.
-            if (chosen === 'auto') rows.push(again('Look for icanhaz again'))
-            else if (useAuto) rows.push(useAuto)
-            const tree = useDaemonTree()
-            if (tree) rows.push(tree)
+            if (chosen === 'auto') {
+                // Rows about icanhaz only where there is one to speak of:
+                // found at this start (and passed over), or the host of
+                // the start before. A machine that never had icanhaz has
+                // the menu it always had.
+                if (found || lastOnDaemon) rows.push(again('Look for icanhaz again'))
+                const tree = found ? useDaemonTree() : null
+                if (tree) rows.push(tree)
+            } else if (useAuto) {
+                // The choice is the platform's: the way back to looking.
+                rows.push(useAuto)
+            } else {
+                // A shell with no folder of its own (a page): the daemon's
+                // files are all a daemon can be to it, asked about first.
+                const tree = useDaemonTree()
+                if (tree) rows.push(tree)
+            }
             return rows
         }
         // How the window came to be here, when that needs saying, is the
@@ -174,7 +204,7 @@ export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
         // so: the notes are the same folder, the host is not.
         const detail = probe.untrusted
             ? `icanhaz was found and not used: ${probe.why}`
-            : choice.last() === 'icanhaz'
+            : lastOnDaemon
               ? `icanhaz was not found at this start; this window is on ${platformName} directly`
               : ''
         return onPlatform('no-daemon', detail, probeMs)
@@ -207,13 +237,13 @@ export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
             // A property of the host, found before anything was used: it
             // is not chosen. `auto` goes on to the platform's host and
             // says why; a person who asked for the daemon gets no host.
-            if (chosen === 'auto') return onPlatform('lacking', failure.message, probeMs)
+            if (chosen === 'auto') return onPlatform('lacking', failure.message, probeMs, true)
             return none('lacking', failure.message, [again('Try again'), usePlatform], probeMs)
         }
         // It answered the probe and then went: as not there.
         // (The failure's own sentence says which: it stopped answering,
         // or it is not the daemon this shell first met.)
-        if (chosen === 'auto') return onPlatform('no-daemon', failure.message, probeMs)
+        if (chosen === 'auto') return onPlatform('no-daemon', failure.message, probeMs, true)
         return none('unavailable', failure.message, [again('Try again'), usePlatform], probeMs)
     }
 }

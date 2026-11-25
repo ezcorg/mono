@@ -111,6 +111,8 @@ function setup(choice: HostChoice | null, fake: Fake | null, over: Partial<Choos
     const store = memoryChoice(choice)
     const restarts = { count: 0 }
     const waited: string[] = []
+    /** The questions asked over the window: what was said, and its buttons. */
+    const asked: { title: string; detail: string; actions: { label: string; run(): void }[] }[] = []
     const options: ChooseOptions = {
         platform: own.host,
         daemon: fake?.link,
@@ -121,9 +123,10 @@ function setup(choice: HostChoice | null, fake: Fake | null, over: Partial<Choos
         restart: () => void restarts.count++,
         waiting: (title, detail, actions) => void waited.push(`${title} | ${detail} | ${actions.map((a) => a.label).join(', ')}`),
         functions: fake ? () => fake.functions() : undefined,
+        ask: (title, detail, actions) => void asked.push({ title, detail, actions }),
         ...over,
     }
-    return { options, own, store, restarts, waited }
+    return { options, own, store, restarts, waited, asked }
 }
 
 const labels = (actions: { label: string }[]) => actions.map((a) => a.label)
@@ -221,6 +224,51 @@ describe('Choosing the one host', () => {
         expect(after).toMatchObject({ on: 'platform', why: 'chosen' })
     })
 
+    it('a machine that never had icanhaz has nothing new in its menu', async () => {
+        const fake = daemon({ probe: { there: false, why: 'no socket' } })
+        const { options } = setup('auto', fake)
+        const chosen = await chooseHost(options)
+        expect(chosen.on).toBe('platform')
+        expect(chosen.host!.actions!()).toEqual([])
+    })
+
+    it('the daemon’s own files are shown only after a question that names its root', async () => {
+        const fake = daemon({ root: '/tmp/icanhaz-demo-root' })
+        const { options, store, restarts, asked } = setup('auto', fake)
+        const chosen = await chooseHost(options)
+        // Found and passed over: the way to its own tree is offered.
+        expect(labels(chosen.host!.actions!())).toEqual(['Look for icanhaz again', 'Show icanhaz’s own files instead…'])
+        chosen.host!.actions!()[1]!.run()
+        // One press chooses nothing: it asks, saying whose files and where.
+        expect(store.get()).toBe('auto')
+        expect(restarts.count).toBe(0)
+        expect(asked).toHaveLength(1)
+        expect(asked[0]!.detail).toContain('/tmp/icanhaz-demo-root')
+        expect(asked[0]!.detail).toContain(`not your notes in ${NOTES}`)
+        expect(labels(asked[0]!.actions)).toEqual(['Show them', 'Stay'])
+        // "Stay" leaves everything as it was.
+        asked[0]!.actions[1]!.run()
+        expect(store.get()).toBe('auto')
+        expect(restarts.count).toBe(0)
+        // "Show them" is the choice.
+        asked[0]!.actions[0]!.run()
+        expect(store.get()).toBe('icanhaz')
+        expect(restarts.count).toBe(1)
+    })
+
+    it('a shell with no folder (a page) asks the same way before it connects', async () => {
+        const fake = daemon()
+        const { options, store, asked } = setup(null, fake, { folder: undefined, fallback: 'platform' })
+        const chosen = await chooseHost(options)
+        expect(fake.probes).toBe(0)
+        expect(labels(chosen.host!.actions!())).toEqual(['Show icanhaz’s own files instead…'])
+        chosen.host!.actions!()[0]!.run()
+        expect(store.get()).toBeNull()
+        expect(asked).toHaveLength(1)
+        asked[0]!.actions[0]!.run()
+        expect(store.get()).toBe('icanhaz')
+    })
+
     it('the choice `platform` never probes', async () => {
         const fake = daemon()
         const { options } = setup('platform', fake)
@@ -261,6 +309,8 @@ describe('Choosing the one host', () => {
         const gone = daemon({ probe: { there: false, why: 'no socket' } })
         const chosen = await chooseHost({ ...options, daemon: gone.link })
         expect(chosen).toMatchObject({ on: 'platform', why: 'no-daemon', detail: 'icanhaz was not found at this start; this window is on this computer directly' })
+        // And the way to look again is there, since there was one.
+        expect(labels(chosen.host!.actions!())).toEqual(['Look for icanhaz again'])
     })
 
     it('something that answers and must not be trusted is said, not used', async () => {

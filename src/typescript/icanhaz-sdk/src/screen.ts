@@ -60,3 +60,29 @@ export function hostScreen(title: string, detail: string, actions: HostAction[] 
     screen.appendChild(box)
     return screen
 }
+
+/**
+ * A question over the window, its answers as buttons: for a choice that
+ * must not be one press (showing a daemon's own files in place of the
+ * notes). Any answer takes the question away, then runs.
+ */
+export function askOver(title: string, detail: string, actions: HostAction[]): void {
+    document.querySelector('.ezco-host-ask-over')?.remove()
+    const overlay = document.createElement('div')
+    overlay.className = 'ezco-host-ask-over'
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:color-mix(in srgb, var(--ezco-mde-bg, Canvas) 92%, transparent)'
+    overlay.appendChild(
+        hostScreen(
+            title,
+            detail,
+            actions.map((action) => ({
+                label: action.label,
+                run() {
+                    overlay.remove()
+                    action.run()
+                },
+            })),
+        ),
+    )
+    document.body.appendChild(overlay)
+}
