@@ -175,6 +175,17 @@ repository root), not here.
   ends as a shell's exit does; a reason on the stream's end (or the
   kind-2 frame `inference` has) would let a client say "revoked".
 
+- **A daemon a page can check.** An application checks the daemon's
+  signature over the connection (`applications.hello`); a page is
+  refused that call, and `broker.identity()` is an unsigned answer any
+  listener on the port can copy. A page that wants to hold a daemon to
+  the identity it first met can only have it certify a grant with a
+  nonce in the clause (`broker.certify`) and check the signature
+  itself: that proves the key, after a grant was asked, and not the
+  connection (a relay to the running daemon passes). A `prove(nonce)`
+  on the broker, answered to any caller, signed over the nonce and the
+  connection's address pair as `hello` is, would let a page check
+  before it asks for anything.
 ## Small and known
 
 - **Whose a loopback peer is, off Linux.** The daemon reads the owner of

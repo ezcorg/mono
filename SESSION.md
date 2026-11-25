@@ -3600,6 +3600,19 @@ Store busy (`store-busy`), found while fixing:
   challenge, which proves the key but not the connection: a relay to a
   running daemon passes. A `broker.prove(nonce)` for pages, signed over
   the nonce and the connection's address pair, would close it.
+- The SDK's tests against a real daemon run in Node, and Node's
+  WebSocket is not a browser's: the page transport's hang after a
+  daemon's death (fixed in D's second round) was invisible to them.
+  The daemon-killed case has no browser test, only sockets driven by
+  hand and the demo's picture; `icanhaz/web`'s browser suite starts a
+  daemon and could kill one.
+- Two builders' capture scripts used the X display `:14` at once (D's
+  Xvfb, another worktree's eznote windows on it): pointer and keys went
+  to whichever window was on top. Each capture should start a display
+  of its own and say its number.
+- The capture scripts press at fixed places (`D-eznote.sh`: the
+  settings' "Advanced" row moved when the list was restyled and the
+  picture showed "Appearance" without anything failing).
 - WebKit reports a page load's start while the page that is going can
   still run script and send commands: any per-page state reset at
   `PageLoadEvent::Started` can be claimed by the old page. eznote's

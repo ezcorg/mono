@@ -911,6 +911,19 @@ still open after it.**
   again on this round's tree. The tray's own prompts for eznote
   (`D-both-…`) are from the first round: their words did not change,
   they are now constants in Rust.
-- Found on the way and fixed: a second `eznote` launch opened nothing in
-  the `plain` and `client` title-bar modes (GTK asked off the main
-  thread); the gate now builds the editor's `dist` itself.
+- Found on the way and fixed:
+  - **the demo said nothing when the daemon died under it.** In a real
+    browser every call through the page's transport hung from then on
+    (a failed socket's late `close` cleared the next attempt's place,
+    which was then never rejected), so the host stayed "ready" and no
+    line stood over the note. The tests against a real daemon run in
+    Node, whose WebSocket fires `error` and `close` together, and
+    passed. Fixed in the web client's `socket()`, tested with sockets
+    driven to the browser's order, and seen in `D-demo-daemon-gone-…`;
+  - a second `eznote` launch opened nothing in the `plain` and `client`
+    title-bar modes (GTK asked off the main thread);
+  - the gate builds the editor's `dist` itself.
+- Not driven in the app: a script calling the other host's commands
+  from a live eznote window (the refusals are Rust tests over the
+  window table and the link; the wiring into the commands is read, not
+  exercised by a hostile page).

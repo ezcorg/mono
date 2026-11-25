@@ -129,8 +129,9 @@ cargo build --package eznote --example icanhaz-link
 (cd src/typescript/icanhaz-sdk && pnpm test && env -u ICANHAZ_ANTHROPIC_API_KEY pnpm test:daemon)
 
 # eznote's link: the probe, the session and its three refusals, grants
-# held and found again, the pipe's filter.
-env -u ICANHAZ_ANTHROPIC_API_KEY cargo test --package eznote --lib icanhaz
+# held and found again, the pipe's filter, what the page cannot say; and
+# the windows' host table (`windows`: each refusal of the other host).
+env -u ICANHAZ_ANTHROPIC_API_KEY cargo test --package eznote --lib -- icanhaz windows
 
 # The editor: one host, a mix refused, and a save the host did not take
 # said over the note (its browser suite's two files for the host).
