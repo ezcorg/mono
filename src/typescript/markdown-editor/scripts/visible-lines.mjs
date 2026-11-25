@@ -35,7 +35,9 @@ export const KEPT = [
     // ---- Marks of state: what is chosen, shown, or where the pointer is.
     { match: '.ezco-mde-block-action-btn', reason: 'the block mark in the margin: the 2px bar says which block the menu is for' },
     { match: '.ezco-mde-sidebar-link.is-active, .ezco-mde-files-item.is-current, .ezco-mde-settings-tab[aria-selected="true"]', kind: 'ring', reason: 'a panel’s current row that is not its one solid row (the outline’s heading, the open file beside the tabs’ list, the settings’ chosen section): a 2px accent bar beside a pale tint' },
-    { match: '.ezco-mde-comment-bubble.is-anchor, .ezco-mde-history-bubble', reason: 'the thread looked at, the version shown: an accent ring on the one card' },
+    { match: '.ezco-mde-comment-bubble.is-anchor', reason: 'the thread looked at in the comments panel: an accent edge on the one card' },
+    { match: '.ezco-mde-history-entry.is-shown > .ezco-mde-history-bubble', kind: 'ring', reason: 'the version shown in place of the note: a 2px accent bar beside a tint, as a panel’s current row' },
+    { match: '.ezco-mde-history-entry:focus-visible > .ezco-mde-history-bubble', reason: 'the history entry holding the keyboard’s focus: its ring, drawn as its edge' },
     { match: '.ezco-mde-comment-reaction[aria-pressed="true"]', reason: 'a reaction you gave: the accent ring on its chip' },
     { match: '.ezco-mde-comment-avatar, .ezco-mde-live-avatar, .ezco-mde-live-dot, .ezco-mde-comment-tag', reason: 'a status ring on a disc (unread, waiting, a draft): the glyph itself' },
     // ---- Controls whose line is the control.

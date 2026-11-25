@@ -103,6 +103,20 @@ const linesDesign: Record<string, string> = {
     '--ezco-mde-outline-step-outer': '0.75rem',
     '--ezco-mde-outline-step-inner': '0rem',
     '--ezco-mde-gap-section': '0px',
+    // A drawer (the side panel over a narrow pane): the menus' surface;
+    // in `none` white in light and the raised step in dark, where the
+    // overlay's would make the darkest panel of the window its lightest.
+    '--ezco-mde-surface-drawer': 'var(--ezco-mde-context-menu-bg)',
+    // An icon's tile in a menu's row (the slash menu's).
+    '--ezco-mde-surface-tile': 'rgba(245, 245, 245, 0.06)',
+    // A card that is the one moved to, and the one shown (the history's
+    // entries): the accent's hairline, fainter and whole; in `none` a
+    // tint of the accent, and for the one shown the 2px bar.
+    '--ezco-mde-line-selected': 'color-mix(in srgb, var(--ezco-mde-accent) 45%, transparent)',
+    '--ezco-mde-surface-selected': 'var(--ezco-mde-context-menu-bg)',
+    '--ezco-mde-line-shown': 'var(--ezco-mde-accent)',
+    '--ezco-mde-surface-shown': 'var(--ezco-mde-context-menu-bg)',
+    '--ezco-mde-mark-shown': 'var(--ezco-mde-bubble-shadow)',
     // The doodle's tools: a band under the sheet's rule and a chosen tool
     // ringed; in `none` the band is a step deeper than the sheet and the
     // chosen tool a fill alone. The empty tip pad's dashed edge is its
@@ -190,6 +204,7 @@ const flatLight: Record<string, string> = {
     '--ezco-mde-flat-tab-hover': 'rgba(0, 0, 0, 0.055)',
     // A chosen tool on a band of tools: ink strong enough without a ring.
     '--ezco-mde-flat-chosen': 'rgba(0, 0, 0, 0.14)',
+    '--ezco-mde-flat-drawer': '#ffffff',
     // Ink over whatever the field stands on, so it steps from a bar as
     // it does from the note or a card.
     '--ezco-mde-flat-fill': 'rgba(0, 0, 0, 0.075)',
@@ -210,6 +225,7 @@ const flatDark: Record<string, string> = {
     // 2.4 L* of the shown tab.)
     '--ezco-mde-flat-tab-hover': 'rgba(255, 255, 255, 0.045)',
     '--ezco-mde-flat-chosen': 'rgba(255, 255, 255, 0.2)',
+    '--ezco-mde-flat-drawer': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-flat-fill': 'rgba(255, 255, 255, 0.08)',
     '--ezco-mde-flat-elevation': '0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.4)',
 }
@@ -249,6 +265,13 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-outline-step-outer': '0rem',
     '--ezco-mde-outline-step-inner': '0.75rem',
     '--ezco-mde-gap-section': '16px',
+    '--ezco-mde-surface-drawer': 'var(--ezco-mde-flat-drawer)',
+    '--ezco-mde-surface-tile': 'var(--ezco-mde-flat-fill)',
+    '--ezco-mde-line-selected': 'transparent',
+    '--ezco-mde-surface-selected': 'color-mix(in srgb, var(--ezco-mde-accent) 7%, var(--ezco-mde-flat-raised))',
+    '--ezco-mde-line-shown': 'transparent',
+    '--ezco-mde-surface-shown': 'color-mix(in srgb, var(--ezco-mde-accent) 16%, var(--ezco-mde-flat-raised))',
+    '--ezco-mde-mark-shown': 'inset 2px 0 0 var(--ezco-mde-accent)',
     '--ezco-mde-surface-band': 'var(--ezco-mde-flat-fill)',
     '--ezco-mde-surface-chosen': 'var(--ezco-mde-flat-chosen)',
     '--ezco-mde-chosen-ring': 'none',
@@ -2724,7 +2747,7 @@ export const styleModule: StyleModule = new StyleModule({
             width: 'min(var(--ezco-mde-rail-width), calc(100cqi - 56px))',
             'margin-inline-end': 'calc(-1 * min(var(--ezco-mde-rail-width), calc(100cqi - 56px)))',
             height: 'var(--ezco-mde-rail-height, 100vh)',
-            background: 'var(--ezco-mde-surface-overlay)',
+            background: 'var(--ezco-mde-surface-drawer)',
             'box-sizing': 'border-box',
             'padding-inline-end': '12px',
             'border-inline-end': '1px solid var(--ezco-mde-line-overlay)',
@@ -4065,7 +4088,9 @@ export const styleModule: StyleModule = new StyleModule({
         height: '28px',
         flex: 'none',
         'border-radius': '5px',
-        background: 'rgba(245, 245, 245, 0.06)',
+        // (A near-white wash: a tile in dark, nothing at all on a light
+        // menu. In `none` the field's fill, which shows on both.)
+        background: 'var(--ezco-mde-surface-tile)',
         'font-size': '14px',
         'line-height': 1,
         color: 'var(--ezco-mde-context-menu-color)',
@@ -5542,11 +5567,13 @@ export const styleModule: StyleModule = new StyleModule({
         'flex-direction': 'column',
         gap: '8px',
         padding: '16px',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        // A dialog: the overlay's surface, edge and elevation (m11 B: the
+        // tokens, so it is borderless-ready with no rule of its own).
+        background: 'var(--ezco-mde-surface-overlay)',
         color: 'var(--ezco-mde-context-menu-color)',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-overlay)',
         'border-radius': '8px',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-overlay)',
     },
     '.ezco-mde-host-ask-title': {
         'font-weight': 600,
@@ -6873,11 +6900,17 @@ export const styleModule: StyleModule = new StyleModule({
     },
     // The entry moved to (the focus, or the last one) takes the accent's
     // hairline; the one shown in place of the note a stronger one.
+    // (In `none`, where no card is outlined: a faint tint of the accent
+    // for the entry moved to, a stronger one with the 2px bar for the one
+    // shown, as a panel's current row is marked.)
     '.ezco-mde-history-entry.is-selected > .ezco-mde-history-bubble': {
-        'border-color': 'color-mix(in srgb, var(--ezco-mde-accent) 45%, transparent)',
+        'border-color': 'var(--ezco-mde-line-selected)',
+        background: 'var(--ezco-mde-surface-selected)',
     },
     '.ezco-mde-history-entry.is-shown > .ezco-mde-history-bubble': {
-        'border-color': 'var(--ezco-mde-accent)',
+        'border-color': 'var(--ezco-mde-line-shown)',
+        background: 'var(--ezco-mde-surface-shown)',
+        'box-shadow': 'var(--ezco-mde-mark-shown)',
     },
     '.ezco-mde-history-entry:focus-visible > .ezco-mde-history-bubble': {
         'border-color': 'color-mix(in srgb, var(--ezco-mde-accent) 70%, transparent)',
@@ -7350,7 +7383,7 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-rail.is-peek > .ezco-mde-side-tabs': {
         width: 'auto',
         'min-width': 0,
-        background: 'var(--ezco-mde-surface-overlay)',
+        background: 'var(--ezco-mde-surface-drawer)',
     },
     // What scrolls: the rows alone ("New tab" stays under them).
     '.ezco-mde-side-tabs-list': {
