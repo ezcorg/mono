@@ -298,8 +298,13 @@ const MODES_OFF = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?
  * nobody asked for. With no host, the record is shown all the same, read
  * only. What the session prints is written back to the record a moment
  * after it stops, when the shell exits, and when the block goes.
+ *
+ * `drawn` is called once the box has its content and its height (the
+ * terminal, or the message in its place): the record is read from a file
+ * first, so that is some time after the block around it was laid out, and
+ * whatever placed things by the block's first height places them again.
  */
-export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefined, options: { font: HTMLElement; cwd?: string; readOnly?: boolean; history?: TerminalHistory }): MountedTerminal {
+export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefined, options: { font: HTMLElement; cwd?: string; readOnly?: boolean; history?: TerminalHistory; drawn?: () => void }): MountedTerminal {
     const notice = (text: string) => {
         const line = document.createElement('div')
         line.className = 'ezco-mde-terminal-notice'
@@ -547,6 +552,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         if (destroyed) return
         if (!terminal && !loaded) {
             noShell(host, options.font, !!options.readOnly)
+            options.drawn?.()
             return
         }
         record = loaded?.record ?? null
@@ -621,6 +627,10 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
             if (!destroyed) fitWidth()
         }))
         observer.observe(host)
+        // (A frame later: xterm sizes its screen as it first renders.)
+        requestAnimationFrame(() => {
+            if (!destroyed) options.drawn?.()
+        })
 
         if (record) {
             await drawRule(!terminal ? (options.readOnly ? 'shown' : 'none') : 'waiting')

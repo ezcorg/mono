@@ -2068,6 +2068,16 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                         readOnly: editor.options.editable === false,
                         cwd: note ? dirname(note) || '/' : undefined,
                         history: terminalRecord,
+                        // The box took its height after the note was laid
+                        // out (its record is read from a file first): an
+                        // empty transaction, so every plugin view that
+                        // places things by the blocks' boxes does so again.
+                        // (The gutter's glyph for the block after a
+                        // terminal stood where the empty box had ended,
+                        // in eznote's WebKit, until the next edit.)
+                        drawn: () => {
+                            if (!destroyed && !editor.isDestroyed) view.dispatch(view.state.tr.setMeta('addToHistory', false));
+                        },
                     });
                     // Made with the caret in it (the slash command, the
                     // dropdown's "Terminal"): typing goes to the shell. A

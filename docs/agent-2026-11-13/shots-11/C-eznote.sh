@@ -3,7 +3,7 @@
 # Item C by hand in the real eznote window (mission 11): run commands in a
 # note's terminal, quit, start again, and shoot each step.
 #
-#   C-eznote.sh <eznote binary> --suffix before|after --out <dir> [--theme dark|light]
+#   C-eznote.sh <eznote binary> --suffix before|after --out <dir>
 #
 # `--out` has no default: name the directory. Run under the dev shell
 # (`dev docs/agent-2026-11-13/shots-11/C-eznote.sh …`).
@@ -13,7 +13,11 @@
 # and an X server of its own (Xvfb on $C_DISPLAY, default :13), so nothing
 # here touches another agent's display or a real home.
 #
-# Shots (`C-eznote-<theme>-<state>-<suffix>.png`):
+# The window is drawn as the app draws it with no theme chosen: it follows
+# the system, which under Xvfb is light. (A dark run would need the theme
+# chosen in the app's menu; not scripted.)
+#
+# Shots (`C-eznote-<state>-<suffix>.png`):
 #   session    commands typed into the block's shell
 #   reopened   the app quit and started again on the same note
 #   resumed    (after only) a key pressed and a command run under the rule
@@ -29,17 +33,15 @@ set -euo pipefail
 bin=""
 suffix="after"
 out=""
-theme="light"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --suffix) suffix="$2"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
-    --theme) theme="$2"; shift 2 ;;
     *) bin="$1"; shift ;;
   esac
 done
 if [ -z "$bin" ] || [ -z "$out" ]; then
-  echo "usage: C-eznote.sh <eznote binary> --suffix before|after --out <dir> [--theme dark|light]" >&2
+  echo "usage: C-eznote.sh <eznote binary> --suffix before|after --out <dir>" >&2
   exit 64
 fi
 bin=$(realpath "$bin")
@@ -57,15 +59,11 @@ eznote="$repo/src/apps/eznote"
 root="$repo/tmp/c-eznote"
 rm -rf "$root"
 export HOME="$root/home"
-mkdir -p "$HOME/Documents" "$HOME/notes/.vault" "$HOME/notes/.settings" "$HOME/notes/api"
+mkdir -p "$HOME/Documents" "$HOME/notes/.vault" "$HOME/notes/api"
 printf '# Release checklist\n\nRun the checks from the repository before tagging.\n\n```terminal\n```\n\nThen write the notes for the release.\n' >"$HOME/notes/release.md"
 printf 'v0.4.1\n' >"$HOME/notes/api/VERSION"
-# The theme, as the vault's settings file holds it (a vault of one's own:
-# the global scope sits right under .settings/).
-printf 'appearance:\n  theme: %s\n' "$theme" >"$HOME/notes/.settings/global.yaml"
-# A plain shell with a short prompt: the shots are of the terminal, not of
-# this machine's login shell's dressing.
-printf 'PS1="\\w \\$ "\n' >"$HOME/.bashrc"
+# The shell is the user's login shell, as the app starts it: its prompt is
+# this machine's.
 log="$root/app.log"
 cd "$HOME"
 
@@ -119,8 +117,8 @@ quit() {
   app_pid=""
 }
 shoot() {
-  import -window root "$out/C-eznote-$theme-$1-$suffix.png"
-  echo "wrote C-eznote-$theme-$1-$suffix.png"
+  import -window root "$out/C-eznote-$1-$suffix.png"
+  echo "wrote C-eznote-$1-$suffix.png"
 }
 say() {
   echo "  .terminal/: $(ls "$HOME/notes/.terminal" 2>/dev/null | tr '\n' ' ')"
