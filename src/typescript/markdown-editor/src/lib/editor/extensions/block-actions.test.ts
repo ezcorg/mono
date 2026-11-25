@@ -4,7 +4,7 @@ import { userEvent } from '@vitest/browser/context'
 import type { JSONContent } from '@tiptap/core'
 import { actionsForNode } from './block-actions'
 import { MarkdownEditor } from '../index'
-import { createTestContainer, createTestEditor, findNode, focusedLabel, frames, getMarkdownContent, menuItem, menuLabels, trackEditors, waitFor } from '../../../test/utils'
+import { createTestContainer, createTestEditor, findNode, focusedLabel, frames, getMarkdownContent, itemLabel, menuItem, menuLabels, trackEditors, waitFor } from '../../../test/utils'
 
 /**
  * Exercises every block-action a node type offers (run via `actionsForNode`),
@@ -46,7 +46,9 @@ describe('Block actions', () => {
             editor.commands.setTextSelection(Math.min(pos + 1, editor.state.doc.content.size - 1))
         }
 
-        const actions = actionsForNode(node, editor)
+        // (A folding row's own rows count: "Heading 3" stands behind
+        // "Turn into heading" since mission 11.)
+        const actions = actionsForNode(node, editor).flatMap((a) => [a, ...(a.children ?? [])])
         const action = actions.find((a) => a.label === label)
         if (!action) {
             throw new Error(
@@ -64,6 +66,9 @@ describe('Block actions', () => {
             ['Heading 1', (b) => expect(b).toMatchObject({ type: 'heading', attrs: { level: 1 } })],
             ['Heading 2', (b) => expect(b).toMatchObject({ type: 'heading', attrs: { level: 2 } })],
             ['Heading 3', (b) => expect(b).toMatchObject({ type: 'heading', attrs: { level: 3 } })],
+            ['Heading 4', (b) => expect(b).toMatchObject({ type: 'heading', attrs: { level: 4 } })],
+            ['Heading 5', (b) => expect(b).toMatchObject({ type: 'heading', attrs: { level: 5 } })],
+            ['Heading 6', (b) => expect(b).toMatchObject({ type: 'heading', attrs: { level: 6 } })],
             ['Bullet list', (b) => expect(b).toMatchObject({ type: 'bulletList', attrs: { marker: 'bullet' } })],
             ['Dashed list', (b) => expect(b).toMatchObject({ type: 'bulletList', attrs: { marker: 'dash' } })],
             ['Numbered list', (b) => expect(b.type).toBe('orderedList')],
@@ -87,7 +92,7 @@ describe('Block actions', () => {
         expect(firstBlock(editor)).toMatchObject({ type: 'heading', attrs: { level: 3 } })
 
         editor = await makeEditor('# Title')
-        runAction(editor, 'heading', 'Paragraph')
+        runAction(editor, 'heading', 'Text')
         expect(firstBlock(editor)?.type).toBe('paragraph')
 
         editor = await makeEditor('# Title')
@@ -675,22 +680,25 @@ describe('Block actions', () => {
         const editor = await makeEditor('# Title\n\nA paragraph.')
         const container = created[created.length - 1].container
         await openGlyph(container, 1)
-        expect(focused()).toBe('Heading 1')
+        expect(focused()).toBe('Turn into heading')
         await userEvent.keyboard('{ArrowDown}')
-        expect(focused()).toBe('Heading 2')
-        await userEvent.keyboard('{ArrowDown}{ArrowDown}')
         expect(focused()).toBe('Bullet list')
+        await userEvent.keyboard('{ArrowDown}{ArrowDown}')
+        expect(focused()).toBe('Numbered list')
         await userEvent.keyboard('{ArrowUp}')
-        expect(focused()).toBe('Heading 3')
+        expect(focused()).toBe('Dashed list')
         await userEvent.keyboard('{End}')
         expect(focused()).toBe('Delete')
         await userEvent.keyboard('{ArrowDown}')
-        expect(focused()).toBe('Heading 1')
+        expect(focused()).toBe('Turn into heading')
         await userEvent.keyboard('{Home}{ArrowUp}')
         expect(focused()).toBe('Delete')
         // The keys went to the menu, not the note.
         expect(editor.state.doc.textContent).toBe('TitleA paragraph.')
-        await userEvent.keyboard('{Home}{ArrowDown}{ArrowDown}{Enter}')
+        // → opens the levels (mission 11, A3), the first chosen.
+        await userEvent.keyboard('{Home}{ArrowRight}')
+        await waitFor(() => focused() === 'Heading 1', 2000)
+        await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}')
         await waitFor(() => !menu(), 2000)
         expect(getMarkdownContent(editor)).toBe('# Title\n\n### A paragraph.')
         expect(editor.isFocused).toBe(true)
@@ -844,15 +852,27 @@ describe('A nested list’s kind is not the block menu’s (m8 C3: the selection
 
 /**
  * Mission 10, item 6b gave the *selection* menu new icons, shortcuts and
- * two folds, and the shared menu (ui/context-menu.ts) the rows for them.
- * The block menu was to stay as it was: its entries, their order, their
- * glyphs, its plain rows. Held here as it stood on the base.
+ * two folds, and the shared menu (ui/context-menu.ts) the rows for them;
+ * the block menu was to stay as it was, and this held its entries, their
+ * order and their glyphs as they stood on the base.
+ *
+ * Mission 11 changes it on purpose (A3; the maintainer: "why wouldn't
+ * other heading levels be applicable"): the heading levels are one row,
+ * "Turn into heading", that opens all six with the block's own marked and
+ * "Text" for a heading. The flat rows it replaces are gone (a paragraph's
+ * "Heading 1" to "Heading 3"; a heading's five other levels and
+ * "Paragraph"). Everything else is held as it was.
  */
-describe('The block menu is as it was before the selection menu’s folds (m10 item 6b)', () => {
+describe('The block menu’s rows, order and glyphs (m10 item 6b; the heading fold, m11 A3)', () => {
     const { created } = trackEditors()
     const menu = () => document.querySelector<HTMLElement>('.ezco-mde-block-action-menu')
-    /** Each row as [its glyph's text, its label], in order. */
-    const rows = (open: HTMLElement) => [...open.querySelectorAll<HTMLElement>('.ezco-mde-context-menu-item')].map((row) => [row.querySelector('.ezco-mde-context-menu-item-icon')?.textContent ?? null, menuLabels(row.parentElement!)[[...row.parentElement!.querySelectorAll('.ezco-mde-context-menu-item')].indexOf(row)]])
+    /** Each of the menu's own rows as [its glyph's text ("drawn" for a
+     *  drawn icon), its label], in order. */
+    const rows = (open: HTMLElement) =>
+        [...open.querySelectorAll<HTMLElement>(':scope > .ezco-mde-context-menu-item')].map((row) => {
+            const icon = row.querySelector('.ezco-mde-context-menu-item-icon')
+            return [icon?.querySelector('svg') ? 'drawn' : (icon?.textContent ?? null), itemLabel(row)]
+        })
     /** The menu of the block the caret is put in, by its key. */
     async function menuAt(content: string, text: string): Promise<HTMLElement> {
         const container = createTestContainer(`ba-same-${created.length}`)
@@ -870,20 +890,33 @@ describe('The block menu is as it was before the selection menu’s folds (m10 i
         return menu()!
     }
     const close = async () => {
-        await userEvent.keyboard('{Escape}')
+        for (let i = 0; i < 2 && menu(); i++) await userEvent.keyboard('{Escape}')
         await waitFor(() => !menu(), 2000)
     }
+    const submenu = () => menu()?.querySelector<HTMLElement>('.ezco-mde-context-submenu') ?? null
+    /** The rows behind the folding row `label`, opened by a press: each as
+     *  [drawn or its glyph, its label, whether it is marked]. */
+    async function unfold(label: string) {
+        const row = menuItem(label, menu()!)!
+        await userEvent.click(row)
+        await waitFor(() => !!submenu() && row.getAttribute('aria-expanded') === 'true', 2000)
+        return [...submenu()!.querySelectorAll<HTMLElement>('.ezco-mde-context-menu-item')].map((item) => {
+            const icon = item.querySelector('.ezco-mde-context-menu-item-icon')
+            return [icon?.querySelector('svg') ? 'drawn' : (icon?.textContent ?? null), itemLabel(item), item.getAttribute('aria-checked') === 'true']
+        })
+    }
+    const LEVELS = [1, 2, 3, 4, 5, 6].map((level) => `Heading ${level}`)
 
-    it('a paragraph’s, a heading’s and a list’s: the same rows, in the same order, with the same glyphs', async () => {
+    it('a paragraph’s, a heading’s and a list’s: the rows, their order and their glyphs', async () => {
         expect(rows(await menuAt('One.\n\nTwo.', 'One.'))).toEqual([
-            ['H1', 'Heading 1'], ['H2', 'Heading 2'], ['H3', 'Heading 3'],
+            ['drawn', 'Turn into heading'],
             ['•', 'Bullet list'], ['–', 'Dashed list'], ['1.', 'Numbered list'], ['a.', 'Lettered list'], ['☐', 'Task list'],
             ['"', 'Quote'], ['!', 'Callout'],
             ['❝', 'Comment'], ['▸', 'Fold'], ['✕', 'Delete'],
         ])
         await close()
         expect(rows(await menuAt('## Title\n\nTwo.', 'Title'))).toEqual([
-            ['H1', 'Heading 1'], ['H3', 'Heading 3'], ['H4', 'Heading 4'], ['H5', 'Heading 5'], ['H6', 'Heading 6'], ['¶', 'Paragraph'],
+            ['drawn', 'Turn into heading'],
             ['❝', 'Comment'], ['▸', 'Fold'], ['✕', 'Delete'],
         ])
         await close()
@@ -894,22 +927,78 @@ describe('The block menu is as it was before the selection menu’s folds (m10 i
         ])
     })
 
-    it('has no nested list, no "Turn into" row, no key at a row’s end, and Delete in the rows’ own colour', async () => {
+    it('"Turn into heading" opens every level: none marked and no "Text" in a paragraph; the block’s own marked, and "Text", in a heading', async () => {
+        await menuAt('One.\n\nTwo.', 'One.')
+        expect(await unfold('Turn into heading')).toEqual(LEVELS.map((label) => ['drawn', label, false]))
+        await close()
+        // The maintainer's case: a note with one H1.
+        await menuAt('# Title\n\nTwo.', 'Title')
+        expect(await unfold('Turn into heading')).toEqual([...LEVELS.map((label) => ['drawn', label, label === 'Heading 1']), ['drawn', 'Text', false]])
+        await close()
+        await menuAt('#### Title\n\nTwo.', 'Title')
+        expect(await unfold('Turn into heading')).toEqual([...LEVELS.map((label) => ['drawn', label, label === 'Heading 4']), ['drawn', 'Text', false]])
+        // One set of icons: each a drawing in the menus' 16px box, no two alike.
+        const icons = [...submenu()!.querySelectorAll<SVGElement>('.ezco-mde-context-menu-item-icon > svg')]
+        expect(icons.map((svg) => [svg.getBoundingClientRect().width, svg.getBoundingClientRect().height])).toEqual(icons.map(() => [16, 16]))
+        expect(new Set(icons.map((svg) => svg.innerHTML)).size).toBe(7)
+    })
+
+    it('a level chosen from the fold makes the heading, the one it already is changes nothing, and "Text" turns it back', async () => {
+        for (const level of [1, 2, 3, 4, 5, 6]) {
+            await menuAt('One.\n\nTwo.', 'One.')
+            await unfold('Turn into heading')
+            await userEvent.click(menuItem(`Heading ${level}`, submenu()!)!)
+            await waitFor(() => !menu(), 2000)
+            const { editor } = created[created.length - 1]
+            expect(getMarkdownContent(editor)).toBe(`${'#'.repeat(level)} One.\n\nTwo.`)
+            expect(editor.isFocused).toBe(true)
+        }
+        await menuAt('### Title\n\nTwo.', 'Title')
+        const { editor } = created[created.length - 1]
+        await unfold('Turn into heading')
+        await userEvent.click(menuItem('Heading 3', submenu()!)!)
+        await waitFor(() => !menu(), 2000)
+        expect(getMarkdownContent(editor)).toBe('### Title\n\nTwo.')
+        await userEvent.keyboard('{Control>}/{/Control}')
+        await waitFor(() => !!menu() && focusedLabel() !== null, 2000)
+        await unfold('Turn into heading')
+        await userEvent.click(menuItem('Text', submenu()!)!)
+        await waitFor(() => !menu(), 2000)
+        expect(getMarkdownContent(editor)).toBe('Title\n\nTwo.')
+    })
+
+    it('several blocks selected: the levels are folded the same way, with "Text"', async () => {
+        const container = createTestContainer(`ba-same-${created.length}`)
+        const editor = await createTestEditor(container, { content: 'One.\n\nTwo.\n\nThree.' })
+        created.push({ editor, container })
+        await frames()
+        editor.chain().focus().setTextSelection({ from: 2, to: 9 }).run()
+        await frames()
+        await userEvent.keyboard('{Control>}/{/Control}')
+        await waitFor(() => !!menu() && focusedLabel() !== null, 2000)
+        expect(menuLabels(menu()!).filter((label) => label.startsWith('Heading'))).toEqual([])
+        expect(await unfold('Turn into heading')).toEqual([...LEVELS.map((label) => ['drawn', label, false]), ['drawn', 'Text', false]])
+        await userEvent.click(menuItem('Heading 5', submenu()!)!)
+        await waitFor(() => !menu(), 2000)
+        expect(getMarkdownContent(editor)).toBe('##### One.\n\n##### Two.\n\nThree.')
+    })
+
+    it('has no key at a row’s end, Delete in the rows’ own colour, and the rows’ box as it was', async () => {
         const open = await menuAt('One.\n\nTwo.', 'One.')
-        expect(open.querySelectorAll('[aria-haspopup]').length).toBe(0)
-        expect(open.querySelectorAll('.ezco-mde-context-menu-chevron, .ezco-mde-context-menu-shortcut, .ezco-mde-context-submenu').length).toBe(0)
-        expect(menuLabels(open).filter((l) => l.startsWith('Turn into'))).toEqual([])
+        // One row folds (the levels): a chevron at its end, nothing open.
+        expect([...open.querySelectorAll('[aria-haspopup]')].map((row) => itemLabel(row as HTMLElement))).toEqual(['Turn into heading'])
+        expect(open.querySelectorAll('.ezco-mde-context-menu-shortcut, .ezco-mde-context-submenu').length).toBe(0)
         // Two lines between three sections, as before.
         expect(open.querySelectorAll('.ezco-mde-context-menu-separator').length).toBe(1)
         expect(open.querySelector('.ezco-mde-context-menu-separator')?.nextElementSibling).toBe(menuItem('Comment', open))
-        // → on a row opens nothing (no row folds anything).
-        await userEvent.keyboard('{ArrowRight}')
-        expect(focusedLabel()).toBe('Heading 1')
+        // → on a row that folds nothing opens nothing.
+        await userEvent.keyboard('{ArrowDown}{ArrowRight}')
+        expect(focusedLabel()).toBe('Bullet list')
         expect(open.querySelector('.ezco-mde-context-submenu')).toBeNull()
         expect(getComputedStyle(menuItem('Delete', open)!).color).toBe(getComputedStyle(menuItem('Fold', open)!).color)
         // The rows' height and the glyph column's place, as measured
         // before: 30.9px rows, a 20px column 10px in.
-        const first = menuItem('Heading 2', open)!
+        const first = menuItem('Bullet list', open)!
         expect(first.getBoundingClientRect().height).toBeCloseTo(30.9, 0)
         const column = first.querySelector('.ezco-mde-context-menu-item-icon')!.getBoundingClientRect()
         expect(column.width).toBeCloseTo(20, 0)

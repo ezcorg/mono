@@ -690,10 +690,17 @@ demo. So, for any change that shows:
   `close('before')` (back to where it was before the menu opened).
 - A tab's field does not select its text when pressed: a test that types
   a name into a field holding one selects it first (`mod('a')`).
-- The selection menu alone has the drawn icons (`MENU_ICONS`), the keys
-  and the folds ("Turn into heading", "Turn into list"); the maintainer
-  asked that the block menu stay as it was (`block-actions.test.ts`
-  holds its rows and glyphs). A key shown in a menu must be one that
+- The selection menu alone has the drawn icons (`MENU_ICONS`) on every
+  row and the keys; the block menu keeps its glyphs and shows no key
+  (`block-actions.test.ts` holds its rows, order and glyphs). Both fold
+  a family of sibling choices behind one row (`children` on a
+  `SelectionAction` or a `BlockAction`, drawn as `submenu`): every menu
+  that turns a block into a heading offers the six levels with the
+  block's own marked (`selected`, the menus' check) and "Text" for a
+  heading (m11 A3: `turnIntoHeading`, `HEADING_LEVELS`, `HEADING_ICONS`
+  in block-actions.ts). A level the block already is must be shown and
+  marked, never filtered by `can()` (which is false for a change that
+  changes nothing). A key shown in a menu must be one that
   acts: `keyFor` for a setting, `FIXED_KEYS` for a keymap's own, and a
   test that presses it (Tiptap's ⇧⌘B for a quote is taken by its bold's
   `Mod-B`, so Quote shows none).

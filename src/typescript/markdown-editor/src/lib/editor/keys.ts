@@ -113,6 +113,8 @@ export const KEY_DEFAULTS: Record<KeyPath, string> = {
  */
 export const FIXED_KEYS = {
     heading: (level: number) => `Mod-Alt-${level}`,
+    /** Tiptap's paragraph key: a heading turned back into text. */
+    paragraph: 'Mod-Alt-0',
     indent: 'Tab',
     outdent: 'Shift-Tab',
 } as const

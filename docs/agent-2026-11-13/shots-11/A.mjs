@@ -173,8 +173,9 @@ async function scene(name, run) {
         await page?.context().close().catch(() => {})
     }
 }
-/** The caret put in the block whose text has `text` (or `chars` of it
- *  selected from its start), the note focused. */
+/** The caret put in the block whose text has `text`: before the words,
+ *  with `chars` of them selected, or (a negative `chars`) after them. The
+ *  note focused. */
 async function caretIn(page, text, chars = 0) {
     await page.evaluate(([text, chars]) => {
         const editor = window.editor
@@ -183,7 +184,7 @@ async function caretIn(page, text, chars = 0) {
             if (at === null && node.isTextblock && node.textContent.includes(text)) at = pos + 1 + node.textContent.indexOf(text)
         })
         if (at === null) throw new Error(`no block says ${text}`)
-        editor.chain().focus().setTextSelection(chars ? { from: at, to: at + chars } : at).run()
+        editor.chain().focus().setTextSelection(chars > 0 ? { from: at, to: at + chars } : chars < 0 ? at + text.length : at).run()
     }, [text, chars])
     await page.waitForTimeout(250)
 }
@@ -552,12 +553,13 @@ try {
     })
     await scene('A3-slash-heading-light', async (keep) => {
         const page = keep(await open({ height: 760, extraTabs: false }))
-        await caretIn(page, 'Whip and tongue')
-        await page.keyboard.press('End')
+        // (The caret after the note's last words: a new paragraph, then the slash.)
+        await caretIn(page, 'Whip and tongue on the young stock.', -1)
         await page.keyboard.press('Enter')
         await page.keyboard.type('/head')
         await page.waitForTimeout(600)
-        await shoot(page, 'A3-slash-heading-light', await around(page, ['.ezco-mde-suggestion-menu, .tippy-box'], 40))
+        await page.locator('.ezco-mde-slash-menu').waitFor({ timeout: 5000 })
+        await shoot(page, 'A3-slash-heading-light', await around(page, ['.ezco-mde-slash-menu'], 60))
         return page
     })
 

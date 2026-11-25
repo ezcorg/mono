@@ -455,8 +455,10 @@ selection spanning blocks folds, or is commented on, together. The
 selection menu (the button at a selection's end, Tab outside a list, or
 ⇧F10 / the menu key anywhere there is a selection) is
 divided the same way: the text's (its marks, a link, clearing them), the
-block's (what it can become: "Turn into heading", which opens Heading 1
-and Heading 2 in a nested list beside it, and Quote), the list's (its
+block's (what it can become: "Turn into heading", which opens every
+level, Heading 1 to Heading 6, in a nested list beside it, the block's
+own marked with a check, and "Text" where a heading is turned back; and
+Quote), the list's (its
 depth; with the selection in or over a nested list, or a list inside a
 quote or a callout, "Turn into list", whose nested list holds the kinds,
 Bullets, Dashes, Numbers, Letters and Tasks (each row's title and
@@ -476,7 +478,8 @@ Strikethrough, Inline code, Link and Comment (the settings `keys.bold`,
 `keys.italic`, `keys.strike`, `keys.code`, `keys.link` (⌘K), `keys.comment`,
 so a reader's own key is the one shown; ⌘B on a Mac, Ctrl+B elsewhere),
 and the keymap's own
-for Indent (Tab), Outdent (Shift+Tab) and the heading levels (⌥⌘1, ⌥⌘2);
+for Indent (Tab), Outdent (Shift+Tab), the heading levels (⌥⌘1 to ⌥⌘6)
+and Text (⌥⌘0);
 Clear formatting, Quote and Footnote have no key and show none
 (Tiptap's ⇧⌘B for a quote is taken by its bold, so it is not offered).
 "Turn into heading" and "Turn into list" each fold their rows into a
@@ -488,7 +491,12 @@ short pause and leaving closes it after one. It stands to the menu's
 right, its first row level with its own, and to the left where the right
 has no room (a narrow window), always inside the window. Nested lists and
 shortcuts are the shared menu's (`ContextMenuItem.submenu`, `.shortcut`
-in `ui/context-menu.ts`); the block menu uses neither and is as it was.
+in `ui/context-menu.ts`). The block menu shows no keys and keeps its own
+glyphs, but folds the heading levels the same way (mission 11): its
+"Turn into heading" opens the same six levels with the block's own
+marked, and "Text" for a heading (it had offered a paragraph three
+levels and a heading the five it was not), also for several blocks
+selected. The `/` menu lists Heading 1 to Heading 6.
 
 The outline lights the section being read as the note scrolls, and scrolls
 itself to keep that entry in view when it is longer than its column.

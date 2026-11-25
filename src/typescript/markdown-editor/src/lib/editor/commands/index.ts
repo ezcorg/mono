@@ -39,6 +39,16 @@ export const defaultSlashCommands: SlashCommand[] = ([
         command: ({ editor, range }) =>
             editor.chain().focus().deleteRange(range).setHeading({ level: 3 }).run(),
     },
+    // Levels 4 to 6 (mission 11, A3: every menu that makes a heading
+    // offers the six levels Markdown has; this one stopped at three, and
+    // "/h4" found nothing).
+    ...([4, 5, 6] as const).map((level): SlashCommand => ({
+        title: `Heading ${level}`,
+        description: level === 4 ? 'A heading under a small section' : level === 5 ? 'A fifth-level heading' : 'The smallest heading',
+        icon: `H${level}`,
+        command: ({ editor, range }) =>
+            editor.chain().focus().deleteRange(range).setHeading({ level }).run(),
+    })),
     {
         title: 'Bullet list',
         description: 'An unordered list',

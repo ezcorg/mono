@@ -61,7 +61,7 @@ describe('Selection menu', () => {
     /** The row that folds `label` (m10 item 6b): the heading levels are
      *  behind "Turn into heading", a nested list's kinds behind "Turn
      *  into list". */
-    const foldOf = (label: string) => (label.startsWith('Heading ') ? 'Turn into heading' : label.startsWith('Nested list to') ? 'Turn into list' : null)
+    const foldOf = (label: string) => (label.startsWith('Heading ') || label === 'Text' ? 'Turn into heading' : label.startsWith('Nested list to') ? 'Turn into list' : null)
     /** The folding row `fold` pressed, as a pointer opens it: its rows. */
     async function unfold(fold: string): Promise<HTMLElement> {
         const row = menuItem(fold, menu()!)
@@ -179,10 +179,14 @@ describe('Selection menu', () => {
         expect(getMarkdownContent(again.editor)).toBe('Hello [world](https://example.org) paragraph.')
     })
 
-    it('Heading 1, Heading 2 and Quote make the block', async () => {
+    it('every heading level and Quote make the block', async () => {
         for (const [label, expected] of [
             ['Heading 1', '# Hello world paragraph.'],
             ['Heading 2', '## Hello world paragraph.'],
+            ['Heading 3', '### Hello world paragraph.'],
+            ['Heading 4', '#### Hello world paragraph.'],
+            ['Heading 5', '##### Hello world paragraph.'],
+            ['Heading 6', '###### Hello world paragraph.'],
             ['Quote', '> Hello world paragraph.'],
         ] as const) {
             const { editor, container } = await make(PARA)
@@ -605,7 +609,7 @@ describe('Selection menu', () => {
             open = await openMenu(para.container)
             expect(iconFaults([...open.querySelectorAll(':scope > .ezco-mde-context-menu-item')])).toEqual([])
             const levels = await unfold('Turn into heading')
-            expect(menuLabels(levels)).toEqual(['Heading 1', 'Heading 2'])
+            expect(menuLabels(levels)).toEqual(['Heading 1', 'Heading 2', 'Heading 3', 'Heading 4', 'Heading 5', 'Heading 6'])
             expect(iconFaults([...levels.querySelectorAll('.ezco-mde-context-menu-item')])).toEqual([])
             // The rows are as tall as they were (the proposal's row height
             // was not asked for): 7px, a 1.3 line of 13px, 7px.
@@ -653,7 +657,7 @@ describe('Selection menu', () => {
             // The label is still the row's own text, the key apart from it.
             expect(itemLabel(bold)).toBe('Bold')
             const levels = await unfold('Turn into heading')
-            expect(menuLabels(levels).map((l) => shortcut(menuItem(l, levels)))).toEqual([keyLabel('Mod-Alt-1'), keyLabel('Mod-Alt-2')])
+            expect(menuLabels(levels).map((l) => shortcut(menuItem(l, levels)))).toEqual([1, 2, 3, 4, 5, 6].map((level) => keyLabel(`Mod-Alt-${level}`)))
             await userEvent.keyboard('{Escape}{Escape}')
             await waitFor(() => !menu(), 2000)
 
@@ -724,6 +728,14 @@ describe('Selection menu', () => {
             expect(getMarkdownContent(para.editor)).toBe(`# ${PARA}`)
             await userEvent.keyboard(mod('{Alt>}2{/Alt}'))
             expect(getMarkdownContent(para.editor)).toBe(`## ${PARA}`)
+            // Every level's key (mission 11, A3), and Text's, which turns
+            // the heading back.
+            for (const level of [3, 4, 5, 6]) {
+                await userEvent.keyboard(mod(`{Alt>}${level}{/Alt}`))
+                expect(getMarkdownContent(para.editor)).toBe(`${'#'.repeat(level)} ${PARA}`)
+            }
+            await userEvent.keyboard(mod('{Alt>}0{/Alt}'))
+            expect(getMarkdownContent(para.editor)).toBe(PARA)
             // Why Quote shows no key: Tiptap binds ⇧⌘B for a quote, and
             // its bold's `Mod-B` (for Caps Lock) takes the Shift-held B
             // first. The key makes bold, so the menu must not offer it for
@@ -809,6 +821,65 @@ describe('Selection menu', () => {
             await waitFor(() => !menu(), 2000)
             expect(getMarkdownContent(editor)).toBe(`## ${PARA}`)
             expect(editor.isFocused).toBe(true)
+        })
+
+        // Mission 11, A3. The maintainer: "With a document with one H1,
+        // there only seems to be the option to turn the heading into an
+        // H2 in the context menu (why wouldn't other heading levels be
+        // applicable)?" The fold listed levels 1 and 2 and left out the
+        // one the block already was.
+        describe('every heading level (mission 11, A3)', () => {
+            const LEVELS = [1, 2, 3, 4, 5, 6].map((level) => `Heading ${level}`)
+            /** The fold's rows as [label, whether marked, its key]. */
+            const levelRows = (within: HTMLElement) =>
+                [...within.querySelectorAll<HTMLElement>('.ezco-mde-context-menu-item')].map((row) => [itemLabel(row), row.getAttribute('aria-checked') === 'true', shortcut(row)])
+
+            it('in a note’s one H1 the fold offers all six levels, Heading 1 marked, and Text', async () => {
+                const { editor, container } = await make('# Title\n\nA paragraph of the note.\n\n## Part')
+                await select(editor, container, 2, 5)
+                await openMenu(container)
+                const rows = levelRows(await unfold('Turn into heading'))
+                expect(rows).toEqual([...LEVELS.map((label, i) => [label, label === 'Heading 1', keyLabel(`Mod-Alt-${i + 1}`)]), ['Text', false, keyLabel('Mod-Alt-0')]])
+                // The mark is the menus' own check, at a row of a set of choices.
+                const current = menuItem('Heading 1', submenu()!)!
+                expect(current.getAttribute('role')).toBe('menuitemradio')
+                expect(getComputedStyle(current.querySelector('.ezco-mde-context-menu-check')!).opacity).toBe('1')
+                expect(getComputedStyle(menuItem('Heading 2', submenu()!)!.querySelector('.ezco-mde-context-menu-check')!).opacity).toBe('0')
+                // The check right after the level's name, the key at the row's end.
+                const [check, key] = [current.querySelector('.ezco-mde-context-menu-check')!.getBoundingClientRect(), current.querySelector('.ezco-mde-context-menu-shortcut')!.getBoundingClientRect()]
+                expect(check.right).toBeLessThan(key.left)
+                expect(current.getBoundingClientRect().right - key.right).toBeCloseTo(10, 0)
+                expect(iconFaults([...submenu()!.querySelectorAll('.ezco-mde-context-menu-item')])).toEqual([])
+            })
+
+            it('in a paragraph: the six, none marked, no Text; in an H2: Heading 2 marked', async () => {
+                const para = await make('# Title\n\nA paragraph of the note.\n\n## Part')
+                await select(para.editor, para.container, at(para.editor, 'A paragraph of the note.'), at(para.editor, 'A paragraph of the note.') + 4)
+                await openMenu(para.container)
+                expect(levelRows(await unfold('Turn into heading')).map(([label, marked]) => [label, marked])).toEqual(LEVELS.map((label) => [label, false]))
+                await userEvent.keyboard('{Escape}{Escape}')
+                await waitFor(() => !menu(), 2000)
+                const part = await make('# Title\n\nA paragraph of the note.\n\n## Part')
+                await select(part.editor, part.container, at(part.editor, 'Part'), at(part.editor, 'Part') + 4)
+                await openMenu(part.container)
+                expect(levelRows(await unfold('Turn into heading')).map(([label, marked]) => [label, marked])).toEqual([...LEVELS.map((label) => [label, label === 'Heading 2']), ['Text', false]])
+            })
+
+            it('a level chosen in a heading re-levels it, its own changes nothing, and Text turns it back', async () => {
+                for (const [label, expected] of [
+                    ['Heading 4', '#### Title'],
+                    ['Heading 6', '###### Title'],
+                    ['Heading 1', '# Title'],
+                    ['Text', 'Title'],
+                ] as const) {
+                    const { editor, container } = await make('# Title')
+                    await select(editor, container, 1, 4)
+                    await openMenu(container)
+                    await choose(label)
+                    expect(getMarkdownContent(editor)).toBe(expected)
+                    expect(editor.isFocused).toBe(true)
+                }
+            })
         })
 
         it('stands the nested list beside its row, inside a 700px window, flipped to the other side where there is no room', async () => {

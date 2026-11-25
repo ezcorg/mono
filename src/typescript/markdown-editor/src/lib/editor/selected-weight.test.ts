@@ -7,7 +7,7 @@ import { createWorkspace, type Workspace, type WorkspacePane } from '../workspac
 import { settingsOf } from './settings'
 import { setTabsPlacement } from './ui/tabs-placement'
 import { styleModule } from './styles'
-import { frames, waitFor } from '../../test/utils'
+import { focusedLabel, frames, waitFor } from '../../test/utils'
 
 /**
  * Mission 11, A5: a selected thing is never bold.
@@ -180,6 +180,21 @@ const STATES: State[] = [
         },
         rest: '.ezco-mde-selection-menu > .ezco-mde-context-menu-item:not(:focus)',
         chosen: '.ezco-mde-selection-menu > .ezco-mde-context-menu-item:focus',
+    },
+    {
+        what: 'a menu: the marked row of a set of choices (a heading’s own level) against the others',
+        make: async ({ pane }) => {
+            await escape()
+            await select(pane, 'Two', 3)
+            await frames(2)
+            await userEvent.keyboard('{Shift>}{F10}{/Shift}')
+            await waitFor(() => !!first('.ezco-mde-selection-menu .ezco-mde-context-menu-item:focus'), 5000)
+            for (let i = 0; i < 30 && focusedLabel() !== 'Turn into heading'; i++) await userEvent.keyboard('{ArrowDown}')
+            await userEvent.keyboard('{ArrowRight}')
+            await waitFor(() => !!first('.ezco-mde-context-submenu .ezco-mde-context-menu-item[aria-checked="true"]'), 3000)
+        },
+        rest: '.ezco-mde-context-submenu .ezco-mde-context-menu-item[aria-checked="false"]:not(:focus)',
+        chosen: '.ezco-mde-context-submenu .ezco-mde-context-menu-item[aria-checked="true"]',
     },
     {
         what: 'the settings page’s sidebar: the chosen section against the others',

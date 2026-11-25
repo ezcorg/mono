@@ -7,7 +7,7 @@ import { button, pressable } from '../ui/dom'
 import { MENU_ICONS } from '../ui/icons'
 import { menuPopover, type Popover } from '../ui/popover'
 import { FIXED_KEYS, keyFor, keyLabel, type KeyPath } from '../keys'
-import { nestedListActions, type ListKind } from './block-actions'
+import { HEADING_ICONS, HEADING_LEVELS, nestedListActions, type ListKind } from './block-actions'
 import { linkSelection } from './mark-keys'
 
 /**
@@ -61,6 +61,9 @@ interface SelectionAction {
      *  shown), or a binding the keymaps fix (`FIXED_KEYS`). */
     key?: { path: KeyPath } | { fixed: string }
     isActive?: (editor: Editor) => boolean
+    /** One of a set of choices (a heading's level, a list's kind): whether
+     *  it is the one in force, which is marked with the menus' check. */
+    isCurrent?: (editor: Editor) => boolean
     /** Hide the action entirely when it can't apply to this selection. */
     isAvailable?: (editor: Editor) => boolean
     /** What it does. A row that only folds others (`children`) does nothing. */
@@ -177,20 +180,38 @@ function actionsForSelection(editor: Editor): SelectionAction[] {
         run: (e) => e.chain().focus().unsetAllMarks().run(),
     })
 
-    // The heading levels, folded into one row (they were two rows of the
-    // menu). Each shows Tiptap's own key for its level.
+    // The heading levels, folded into one row. All six (mission 11, A3:
+    // it listed 1 and 2 alone, and hid the level the block already was,
+    // so in an H1 the fold held "Heading 2" and nothing else: see
+    // block-actions.ts, "Turn into heading"). The block's own level is
+    // shown and marked, not left out; "Text" turns a heading back. Each
+    // shows Tiptap's own key.
+    const inHeading = editor.isActive('heading')
     actions.push({
         label: 'Turn into heading',
         icon: MENU_ICONS.heading,
         section: BLOCK,
-        children: ([1, 2] as const).map((level) => ({
-            label: `Heading ${level}`,
-            icon: level === 1 ? MENU_ICONS.heading1 : MENU_ICONS.heading2,
-            section: BLOCK,
-            key: { fixed: FIXED_KEYS.heading(level) },
-            isAvailable: (e) => e.can().setHeading({ level }),
-            run: (e) => e.chain().focus().setHeading({ level }).run(),
-        })),
+        children: [
+            ...HEADING_LEVELS.map<SelectionAction>((level) => ({
+                label: `Heading ${level}`,
+                icon: HEADING_ICONS[level],
+                section: BLOCK,
+                key: { fixed: FIXED_KEYS.heading(level) },
+                isCurrent: (e) => e.isActive('heading', { level }),
+                // (`can()` is false for the level the block already is.)
+                isAvailable: (e) => e.isActive('heading', { level }) || e.can().setHeading({ level }),
+                run: (e) => e.chain().focus().setHeading({ level }).run(),
+            })),
+            {
+                label: 'Text',
+                icon: MENU_ICONS.text,
+                section: BLOCK,
+                key: { fixed: FIXED_KEYS.paragraph },
+                isCurrent: () => false,
+                isAvailable: (e) => inHeading && e.can().setParagraph(),
+                run: (e) => e.chain().focus().setParagraph().run(),
+            },
+        ],
     })
     actions.push({
         label: 'Quote',
@@ -510,6 +531,7 @@ class SelectionMenuView {
                 : action.label,
             icon: action.icon,
             shortcut: shortcutOf(this.editor, action),
+            ...(action.isCurrent ? { selected: action.isCurrent(this.editor) } : {}),
             ...(action.description ? { description: action.description } : {}),
             ...(action.children
                 ? { submenu: action.children.map(row) }

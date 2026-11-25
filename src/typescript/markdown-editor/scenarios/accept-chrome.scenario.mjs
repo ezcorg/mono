@@ -31,7 +31,7 @@
 
 import { typeKeys, answered, clickOn, drawn, fileOpen, frames, idle, menuShown, openFile, openPalette, ready, selectionRead, settled, sharedPair, stateOf, stillOf, textOf, typeAt, waitFor } from './lib.mjs'
 
-const BLOCKS = ['Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered list', 'Task list', 'Code block', 'Quote', 'Callout', 'Table', 'Divider']
+const BLOCKS = ['Heading 1', 'Heading 2', 'Heading 3', 'Heading 4', 'Heading 5', 'Heading 6', 'Bullet list', 'Numbered list', 'Task list', 'Code block', 'Quote', 'Callout', 'Table', 'Divider']
 
 // ------------------------------------------------------------------------------
 // Reading
@@ -559,7 +559,7 @@ scenarios.push(
         tags: ['chrome', 'accept', 'final', 'item-8'],
         async run(t) {
             const host = await t.host()
-            const INSERTS = ['Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered list', 'Task list', 'Code block', 'Terminal', 'Quote', 'Callout', 'Math block', 'Footnote', 'Embed', 'Table', 'Divider', 'Front matter']
+            const INSERTS = ['Heading 1', 'Heading 2', 'Heading 3', 'Heading 4', 'Heading 5', 'Heading 6', 'Bullet list', 'Numbered list', 'Task list', 'Code block', 'Terminal', 'Quote', 'Callout', 'Math block', 'Footnote', 'Embed', 'Table', 'Divider', 'Front matter']
             t.step('`>` typed in the title bar: the Commands')
             await host.locator('.mac-titlebar .cm-toolbar-input').click()
             await host.keyboard.press('Control+KeyA')

@@ -132,6 +132,18 @@ export const MENU_ICONS = {
     heading1: menu(line('M2 3.5v9M7.5 3.5v9M2 8h5.5M10.75 5.5l2.25-2v9')),
     /** H and a 2 as tall as it. */
     heading2: menu(line('M2 3.5v9M7.5 3.5v9M2 8h5.5M10.25 5.6a2 2 0 1 1 3.5 1.3l-3.5 5.6h4')),
+    /** H and a 3: two bowls, as tall as the H. The six levels are one
+     *  set (mission 11, A3): the same H, the digit in the same 4px
+     *  column at its right, drawn with the menus' one stroke. */
+    heading3: menu(line('M2 3.5v9M7.5 3.5v9M2 8h5.5M10.25 3.5h1.5a2.1 2.1 0 0 1 0 4.2h-1M11.75 7.7a2.4 2.4 0 0 1 0 4.8h-1.5')),
+    /** H and a 4. */
+    heading4: menu(line('M2 3.5v9M7.5 3.5v9M2 8h5.5M13 12.5v-9l-3.25 6.25h4.5')),
+    /** H and a 5: its flag, its stem and one bowl. */
+    heading5: menu(line('M2 3.5v9M7.5 3.5v9M2 8h5.5M13.75 3.5H10.5v3.5h1.25a2.75 2.75 0 0 1 0 5.5h-1.5')),
+    /** H and a 6: a ring and the stroke that rises from it. */
+    heading6: menu(line('M2 3.5v9M7.5 3.5v9M2 8h5.5M10 10.4a2.1 2.1 0 1 0 4.2 0a2.1 2.1 0 1 0-4.2 0c0-3.3 1-5.7 3.2-6.9')),
+    /** A pilcrow: plain text, what a heading is turned back into. */
+    text: menu(line('M11.5 3v10M8.5 3v10M12.75 3H7.25a2.75 2.75 0 0 0 0 5.5H8.5')),
     /** A rule down the side of some lines: a quote. */
     quote: menu(line('M3 3v10M6.5 5h7M6.5 8h7M6.5 11h4.5')),
     /** Lines, the middle one pushed in by an arrow. */

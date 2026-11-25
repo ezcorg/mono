@@ -3384,6 +3384,13 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-context-menu-item[role="menuitemradio"][aria-checked="true"] > .ezco-mde-context-menu-check': {
         opacity: 1,
     },
+    // In a row that also shows its key (a heading's level, mission 11's
+    // A3) the check stands right after the label and the key keeps the
+    // row's end: two parts pushed to the end each took half the room,
+    // and the check hung in the row's middle.
+    '.ezco-mde-context-menu-item:has(> .ezco-mde-context-menu-shortcut) > .ezco-mde-context-menu-check': {
+        'margin-left': '6px',
+    },
     // A setting's state at its item's end: a switch, filled with the accent
     // when the setting is on. On the focused row (the accent) the track is
     // the row's text colour and the knob the accent, so it still reads.

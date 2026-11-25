@@ -4,12 +4,12 @@ import { NodeSelection, Plugin, PluginKey, Selection, TextSelection } from '@tip
 import type { EditorView } from '@tiptap/pm/view'
 import { Fragment, type Node as PMNode } from '@tiptap/pm/model'
 import { caretRect, menuPopover, type Popover } from '../ui/popover'
-import { ContextMenu, sectioned, type ContextMenuEntry } from '../ui/context-menu'
+import { ContextMenu, sectioned, type ContextMenuEntry, type ContextMenuItem } from '../ui/context-menu'
 import { foldAt, foldsOf, type Fold } from './folding'
 import { CALLOUT_KINDS, calloutIcon, calloutType } from './callout'
 import { codeRunAt } from './code-runs'
 import { keysPlugin } from '../keys'
-import { IMAGE_ICON, SCRIBBLE_ICON } from '../ui/icons'
+import { IMAGE_ICON, MENU_ICONS, SCRIBBLE_ICON } from '../ui/icons'
 import { isDoodle } from './doodle'
 import { clearTerminalHistory, isTerminal } from './terminal'
 import { button, el, labelled, pressable } from '../ui/dom'
@@ -47,7 +47,66 @@ export interface BlockAction {
     checked?: boolean
     /** One of a set of choices (a callout's kind): the one in force has a check. */
     selected?: boolean
+    /** What it does. A row that only folds others (`children`) does
+     *  nothing itself (`FOLDS`). */
     run: (ctx: { editor: Editor; pos: number; node: PMNode }) => void
+    /** The actions folded behind this row, offered in a nested list beside
+     *  it ("Turn into heading": the six levels). */
+    children?: BlockAction[]
+}
+
+/** What a folding row runs: nothing (its rows are what act). */
+const FOLDS: BlockAction['run'] = () => {}
+
+// ==============================================================================
+// Turn into heading: every level, the current one marked (mission 11, A3)
+// ==============================================================================
+//
+// The maintainer: "With a document with one H1, there only seems to be the
+// option to turn the heading into an H2 in the context menu (why wouldn't
+// other heading levels be applicable)?" Nothing made them inapplicable.
+// The selection menu's fold listed levels 1 and 2 alone (the two rows it
+// had before mission 10 folded them) and left out whichever the block
+// already was (`can().setHeading` is false for a change that changes
+// nothing), so an H1 was offered one row. This block menu offered a
+// paragraph three levels and a heading the five it was not.
+//
+// Now every menu that turns a block into a heading offers the same thing:
+// the six levels Markdown has, the block's own marked with the menus'
+// check, and "Text" where a heading is being turned back. One set of
+// drawn icons, the selection menu's family.
+
+/** The heading levels Markdown has. */
+export const HEADING_LEVELS = [1, 2, 3, 4, 5, 6] as const
+export type HeadingLevel = (typeof HEADING_LEVELS)[number]
+/** A level's icon: an H and its figure, one set. */
+export const HEADING_ICONS: Record<HeadingLevel, string> = {
+    1: MENU_ICONS.heading1,
+    2: MENU_ICONS.heading2,
+    3: MENU_ICONS.heading3,
+    4: MENU_ICONS.heading4,
+    5: MENU_ICONS.heading5,
+    6: MENU_ICONS.heading6,
+}
+
+/** The row that folds the heading levels for a block that is a heading of
+ *  level `current`, or is none (`null`: no level marked, and no "Text"). */
+function turnIntoHeading(current: number | null, section?: string): BlockAction {
+    return {
+        label: 'Turn into heading',
+        icon: MENU_ICONS.heading,
+        section,
+        run: FOLDS,
+        children: [
+            ...HEADING_LEVELS.map<BlockAction>((level) => ({
+                label: `Heading ${level}`,
+                icon: HEADING_ICONS[level],
+                selected: level === current,
+                run: ({ editor }) => editor.chain().focus().setHeading({ level }).run(),
+            })),
+            ...(current === null ? [] : [{ label: 'Text', icon: MENU_ICONS.text, selected: false, run: ({ editor }) => editor.chain().focus().setParagraph().run() } satisfies BlockAction]),
+        ],
+    }
 }
 
 /** The space between the indicator's icon and the block menu under it. */
@@ -614,9 +673,7 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
         }
         case 'paragraph':
             return [
-                into('Heading 1', 'H1', ({ editor }) => editor.chain().focus().setHeading({ level: 1 }).run()),
-                into('Heading 2', 'H2', ({ editor }) => editor.chain().focus().setHeading({ level: 2 }).run()),
-                into('Heading 3', 'H3', ({ editor }) => editor.chain().focus().setHeading({ level: 3 }).run()),
+                turnIntoHeading(null, TURN_INTO),
                 into('Bullet list', '•', ({ editor }) => editor.chain().focus().toggleBulletList().updateAttributes('bulletList', { marker: 'bullet' }).run()),
                 into('Dashed list', '–', ({ editor }) => editor.chain().focus().toggleBulletList().updateAttributes('bulletList', { marker: 'dash' }).run()),
                 into('Numbered list', '1.', ({ editor }) => editor.chain().focus().toggleOrderedList().updateAttributes('orderedList', { type: null }).run()),
@@ -626,17 +683,10 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
                 into('Callout', CALLOUT_ICON, ({ editor }) => editor.chain().focus().chooseCalloutKind().run()),
                 remove,
             ]
-        case 'heading': {
-            const current = (node.attrs as { level?: number }).level ?? 1
-            const levels: Array<1 | 2 | 3 | 4 | 5 | 6> = [1, 2, 3, 4, 5, 6]
-            return [
-                ...levels
-                    .filter((l) => l !== current)
-                    .map<BlockAction>((l) => into(`Heading ${l}`, `H${l}`, ({ editor }) => editor.chain().focus().setHeading({ level: l }).run())),
-                toParagraph,
-                remove,
-            ]
-        }
+        case 'heading':
+            // Every level, its own marked, and "Text" to turn it back (it
+            // listed the five levels it was not, and "Paragraph").
+            return [turnIntoHeading((node.attrs as { level?: number }).level ?? 1, TURN_INTO), remove]
         case 'bulletList': {
             // Offer the *other* marker so a bullet (•) list can become a
             // dashed (–) list and vice-versa: the list's own affair, not a
@@ -1258,10 +1308,22 @@ class BlockActionsView {
             })
         }
 
-        add('Heading 1', 'H1', editor.can().setHeading({ level: 1 }), () => editor.chain().focus().setHeading({ level: 1 }).run())
-        add('Heading 2', 'H2', editor.can().setHeading({ level: 2 }), () => editor.chain().focus().setHeading({ level: 2 }).run())
-        add('Heading 3', 'H3', editor.can().setHeading({ level: 3 }), () => editor.chain().focus().setHeading({ level: 3 }).run())
-        add('Paragraph', '¶', editor.can().setParagraph(), () => editor.chain().focus().setParagraph().run())
+        // The levels, folded as a single block's are: all six, the one
+        // every spanned block already is marked, and "Text".
+        const level = HEADING_LEVELS.find((l) => editor.isActive('heading', { level: l })) ?? null
+        const run = (act: () => void) => () => {
+            this.closeMenu()
+            act()
+            editor.view.focus()
+        }
+        const levels: ContextMenuEntry[] = HEADING_LEVELS.filter((l) => l === level || editor.can().setHeading({ level: l })).map((l) => ({
+            label: `Heading ${l}`,
+            icon: HEADING_ICONS[l],
+            selected: l === level,
+            onSelect: run(() => editor.chain().focus().setHeading({ level: l }).run()),
+        }))
+        if (editor.can().setParagraph()) levels.push({ label: 'Text', icon: MENU_ICONS.text, selected: false, onSelect: run(() => editor.chain().focus().setParagraph().run()) })
+        if (levels.length) items.push({ label: 'Turn into heading', icon: MENU_ICONS.heading, submenu: levels })
         add('Bullet list', '•', editor.can().toggleBulletList(), () => editor.chain().focus().toggleBulletList().updateAttributes('bulletList', { marker: 'bullet' }).run())
         add('Dashed list', '–', editor.can().toggleBulletList(), () => editor.chain().focus().toggleBulletList().updateAttributes('bulletList', { marker: 'dash' }).run())
         add('Numbered list', '1.', editor.can().toggleOrderedList(), () => editor.chain().focus().toggleOrderedList().updateAttributes('orderedList', { type: null }).run())
@@ -1483,11 +1545,13 @@ class BlockActionsView {
             const actions = actionsForNode(this.activeNode, this.editor)
             const activeNode = this.activeNode
             const activePos = this.activePos
-            items = sectioned(actions, (action) => ({
+            const row = (action: BlockAction): ContextMenuItem => ({
                 label: action.label,
                 icon: action.icon,
                 ...(action.checked !== undefined ? { checked: action.checked } : {}),
                 ...(action.selected !== undefined ? { selected: action.selected } : {}),
+                // A folding row: its rows in a nested list beside it.
+                ...(action.children ? { submenu: action.children.map(row) } : {}),
                 onSelect: () => {
                     // Action runs its own `.focus()` chain, which
                     // re-focuses the editor at the (possibly changed)
@@ -1507,7 +1571,8 @@ class BlockActionsView {
                     // the now-destroyed menu item) get rescued.
                     this.editor.view.focus()
                 },
-            }))
+            })
+            items = sectioned(actions, row)
         }
 
         const menu = new ContextMenu({
