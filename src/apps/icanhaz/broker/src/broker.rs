@@ -3741,8 +3741,7 @@ impl Pairings {
                     );
                 }
                 Err(err) => {
-                    return Err(anyhow::Error::from(err)
-                        .context("remove the bearer pairings an older daemon stored"));
+                    return Err(err.context("remove the bearer pairings an older daemon stored"));
                 }
             }
         }
