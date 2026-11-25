@@ -44,6 +44,13 @@ export default defineConfig({
     // Regular app build for dev mode
     outDir: 'dist-app'
   },
+  // The demo chooses its host with `@joinezco/icanhaz-sdk` (src/App.tsx).
+  // By path, not as a dependency: the SDK depends on this package (for the
+  // editor's types), and a dependency back would be a cycle in the
+  // workspace's build order. The library (src/lib) never imports it.
+  resolve: {
+    alias: { '@joinezco/icanhaz-sdk': path.resolve(__dirname, '../icanhaz-sdk/src/index.ts') },
+  },
   // The workspace packages are served as source; their dependencies must
   // then be named for Vite to pre-bundle them, and all of CodeMirror in one
   // go, so that a language loaded later by the code block and the editor

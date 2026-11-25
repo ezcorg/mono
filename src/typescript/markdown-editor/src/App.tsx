@@ -9,6 +9,8 @@ import { applyBatch, deferredVfs, memoryNetwork, memoryVfs, type RestoreProgress
 import { settingsOf } from './lib/editor/settings';
 import { clearToolbarStatus, showToolbarStatus } from './lib/editor/extensions/toolbar';
 import { Vault, type DeviceKey } from '@joinezco/vault';
+import { chooseHost, DEFAULT_WS, hostScreen, isLoopbackWs, memoryChoice, pageLink, platformHost, storedChoice, unsavedGuard } from '@joinezco/icanhaz-sdk';
+import { overHost, type EditorHost } from './lib/editor/host';
 import { setLanguageServerStopDelay } from '@joinezco/codeblock';
 import { liveOf } from './lib/editor/live/live';
 import { testingOf } from './lib/editor/testing';
@@ -78,6 +80,33 @@ const STORAGE_FLAG = new URLSearchParams(window.location.search).get('storage');
 /** `?noshell`: terminal blocks get no shell (demo/shell.ts is the default). */
 const NO_SHELL = new URLSearchParams(window.location.search).has('noshell');
 const STORAGE: BackendChoice | undefined = isBackendChoice(STORAGE_FLAG) ? STORAGE_FLAG : undefined;
+
+// ==============================================================================
+// Which host the demo is on (`?host=`, the host line's menu)
+// ==============================================================================
+//
+// One host gives the files, the terminals and the model (lib/editor/host.ts;
+// docs/agent-2026-11-13/sdk.md). The demo's own is this browser: its vault
+// in the browser's storage, no terminal, no model. The other is an icanhaz
+// daemon on this computer (the tray), whose files the page then shows
+// instead, asked for at its tray.
+//
+// This browser is the default, and stays so until a person presses: a page
+// does not open a socket to its visitor's machine unasked. `?host=icanhaz`
+// (with `&ws=` for another loopback address) only brings up the question;
+// the press on "Connect" is what is remembered, for this origin. The host
+// line's menu (the app's menu, the settings page) asks the same way and
+// goes back. `?host=browser` is this browser for one load.
+const HOST_KEY = 'ezco-demo-host';
+const HOST_FLAG = new URLSearchParams(window.location.search).get('host');
+const WS_FLAG = new URLSearchParams(window.location.search).get('ws');
+/** The page's address without the host's parameters (after a press). */
+function withoutHostFlags(): string {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('host');
+  url.searchParams.delete('ws');
+  return url.toString();
+}
 
 /** One side of the sharing (the page's editor, or the peer): its device,
  *  how it is reached, and where its shares are kept. Made once per page
@@ -662,11 +691,104 @@ function App() {
     (async () => {
       const side = SHARING ? await sideOf('ezco-demo-device') : null;
       if (side) setSharingStatus(side.status);
-      const { vault, opened, failed } = openVault(side?.device, (progress) => {
-        if (cancelled) return;
-        restoring = progress;
-        sayProgress(progress);
+
+      // ---- The host, chosen once, before anything is opened.
+      const place = TABS ? workspaceElRef.current : editorBodyRef.current;
+      /** What stands where the editor would while there is no host. */
+      const say = (title: string, detail: string, actions: { label: string; run(): void }[]) => place?.replaceChildren(hostScreen(title, detail, actions));
+      const kept = storedChoice(localStorage, HOST_KEY);
+      const ws = localStorage.getItem(`${HOST_KEY}.ws`) ?? DEFAULT_WS;
+      // `?host=icanhaz` with nothing chosen yet: ask, and connect only on
+      // the press. The address a link named is shown before it is used,
+      // and is used only if it is on this computer.
+      if (HOST_FLAG === 'icanhaz' && kept.get() !== 'icanhaz') {
+        const named = WS_FLAG ?? ws;
+        const local = isLoopbackWs(named);
+        say(
+          'Show the files of icanhaz on this computer in this page?',
+          local
+            ? `The page will connect to ${named} and ask icanhaz there, at its tray, for its files (and for a model the first time writing help is used). It then shows those files instead of this browser's. The tray must first know this page: under Hosts, approve ${window.location.origin}; that approves whatever is served at this address, and any program on this computer that claims it.`
+            : `${named} is not an address on this computer. A page connects to icanhaz on this computer only.`,
+          [
+            ...(local
+              ? [
+                  {
+                    label: 'Connect to icanhaz',
+                    run() {
+                      kept.set('icanhaz');
+                      kept.setRefused(null);
+                      localStorage.setItem(`${HOST_KEY}.ws`, named);
+                      window.location.replace(withoutHostFlags());
+                    },
+                  },
+                ]
+              : []),
+            { label: 'Stay in this browser', run: () => window.location.replace(withoutHostFlags()) },
+          ],
+        );
+        return null;
+      }
+      let made: ReturnType<typeof openVault> | null = null;
+      const chosen = await chooseHost({
+        // This browser: the demo's own vault, opened as it always was.
+        platform: () => {
+          made = openVault(side?.device, (progress) => {
+            if (cancelled) return;
+            restoring = progress;
+            sayProgress(progress);
+          });
+          return platformHost({ label: 'This browser', detail: 'Notes in this browser’s storage', fs: made.vault.fs });
+        },
+        daemon: pageLink({ ws }),
+        // Sharing's pages, a guest's above all, are this browser's.
+        choice: HOST_FLAG === 'browser' || SHARING ? memoryChoice('platform') : kept,
+        fallback: 'platform',
+        platformName: 'this browser',
+        restart: unsavedGuard(
+          () => window.location.reload(),
+          () => {
+            const unsaved = editorsNow().find((each) => (each.storage as unknown as { persistence?: { unsaved?: () => boolean } }).persistence?.unsaved?.());
+            return unsaved ? unsaved.storage.markdown.getMarkdown() : null;
+          },
+        ),
+        waiting: say,
+        // A page's grants are short (the daemon's default); a terminal is
+        // off unless turned on here, and then a jailed shell.
+        daemonOptions: { terminals: localStorage.getItem(`${HOST_KEY}.terminals`) === '1', lasting: 'for ten minutes, then asked again' },
       });
+      Object.assign(window as unknown as Record<string, unknown>, { demoHost: { on: chosen.on, why: chosen.why, detail: chosen.detail } });
+      if (!chosen.host) {
+        say('This page has no host for its notes', chosen.detail, chosen.actions);
+        return null;
+      }
+      if (cancelled) return null;
+      place?.replaceChildren();
+      const onDaemon = chosen.on === 'icanhaz';
+      // On the daemon: a vault over its files (nothing seeded, nothing
+      // restored: they are the daemon's), and its line's menu also turns
+      // the page's terminals on and off.
+      let host: EditorHost = chosen.host;
+      if (onDaemon) {
+        const signing = side?.device ? { versions: { signer: side.device.signer } } : {};
+        const daemonVault = new Vault(chosen.host.fs, { identity: 'theo', ...signing });
+        made = { vault: daemonVault, opened: daemonVault.ready };
+        const terminalsOn = localStorage.getItem(`${HOST_KEY}.terminals`) === '1';
+        const own = overHost(chosen.host, () => daemonVault.fs);
+        host = {
+          ...own,
+          actions: () => [
+            ...(own.actions?.() ?? []),
+            {
+              label: terminalsOn ? 'Turn terminals off' : 'Turn terminals on (a jailed shell on icanhaz)',
+              run() {
+                localStorage.setItem(`${HOST_KEY}.terminals`, terminalsOn ? '0' : '1');
+                window.location.reload();
+              },
+            },
+          ],
+        };
+      }
+      const { vault, opened, failed } = made!;
       // (A failed open is the editor's to say, by its reads failing.)
       void opened.catch(() => {}).finally(() => {
         restoring = null;
@@ -674,8 +796,11 @@ function App() {
         if (!cancelled) sayProgress(error ? { error } : null);
         if (error) restoreFailed = { error };
       });
-      return { side, vault, opened };
-    })().then(async ({ side, vault, opened }) => {
+      return { side, vault, opened, host, onDaemon };
+    })().then(async (ready) => {
+      // No host (the question is on screen, or the refusal): no editor.
+      if (!ready) return;
+      const { side, vault, opened, host, onDaemon } = ready;
       if (cancelled || !(TABS ? workspaceElRef.current : editorBodyRef.current)) return;
       const { fs } = vault;
       // With sharing, the page opens on the note that says how to try it;
@@ -686,7 +811,9 @@ function App() {
       // (Sharing by default opens on the demo's note as the page always
       // did; the walkthrough is still seeded, a search away.)
       const wanted = SHARING?.join ? undefined : MODE.asked ? 'sharing.md' : 'test.md';
-      const cleared = localStorage.getItem(CLEARED_KEY) === '1';
+      // On the daemon nothing was seeded: the note is asked for like a
+      // cleared vault's, and is there or not.
+      const cleared = onDaemon || localStorage.getItem(CLEARED_KEY) === '1';
       if (cleared) await opened;
       const filepath = wanted && (!cleared || (await fs.exists(wanted))) ? wanted : undefined;
       if (cancelled) return;
@@ -698,7 +825,11 @@ function App() {
       // workspace, whose panes take their toolbar in their own head rather
       // than the title bar.
       const optionsFor = (inTitleBar: boolean): MarkdownEditorOptions => ({
-        fs: { fs, filepath, autoSave: true },
+        // The one host: its files (through the vault), and on a daemon
+        // its model and, turned on, its terminals. The editor refuses any
+        // of those from elsewhere beside it.
+        host,
+        fs: { filepath, autoSave: true },
         links: { resolver: vault.links, index: vault.links },
         search: vault.search,
         files: vault.files,
@@ -766,7 +897,8 @@ function App() {
         // with a scope for this editor instance.
         // The vault is in the browser's storage, so `storage.backend` is
         // offered (and written through below).
-        settings: { instance: 'demo', browserStorage: true },
+        // (Not on a daemon: the vault is not in the browser's storage then.)
+        settings: { instance: 'demo', browserStorage: !onDaemon },
         // Link previews through the dev server (link-preview-server.ts): a
         // page cannot fetch other origins, the server beside it can.
         linkPreview: {
