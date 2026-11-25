@@ -495,8 +495,9 @@ short pause and leaving closes it after one. It stands to the menu's
 right, its first row level with its own, and to the left where the right
 has no room (a narrow window), always inside the window. Nested lists and
 shortcuts are the shared menu's (`ContextMenuItem.submenu`, `.shortcut`
-in `ui/context-menu.ts`). The block menu shows no keys and keeps its own
-glyphs, but folds its families of sibling choices the same way (mission
+in `ui/context-menu.ts`). The block menu shows no keys; its rows have the
+same drawn icons (a callout's kinds keep the marks the note draws on a
+callout), and it folds its families of sibling choices the same way (mission
 11): "Turn into heading" opens the same six levels with the block's own
 marked, and "Text" for a heading (it had offered a paragraph three
 levels and a heading the five it was not); "Turn into list" opens

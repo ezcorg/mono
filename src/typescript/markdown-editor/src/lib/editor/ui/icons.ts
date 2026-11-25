@@ -144,6 +144,44 @@ export const MENU_ICONS = {
     heading6: menu(line('M2 3.5v9M7.5 3.5v9M2 8h5.5M10 10.4a2.1 2.1 0 1 0 4.2 0a2.1 2.1 0 1 0-4.2 0c0-3.3 1-5.7 3.2-6.9')),
     /** A pilcrow: plain text, what a heading is turned back into. */
     text: menu(line('M11.5 3v10M8.5 3v10M12.75 3H7.25a2.75 2.75 0 0 0 0 5.5H8.5')),
+    // ── The block menu's rows (mission 11, A fix 5: its folds had the
+    // drawn icons and its other rows characters; one menu, one set) ──
+    /** A chevron pointing right: a block folded behind its first line. */
+    fold: menu(line('M6 3.5 10.5 8 6 12.5')),
+    /** A bin: the block deleted. */
+    trash: menu(line('M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.75 7v3.5M9.25 7v3.5')),
+    /** A box with an exclamation mark: a callout. */
+    callout: menu(`<rect x="2.5" y="3" width="11" height="10" rx="2" ${stroke}/>` + line('M8 5.75v3M8 10.75v.01')),
+    /** Three dots: more to choose from. */
+    more: menu(dot(4, 8, 1) + dot(8, 8, 1) + dot(12, 8, 1)),
+    /** A chevron pointing down: a callout that folds. */
+    collapsible: menu(line('M3.5 6 8 10.5 12.5 6')),
+    /** A quote's rule with an arrow leaving it: the quote taken off. */
+    unquote: menu(line('M3 3v10M13.5 8h-7M9 5.5 6.5 8 9 10.5')),
+    /** An empty box: tasks not done. */
+    unticked: menu(`<rect x="2.5" y="2.5" width="11" height="11" rx="2.5" ${stroke}/>`),
+    /** A pencil: edit. */
+    pencil: menu(line('M3 13l.7-2.7 7.2-7.2a1.41 1.41 0 0 1 2 2L5.7 12.3 3 13zM9.6 4.4l2 2')),
+    /** A plus: add. */
+    plus: menu(line('M8 3.5v9M3.5 8h9')),
+    /** Two chevrons closing on each other: folds away when left. */
+    collapse: menu(line('M5 3 8 6l3-3M5 13l3-3 3 3')),
+    /** Two sheets: copy. */
+    copy: menu(`<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" ${stroke}/>` + line('M3.5 10.5H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1V4')),
+    /** A brush stroke wiped: a record cleared. */
+    clearRecord: menu(line('M2.5 5h8a3 3 0 0 1 0 6h-8zM5 7l2 2M7 7 5 9')),
+    /** A row with an arrow over it, and under it; a row struck. */
+    rowAbove: menu(`<rect x="2.5" y="8.5" width="11" height="5" rx="1" ${stroke}/>` + line('M8 6V2.5M6 4.5l2-2 2 2')),
+    rowBelow: menu(`<rect x="2.5" y="2.5" width="11" height="5" rx="1" ${stroke}/>` + line('M8 10v3.5M6 11.5l2 2 2-2')),
+    rowDelete: menu(`<rect x="2.5" y="5.5" width="11" height="5" rx="1" ${stroke}/>` + line('M6.25 8h3.5')),
+    /** A column with an arrow before it, and after it; a column struck. */
+    columnBefore: menu(`<rect x="8.5" y="2.5" width="5" height="11" rx="1" ${stroke}/>` + line('M6 8H2.5M4.5 6l-2 2 2 2')),
+    columnAfter: menu(`<rect x="2.5" y="2.5" width="5" height="11" rx="1" ${stroke}/>` + line('M10 8h3.5M11.5 6l2 2-2 2')),
+    columnDelete: menu(`<rect x="5.5" y="2.5" width="5" height="11" rx="1" ${stroke}/>` + line('M8 6.25v3.5')),
+    /** A table whose first row is filled: its header. */
+    headerRow: menu(`<rect x="2.5" y="3" width="11" height="10" rx="1.5" ${stroke}/><path fill="currentColor" d="M2.5 4.5A1.5 1.5 0 0 1 4 3h8a1.5 1.5 0 0 1 1.5 1.5v2h-11z"/>`),
+    /** A circle struck through: nothing to offer. */
+    none: menu(`<circle cx="8" cy="8" r="5.5" ${stroke}/>` + line('M4.1 11.9 11.9 4.1')),
     /** A rule down the side of some lines: a quote. */
     quote: menu(line('M3 3v10M6.5 5h7M6.5 8h7M6.5 11h4.5')),
     /** Lines, the middle one pushed in by an arrow. */

@@ -738,7 +738,9 @@ demo. So, for any change that shows:
 - A tab's field does not select its text when pressed: a test that types
   a name into a field holding one selects it first (`mod('a')`).
 - The selection menu alone has the drawn icons (`MENU_ICONS`) on every
-  row and the keys; the block menu keeps its glyphs and shows no key
+  row and the keys; the block menu has the same drawn icons on its rows
+  (m11's fix round: a callout's kinds alone keep their own marks) and
+  shows no key
   (`block-actions.test.ts` holds its rows, order and glyphs). Both fold
   a family of sibling choices behind one row (`children` on a
   `SelectionAction` or a `BlockAction`, drawn as `submenu`): every menu

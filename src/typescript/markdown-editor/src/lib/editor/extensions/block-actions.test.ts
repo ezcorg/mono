@@ -928,25 +928,25 @@ describe('The block menu’s rows, order and glyphs (m10 item 6b; the folds, m11
     it('a paragraph’s, a heading’s and a list’s: the rows, their order and their glyphs', async () => {
         expect(rows(await menuAt('One.\n\nTwo.', 'One.'))).toEqual([
             ['drawn', 'Turn into heading'], ['drawn', 'Turn into list'],
-            ['"', 'Quote'], ['!', 'Callout'],
-            ['❝', 'Comment'], ['▸', 'Fold'], ['✕', 'Delete'],
+            ['drawn', 'Quote'], ['drawn', 'Callout'],
+            ['drawn', 'Comment'], ['drawn', 'Fold'], ['drawn', 'Delete'],
         ])
         await close()
         expect(rows(await menuAt('## Title\n\nTwo.', 'Title'))).toEqual([
             ['drawn', 'Turn into heading'],
-            ['❝', 'Comment'], ['▸', 'Fold'], ['✕', 'Delete'],
+            ['drawn', 'Comment'], ['drawn', 'Fold'], ['drawn', 'Delete'],
         ])
         await close()
         expect(rows(await menuAt('* one\n* two', 'one'))).toEqual([
             ['drawn', 'Turn into list'],
-            ['¶', 'Lift to paragraphs'],
-            ['❝', 'Comment'], ['▸', 'Fold'], ['✕', 'Delete'],
+            ['drawn', 'Lift to paragraphs'],
+            ['drawn', 'Comment'], ['drawn', 'Fold'], ['drawn', 'Delete'],
         ])
         await close()
         expect(rows(await menuAt('> [!tip] Mind\n> body', 'body'))).toEqual([
-            ['!', 'Callout kind'], ['▾', 'Collapsible'],
-            ['"', 'Plain quote'], ['¶', 'Paragraphs'],
-            ['❝', 'Comment'], ['▸', 'Fold'], ['✕', 'Delete'],
+            ['drawn', 'Callout kind'], ['drawn', 'Collapsible'],
+            ['drawn', 'Plain quote'], ['drawn', 'Paragraphs'],
+            ['drawn', 'Comment'], ['drawn', 'Fold'], ['drawn', 'Delete'],
         ])
     })
 
@@ -975,6 +975,25 @@ describe('The block menu’s rows, order and glyphs (m10 item 6b; the folds, m11
         await userEvent.click(menuItem('Warning', submenu()!)!)
         await waitFor(() => !menu(), 2000)
         expect(getMarkdownContent(created[created.length - 1].editor)).toBe('> [!warning] Mind\n> body')
+    })
+
+    it('every row of every block’s menu has a drawn icon: no character stands in the icon column (A fix 5)', async () => {
+        const blocks: [string, string][] = [
+            ['One.\n\nTwo.', 'One.'],
+            ['## Title\n\nTwo.', 'Title'],
+            ['* one\n* two', 'one'],
+            ['- [ ] one\n- [x] two', 'one'],
+            ['> quoted\n\nTwo.', 'quoted'],
+            ['> [!tip] Mind\n> body', 'body'],
+            ['| a | b |\n|---|---|\n| c | d |', 'c'],
+            ['---\ntitle: T\n---\n\nOne.', 'title'],
+        ]
+        for (const [content, text] of blocks) {
+            const listed = rows(await menuAt(content, text))
+            expect(listed.length).toBeGreaterThan(2)
+            expect(listed.filter(([glyph]) => glyph !== 'drawn')).toEqual([])
+            await close()
+        }
     })
 
     it('"Turn into heading" opens every level: none marked and no "Text" in a paragraph; the block’s own marked, and "Text", in a heading', async () => {

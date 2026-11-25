@@ -166,7 +166,7 @@ const PARAGRAPH_INTO: Record<ListKind, BlockAction['run']> = {
 /** The space between the indicator's icon and the block menu under it. */
 const MENU_GAP = 6
 /** The glyph of "Fold" in the menus. */
-const FOLD_ICON = '▸'
+const FOLD_ICON = MENU_ICONS.fold
 
 /** A fold's glyph in the gutter (folding.ts): a chevron at its head's first
  *  line, as a code editor marks a folded line. Pressed, it opens the fold. */
@@ -174,7 +174,7 @@ const CHEVRON_ICON =
     '<svg class="ezco-mde-block-icon-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 
 /** The glyph of "Callout" where a block can become one: the `!` of `[!kind]`. */
-const CALLOUT_ICON = '!'
+const CALLOUT_ICON = MENU_ICONS.callout
 
 /** The kinds a callout's menu offers directly (the rest through "Other kind…"). */
 const COMMON_KINDS = ['note', 'tip', 'info', 'warning', 'danger', 'example', 'quote']
@@ -546,7 +546,7 @@ export function actionsForNode(node: PMNode, editor?: Editor): BlockAction[] {
     if (canComment(editor) && name !== 'frontMatter') {
         extras.push({
             label: 'Comment',
-            icon: '❝',
+            icon: MENU_ICONS.comment,
             section: BLOCK,
             run: ({ editor, pos, node }) => {
                 const { doc } = editor.state
@@ -701,7 +701,7 @@ const BLOCK = 'Block'
 function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
     const remove: BlockAction = {
         label: 'Delete',
-        icon: '✕',
+        icon: MENU_ICONS.trash,
         section: BLOCK,
         run: ({ editor, pos, node }) => {
             // Use TipTap's command chain (not a raw `tr.delete` dispatch)
@@ -720,7 +720,7 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
 
     const toParagraph: BlockAction = {
         label: 'Paragraph',
-        icon: '¶',
+        icon: MENU_ICONS.text,
         section: TURN_INTO,
         run: ({ editor }) => editor.chain().focus().setParagraph().run(),
     }
@@ -736,9 +736,9 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
             // nothing here turns into a heading or a paragraph.
             const folds = (editor?.storage as { frontMatter?: { autoCollapse: boolean } } | undefined)?.frontMatter?.autoCollapse ?? true
             return [
-                { label: 'Edit properties', icon: '✎', section: 'Properties', run: ({ editor }) => editor.commands.editFrontMatter() },
-                { label: 'Add property', icon: '+', section: 'Properties', run: ({ editor }) => editor.commands.addFrontMatterProperty() },
-                { label: 'Collapse when not editing', icon: '⇅', section: 'Properties', checked: folds, run: ({ editor }) => editor.commands.setFrontMatterAutoCollapse(!folds) },
+                { label: 'Edit properties', icon: MENU_ICONS.pencil, section: 'Properties', run: ({ editor }) => editor.commands.editFrontMatter() },
+                { label: 'Add property', icon: MENU_ICONS.plus, section: 'Properties', run: ({ editor }) => editor.commands.addFrontMatterProperty() },
+                { label: 'Collapse when not editing', icon: MENU_ICONS.collapse, section: 'Properties', checked: folds, run: ({ editor }) => editor.commands.setFrontMatterAutoCollapse(!folds) },
                 remove,
             ]
         }
@@ -746,7 +746,7 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
             return [
                 turnIntoHeading(null, TURN_INTO),
                 turnIntoList(null, PARAGRAPH_INTO, TURN_INTO),
-                into('Quote', '"', ({ editor }) => editor.chain().focus().toggleBlockquote().run()),
+                into('Quote', MENU_ICONS.quote, ({ editor }) => editor.chain().focus().toggleBlockquote().run()),
                 into('Callout', CALLOUT_ICON, ({ editor }) => editor.chain().focus().chooseCalloutKind().run()),
                 remove,
             ]
@@ -761,7 +761,7 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
             // other marker or the other counting under "List").
             return [
                 turnIntoList(allListKinds(node).find((k) => k.is)?.kind ?? null, LIST_INTO, TURN_INTO),
-                { label: 'Lift to paragraphs', icon: '¶', section: 'List', run: ({ editor, pos, node }) => liftListToParagraphs(editor, pos, node) },
+                { label: 'Lift to paragraphs', icon: MENU_ICONS.text, section: 'List', run: ({ editor, pos, node }) => liftListToParagraphs(editor, pos, node) },
                 remove,
             ]
         case 'taskList': {
@@ -777,9 +777,9 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
             }
             return [
                 turnIntoList('tasks', LIST_INTO, TURN_INTO),
-                { label: 'Mark all complete', icon: '☑', section: 'Tasks', run: markAll(true) },
-                { label: 'Mark all incomplete', icon: '☐', section: 'Tasks', run: markAll(false) },
-                { label: 'Lift to paragraphs', icon: '¶', section: 'List', run: ({ editor, pos, node }) => liftListToParagraphs(editor, pos, node) },
+                { label: 'Mark all complete', icon: MENU_ICONS.tasks, section: 'Tasks', run: markAll(true) },
+                { label: 'Mark all incomplete', icon: MENU_ICONS.unticked, section: 'Tasks', run: markAll(false) },
+                { label: 'Lift to paragraphs', icon: MENU_ICONS.text, section: 'List', run: ({ editor, pos, node }) => liftListToParagraphs(editor, pos, node) },
                 remove,
             ]
         }
@@ -787,7 +787,7 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
             return [
                 {
                     label: 'Unwrap quote',
-                    icon: '⇤',
+                    icon: MENU_ICONS.unquote,
                     section: 'Quote',
                     // Lift the *entire* quote's content out, not just the
                     // block under the cursor — replace the blockquote node
@@ -848,11 +848,11 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
                     icon: CALLOUT_ICON,
                     section: 'Callout',
                     run: FOLDS,
-                    children: [...kinds, { label: 'Other kind…', icon: '…', run: ({ editor, pos }) => editor.chain().focus(pos + 2).chooseCalloutKind(pos).run() }],
+                    children: [...kinds, { label: 'Other kind…', icon: MENU_ICONS.more, run: ({ editor, pos }) => editor.chain().focus(pos + 2).chooseCalloutKind(pos).run() }],
                 },
-                { label: 'Collapsible', icon: '▾', section: 'Callout', checked: !!(node.attrs as { fold: string }).fold, run: ({ editor, pos }) => editor.chain().focus().toggleCalloutFold(pos).run() },
-                into('Plain quote', '"', ({ editor, pos }) => editor.chain().focus().calloutToQuote(pos).run()),
-                into('Paragraphs', '¶', ({ editor, pos }) => editor.chain().focus().unsetCallout(pos).run()),
+                { label: 'Collapsible', icon: MENU_ICONS.collapsible, section: 'Callout', checked: !!(node.attrs as { fold: string }).fold, run: ({ editor, pos }) => editor.chain().focus().toggleCalloutFold(pos).run() },
+                into('Plain quote', MENU_ICONS.quote, ({ editor, pos }) => editor.chain().focus().calloutToQuote(pos).run()),
+                into('Paragraphs', MENU_ICONS.text, ({ editor, pos }) => editor.chain().focus().unsetCallout(pos).run()),
                 remove,
             ]
         }
@@ -866,7 +866,7 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
             return [
                 {
                     label: 'Copy contents',
-                    icon: '⎘',
+                    icon: MENU_ICONS.copy,
                     section: 'Code',
                     // A lone block's code; a group's fences as written, so
                     // each file keeps its name (code-runs.ts).
@@ -885,7 +885,7 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
                 ...(isTerminal(node.attrs) && editor?.isEditable
                     ? [{
                         label: 'Clear history',
-                        icon: '⌫',
+                        icon: MENU_ICONS.clearRecord,
                         section: 'Terminal',
                         run: ({ editor, pos }: { editor: Editor; pos: number }) => void clearTerminalHistory(editor, pos),
                     }]
@@ -894,14 +894,14 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
             ]
         case 'table':
             return [
-                { label: 'Add row above', icon: '↑', section: 'Rows', run: ({ editor }) => editor.chain().focus().addRowBefore().run() },
-                { label: 'Add row below', icon: '↓', section: 'Rows', run: ({ editor }) => editor.chain().focus().addRowAfter().run() },
-                { label: 'Delete row', icon: '⊟', section: 'Rows', run: ({ editor }) => editor.chain().focus().deleteRow().run() },
-                { label: 'Add column before', icon: '←', section: 'Columns', run: ({ editor }) => editor.chain().focus().addColumnBefore().run() },
-                { label: 'Add column after', icon: '→', section: 'Columns', run: ({ editor }) => editor.chain().focus().addColumnAfter().run() },
-                { label: 'Delete column', icon: '⊠', section: 'Columns', run: ({ editor }) => editor.chain().focus().deleteColumn().run() },
-                { label: 'Toggle header row', icon: '⇎', section: 'Table', run: ({ editor }) => editor.chain().focus().toggleHeaderRow().run() },
-                { label: 'Delete table', icon: '✕', section: BLOCK, run: ({ editor }) => editor.chain().focus().deleteTable().run() },
+                { label: 'Add row above', icon: MENU_ICONS.rowAbove, section: 'Rows', run: ({ editor }) => editor.chain().focus().addRowBefore().run() },
+                { label: 'Add row below', icon: MENU_ICONS.rowBelow, section: 'Rows', run: ({ editor }) => editor.chain().focus().addRowAfter().run() },
+                { label: 'Delete row', icon: MENU_ICONS.rowDelete, section: 'Rows', run: ({ editor }) => editor.chain().focus().deleteRow().run() },
+                { label: 'Add column before', icon: MENU_ICONS.columnBefore, section: 'Columns', run: ({ editor }) => editor.chain().focus().addColumnBefore().run() },
+                { label: 'Add column after', icon: MENU_ICONS.columnAfter, section: 'Columns', run: ({ editor }) => editor.chain().focus().addColumnAfter().run() },
+                { label: 'Delete column', icon: MENU_ICONS.columnDelete, section: 'Columns', run: ({ editor }) => editor.chain().focus().deleteColumn().run() },
+                { label: 'Toggle header row', icon: MENU_ICONS.headerRow, section: 'Table', run: ({ editor }) => editor.chain().focus().toggleHeaderRow().run() },
+                { label: 'Delete table', icon: MENU_ICONS.trash, section: BLOCK, run: ({ editor }) => editor.chain().focus().deleteTable().run() },
             ]
         case 'horizontalRule':
             return [remove]
@@ -1381,12 +1381,12 @@ class BlockActionsView {
             onSelect: run(() => PARAGRAPH_INTO[kind]({ editor, pos: span.from, node: editor.state.doc })),
         }))
         if (lists.length) items.push({ label: 'Turn into list', icon: MENU_ICONS.list, submenu: lists })
-        add('Quote', '"', editor.can().toggleBlockquote(), () => editor.chain().focus().toggleBlockquote().run())
+        add('Quote', MENU_ICONS.quote, editor.can().toggleBlockquote(), () => editor.chain().focus().toggleBlockquote().run())
 
         if (items.length === 0) {
             items.push({
                 label: 'No combined actions',
-                icon: '∅',
+                icon: MENU_ICONS.none,
                 disabled: true,
                 onSelect: () => { },
             })
@@ -1397,7 +1397,7 @@ class BlockActionsView {
         if (canComment(editor)) {
             items.push({
                 label: 'Comment',
-                icon: '❝',
+                icon: MENU_ICONS.comment,
                 onSelect: () => {
                     this.closeMenu()
                     editor.chain().focus().startComment().run()
@@ -1416,7 +1416,7 @@ class BlockActionsView {
         // Deleting the whole range always applies.
         items.push({
             label: 'Delete',
-            icon: '✕',
+            icon: MENU_ICONS.trash,
             onSelect: () => {
                 this.closeMenu()
                 editor.chain().focus().deleteRange({ from: span.from, to: span.to }).run()
