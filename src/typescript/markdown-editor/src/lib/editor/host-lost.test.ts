@@ -131,6 +131,36 @@ describe('A save the host did not take', () => {
         }
     })
 
+    it('the gutter’s glyphs follow the note down when the line appears, and back when it goes', async () => {
+        // (Fix 40a72646, seen in the running eznote: the line pushed the
+        // note down and the glyphs stayed where the blocks had been.)
+        const { host, go } = hostThatGoes()
+        editor = createEditor({ element: mount(), host, fs: { filepath: '/note.md', autoSave: true } })
+        await expect.poll(() => editor!.getText()).toContain('First line.')
+        const glyphs = () => [...document.querySelectorAll<HTMLElement>('.ezco-mde-block-icon')]
+        const blocks = () => [...editor!.view.dom.children] as HTMLElement[]
+        /** How far each glyph stands from the top of its block. */
+        const offsets = () =>
+            glyphs()
+                .slice(0, blocks().length)
+                // (`+ 0`: a rounded -0.2 is -0, which is not 0 to `toEqual`.)
+                .map((glyph, i) => Math.round(glyph.getBoundingClientRect().top - blocks()[i]!.getBoundingClientRect().top) + 0)
+        await expect.poll(() => glyphs().length).toBeGreaterThan(1)
+        const placed = offsets()
+        const top = blocks()[0]!.getBoundingClientRect().top
+
+        go({ status: 'away', detail: 'icanhaz is not answering (the daemon stopped)' })
+        await expect.poll(() => notice()).not.toBeNull()
+        // The note moved down by the line's height: the glyphs with it.
+        expect(blocks()[0]!.getBoundingClientRect().top).toBeGreaterThan(top + 10)
+        await expect.poll(offsets).toEqual(placed)
+
+        go({ status: 'ready' })
+        await expect.poll(() => notice()).toBeNull()
+        await expect.poll(() => Math.round(blocks()[0]!.getBoundingClientRect().top)).toBe(Math.round(top))
+        await expect.poll(offsets).toEqual(placed)
+    })
+
     it('shows the tab unsaved, and a tab with such words is not closed without a question', async () => {
         const { host, go } = hostThatGoes()
         workspace = createWorkspace({ element: mount('1100px'), open: 'note.md', editor: () => ({ host, fs: { autoSave: true }, settings: false }) })
