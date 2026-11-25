@@ -3303,3 +3303,20 @@ Store busy (`store-busy`), found while fixing:
   but the server's bare address breaks it quietly (the query glued
   after another, `?storage=` ignored, and the default store happened to
   be the one asked for in three of four cases).
+
+## Mission 10, item 4's fix round (found on the way)
+
+- With the list of tabs in the panel and the file tree open, the tree's
+  open file is still the accent's solid fill: a second strong mark under
+  the shown tab's, as the outline's current heading was. The round's
+  decision names the outline alone; the tree was left.
+- The tokens have no darker step of the accent that holds in both
+  themes (`--ezco-mde-link-color-hover` is darker than the accent in
+  light, 5.2:1 under white, and lighter in dark). The shown tab's white
+  name on the accent stays 3.4:1 in light and 2.9:1 in dark.
+- With the tabs in the panel the bar's title stands on the note's text
+  column; beside a file shown as code there is no such column and the
+  title stands where the panel ends, so it steps sideways between a
+  note's tab and a code file's.
+- Headless Chromium draws no scroll thumb (overlay scrollbars): the
+  list's thumb on hover is in the styles and in no shot.
