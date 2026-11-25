@@ -1299,3 +1299,241 @@ async fn the_command_line_shows_why_a_rubric_is_refused() {
         "the refused labels were stored: {shown}"
     );
 }
+
+// ==============================================================================
+// Another account on the loopback listener (mission 11, item E(a))
+// ==============================================================================
+//
+// The daemon's TCP port is open to every account on the machine. These
+// tests ask, as another account would, for the two things the review found
+// it could have: an application's name, and an approved page's standing.
+
+/// Run `work` as **a caller the kernel does not give to this user**: on a
+/// thread of its own whose filesystem uid is another account's (65534) for
+/// as long as it lives, with a runtime of its own, so every socket `work`
+/// makes is created under that uid. The kernel records a socket's owner
+/// from its creator's fsuid, so `/proc/net/tcp` names 65534 for these
+/// sockets exactly as it does for a process of that account
+/// (`docs/agent-2026-11-13/loopback.md`, "What is real"). Nothing else
+/// about the thread changes, which is the point: the daemon must tell the
+/// two apart by the socket alone.
+///
+/// Changing the fsuid needs root. Run as anyone else this returns `None`
+/// and the caller says what it did not try.
+#[cfg(target_os = "linux")]
+async fn as_another_account<T, F, Fut>(work: F) -> Option<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = T>,
+{
+    const NOBODY: libc::uid_t = 65534;
+    // SAFETY: `geteuid` reads this process's credentials and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        return None;
+    }
+    tokio::task::spawn_blocking(move || {
+        // SAFETY: `setfsuid` changes only the calling thread's filesystem
+        // uid; it touches no memory. It reports the previous value, so the
+        // second call says whether the first took.
+        let took = unsafe {
+            libc::setfsuid(NOBODY);
+            libc::setfsuid(NOBODY)
+        };
+        assert_eq!(
+            u32::try_from(took).ok(),
+            Some(NOBODY),
+            "the fsuid did not change"
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime for the other account's thread");
+        runtime.block_on(work())
+        // The thread goes back to the blocking pool with the other fsuid;
+        // nothing else in these tests uses the pool for sockets or files
+        // that the difference could reach.
+    })
+    .await
+    .ok()
+}
+
+/// Fault (a), without an `Origin`: another account dialled the port and
+/// called `applications.register` with a free name and its own key. The
+/// daemon asked the person (here consent is `auto`, standing in for a
+/// person who approves a name they cannot check) and that account was the
+/// application. It also asked for grants as "a local program". Neither may
+/// reach consent: nothing is registered, nothing issued. What it keeps is
+/// what a caller from another machine has: the handshake, for an
+/// application the user already knows.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn another_account_on_loopback_tcp_registers_and_is_granted_nothing() {
+    use icanhaz_host::operator::client as operator;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let alpha = ezcap::Keypair::generate().expect("key");
+    let mut daemon = start(dir.path(), &[("alpha", &alpha)]).await;
+    let call = Duration::from_secs(30);
+
+    let url = daemon.url.clone();
+    let identity = daemon.identity;
+    let squatter = ezcap::Keypair::generate().expect("key");
+    let squatter_key = squatter.public().to_string();
+    let known = alpha.clone();
+    let tried = as_another_account(move || async move {
+        let client = MuxClient::connect(&url).await.expect("the port accepts");
+        let registered = tokio::time::timeout(
+            call,
+            icanhaz_client::applications::register(
+                &client,
+                (),
+                "notes",
+                &squatter_key,
+                "sync notes",
+                &bytes::Bytes::from_static(&[7; 32]),
+            ),
+        )
+        .await
+        .expect("answered");
+        let want = CapabilityKind::Configuration(ConfigurationRequest {
+            capability: "annotate".to_string(),
+            write: false,
+        });
+        let asked = tokio::time::timeout(call, broker::request(&client, (), &want, "r", None))
+            .await
+            .expect("answered");
+        // The handshake, on a fresh socket (the daemon may have closed the
+        // first for what it refused): `alpha` is known to the daemon, and
+        // whoever holds its key is `alpha` from anywhere.
+        let client = MuxClient::connect(&url).await.expect("the port accepts");
+        let channel = client.channel().await.expect("the socket");
+        let session = tokio::time::timeout(
+            call,
+            icanhaz_host::applications::session(&client, (), "alpha", &known, &identity, &channel),
+        )
+        .await
+        .expect("answered");
+        (
+            format!("{registered:?}"),
+            matches!(registered, Ok(Ok(_))),
+            format!("{asked:?}"),
+            matches!(asked, Ok(Ok(_))),
+            session.map_err(|e| format!("{e:#}")),
+        )
+    })
+    .await;
+    let Some((registered, was_registered, asked, was_granted, session)) = tried else {
+        eprintln!("not root: another account's side of the port is not tried");
+        daemon.child.kill().await.expect("stop icanhazd");
+        return;
+    };
+    assert!(
+        !was_registered,
+        "another account registered an application: {registered}"
+    );
+    assert!(!was_granted, "another account was granted: {asked}");
+    let op = operator(&daemon).await;
+    let apps = operator::applications(&op, ())
+        .await
+        .expect("invoke")
+        .expect("the operator lists");
+    assert!(
+        apps.iter().all(|a| a.name != "notes"),
+        "the daemon holds the other account's registration: {:?}",
+        apps.iter().map(|a| &a.name).collect::<Vec<_>>()
+    );
+    let grants = operator::grants(&op, ())
+        .await
+        .expect("invoke")
+        .expect("the operator lists");
+    assert!(grants.is_empty(), "something was issued: {}", grants.len());
+    assert_eq!(
+        session,
+        Ok(()),
+        "an application the user knows proves its key from anywhere"
+    );
+
+    // This user's own program on the same port is "a local program", as
+    // it was: the fix refuses nobody it should not.
+    let local = connect(&daemon).await;
+    let mine = icanhaz_client::applications::register(
+        &local,
+        (),
+        "notes",
+        &squatter.public().to_string(),
+        "sync notes",
+        &bytes::Bytes::from_static(&[7; 32]),
+    )
+    .await
+    .expect("invoke");
+    assert!(mine.is_ok(), "this user's program registers: {mine:?}");
+    daemon.child.kill().await.expect("stop icanhazd");
+}
+
+/// Fault (a), with an `Origin`: another account dialled the port, sent a
+/// page's origin in the handshake and was that page (the client crate
+/// ships the header as `MuxClient::as_page`). An origin's name said by a
+/// socket this user does not own is not identity: the socket is closed
+/// unanswered, as one from another machine is (E5). The same origin from
+/// this user's browser is served as before.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_origin_claimed_by_another_account_is_refused() {
+    use icanhaz_host::operator::client as operator;
+    const ORIGIN: &str = "https://notes.example.com";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut daemon = start_with(dir.path(), &[], &[("ICANHAZ_BROWSERS", "1")]).await;
+    let call = Duration::from_secs(30);
+    let want = || {
+        CapabilityKind::Configuration(ConfigurationRequest {
+            capability: "annotate".to_string(),
+            write: false,
+        })
+    };
+
+    let url = daemon.url.clone();
+    let tried = as_another_account(move || async move {
+        let page = MuxClient::as_page(&url, ORIGIN).expect("url");
+        let asked = tokio::time::timeout(call, broker::request(&page, (), &want(), "r", None))
+            .await
+            .expect("answered");
+        let listed = tokio::time::timeout(call, broker::granted(&page, ()))
+            .await
+            .expect("answered");
+        (
+            format!("{asked:?}"),
+            matches!(asked, Ok(Ok(_))),
+            listed.is_ok(),
+        )
+    })
+    .await;
+    let Some((asked, was_granted, was_served)) = tried else {
+        eprintln!("not root: another account's side of the port is not tried");
+        daemon.child.kill().await.expect("stop icanhazd");
+        return;
+    };
+    assert!(
+        !was_granted,
+        "another account was granted as the page: {asked}"
+    );
+    assert!(!was_served, "another account was served as the page");
+    let op = operator(&daemon).await;
+    let grants = operator::grants(&op, ())
+        .await
+        .expect("invoke")
+        .expect("the operator lists");
+    assert!(
+        grants.is_empty(),
+        "something is held under the page's name: {:?}",
+        grants.iter().map(|g| &g.holder).collect::<Vec<_>>()
+    );
+
+    // The same origin from this user's own socket: a page, as before.
+    let page = MuxClient::as_page(&daemon.url, ORIGIN).expect("url");
+    let mine = tokio::time::timeout(call, broker::request(&page, (), &want(), "r", None))
+        .await
+        .expect("answered")
+        .expect("invoke");
+    assert!(mine.is_ok(), "this user's page is served: {mine:?}");
+    daemon.child.kill().await.expect("stop icanhazd");
+}

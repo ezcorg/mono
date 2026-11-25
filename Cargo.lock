@@ -4325,6 +4325,7 @@ dependencies = [
  "icanhaz-broker",
  "icanhaz-client",
  "iroh",
+ "libc",
  "notify",
  "oci-client",
  "oci-wasm",

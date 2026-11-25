@@ -97,3 +97,8 @@ wit-component = { version = "0.254", features = ["dummy-module"] }
 [lints.clippy]
 type_complexity = "allow"
 too_many_arguments = "allow"
+
+# The tests that act as another account make a socket under its fsuid
+# (`setfsuid`, Linux only): tests/configuration_daemon.rs.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"
