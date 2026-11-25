@@ -12,7 +12,7 @@ import { codeTabsAt, keepApartFromCodeAbove, refreshCodeTabs } from './code-tabs
 import { innerDrawings, NAMED_HERE } from './code-inner';
 import { clearTerminalHistory, CLEAR_HISTORY_ICON, isTerminal, mountTerminal, TERMINAL_ICON, TERMINAL_LANGUAGE, type MountedTerminal, type TerminalHost } from './terminal';
 import { showToolbarStatus } from './toolbar';
-import { HISTORY_ORPHAN_GRACE, isHistoryPath, removeHistories, terminalHistory } from './terminal-history';
+import { noteMovedTo, HISTORY_ORPHAN_GRACE, isHistoryPath, removeHistories, terminalHistory } from './terminal-history';
 import { settingsOf } from '../settings';
 import { cleanDoodle, DOODLE_LANGUAGE, isDoodle, mountDoodle, type MountedDoodle } from './doodle';
 import { basename, dirname, fileOperations, joinPath, pathTaken, FileType, type FileOperations, type FileSearch, type FileStat, type VfsInterface } from '@joinezco/storage'
@@ -510,7 +510,12 @@ function noteDecorations(editor: Editor, type: NodeType) {
                 const found: Decoration[] = [];
                 state.doc.descendants((node, pos) => {
                     if (node.type !== type) return true;
-                    if (node.attrs.file) found.push(Decoration.node(pos, pos + node.nodeSize, { 'data-note': note }));
+                    // A terminal too: its view must hear that the note under
+                    // it changed (a fence equal to the one it was drawn for,
+                    // in another note, is otherwise reused without a word,
+                    // its shell still running), to tell a rename from
+                    // another note (`update`, below).
+                    if (node.attrs.file || isTerminal(node.attrs)) found.push(Decoration.node(pos, pos + node.nodeSize, { 'data-note': note }));
                     return false;
                 });
                 const set = DecorationSet.create(state.doc, found);
@@ -2246,12 +2251,31 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     // The same fence in another note (a load that reused the
                     // view): a self-fence there or no longer one, made again.
                     if (namesNote(updated.attrs.file, notePath()) !== self) return false
-                    // A terminal's view reused for another fence (another
-                    // link, another note's): made again, or this shell's
-                    // screen would be written into that fence's record.
-                    // A fence with the same link is the same terminal
-                    // wherever its note now is (a rename keeps its shell).
-                    if (terminalBlock && !namingTerminal && (updated.attrs.history !== node.attrs.history || (!updated.attrs.history && notePath() !== terminalNote))) return false
+                    // A terminal's view, its fence's link or its note changed
+                    // by someone else (this view's own naming is let through).
+                    if (terminalBlock && !namingTerminal) {
+                        const relinked = updated.attrs.history !== node.attrs.history
+                        // The note's path changed: the same note moved (its
+                        // own title bar, `noteMoving`; the editor's files,
+                        // `noteMovedTo`), or another note loaded into this
+                        // view. A fence that kept its link is the same
+                        // terminal either way; one with no link, or another
+                        // link, in another note is another terminal: made
+                        // again, or this shell would go on in that note and
+                        // write its screen into that fence's record.
+                        const moved = moving.get(editor)
+                        const elsewhere = notePath() !== terminalNote && !(moved !== undefined && moved.from === terminalNote && moved.to === notePath()) && !noteMovedTo(terminalNote, notePath())
+                        if (elsewhere && (relinked || !updated.attrs.history)) return false
+                        // The link changed in the same note: another pane's
+                        // editor or a live peer named the fence first, or
+                        // took the link off. A view that has not written a
+                        // record under its own goes on, its shell kept,
+                        // under the link it was given. One that has is the
+                        // terminal of a record that is no longer this
+                        // fence's: made again.
+                        if (relinked && terminalRecord?.wrote()) return false
+                        if (relinked) queueMicrotask(() => terminalRecord?.relinked())
+                    }
                     terminalNote = notePath()
                     node = updated
                     if (updating) return true

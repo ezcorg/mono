@@ -15,7 +15,7 @@ import { ConflictNotice } from './extensions/conflict-notice';
 import { ProseAI } from './extensions/prose-ai';
 import type { FileVersions } from '@joinezco/codeblock';
 import type { TerminalHost } from './extensions/terminal';
-import { removeHistoriesOf } from './extensions/terminal-history';
+import { noteRenamed, removeHistoriesOf } from './extensions/terminal-history';
 import { styleModule } from './styles';
 import { el } from './ui/dom';
 import { ExtendedLink } from './extensions/link';
@@ -430,6 +430,9 @@ function keepingOpenNote(files: FileOperations | undefined, open: () => FileSyst
             return files.remove(path);
         },
         async rename(oldPath, newPath) {
+            // (A terminal with no link tells a rename of its note from
+            // another note's load by this: terminal-history.ts.)
+            noteRenamed(oldPath, newPath);
             await open()?.save();
             const count = await files.rename(oldPath, newPath);
             await open()?.refresh();

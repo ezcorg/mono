@@ -279,6 +279,12 @@ export interface TerminalHistory {
     /** False once this view was told it may not write: a newer record
      *  that is not its own was found where it would have written. */
     recording(): boolean
+    /** Whether this view has written a record under its fence's link. */
+    wrote(): boolean
+    /** The fence's link was changed by someone else (another pane's
+     *  editor, a live peer naming the same fence) and this view goes on
+     *  under the new one. */
+    relinked(): void
     /** This view is going: another may write the record. */
     release(): void
 }
@@ -321,6 +327,8 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
     let unrecorded = false
     // The view is gone.
     let released = false
+    // This view has written a record under its fence's link.
+    let wrote = false
 
     const linked = () => {
         const path = options.path()
@@ -398,6 +406,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
         const saved = new Date().toISOString()
         await fs.writeFile(path, encodeRecord(snapshot, saved, options.note()))
         known = saved
+        wrote = true
         return true
     }
 
@@ -465,6 +474,15 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             listener = heard
         },
         recording: () => !unrecorded,
+        wrote: () => wrote,
+        relinked() {
+            // Another record now: nothing is known of it, and whose it is
+            // is asked again before the first write.
+            known = null
+            foreign = false
+            release(who)
+            watch()
+        },
         release() {
             released = true
             release(who)
@@ -472,6 +490,31 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             listener = null
         },
     }
+}
+
+// ==============================================================================
+// A note that moved
+// ==============================================================================
+
+/** The renames the editor made lately, through its own file operations. */
+const renames: { from: string; to: string; at: number }[] = []
+
+/** The editor is renaming `from` to `to` (a note, or a folder of notes). */
+export function noteRenamed(from: string, to: string): void {
+    renames.push({ from, to, at: Date.now() })
+    if (renames.length > 16) renames.shift()
+}
+
+/**
+ * Whether the note at `to` is the note that was at `from`, moved by the
+ * editor a moment ago. A terminal's view asks when its note's path
+ * changes under it: a rename keeps its shell; another note loaded in its
+ * place is another terminal. A fence's link tells the two apart when it
+ * has one; with the setting off it has none, and this is all there is.
+ */
+export function noteMovedTo(from: string | undefined, to: string | undefined): boolean {
+    if (!from || !to) return false
+    return renames.some((rename) => Date.now() - rename.at < 60_000 && ((rename.from === from && rename.to === to) || (from.startsWith(`${rename.from}/`) && to === rename.to + from.slice(rename.from.length))))
 }
 
 // ==============================================================================

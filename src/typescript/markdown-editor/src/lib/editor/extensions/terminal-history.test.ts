@@ -62,7 +62,7 @@ function scriptedHost(options: { cwd?: string | null; prompt?: string; holdCwd?:
                 held: [],
             }
             sessions.push(session)
-            session.print(options.prompt ?? '$ ')
+            if (options.prompt !== '') session.print(options.prompt ?? '$ ')
             const handle: TerminalHandle = {
                 onOutput(cb) {
                     output = cb
@@ -1062,6 +1062,58 @@ describe('Terminal history, after the critique', () => {
         expect((await next.load())?.owner).toBe(true)
         expect(await next.save(snapshot('the new view'))).toBe(true)
         expect(parseRecord(await fs.readFile(path))!.body).toBe('the new view')
+    })
+
+    it('keeps a running shell when its fence is given a link from outside (another pane, a live peer), and records under that link', async () => {
+        // A shell that has printed nothing yet: its fence has no link.
+        const { host, sessions } = scriptedHost({ prompt: '' })
+        const a = await open({ 'release.md': NOTE }, host)
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        expect(linkOf(getMarkdownContent(a.editor))).toBe(null)
+        // The link arrives as a peer's naming of the fence would: a change of the attribute this view did not make.
+        const path = `${HISTORY_DIR}/peers001.log`
+        const at = blockAt(a.editor)
+        a.editor.view.dispatch(a.editor.state.tr.setNodeMarkup(at, undefined, { ...a.editor.state.doc.nodeAt(at)!.attrs, history: path }))
+        await new Promise((r) => setTimeout(r, 300))
+        // The same shell, still running: nothing was rebuilt.
+        expect(sessions.length).toBe(1)
+        expect(sessions[0].closed).toBe(false)
+        expect(terminals(a.editor)[0].session).toBe('running')
+        // And what it prints is recorded under the link it was given.
+        sessions[0].print('npm run build\r\ndone\r\n$ ')
+        await waitFor(async () => (await a.fs.exists(path)) && parseRecord(await a.fs.readFile(path))!.body.includes('done'), 8000)
+        expect(linkOf(getMarkdownContent(a.editor))).toBe(path)
+        expect(await records(a.fs)).toEqual([path])
+        // A view that has written its record is another matter: a different link is a different terminal.
+        const other = `${HISTORY_DIR}/other001.log`
+        a.editor.view.dispatch(a.editor.state.tr.setNodeMarkup(blockAt(a.editor), undefined, { ...a.editor.state.doc.nodeAt(blockAt(a.editor))!.attrs, history: other }))
+        await waitFor(() => sessions[0].closed, 3000)
+    })
+
+    it('keeps a running shell through a rename of its note with the setting off, when its fence has no link to tell it by', async () => {
+        const plain = await openVault({ 'plain.md': 'A note.', 'release.md': NOTE }, { path: 'plain.md', autoSave: true })
+        await settingsOf(plain.editor)!.ready
+        await settingsOf(plain.editor)!.set('terminal.history', false)
+        plain.editor.destroy()
+        const { host, sessions } = scriptedHost()
+        const a = await open({}, host, { vault: plain.vault, path: 'release.md' })
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        sessions[0].print('long job running\r\n')
+        // Renamed as the file tree renames the open note: the file moved, the note loaded from its new path.
+        const files = a.editor.extensionManager.extensions.find((e) => e.name === 'ezcodeBlock')!.options.files as FileOperations
+        await files.rename('release.md', 'shipping.md')
+        await a.persistence.loadFile('shipping.md')
+        await waitFor(() => a.persistence.options.filepath === 'shipping.md' && windows(a.container).length === 1, 5000)
+        await new Promise((r) => setTimeout(r, 300))
+        expect(sessions.length).toBe(1)
+        expect(sessions[0].closed).toBe(false)
+        expect(terminals(a.editor)[0].lines.join('\n')).toContain('long job running')
+        // Another note loaded in its place is another terminal: that shell ends.
+        // (A fence equal to this one, in a note of another shape and in one of the same.)
+        await a.fs.writeFile('other.md', NOTE.replace('Release', 'Another note'))
+        await a.persistence.loadFile('other.md')
+        await waitFor(() => sessions[0].closed, 5000)
+        await settingsOf(a.editor)?.config?.unset('terminal.history', 'device').catch(() => {})
     })
 
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {
