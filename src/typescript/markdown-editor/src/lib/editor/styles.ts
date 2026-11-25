@@ -1564,7 +1564,10 @@ export const styleModule: StyleModule = new StyleModule({
     // under another name (`--ezco-mde-cb-theme-bg`, set with the strip's
     // variables above) for its parts to fall back to: a custom property
     // cannot fall back to itself, and one left invalid does not inherit.
-    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] > .cm-panels, .ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-scroller, .ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-terminal, .ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-doodle': {
+    // (The toolbar's panel by name too: codeblock's dark theme declares its
+    // variables on the panel itself, over what it would inherit, and the
+    // shown tab was the theme's ground on a raised window.)
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] > .cm-panels, .ezco-mde .ezco-mde-body .cm-editor[data-fence] > .cm-panels .cm-toolbar-panel, .ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-scroller, .ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-terminal, .ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-doodle': {
         '--cm-background': 'var(--ezco-mde-surface-code, var(--ezco-mde-cb-theme-bg))',
         '--cm-gutter-background': 'var(--ezco-mde-surface-code, var(--ezco-mde-cb-theme-gutter))',
     },

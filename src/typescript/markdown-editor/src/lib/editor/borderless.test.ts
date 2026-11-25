@@ -443,6 +443,52 @@ describe('The `none` design', () => {
         })
     }
 
+    for (const theme of themes) {
+        it(`puts each part on its step: the bar and the side list’s column sunken, the note on the ground, cards raised, menus overlays (${theme})`, async () => {
+            const { element, workspace, editor } = await open()
+            setTheme(theme)
+            await design(workspace, 'none')
+            const rgb = (c: Rgb) => `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`
+            const sunken = rgb(colour(token('surface-sunken')))
+            const raised = rgb(colour(token('surface-raised')))
+            const overlay = rgb(colour(token('surface-overlay')))
+            const groundOf = (selector: string, within: ParentNode = element) => getComputedStyle(within.querySelector(selector)!).backgroundColor
+            // (The steps are three colours and the ground a fourth.)
+            expect(new Set([sunken, raised, overlay, rgb(colour(token('bg')))]).size).toBe(theme === 'light' ? 3 : 4)
+            workspace.open('map.md', { newTab: true })
+            await waitFor(() => !!element.querySelector('.ezco-mde-pane-head .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-tab:not(.cm-toolbar-tab-add)'), 5000)
+            expect(groundOf('.ezco-mde-pane-head')).toBe(sunken)
+            // The shown tab is not the bar's colour, and a tab at rest is.
+            const bar = element.querySelector('.ezco-mde-pane-head .ezco-mde-pane-bar:not([hidden])')!
+            expect(groundOf('.cm-toolbar-input-container', bar)).toBe(rgb(colour(token('surface-tab-shown'))))
+            expect(parse(groundOf('.cm-toolbar-tab:not(.cm-toolbar-tab-add)', bar)).a).toBe(0)
+            expect(getComputedStyle(bar.querySelector('.cm-toolbar-input-container')!).boxShadow).not.toBe('none')
+            // A code window is a raised card, its shown tab one piece with it.
+            workspace.closeTab()
+            await waitFor(() => !!element.querySelector('.ezco-mde-pane-body:not([hidden]) .cm-editor[data-fence] .cm-scroller'), 5000)
+            expect(groundOf('.ezco-mde-pane-body:not([hidden]) .cm-editor[data-fence] .cm-scroller')).toBe(raised)
+            expect(groundOf('.ezco-mde-pane-body:not([hidden]) .cm-editor[data-fence] .cm-toolbar-input-container')).toBe(raised)
+            // A menu.
+            await caretAt(workspace.focused().editor ?? editor, 'start')
+            await userEvent.keyboard(mod('/'))
+            await waitFor(() => !!document.querySelector('.ezco-mde-context-menu'), 3000)
+            expect(groundOf('.ezco-mde-context-menu', document)).toBe(overlay)
+            expect(getComputedStyle(document.querySelector('.ezco-mde-context-menu')!).boxShadow).not.toBe('none')
+            await userEvent.keyboard('{Escape}')
+            // The side list's column, joined to the bar.
+            await workspace.settings.set('layout.tabs', 'side')
+            await waitFor(() => !!element.querySelector('.ezco-mde-pane.is-side-tabs .ezco-mde-side-tabs-row'), 5000)
+            expect(groundOf('.ezco-mde-pane.is-side-tabs .ezco-mde-content > .ezco-mde-rail')).toBe(sunken)
+            expect(groundOf('.ezco-mde-side-tabs')).toBe(sunken)
+            await workspace.settings.set('layout.tabs', 'top')
+            // The settings page: a sunken sidebar, raised cards, on the note's ground.
+            workspace.openSettings('appearance')
+            await waitFor(() => !!element.querySelector('.ezco-mde-settings-page .ezco-mde-settings-card'), 5000)
+            expect(groundOf('.ezco-mde-settings-side')).toBe(sunken)
+            expect(groundOf('.ezco-mde-settings-card')).toBe(raised)
+        })
+    }
+
     it('catches a component that hard-codes a border', async () => {
         const { element, workspace } = await open()
         await design(workspace, 'none')
