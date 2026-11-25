@@ -476,6 +476,23 @@ const TABS_PLACE_KEY = 'ezco-demo-tabs';
  *  here, as the module loads, before anything is drawn. */
 const BORDERS_KEY = 'ezco-demo-borders';
 applyBorders(storedBorders(BORDERS_KEY));
+/** The page's copy of the theme (`appearance.theme`), for the same reason:
+ *  a window left dark opened white and went dark about a third of a second
+ *  later, when the settings were read (mission 11's final pass measured
+ *  it). Applied here as the module loads; kept as the settings' mirror
+ *  where they are read (`readTheme`, below). eznote has had such a copy
+ *  since mission 10 (`src/lib/theme.ts` there). */
+const THEME_KEY = 'ezco-demo-theme';
+function storedThemeMode(): ThemeMode {
+  try {
+    const kept = localStorage.getItem(THEME_KEY);
+    return kept === 'light' || kept === 'dark' ? kept : 'auto';
+  } catch {
+    // No storage (a sandboxed frame): the system's scheme.
+    return 'auto';
+  }
+}
+if (storedThemeMode() !== 'auto') document.documentElement.setAttribute('data-theme', storedThemeMode());
 // The editor's sheet, mounted before any editor is made: what the page
 // shows while there is none (the host's screen: "Show the files of
 // icanhaz…?", "waiting for…") reads the theme's and the design's tokens
@@ -612,8 +629,8 @@ function App() {
       editors: [editorRef.current, ...list].filter(Boolean),
     });
   };
-  const [themeMode, setThemeMode] = useState<ThemeMode>('auto');
-  const themeModeRef = useRef<ThemeMode>('auto');
+  const [themeMode, setThemeMode] = useState<ThemeMode>(storedThemeMode);
+  const themeModeRef = useRef<ThemeMode>(storedThemeMode());
   const size = useResizableWidth();
   const editorBodyRef = useRef<HTMLDivElement>(null);
   const workspaceElRef = useRef<HTMLDivElement>(null);
@@ -1026,7 +1043,20 @@ function App() {
       // goes with the workspace or the editor).
       const themeFrom = workspaceRef.current?.settings ?? settingsOf(ed);
       const readTheme = () => {
-        if (!cancelled) setThemeMode((themeFrom?.get('appearance.theme') as ThemeMode | undefined) ?? 'auto');
+        if (cancelled) return;
+        // Until the settings have been read `get` answers the schema's
+        // default (`auto`), which must not repaint a window opened from
+        // its copy, nor overwrite the copy (as `followBorders` holds).
+        const settingsRead = !!(workspaceRef.current?.settings.current() ?? settingsOf(ed!))?.config;
+        if (!settingsRead) return;
+        const mode = (themeFrom?.get('appearance.theme') as ThemeMode | undefined) ?? 'auto';
+        setThemeMode(mode);
+        try {
+          localStorage.setItem(THEME_KEY, mode);
+        } catch {
+          // The copy is a convenience: without it the next load paints
+          // the system's scheme for a moment.
+        }
       };
       themeFrom?.subscribe(readTheme);
       readTheme();
