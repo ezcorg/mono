@@ -153,6 +153,74 @@ describe('Terminal history', () => {
         expect(running.restored).toBe(before.lines.length)
     })
 
+    it('stores and restores the same for a host that cannot say where its shell is and takes no directory (icanhaz-web\'s shape)', async () => {
+        // `icanhazTerminal`: `open` reads `cols` and `rows` alone, and its
+        // handle has no `cwd()`. The record is the editor's own work, so
+        // nothing of it may depend on what a host can say.
+        const sessions: { opts: object; print(text: string): void; written: string[] }[] = []
+        const host: TerminalHost = {
+            open: async (req) => {
+                let output: ((bytes: Uint8Array) => void) | null = null
+                const pending: Uint8Array[] = []
+                const session = {
+                    // What a host that forwards only the size sees of the request.
+                    opts: { cols: req.cols, rows: req.rows },
+                    written: [] as string[],
+                    print(text: string) {
+                        const bytes = new TextEncoder().encode(text)
+                        if (output) output(bytes)
+                        else pending.push(bytes)
+                    },
+                }
+                sessions.push(session)
+                session.print('host$ ')
+                return {
+                    onOutput(cb) {
+                        output = cb
+                        for (const bytes of pending.splice(0)) cb(bytes)
+                    },
+                    write: (data) => void session.written.push(data),
+                    resize() {},
+                    onExit() {},
+                    close() {},
+                }
+            },
+        }
+        const a = await open({ 'release.md': NOTE }, host)
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        sessions[0].print(`uname -a\r\n${Array.from({ length: 30 }, (_, i) => `\x1b[3${i % 8}mline ${i + 1}\x1b[0m`).join('\r\n')}\r\nhost$ `)
+        await waitFor(() => terminals(a.editor)[0].saves > 0 && !terminals(a.editor)[0].unsaved, 8000)
+        const path = linkOf(getMarkdownContent(a.editor))!
+        const record = parseRecord(await a.fs.readFile(path))!
+        // No directory in the record: the host never said one.
+        expect(record.cwd).toBeUndefined()
+        expect(record.complete).toBe(true)
+        expect(await a.fs.readFile(path)).not.toContain('"cwd"')
+        const before = terminals(a.editor)[0].lines
+        expect(before.length).toBe(32)
+        await waitFor(async () => !!linkOf(await a.fs.readFile('release.md')), 5000)
+        a.editor.destroy()
+
+        const b = await reopen(a, host)
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        expect(terminals(b.editor)[0].lines.slice(0, before.length)).toEqual(before)
+        expect(terminals(b.editor)[0].restored).toBe(before.length)
+        expect(sessions.length).toBe(1)
+        // A key: a new session, asked for with a size and the note's folder, and no directory of the host's.
+        const asked: object[] = []
+        const openOf = host.open
+        host.open = (req) => (asked.push(req), openOf(req))
+        await userEvent.click(screenOf(b.container))
+        await userEvent.keyboard('w')
+        await waitFor(() => sessions.length === 2 && terminals(b.editor)[0].session === 'running', 5000)
+        expect(asked).toEqual([{ cols: terminals(b.editor)[0].cols, rows: TERMINAL_ROWS, cwd: '/' }])
+        await waitFor(() => sessions[1].written.join('') === 'w', 3000)
+        // And its output is recorded in turn.
+        sessions[1].print('second session\r\nhost$ ')
+        await waitFor(async () => parseRecord(await b.fs.readFile(path))!.body.includes('second session'), 8000)
+        expect(parseRecord(await b.fs.readFile(path))!.cwd).toBeUndefined()
+    })
+
     it('writes the record when the shell exits and when the editor is closed, not only after a pause', async () => {
         const { host, sessions } = scriptedHost()
         const a = await open({ 'release.md': NOTE }, host)
