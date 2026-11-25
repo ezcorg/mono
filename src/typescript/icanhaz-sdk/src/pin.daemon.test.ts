@@ -73,7 +73,7 @@ describe('A page that remembered a daemon', () => {
         const refused = await choose(strict.ws, pin)
         expect(refused).toMatchObject({ host: null, why: 'refused' })
         expect(refused.detail).toContain(`under Hosts, approve ${ORIGIN}`)
-        expect(refused.detail).toContain(`The daemon answering there says it is ${identity.slice(0, 12)}…`)
+        expect(refused.detail).toContain(`(the daemon answering there says it is ${identity.slice(0, 12)}…)`)
         // A claim is not remembered.
         expect(pin.kept).toBeNull()
         undo()
@@ -82,7 +82,7 @@ describe('A page that remembered a daemon', () => {
         daemons.push(d)
         undo = asPage()
         const chosen = await choose(d.ws, pin)
-        expect(chosen.host!.detail).toContain(`the daemon is ${pin.kept!.slice(0, 12)}…`)
+        expect(chosen.host!.detail).toContain(`there (the daemon ${pin.kept!.slice(0, 12)}…)`)
     })
 
     it('does not use another daemon that holds the remembered port, and asks nothing of it', async () => {

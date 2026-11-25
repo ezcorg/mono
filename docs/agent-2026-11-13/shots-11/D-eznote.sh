@@ -175,7 +175,8 @@ shot passed-over-light-window
 menu; shot menu-light-passed-over; escape
 # Settings, Advanced: the host's row.
 xdotool key ctrl+comma; sleep 2
-click 80 302 1.5
+# "Advanced", the last row of the settings' list.
+click 80 259 1.5
 shot settings-light-passed-over
 stop_eznote
 stop_daemon
@@ -203,7 +204,7 @@ click 660 587 3
 shot prose-light-on-icanhaz
 click 338 468
 xdotool key ctrl+comma; sleep 2
-click 80 302 1.5
+click 80 259 1.5
 shot settings-light-on-icanhaz
 theme dark
 menu; shot menu-dark-on-icanhaz; escape

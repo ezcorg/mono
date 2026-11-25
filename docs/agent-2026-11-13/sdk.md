@@ -657,7 +657,7 @@ approval is worth:
     drops the certificate. No key, no proof; an old certificate has
     another nonce;
   - the first daemon met is remembered only after it proved its own
-    claim, and is named on the host's line ("the daemon is zh5p9atY…");
+    claim, and is named on the host's line ("(the daemon zh5p9atY…)");
     the tray's refusal of a page it has not met names the daemon
     answering. Meeting another on purpose is the demo's question again
     (`?host=icanhaz`, "Connect to icanhaz"), which forgets the old one.
@@ -880,13 +880,18 @@ key, another daemon at the socket, the pipe's filter, a connection that
 ended; and what the page cannot say: the notes' grant placed from the
 launch's folder, a remembered root that moved, a reading window's
 rights, the two kinds a page may name, a stream another window opened,
-and the window's host table with each refusal); the editor's host files; and the grep. The counts are the
+and the window's host table with each refusal); the page's pin (over a
+faked answerer: another identity, a copied identity with no, a forged or
+a replayed certificate; against a real daemon: its certificate proves
+it, another daemon on the remembered port is not used and is asked
+nothing); the editor's host files; and the grep. The counts are the
 gate's own output, in the record. What only the real tray shows (its
 prompts, its Hosts tab) is in the pictures, not in a test; the editor's
 line over the note is tested with a host that goes (a fake), not with a
 daemon under a browser.
 
-**Unfinished, from the host's review 24 and the critic.**
+**The second fix round (host review 24's HF7, HF10, HF11), and what is
+still open after it.**
 
 - **HF7**: done (see "Who enforces it" and the security statement, which
   says what a note's script can still do). Left: the stored choice is
@@ -899,8 +904,13 @@ daemon under a browser.
   the gate.
 - **N4**: done with HF7 (a stream is its window's). **N7, N8, N10**:
   left as they are, a line each in `SESSION.md`.
-- The pictures: eznote's and the tray's were taken again after this
-  round (the line over the note and the button's dot are in
-  `D-eznote-daemon-gone-…` and `D-eznote-files-revoked-…`); the demo's
-  (`D-demo-…`) are from before it, and the question before a tab is
-  closed is in no picture.
+- The pictures: the two questions before unsaved words are lost were
+  driven in the real eznote (`D-eznote-close.sh`: a tab closed, a
+  second window closed by its own control, "Close without them" taking
+  it away: `D-eznote-close-…`), and the demo's (`D-demo-…`) were taken
+  again on this round's tree. The tray's own prompts for eznote
+  (`D-both-…`) are from the first round: their words did not change,
+  they are now constants in Rust.
+- Found on the way and fixed: a second `eznote` launch opened nothing in
+  the `plain` and `client` title-bar modes (GTK asked off the main
+  thread); the gate now builds the editor's `dist` itself.

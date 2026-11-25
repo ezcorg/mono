@@ -338,7 +338,8 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
 
     return {
         label: link.label,
-        detail: `Notes in ${root} there${options.terminals === false ? '' : '; a terminal starts in its home folder'}${link.proved?.() ? `; the daemon is ${link.proved()}` : ''}`,
+        // (Which daemon, when the link proved it: a page's pin.)
+        detail: `Notes in ${root} there${link.proved?.() ? ` (the daemon ${link.proved()})` : ''}${options.terminals === false ? '' : '; a terminal starts in its home folder'}`,
         fs,
         terminal: options.terminals === false ? undefined : terminal,
         inference,

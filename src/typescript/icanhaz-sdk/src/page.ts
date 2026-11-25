@@ -207,7 +207,7 @@ export function pageLink(options: PageLinkOptions = {}): DaemonLink {
                 // A page the tray has not met is told which daemon it
                 // would be approving the page at (its claim, unproved).
                 const claimed = reply.val.tag === 'not-authorized' && options.pin ? await claimedIdentity(transport) : null
-                throw claimed ? new HostError(refusal.outcome, `${refusal.message}. The daemon answering there says it is ${shortIdentity(claimed)}`) : refusal
+                throw claimed ? new HostError(refusal.outcome, `${refusal.message} (the daemon answering there says it is ${shortIdentity(claimed)})`) : refusal
             }
             // The first grant on a connection is what the answerer proves
             // itself with: nothing is mounted, read or written before.
