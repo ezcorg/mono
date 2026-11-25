@@ -34,6 +34,9 @@ const ONLY = opt('--only', '')
 const DESIGN = opt('--design', '')
 
 export const HEIGHT = 900
+/** The moment every page believes it is (the vault's comments are four
+ *  days before it). */
+export const NOW = '2026-11-24T10:00:00Z'
 export const CONDITIONS = ['lines', 'none']
     .flatMap((design) => ['light', 'dark'].flatMap((theme) => [1400, 700].map((width) => ({ design, theme, width, tag: `${design}-${theme}${width < 1000 ? '-narrow' : ''}` }))))
     .filter((c) => (!DESIGN || c.design === DESIGN) && (!ONLY || ONLY.split(',').some((o) => `${c.tag}${c.width < 1000 ? '' : '-wide'}`.includes(o))))
@@ -48,6 +51,7 @@ export const NOTE = 'Orchard notes.md'
 export const PLAN = 'Pruning plan.md'
 export const MAP = 'Orchard map.md'
 export const EMBEDS = 'Winter jobs.md'
+export const TALKS = 'Talks to watch.md'
 export const FILES = {
     [NOTE]: [
         '# Orchard notes',
@@ -103,6 +107,9 @@ export const FILES = {
     ].join('\n'),
     [MAP]: ['# Orchard map', '', 'Where each tree stands, drawn from the gate. The [[Pruning plan]] follows this order.', '', '## The upper row', '', 'Bramley, Egremont Russet, and a gap where the old pear stood.', '', '## The lower row', '', 'Discovery and the two youngest.', ''].join('\n'),
     [EMBEDS]: ['# Winter jobs', '', 'The plan as it stands, kept in its own note:', '', '![[Pruning plan]]', '', 'Everything else waits for the thaw.', ''].join('\n'),
+    // A provider's player as its card (not loaded: the card is drawn from
+    // the address alone, nothing is fetched).
+    [TALKS]: ['# Talks to watch', '', 'On formative pruning, for the two youngest:', '', '![](https://www.youtube.com/watch?v=aqz-KE-bpKQ)', '', 'Marek has the notes from it.', ''].join('\n'),
     // A thread on the first paragraph: a comment and a reply (the demo's
     // reader is `theo`).
     'comments/Orchard notes/marek 2026-11-20 09.15.md': '![[Orchard notes#:~:text=wants%20its%20water%20shoots%20out]]\n\nI can take these out on Saturday if the ladder is back.\n',
@@ -131,6 +138,20 @@ export async function settle(page, ms = 300) {
     await page.waitForTimeout(ms)
 }
 
+/** Wait until the box of `selector` (its first match) has stopped
+ *  changing: a list that fills as its data arrives is shot full. */
+export async function still(page, selector, ms = 150, times = 5) {
+    let last = ''
+    let same = 0
+    for (let i = 0; i < 60 && same < times; i++) {
+        const box = await page.locator(selector).first().boundingBox().catch(() => null)
+        const now = box ? `${box.x},${box.y},${box.width},${box.height}` : ''
+        same = now && now === last ? same + 1 : 0
+        last = now
+        await page.waitForTimeout(ms)
+    }
+}
+
 export const launch = () => chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {})
 
 /**
@@ -146,6 +167,10 @@ export async function open(browser, condition, { note = NOTE, query = '?tabs&nop
     await context.addInitScript(() => localStorage.setItem('ezco-demo-cleared', '1'))
     const page = await context.newPage()
     page.on('pageerror', (e) => console.error('page error:', e.message))
+    // One moment for every run (timers still run): a comment's "4d" and a
+    // version's time of day are then the same pixels tomorrow, and two
+    // runs of a scene can be compared (B-same.mjs).
+    await page.clock.setFixedTime(new Date(NOW))
     await page.goto(`${BASE}${query}`, { waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => !!window.editor && !!document.querySelector('.ezco-mde-body'), null, { timeout: 120_000 })
     await page.addStyleTag({ content: AS_EZNOTE })

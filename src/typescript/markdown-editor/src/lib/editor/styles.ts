@@ -95,6 +95,9 @@ const linesDesign: Record<string, string> = {
     // What marks the raised part of a control (the chosen segment's
     // pill): a hairline ring here, a soft shadow in `none`.
     '--ezco-mde-elevation-control': `0 0 0 1px ${HAIRLINE}`,
+    // What sets an embedded note into the page: a soft inner shadow
+    // under its hairline; a tint needs none.
+    '--ezco-mde-elevation-inset': 'inset 0 1px 3px color-mix(in srgb, var(--ezco-mde-fg) 9%, transparent)',
 }
 
 /**
@@ -162,6 +165,7 @@ const noneDesign: Record<string, string> = {
     // A card is a tint on the note, not a sheet over it: no shadow.
     '--ezco-mde-elevation-card': 'none',
     '--ezco-mde-elevation-control': '0 1px 2px rgba(0, 0, 0, 0.16), 0 0 1px rgba(0, 0, 0, 0.12)',
+    '--ezco-mde-elevation-inset': 'none',
 }
 
 const darkModeStyles: Record<string, string> = {
@@ -4841,7 +4845,7 @@ export const styleModule: StyleModule = new StyleModule({
         'border-radius': '8px',
         border: '1px solid var(--ezco-mde-line-frame)',
         background: 'var(--ezco-mde-surface-inset)',
-        'box-shadow': 'inset 0 1px 3px color-mix(in srgb, var(--ezco-mde-fg) 9%, transparent)',
+        'box-shadow': 'var(--ezco-mde-elevation-inset)',
         // A quote of another document, set smaller than the note around it.
         '--ezco-mde-text-base': '15px',
     },

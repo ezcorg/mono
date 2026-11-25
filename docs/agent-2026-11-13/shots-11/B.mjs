@@ -23,7 +23,7 @@
 import path from 'node:path'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { CONDITIONS, EMBEDS, NOTE, MAP, PLAN, boxAround, flag, launch, open, opt, rectOfWords, rest, select, settle, show, wanted } from './B-lib.mjs'
+import { CONDITIONS, EMBEDS, NOTE, MAP, PLAN, TALKS, boxAround, flag, launch, open, opt, rectOfWords, rest, select, settle, show, still, wanted } from './B-lib.mjs'
 
 const BODY = '.ezco-mde-pane-body:not([hidden]) .ezco-mde-body'
 const mod = 'Control'
@@ -197,6 +197,7 @@ export const SCENES = [
             await newLine(page)
             await page.keyboard.type('/')
             await page.locator('.ezco-mde-slash-menu').waitFor({ timeout: 5000 })
+            await still(page, '.ezco-mde-slash-menu')
             await settle(page, 300)
             await shoot('', await boxAround(page, ['.ezco-mde-slash-menu'], { l: 80, t: 80, r: 80, b: 24 }))
         },
@@ -208,6 +209,7 @@ export const SCENES = [
             await newLine(page)
             await page.keyboard.type('See [[Or')
             await page.locator('.ezco-mde-wikilink-menu').waitFor({ timeout: 5000 })
+            await still(page, '.ezco-mde-wikilink-menu')
             await settle(page, 300)
             await shoot('', await boxAround(page, ['.ezco-mde-wikilink-menu'], { l: 120, t: 80, r: 80, b: 24 }))
         },
@@ -219,6 +221,7 @@ export const SCENES = [
             await newLine(page)
             await page.keyboard.type('Ripe :app')
             await page.locator('.ezco-mde-emoji-menu').waitFor({ timeout: 15_000 })
+            await still(page, '.ezco-mde-emoji-menu')
             await settle(page, 400)
             await shoot('', await boxAround(page, ['.ezco-mde-emoji-menu'], { l: 120, t: 80, r: 80, b: 24 }))
         },
@@ -231,8 +234,8 @@ export const SCENES = [
             await page.mouse.click((r.left + r.right) / 2, (r.top + r.bottom) / 2)
             await page.keyboard.press(`${mod}+k`)
             await page.locator('.ezco-mde-link-popover').waitFor({ timeout: 5000 })
-            await page.waitForFunction(() => document.activeElement?.matches('.ezco-mde-link-popover-input'), null, { timeout: 5000 })
-            await settle(page, 600)
+            await still(page, '.ezco-mde-link-popover')
+            await settle(page, 500)
             await shoot('', await boxAround(page, ['.ezco-mde-link-popover'], { l: 160, t: 80, r: 160, b: 40 }))
         },
     },
@@ -314,6 +317,16 @@ export const SCENES = [
             await bring(page, `${BODY} .ezco-mde-embed--note`)
             await rest(page)
             await shoot('', await boxAround(page, [`${BODY} .ezco-mde-embed--note`], { l: 72, t: 60, r: 24, b: 40 }))
+        },
+    },
+    {
+        name: 'player',
+        what: 'A provider’s player as its card, before it is loaded',
+        note: TALKS,
+        async run(page, c, shoot) {
+            await page.locator(`${BODY} .ezco-mde-player-card`).first().waitFor({ timeout: 8000 })
+            await rest(page)
+            await shoot('', await boxAround(page, [`${BODY} .ezco-mde-player-card`], { l: 72, t: 60, r: 24, b: 60 }))
         },
     },
     {
