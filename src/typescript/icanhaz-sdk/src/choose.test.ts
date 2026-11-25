@@ -158,8 +158,21 @@ describe('Choosing the one host', () => {
         expect(own.made.count).toBe(0)
         expect(store.last()).toBe('icanhaz')
         expect(store.root()).toBe('/home/ada/Documents')
-        // The wait showed what to check and the way out, before any answer.
-        expect(waited[0]).toBe('Waiting for icanhaz on this computer | Its tray is asking about notes-app: answer it there. Its key is ab12-cd34. | Use this computer directly')
+        // It answered at once: the window only ever said it was looking,
+        // with the way out; never that a tray was asking.
+        expect(waited).toEqual(['Looking for icanhaz on this computer | It was found: asking it for these notes. | Use this computer directly'])
+    })
+
+    it('says the tray may be asking only once the daemon has kept it waiting', async () => {
+        const fake = daemon()
+        const connect = fake.link.connect.bind(fake.link)
+        // A person at the tray takes their time.
+        fake.link.connect = async () => (await new Promise((resolve) => setTimeout(resolve, 60)), connect())
+        const { options, waited } = setup('auto', fake, { askingAfterMs: 10 })
+        await chooseHost(options)
+        expect(waited).toHaveLength(2)
+        expect(waited[0]).toContain('Looking for icanhaz on this computer')
+        expect(waited[1]).toBe('Waiting for icanhaz on this computer | It has not answered yet: if its tray is asking about notes-app, answer it there. Its key is ab12-cd34. | Use this computer directly')
     })
 
     it('the root is asked for once: a later start looks nowhere', async () => {

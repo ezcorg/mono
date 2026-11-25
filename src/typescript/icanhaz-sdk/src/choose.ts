@@ -56,6 +56,9 @@ export interface ChooseOptions {
     /** Shown while the daemon's person is deciding: what is waited for,
      *  what to check there, and the way out, from its first frame. */
     waiting?: (title: string, detail: string, actions: HostAction[]) => void
+    /** How long the daemon may keep the start waiting before the window
+     *  says its tray may be asking (1.5 s; a test's is shorter). */
+    askingAfterMs?: number
     /** Ask a question over the window, with its answers as buttons (the
      *  SDK's own overlay unless given; a test gives a recorder). */
     ask?: (title: string, detail: string, actions: HostAction[]) => void
@@ -210,11 +213,20 @@ export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
         return onPlatform('no-daemon', detail, probeMs)
     }
 
+    let asking: ReturnType<typeof setTimeout> | undefined
     try {
         // The way out stands beside the wait from its first frame: a
-        // person who is not at the tray is never held.
+        // person who is not at the tray is never held. The words are true
+        // at each moment: the window is looking, until the daemon has kept
+        // it waiting long enough that a person is likely being asked (a
+        // session that is known proves itself in moments; registering, or
+        // a grant not yet held, waits on the tray).
+        options.waiting?.(`Looking for ${daemon.label}`, 'It was found: asking it for these notes.', [usePlatform])
         const proof = await daemon.proof?.().catch(() => undefined)
-        options.waiting?.(`Waiting for ${daemon.label}`, `Its tray is asking about ${daemon.asker}: answer it there${proof ? `. ${proof}` : ''}.`, [usePlatform])
+        asking = setTimeout(
+            () => options.waiting?.(`Waiting for ${daemon.label}`, `It has not answered yet: if its tray is asking about ${daemon.asker}, answer it there${proof ? `. ${proof}` : ''}.`, [usePlatform]),
+            options.askingAfterMs ?? 1500,
+        )
         const transport = await daemon.connect()
         const functions = (options.functions ?? overTransport)(transport)
         const host = await daemonHost(daemon, functions, {
@@ -229,9 +241,11 @@ export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
             refused: (detail) => choice.setRefused(detail),
             actions: () => [again('Choose the host again'), usePlatform, ...(chosen === 'icanhaz' && useAuto ? [useAuto] : [])],
         })
+        clearTimeout(asking)
         choice.setLast('icanhaz')
         return { host, on: 'icanhaz', why: 'chosen', detail: host.detail ?? '', actions: [], probeMs }
     } catch (error) {
+        clearTimeout(asking)
         const failure = error instanceof HostError ? error : asHostError(error, 'the files', daemon.asker)
         if (failure.outcome === 'refused') {
             // A question nobody answered is not an answer: shown, with
