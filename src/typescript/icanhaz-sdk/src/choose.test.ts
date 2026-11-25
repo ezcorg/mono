@@ -243,6 +243,31 @@ describe('Choosing the one host', () => {
         expect(labels(chosen.host!.actions!())).toContain('Look for icanhaz again')
     })
 
+    it('a daemon remembered as rooted elsewhere is asked again: started above the notes, it is found with nothing pressed', async () => {
+        // (Final pass 1.) The first start meets a daemon rooted elsewhere
+        // and passes it over; its person starts it again with its root
+        // above the notes; the next start must not answer from memory.
+        const fake = daemon({ root: '/tmp/icanhaz-demo-root' })
+        const { options, store, own } = setup('auto', fake)
+        expect(await chooseHost(options)).toMatchObject({ on: 'platform', why: 'lacking' })
+        expect(store.root()).toBe('/tmp/icanhaz-demo-root')
+
+        fake.root = '/home/ada/Documents'
+        fake.asked.length = 0
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ on: 'icanhaz', why: 'chosen' })
+        expect(fake.asked).toEqual(['look', 'files'])
+        expect(store.root()).toBe('/home/ada/Documents')
+        expect(own.made.count).toBe(1)
+        // And a daemon still rooted elsewhere is asked again each start,
+        // and still passed over.
+        fake.root = '/tmp/icanhaz-demo-root'
+        store.setRoot('/tmp/icanhaz-demo-root')
+        fake.asked.length = 0
+        expect(await chooseHost(options)).toMatchObject({ on: 'platform', why: 'lacking' })
+        expect(fake.asked).toEqual(['look'])
+    })
+
     it('a root that moved since it was remembered is found before a note is read', async () => {
         const fake = daemon({ root: '/srv/elsewhere' })
         const { options, store } = setup('auto', fake)

@@ -42,6 +42,9 @@ export interface DaemonOptions {
     hosts?: string[]
     /** Start the daemon again in a directory an earlier one used. */
     dir?: string
+    /** Its root, when not `root` under its directory (a daemon started
+     *  again over another folder). */
+    root?: string
     /** Its WebSocket's port (an earlier daemon's, to stand where it
      *  stood); a free one otherwise. */
     port?: number
@@ -57,7 +60,7 @@ function environment(extra: Record<string, string>): NodeJS.ProcessEnv {
 
 export async function startDaemon(options: DaemonOptions): Promise<TestDaemon> {
     const dir = options.dir ?? mkdtempSync(join(tmpdir(), 'ic-sdk-'))
-    const root = join(dir, 'root')
+    const root = options.root ?? join(dir, 'root')
     mkdirSync(root, { recursive: true })
     const hosts = join(dir, 'hosts.json')
     if (options.hosts) writeFileSync(hosts, JSON.stringify(options.hosts))

@@ -229,6 +229,13 @@ terminal and once for the model, each the first time one is used. They
 last until revoked, and are listed, narrowed and revoked in the tray
 under `eznote`, `editor` (or `icanhaz grants list`).
 
+A daemon rooted elsewhere is asked again at every start of eznote, so
+starting it again with its root at or above the notes is enough: the
+next eznote window is on it, with nothing pressed. Until then eznote
+keeps the read-only glance at that daemon's root (to ask without a new
+question at the tray); it is given back once the daemon serves the
+notes.
+
 What the tray refuses is not worked around. Refused at start, the
 window has no host: it says who refused and offers "Ask again" and "Use
 this computer directly"; it shows the same after a restart, until one is

@@ -97,8 +97,11 @@ notes.
   prompts when the daemon serves the notes, two when it is passed
   over**; none at later starts (the application's grants are held; the
   root is remembered and checked again against what the files' grant is
-  rooted at, before a note is read). A root that moved is found by that
-  check, or by "Look for icanhaz again" on the host line.
+  rooted at, before a note is read). What is remembered is trusted
+  only while it holds the notes' folder: a root that moved under a
+  window on the daemon is found by that check; a remembered root that
+  **lacks** the notes is not an answer at all, and the daemon is asked
+  again at every start (below, "eznote: its Rust side").
 - **The host last used is recorded.** Under `auto`, a start that lands
   on the platform after one on the daemon says so on the host line
   ("icanhaz was not found at this start; this window is on this computer
@@ -440,6 +443,21 @@ So the Rust side (`src-tauri/src/icanhaz.rs`, an inlined plugin beside
   tokens: an application's grants do not lapse and are found again at
   the next start, so the tray asks once. Tokens are bearer: they are
   never logged or stored.
+- **A remembered root is trusted only while it serves the notes**
+  (final pass 1). The first cut read `icanhaz/daemon.root` and stopped
+  there: eznote that had once met a daemon rooted elsewhere answered
+  "lacking" from memory for good, and a daemon started again with its
+  root above the notes (what the host's line tells its person to do)
+  was never asked. Now a remembered root that holds the notes' folder
+  is used, and confirmed by the files' own check; one that does not is
+  no answer, and the daemon is asked where it is rooted **now**, at
+  every start, until it serves them. What that costs: while the daemon
+  lacks the notes, eznote keeps the read-only glance at its root (one
+  grant, to read, held on the Rust side and never handed to the page;
+  listed and revocable in the tray under `eznote`), so asking again is
+  a few local calls and no question at the tray. Revoked, the next
+  start asks its person once more. Once the daemon serves the notes
+  the glance is given back, and the notes' folder is all that is held.
 - **The page says little** (HF7). `files(tree, fresh)` is the notes'
   grant: the folder and read-only-ness are the window's launch's, the
   daemon's root is looked at and remembered on the Rust side
@@ -893,6 +911,12 @@ daemon under a browser.
 **The second fix round (host review 24's HF7, HF10, HF11), and what is
 still open after it.**
 
+- **Final pass 1**: a daemon remembered as rooted elsewhere was never
+  asked again (above, "A remembered root is trusted only while it
+  serves the notes"). Fixed, with the pass's two steps as a test in
+  Rust and on the page's side; the SDK's generic path had the same
+  memory and has the same rule (there a new look each start, since a
+  link without a trusted side keeps no glance).
 - **HF7**: done (see "Who enforces it" and the security statement, which
   says what a note's script can still do). Left: the stored choice is
   the page's, and Tauri's fs scope stays with a window on the daemon.

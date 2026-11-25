@@ -700,20 +700,55 @@ impl Link {
 
         // Where the daemon keeps its files. It says so only through a
         // files' grant, so learning it costs one question, once.
+        //
+        // What is remembered is trusted only while it serves the notes
+        // (and is then confirmed by the files' own check below). A
+        // remembered root that does not hold the notes' folder says
+        // nothing about the daemon running now: a person told "start it
+        // with its root above that folder" does so, and the daemon is
+        // asked again at every start until it serves them (final pass 1:
+        // it was never asked again, and the window stayed on "lacking").
         let memory = self.keys.join(ROOT_FILE);
         let remembered = (!fresh)
             .then(|| std::fs::read_to_string(&memory).ok())
             .flatten()
-            .filter(|root| !root.is_empty());
+            .filter(|root| !root.is_empty())
+            .filter(|root| within(Path::new(root), vault).is_some());
         let served = match remembered {
             Some(root) => root,
             None => {
-                let look = self.grant_on(client, "look", LOOK_REASON, None).await?;
-                let root = self.root_of(client, &look).await;
-                let _ = self.release_on(client, &look).await;
-                let root = root?;
+                // Through the glance eznote still holds, if it does (no
+                // question at the tray), else a new one.
+                let held = self.held_look(client).await?;
+                let (look, root) = match held {
+                    Some(look) => match self.root_of(client, &look).await {
+                        Ok(root) => (look, root),
+                        // The held one is no good any more: ask anew.
+                        Err(_) => {
+                            let look = self.grant_on(client, "look", LOOK_REASON, None).await?;
+                            let root = self.root_of(client, &look).await;
+                            (look, root?)
+                        }
+                    },
+                    None => {
+                        let look = self.grant_on(client, "look", LOOK_REASON, None).await?;
+                        let root = self.root_of(client, &look).await;
+                        if root.is_err() {
+                            let _ = self.release_on(client, &look).await;
+                        }
+                        (look, root?)
+                    }
+                };
                 // (The directory is there: the key was written to it.)
                 let _ = std::fs::write(&memory, &root);
+                // A daemon that serves the notes: the glance has done its
+                // work and is given back. One that does not: it is kept
+                // (read-only, on this side only, never the page's), so
+                // the next start can ask the daemon where it is rooted
+                // now without asking its person again.
+                if within(Path::new(&root), vault).is_some() {
+                    let _ = self.release_on(client, &look).await;
+                }
                 root
             }
         };
@@ -751,6 +786,31 @@ impl Link {
             root,
             served,
         })
+    }
+
+    /// The read-only glance at the daemon's root eznote still holds, if
+    /// any: a files' grant over `/` with the right to read and no other
+    /// (the daemon's whole tree to write is another grant, a person's
+    /// explicit choice, and is not taken for a glance).
+    async fn held_look(&self, client: &Client) -> Result<Option<String>, Failure> {
+        let held = Client::call(
+            icanhaz_client::CONTROL_DEADLINE,
+            applications::held(client, ()),
+        )
+        .await
+        .map_err(|err| Failure::away(format!("{err}")))?
+        .map_err(|denied| denied_failure("look", &denied))?;
+        Ok(held
+            .grants
+            .into_iter()
+            .find(|grant| {
+                grant.subject.as_deref() == Some(SUBJECT)
+                    && matches!(&grant.kind, CapabilityKind::Filesystem(files)
+                    if files.roots.first().is_some_and(|root| {
+                        root.path.trim_matches('/').is_empty() && root.rights == FsRights::READ
+                    }))
+            })
+            .map(|grant| grant.token))
     }
 
     /// The directory a files' grant is rooted at, as the daemon says it

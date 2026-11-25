@@ -140,7 +140,15 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
         // a read-only glance at its root, given back at once. A daemon
         // says its root only through a files' grant, so this costs one
         // prompt, once.
+        //
+        // What is remembered is trusted only while it serves the notes
+        // (the files' own check below then confirms it). A remembered
+        // root that does not hold the folder says nothing about the
+        // daemon running now: it may have been started again with its
+        // root above the notes, as the host's line told its person to.
+        // So it is looked at again, at every start, until it serves them.
         let root = options.rootMemory?.get() ?? null
+        if (root !== null && (await link.within(root, folder)) === null) root = null
         if (root === null) {
             const look = await grant('look')
             forget('look')

@@ -50,7 +50,6 @@ impl Daemon {
     /// [`Daemon::start`], with more of the daemon's environment.
     async fn start_with(home: &Path, consent: &str, more: &[(&str, &str)]) -> Daemon {
         let mut child = tokio::process::Command::new(icanhazd())
-            .envs(more.iter().copied())
             .env_remove("ICANHAZ_ANTHROPIC_API_KEY")
             .env_remove("ICANHAZ_DATA_DIR")
             // The home is the directory of the store (`icanhaz_client::home`).
@@ -65,6 +64,8 @@ impl Daemon {
             .env("ICANHAZ_IROH", "0")
             .env("ICANHAZ_ECHO", "1")
             .env("ICANHAZ_CONSENT", consent)
+            // (Last: a test may root its daemon elsewhere.)
+            .envs(more.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true)
@@ -881,5 +882,99 @@ async fn a_stream_is_written_and_closed_only_by_the_window_that_opened_it() {
     assert!(streams.get(id, "main").is_some());
     streams.remove(id, "main");
     assert!(streams.get(id, "main").is_none());
+    daemon.stop().await;
+}
+
+// ==============================================================================
+// A daemon started again with its root above the notes (final pass 1)
+// ==============================================================================
+
+#[tokio::test]
+async fn a_daemon_started_again_above_the_notes_is_found_at_the_next_start() {
+    // The maintainer's own path: a tray started with no root serves
+    // another tree; eznote says "start it with its root at or above that
+    // folder"; he does; eznote is started again.
+    let home = temp();
+    let notes = home.path().join("root/notes");
+    let elsewhere = home.path().join("elsewhere");
+    std::fs::create_dir_all(&notes).expect("the notes folder");
+    std::fs::create_dir_all(&elsewhere).expect("another folder");
+    let notes = std::fs::canonicalize(notes).expect("the folder is there");
+    let elsewhere = std::fs::canonicalize(elsewhere).expect("the folder is there");
+
+    // Step 1: the daemon rooted elsewhere lacks the notes.
+    let rooted_elsewhere = [("ICANHAZ_ROOT", elsewhere.to_str().expect("utf-8"))];
+    let daemon = Daemon::start_with(home.path(), "auto", &rooted_elsewhere).await;
+    let link = daemon.link("keys");
+    link.connect().await.expect("a session");
+    let lacking = link
+        .files(&notes, false, false, false)
+        .await
+        .expect_err("not served");
+    assert_eq!(lacking.outcome, "lacking");
+    assert_eq!(lacking.served.as_deref(), elsewhere.to_str());
+    // What that cost: the read-only glance is kept (to ask again at the
+    // next start without a question at the tray), and nothing else.
+    {
+        let (client, _) = link.client().await.expect("bound");
+        let held = Client::call(
+            icanhaz_client::CONTROL_DEADLINE,
+            applications::held(&client, ()),
+        )
+        .await
+        .expect("answered")
+        .expect("held");
+        assert_eq!(held.grants.len(), 1, "the glance alone");
+        match &held.grants[0].kind {
+            CapabilityKind::Filesystem(files) => {
+                assert_eq!(files.roots[0].rights, FsRights::READ, "to read, no more");
+            }
+            other => panic!("a files' grant: {other:?}"),
+        }
+        // Asked again while it still lacks them: the same glance, no new
+        // one (under a tray, no new question).
+        let again = link
+            .files(&notes, false, false, false)
+            .await
+            .expect_err("still not served");
+        assert_eq!(again.outcome, "lacking");
+        let held = Client::call(
+            icanhaz_client::CONTROL_DEADLINE,
+            applications::held(&client, ()),
+        )
+        .await
+        .expect("answered")
+        .expect("held");
+        assert_eq!(held.grants.len(), 1, "no second glance");
+    }
+    daemon.stop().await;
+
+    // Step 2: the same daemon (its home, eznote's key and what eznote
+    // remembered) started again with its root above the notes; eznote
+    // started again, nothing pressed.
+    let daemon = Daemon::start(home.path(), "auto").await;
+    let link = daemon.link("keys");
+    link.connect().await.expect("the same application");
+    let given = link
+        .files(&notes, false, false, false)
+        .await
+        .expect("the notes, now that the daemon serves them");
+    assert_eq!(Path::new(&given.root), notes);
+    assert_eq!(
+        Path::new(&given.served),
+        notes.parent().expect("the daemon's root")
+    );
+    // The glance kept while the daemon lacked the notes is given back:
+    // what eznote holds is the notes' folder and nothing of the tree.
+    let (client, _) = link.client().await.expect("bound");
+    let held = Client::call(
+        icanhaz_client::CONTROL_DEADLINE,
+        applications::held(&client, ()),
+    )
+    .await
+    .expect("answered")
+    .expect("held");
+    assert_eq!(held.grants.len(), 1, "the notes' grant alone");
+    assert_eq!(held.grants[0].token, given.token);
     daemon.stop().await;
 }

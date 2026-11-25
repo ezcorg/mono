@@ -139,7 +139,7 @@ describe('eznote under `auto`, on its own path', () => {
         }
     })
 
-    it('a daemon rooted elsewhere is passed over: this computer, said, and nothing of the daemon’s tree held', async () => {
+    it('a daemon rooted elsewhere is passed over: this computer, said, and only a read-only glance at its root kept', async () => {
         const { d, notes, eznote } = await setup('auto', false)
         const own = platform()
         const chosen = await choose(eznote, notes, own)
@@ -147,7 +147,41 @@ describe('eznote under `auto`, on its own path', () => {
         expect(chosen.detail).toBe(`icanhaz on this computer serves ${d.root}, not your notes in ${notes}: start it with its root at or above that folder`)
         expect(eznote.asked).toEqual(['files'])
         expect(own.used.made).toBe(1)
-        expect(holds(d.icanhaz('grants', 'list'), 'filesystem')).toBe(0)
+        // The glance is kept while the daemon lacks the notes, so the
+        // next start can ask where it is rooted now without a question
+        // at the tray: one grant, held on eznote's Rust side (the page
+        // is never handed it; that it only reads is the Rust test's).
+        expect(holds(d.icanhaz('grants', 'list'), 'filesystem')).toBe(1)
+    })
+
+    it('that daemon started again with its root above the notes is found at the next start, nothing pressed', async () => {
+        // (Final pass 1, the maintainer's own path.) The same daemon
+        // home, the same key, what eznote remembered: only the root moved.
+        const first = await startDaemon({ consent: 'auto' })
+        daemon = first
+        const elsewhere = first.root
+        const notes = join(first.dir, 'Documents', 'eznote')
+        mkdirSync(notes, { recursive: true })
+        writeFileSync(join(notes, 'trip.md'), '# Trip\n')
+        const keys = join(first.dir, 'eznote-keys')
+        relay = startRelay(first.dir, keys, { vault: notes })
+        const choice = memoryChoice('auto')
+        expect(await choose(relay, notes, platform(), choice)).toMatchObject({ on: 'platform', why: 'lacking' })
+        expect(choice.root()).toBe(elsewhere)
+        relay.stop()
+        await first.kill()
+
+        daemon = await startDaemon({ consent: 'auto', dir: first.dir, root: join(first.dir, 'Documents') })
+        relay = startRelay(first.dir, keys, { vault: notes })
+        const own = platform()
+        const chosen = await choose(relay, notes, own, choice)
+        expect(chosen).toMatchObject({ on: 'icanhaz', why: 'chosen' })
+        expect(await chosen.host!.fs.readFile('/trip.md')).toBe('# Trip\n')
+        expect(own.used.made).toBe(0)
+        // The glance is given back now: the notes' folder alone is held.
+        expect(holds(daemon.icanhaz('grants', 'list'), 'filesystem')).toBe(1)
+        await chosen.host!.fs.writeFile('/saved.md', 'through the daemon\n')
+        expect(readFileSync(join(notes, 'saved.md'), 'utf8')).toBe('through the daemon\n')
     })
 
     it('a window that only reads asks for no more than reading', async () => {
