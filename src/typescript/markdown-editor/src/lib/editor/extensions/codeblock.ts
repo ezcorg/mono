@@ -12,7 +12,7 @@ import { codeTabsAt, keepApartFromCodeAbove, refreshCodeTabs } from './code-tabs
 import { innerDrawings, NAMED_HERE } from './code-inner';
 import { clearTerminalHistory, CLEAR_HISTORY_ICON, isTerminal, mountTerminal, TERMINAL_ICON, TERMINAL_LANGUAGE, type MountedTerminal, type TerminalHost } from './terminal';
 import { showToolbarStatus } from './toolbar';
-import { noteMovedTo, HISTORY_ORPHAN_GRACE, isHistoryPath, removeHistories, terminalHistory } from './terminal-history';
+import { type TerminalHistoryTiming, noteMovedTo, HISTORY_ORPHAN_GRACE, isHistoryPath, removeHistories, terminalHistory } from './terminal-history';
 import { settingsOf } from '../settings';
 import { cleanDoodle, DOODLE_LANGUAGE, isDoodle, mountDoodle, type MountedDoodle } from './doodle';
 import { basename, dirname, fileOperations, joinPath, pathTaken, FileType, type FileOperations, type FileSearch, type FileStat, type VfsInterface } from '@joinezco/storage'
@@ -355,6 +355,8 @@ export interface ExtendedCodeblockOptions {
     /** Opens the shells of ```` ```terminal ```` fences (terminal.ts).
      *  Without it, they say how to link one (terminal.ts, `noShell`). */
     terminal?: TerminalHost;
+    /** The terminal history's windows (terminal-history.ts). */
+    terminalHistory?: TerminalHistoryTiming;
 }
 
 /** markdown-it draws a fence's first info word alone (its class): a
@@ -541,7 +543,7 @@ function noteDecorations(editor: Editor, type: NodeType) {
  * a record another note wrote is never this note's to delete
  * (`removeHistories`).
  */
-function terminalRecordKeeper(editor: Editor, type: NodeType) {
+function terminalRecordKeeper(editor: Editor, type: NodeType, grace = HISTORY_ORPHAN_GRACE) {
     const named = (doc: PMNode) => {
         const found = new Set<string>();
         doc.descendants((node) => {
@@ -595,7 +597,7 @@ function terminalRecordKeeper(editor: Editor, type: NodeType) {
                     for (const path of seen) {
                         if (now.has(path) || leaving.has(path)) continue;
                         const of = note;
-                        leaving.set(path, setTimeout(() => drop(path, of), HISTORY_ORPHAN_GRACE));
+                        leaving.set(path, setTimeout(() => drop(path, of), grace));
                     }
                 },
                 destroy() {
@@ -912,7 +914,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             // fence carries the note's path.
             emptyPastedSelfFences(this.editor, this.type),
             noteDecorations(this.editor, this.type),
-            terminalRecordKeeper(this.editor, this.type),
+            terminalRecordKeeper(this.editor, this.type, this.options.terminalHistory?.orphanGrace),
             new Plugin({
                 // A capturing listener on the editable, ahead of
                 // ProseMirror's own: the press is taken before the
@@ -1631,6 +1633,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 say: (text) => {
                     if (!editor.isDestroyed) showToolbarStatus(editor, text);
                 },
+                timing: this.options.terminalHistory,
             });
             if (terminalBlock) {
                 dom.setAttribute('data-terminal', '');
@@ -2077,6 +2080,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                         readOnly: editor.options.editable === false,
                         cwd: note ? dirname(note) || '/' : undefined,
                         history: terminalRecord,
+                        timing: this.options.terminalHistory,
                         // The box took its height after the note was laid
                         // out (its record is read from a file first): an
                         // empty transaction, so every plugin view that

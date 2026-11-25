@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect } from 'vitest'
 import { commands, userEvent } from '@vitest/browser/context'
-import { isHidden, memoryVfs, type FileOperations, type VfsInterface } from '@joinezco/storage'
+import { FileType, isHidden, memoryVfs, type FileOperations, type VfsInterface } from '@joinezco/storage'
 import { shareClosure } from '@joinezco/vault'
 import type { TerminalHandle, TerminalHost, TerminalState } from './terminal'
 import { clearTerminalHistory, TERMINAL_ROWS } from './terminal'
@@ -1189,6 +1189,92 @@ describe('Terminal history, after the critique', () => {
         a.editor.destroy()
         await new Promise((r) => setTimeout(r, 400))
         expect(read.filter((p) => p === path)).toEqual([])
+    })
+
+    it('writes a record beside itself and moves it into place, keeps the old one when a write fails, says so once, backs off, and writes when it can again', async () => {
+        const inner = memoryVfs({ 'release.md': NOTE })
+        const ops: string[] = []
+        let full = false
+        const fs: VfsInterface = {
+            ...inner,
+            writeFile: async (p, data) => {
+                if (p.startsWith(`${HISTORY_DIR}/`) && p !== `${HISTORY_DIR}/.gitignore`) {
+                    ops.push(`write ${p}`)
+                    if (full) throw new Error('No space left on device')
+                }
+                return inner.writeFile(p, data)
+            },
+            rename: async (from, to) => {
+                ops.push(`rename ${from} ${to}`)
+                return inner.rename(from, to)
+            },
+            unlink: async (p) => {
+                ops.push(`unlink ${p}`)
+                return inner.unlink(p)
+            },
+        }
+        const { host, sessions } = scriptedHost()
+        const a = await open({}, host, { on: fs, path: 'release.md', terminalHistory: { pause: 100, maxWait: 300 } })
+        const path = await ran(a, sessions, 'first\r\n$ ')
+        // Never written in place: beside itself, then moved over the old one in one step.
+        expect(ops.filter((op) => op === `write ${path}`)).toEqual([])
+        expect(ops).toContain(`write ${path}.tmp`)
+        expect(ops).toContain(`rename ${path}.tmp ${path}`)
+        const good = await fs.readFile(path)
+
+        // The disk fills. The record that was good stays as it was.
+        full = true
+        ops.length = 0
+        sessions[0].print('while the disk is full\r\n$ ')
+        await waitFor(() => (a.editor.storage as any).testing.state().toolbar?.status === 'The terminal’s history could not be written: No space left on device', 5000)
+        await new Promise((r) => setTimeout(r, 1500))
+        expect(await fs.readFile(path)).toBe(good)
+        // Tried again, each time after longer: not every tick (fifteen of them in that time).
+        const tries = ops.filter((op) => op.startsWith('write ')).length
+        expect(tries).toBeGreaterThan(0)
+        expect(tries).toBeLessThanOrEqual(4)
+
+        // Room again: written without anything more being printed.
+        full = false
+        await waitFor(async () => parseRecord(await fs.readFile(path))!.body.includes('while the disk is full'), 8000)
+        await waitFor(() => !terminals(a.editor)[0].unsaved, 3000)
+    })
+
+    it('writes nothing through a link: a leftover beside the record is removed first, and a records\' folder that is a link is refused and said', async () => {
+        const inner = memoryVfs({ 'release.md': NOTE, 'plan.md': '# Plan\n' })
+        const ops: string[] = []
+        let linkedFolder = false
+        const fs: VfsInterface = {
+            ...inner,
+            stat: async (p) => (linkedFolder && p === HISTORY_DIR ? { type: FileType.SymbolicLink, size: 0 } : inner.stat(p)),
+            writeFile: async (p, data) => {
+                ops.push(`write ${p}`)
+                return inner.writeFile(p, data)
+            },
+            unlink: async (p) => {
+                ops.push(`unlink ${p}`)
+                return inner.unlink(p)
+            },
+        }
+        const { host, sessions } = scriptedHost()
+        const a = await open({}, host, { on: fs, path: 'release.md', terminalHistory: { pause: 100, maxWait: 300 } })
+        const path = await ran(a, sessions, 'first\r\n$ ')
+        // Something stands where the next write would be made (in a cloned vault, a link to a note).
+        await inner.writeFile(`${path}.tmp`, 'planted')
+        ops.length = 0
+        sessions[0].print('second\r\n$ ')
+        await waitFor(async () => parseRecord(await fs.readFile(path))!.body.includes('second'), 5000)
+        // Removed, then written: never written into.
+        expect(ops.indexOf(`unlink ${path}.tmp`)).toBeGreaterThanOrEqual(0)
+        expect(ops.indexOf(`unlink ${path}.tmp`)).toBeLessThan(ops.indexOf(`write ${path}.tmp`))
+        // The folder itself a link: nothing is written under it.
+        linkedFolder = true
+        ops.length = 0
+        sessions[0].print('third\r\n$ ')
+        await waitFor(() => /is a link/.test((a.editor.storage as any).testing.state().toolbar?.status ?? ''), 5000)
+        await new Promise((r) => setTimeout(r, 500))
+        expect(ops.filter((op) => op.startsWith(`write ${HISTORY_DIR}/`))).toEqual([])
+        expect(parseRecord(await fs.readFile(path))!.body).not.toContain('third')
     })
 
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {

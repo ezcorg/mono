@@ -15,7 +15,7 @@ import { ConflictNotice } from './extensions/conflict-notice';
 import { ProseAI } from './extensions/prose-ai';
 import type { FileVersions } from '@joinezco/codeblock';
 import type { TerminalHost } from './extensions/terminal';
-import { noteRenamed, removeHistoriesOf } from './extensions/terminal-history';
+import { noteRenamed, removeHistoriesOf, type TerminalHistoryTiming } from './extensions/terminal-history';
 import { styleModule } from './styles';
 import { el } from './ui/dom';
 import { ExtendedLink } from './extensions/link';
@@ -166,6 +166,10 @@ export type MarkdownSetupOptions = {
      * written. Never used by an editor that only shows (`editable: false`).
      */
     terminal?: TerminalHost;
+    /** The terminal history's windows (docs/terminal-history.md): when a
+     *  record is written and how long one outlives its block. For tests
+     *  and hosts with reasons; the defaults are the design's. */
+    terminalHistory?: TerminalHistoryTiming;
     /** Slash-command menu. Pass a custom command list, or `false` to omit it. */
     slashCommands?: SlashCommand[] | false;
     /** `:`-triggered emoji picker (dataset lazy-loaded on first use). `false` omits it. */
@@ -632,6 +636,7 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                 search: services.search,
                 files: services.files,
                 terminal: options.terminal,
+                terminalHistory: options.terminalHistory,
             })]
             : []),
         TaskList,

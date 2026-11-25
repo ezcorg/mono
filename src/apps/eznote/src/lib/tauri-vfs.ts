@@ -122,11 +122,12 @@ export function createTauriVfs(base: string): VfsInterface {
 
         async stat(path) {
             try {
-                // A record is looked at as what it is, a link as a link (the
-                // editor takes only a file for a record); anything else as
-                // what it points at, as ever.
+                // A record, and the records' folder, are looked at as what
+                // they are, a link as a link (the editor takes only a file
+                // for a record, and writes under no linked folder);
+                // anything else as what it points at, as ever.
                 const at = resolve(path)
-                const info = inHistory(at) && (await isLink(at)) ? await fsLstat(at) : await fsStat(at)
+                const info = (at === historyDir || inHistory(at)) && (await isLink(at)) ? await fsLstat(at) : await fsStat(at)
                 const type = info.isDirectory
                     ? FileType.Directory
                     : info.isSymlink

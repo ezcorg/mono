@@ -43,6 +43,19 @@ export const HISTORY_SAVE_MAX_WAIT = 5000
 /** How long a record outlives its block's removal from the note: the time
  *  an undo or a paste has to bring the block back with its history. */
 export const HISTORY_ORPHAN_GRACE = 30_000
+/**
+ * The history's windows, for a host to set (a test sets short ones, as
+ * live mode's are set): how long after output stops a record is written
+ * (`pause`), how often at least while output keeps coming and how long
+ * before a refused write is tried again (`maxWait`), and how long a
+ * record outlives its block's removal (`orphanGrace`). Milliseconds.
+ */
+export interface TerminalHistoryTiming {
+    pause?: number
+    maxWait?: number
+    orphanGrace?: number
+}
+
 /** The first row of a record whose older output was dropped. */
 export const CUT_MARK = '── earlier output was not kept ──'
 
@@ -79,6 +92,10 @@ export const HISTORY_IGNORE = `${HISTORY_DIR}/.gitignore`
  */
 export async function ensureFolder(fs: VfsInterface): Promise<void> {
     if (!(await fs.exists(HISTORY_DIR))) await fs.mkdir(HISTORY_DIR, { recursive: true })
+    // A folder that is a link leads wherever whoever made the vault
+    // pointed it (a cloned or synced vault): nothing is written under it.
+    // Where the filesystem can say; eznote's also refuses on its own side.
+    else if ((await fs.stat(HISTORY_DIR))?.type === FileType.SymbolicLink) throw new Error(`${HISTORY_DIR} is a link: terminal records are not written through one`)
     if (!(await fs.exists(HISTORY_IGNORE))) await fs.writeFile(HISTORY_IGNORE, '*\n')
 }
 
@@ -288,6 +305,13 @@ export interface TerminalHistory {
     /** False once this view was told it may not write: a newer record
      *  that is not its own was found where it would have written. */
     recording(): boolean
+    /**
+     * Whether a write is worth trying now, asked before the screen is
+     * serialised for one: `never` (this view records no more), or how
+     * many milliseconds to wait (0: now; more while another view of the
+     * page is the writer, or after a write that failed).
+     */
+    mayWrite(): 'never' | number
     /** Whether this view has written a record under its fence's link. */
     wrote(): boolean
     /** The fence's link was changed by someone else (another pane's
@@ -313,6 +337,8 @@ export interface TerminalHistoryOptions {
     /** Say a line to the reader (the toolbar's status line): what the
      *  history did that they did not ask for. */
     say?(text: string): void
+    /** The host's windows, where it set any. */
+    timing?: TerminalHistoryTiming
     /** Resolves once `enabled` can be believed (the settings are read from
      *  a file, a moment after the editor is made). */
     ready?(): Promise<unknown> | undefined
@@ -338,6 +364,9 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
     let judged: string | undefined
     // The view is gone.
     let released = false
+    // Writes that failed one after another, and when the next may be tried.
+    let failures = 0
+    let notBefore = 0
     // This view has written a record under its fence's link.
     let wrote = false
 
@@ -427,9 +456,32 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             options.say?.('Another view kept this terminal’s history; this session is not recorded')
             return false
         }
-        await ensureFolder(fs)
         const saved = new Date().toISOString()
-        await fs.writeFile(path, encodeRecord(snapshot, saved, options.note()))
+        try {
+            await ensureFolder(fs)
+            // Beside the record, then moved over it. A write in place
+            // empties the file first: a crash, a full disk or a folder
+            // gone read-only in that moment left no record at all. A
+            // rename is one step, and puts the new file where the old
+            // one's name was, whatever that name was (a link there is
+            // replaced, not followed). Anything already standing where
+            // the new file is to be written is removed first, for the
+            // same reason: it is never written into.
+            const beside = `${path}.tmp`
+            if (await fs.exists(beside)) await fs.unlink(beside)
+            await fs.writeFile(beside, encodeRecord(snapshot, saved, options.note()))
+            await fs.rename(beside, path)
+        } catch (error) {
+            // Said once, in the reader's sight (a console is not), and
+            // tried again after longer each time (`mayWrite`): a folder
+            // gone read-only is not hammered every second.
+            failures++
+            notBefore = Date.now() + Math.min(60_000, (options.timing?.maxWait ?? HISTORY_SAVE_MAX_WAIT) * 2 ** (failures - 1))
+            if (failures === 1) options.say?.(`The terminal’s history could not be written: ${error instanceof Error ? error.message : String(error)}`)
+            throw error
+        }
+        failures = 0
+        notBefore = 0
         known = saved
         wrote = true
         return true
@@ -500,6 +552,15 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             listener = heard
         },
         recording: () => !unrecorded,
+        mayWrite() {
+            if (released || unrecorded) return 'never'
+            const wait = Math.max(0, notBefore - Date.now())
+            if (wait) return wait
+            // Another view of the page is this record's writer for now.
+            const path = linked()
+            const owner = path ? owners.get(path) : undefined
+            return owner && owner !== who ? options.timing?.maxWait ?? HISTORY_SAVE_MAX_WAIT : 0
+        },
         wrote: () => wrote,
         relinked() {
             // Another record now: nothing is known of it, and whose it is
@@ -621,6 +682,12 @@ export async function removeAllHistories(fs: VfsInterface): Promise<number> {
     // its own record as well, and that one is counted all the same.
     const listed = await listHistories(fs)
     for (const [, views] of viewers) for (const [, forget] of views) forget()
+    // What a write cut short left beside a record goes too, uncounted.
+    try {
+        for (const [name] of await fs.readDir(HISTORY_DIR)) if (isHistoryPath(`${HISTORY_DIR}/${name.replace(/\.tmp$/, '')}`) && name.endsWith('.tmp')) await fs.unlink(`${HISTORY_DIR}/${name}`)
+    } catch {
+        // No folder, or a leftover that would not go: nothing to count.
+    }
     let removed = 0
     for (const path of listed) {
         try {

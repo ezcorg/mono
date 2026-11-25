@@ -27,7 +27,7 @@
  * new shell started under it on the first key.
  */
 import { showToolbarStatus } from './toolbar'
-import { bytesOf, type Cleared, CUT_MARK, HISTORY_MAX_BYTES, HISTORY_SAVE_MAX_WAIT, HISTORY_SAVE_PAUSE, HISTORY_SCROLLBACK, type TerminalHistory, type TerminalRecord, type TerminalSnapshot } from './terminal-history'
+import { bytesOf, type Cleared, CUT_MARK, HISTORY_MAX_BYTES, HISTORY_SAVE_MAX_WAIT, HISTORY_SAVE_PAUSE, HISTORY_SCROLLBACK, type TerminalHistory, type TerminalHistoryTiming, type TerminalRecord, type TerminalSnapshot } from './terminal-history'
 
 /** The fence's language, which makes a code block a terminal. */
 export const TERMINAL_LANGUAGE = 'terminal'
@@ -361,7 +361,7 @@ async function sanitised(record: TerminalRecord, Terminal: typeof import('@xterm
  * first, so that is some time after the block around it was laid out, and
  * whatever placed things by the block's first height places them again.
  */
-export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefined, options: { font: HTMLElement; cwd?: string; readOnly?: boolean; history?: TerminalHistory; drawn?: () => void }): MountedTerminal {
+export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefined, options: { font: HTMLElement; cwd?: string; readOnly?: boolean; history?: TerminalHistory; drawn?: () => void; timing?: TerminalHistoryTiming }): MountedTerminal {
     const notice = (text: string) => {
         const line = document.createElement('div')
         line.className = 'ezco-mde-terminal-notice'
@@ -400,6 +400,11 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
     // How many times the history was cleared: a write that began before a
     // clearing must not land after it.
     let clears = 0
+    // How much has been printed: a write knows whether more came while it
+    // was being made.
+    let outputs = 0
+    const savePause = options.timing?.pause ?? HISTORY_SAVE_PAUSE
+    const saveMaxWait = options.timing?.maxWait ?? HISTORY_SAVE_MAX_WAIT
     let everCut = false
     let saves = 0
     let lastCwd: string | undefined
@@ -562,18 +567,44 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
     // too late; the directory last heard is written.
     const save = async (quick = false): Promise<void> => {
         unschedule()
-        if (!history || !term || !serializer || !dirty || !history.enabled()) return
-        dirty = false
+        if (!history || !term || !serializer || !dirty || asking || !history.enabled()) return
+        // Asked before the screen is serialised: a view that records no
+        // more has nothing left to write, and one that must wait (another
+        // view is the writer; a write just failed) asks again later, at
+        // no cost meanwhile.
+        const may = history.mayWrite()
+        if (may === 'never') {
+            dirty = false
+            return
+        }
+        if (may > 0) {
+            pause = setTimeout(() => void save(), may)
+            return
+        }
         asking = true
         const cleared = clears
-        const cwd = quick ? lastCwd : await currentCwd()
-        asking = false
-        // Taken down while the host was asked: `destroy` wrote the record.
-        if (!term || destroyed) return
-        // Cleared while the host was asked: what would be written now is
-        // the screen as it was, which the reader has just asked to forget.
-        if (cleared !== clears) return
-        if (await history.save(snapshot(cwd))) saves++
+        const printed = outputs
+        let written = false
+        try {
+            const cwd = quick ? lastCwd : await currentCwd()
+            // Taken down while the host was asked: `destroy` wrote the
+            // record. Cleared while it was asked: what would be written now
+            // is the screen as it was, which the reader has just asked to
+            // forget.
+            if (!term || destroyed || cleared !== clears) return
+            written = await history.save(snapshot(cwd))
+        } finally {
+            asking = false
+        }
+        if (destroyed || cleared !== clears) return
+        // Only a write that landed makes the output written: one that
+        // failed or was refused is tried again, without waiting for more
+        // to be printed.
+        if (written) {
+            saves++
+            if (printed === outputs) dirty = false
+        }
+        if (dirty && !pause) pause = setTimeout(() => void save(), written ? savePause : saveMaxWait)
     }
     // A moment after output stops, and every so often while it keeps coming.
     const outputArrived = () => {
@@ -582,9 +613,10 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         // the note can still be changed (`TerminalHistory.link`).
         if (!dirty && !saves) history.link()
         dirty = true
+        outputs++
         if (pause) clearTimeout(pause)
-        pause = setTimeout(() => void save(), HISTORY_SAVE_PAUSE)
-        longest ??= setTimeout(() => void save(), HISTORY_SAVE_MAX_WAIT)
+        pause = setTimeout(() => void save(), savePause)
+        longest ??= setTimeout(() => void save(), saveMaxWait)
     }
 
     // --------------------------------------------------------------------------
@@ -843,7 +875,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
             // What was printed since the last write, written as the block
             // goes: serialised now (the terminal is about to be disposed),
             // the write let run on its own.
-            if (history && term && serializer && (dirty || asking) && history.enabled()) void history.save(snapshot(lastCwd)).finally(() => history.release())
+            if (history && term && serializer && dirty && history.enabled() && history.mayWrite() !== 'never') void history.save(snapshot(lastCwd)).finally(() => history.release())
             else history?.release()
             handle?.close()
             term?.dispose()
@@ -868,7 +900,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
                 for (let i = 0; i < buffer.length; i++) lines.push((buffer.getLine(i)?.translateToString(true) ?? '').trimEnd())
                 while (lines.length && !lines[lines.length - 1]) lines.pop()
             }
-            return { session, cols: term?.cols ?? 0, rows: term?.rows ?? 0, lines, restored: boundary && !boundary.isDisposed ? boundary.line : 0, saves, recorded: history?.recording() ?? true, unsaved: dirty || asking }
+            return { session, cols: term?.cols ?? 0, rows: term?.rows ?? 0, lines, restored: boundary && !boundary.isDisposed ? boundary.line : 0, saves, recorded: history?.recording() ?? true, unsaved: dirty }
         },
     }
     mounted.set(host, self)

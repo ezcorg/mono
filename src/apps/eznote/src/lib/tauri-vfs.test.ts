@@ -78,5 +78,8 @@ describe('The host filesystem adapter and terminal records', () => {
         // Read as what it is, not as what it points at: the editor takes only a file for a record.
         expect((await fs.stat('.terminal/k3x9qa7b.log'))?.type).toBe(64)
         expect((await fs.stat('.terminal/other001.log'))?.type).toBe(1)
+        // The folder too, were it a link.
+        links.add('/home/theo/Documents/eznote/.terminal')
+        expect((await fs.stat('.terminal'))?.type).toBe(64)
     })
 })
