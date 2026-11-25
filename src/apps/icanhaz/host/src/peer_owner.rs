@@ -13,8 +13,13 @@
 //! What this cannot say is in the note: a process of this user is this
 //! user whatever it claims, and so is whoever stands behind a forwarder
 //! this user runs.
+//!
+//! Only Linux is read. The parsing below is compiled there and for the
+//! tests of it; elsewhere [`peer_owner`] says so and nothing more.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::SocketAddr;
+#[cfg(any(target_os = "linux", test))]
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// What the kernel says of the socket at the far end of a connection this
 /// daemon accepted from a loopback address.
@@ -92,6 +97,7 @@ pub fn peer_owner(_protocol: Protocol, _peer: SocketAddr, _local: SocketAddr) ->
 }
 
 /// One socket as a `/proc/net` table lists it.
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Socket {
     /// The uid of its owner; 0 once it is orphaned (see [`verdict`]).
@@ -108,6 +114,7 @@ struct Socket {
 /// every socket bound to `peer`'s port, on any address (stricter than the
 /// kernel's own matching, on purpose: a socket of another account on that
 /// port number is a reason to refuse, wherever it is bound).
+#[cfg(any(target_os = "linux", test))]
 fn sockets_of(
     protocol: Protocol,
     peer: SocketAddr,
@@ -150,6 +157,7 @@ fn sockets_of(
 /// had its owner all through the first, so the first reading's uid was the
 /// owner's and not an orphan's zero. Without this a daemon running as root
 /// could take a just-closed socket of another account for its own.
+#[cfg(any(target_os = "linux", test))]
 fn verdict(own: u32, first: &[Socket], second: &[Socket]) -> PeerOwner {
     let held = |sockets: &[Socket]| sockets.iter().all(|s| s.inode != 0 && s.live);
     let same = first
@@ -167,6 +175,7 @@ fn verdict(own: u32, first: &[Socket], second: &[Socket]) -> PeerOwner {
 }
 
 /// A row of a `/proc/net` socket table.
+#[cfg(any(target_os = "linux", test))]
 struct Row {
     local: SocketAddr,
     remote: SocketAddr,
@@ -185,6 +194,7 @@ struct Row {
 ///
 /// A row that does not read is skipped: it then matches nothing, and a
 /// peer with no row is not this user.
+#[cfg(any(target_os = "linux", test))]
 fn rows(table: &str, v6: bool) -> impl Iterator<Item = Row> + '_ {
     table.lines().skip(1).filter_map(move |line| {
         let mut columns = line.split_whitespace();
@@ -206,6 +216,7 @@ fn rows(table: &str, v6: bool) -> impl Iterator<Item = Row> + '_ {
 /// `0100007F:1F41`, or the 32 hex digits of an IPv6 address and a port.
 /// The kernel prints each 32-bit word of the address as the number this
 /// machine reads it as, so the bytes are that number's in native order.
+#[cfg(any(target_os = "linux", test))]
 fn address(text: &str, v6: bool) -> Option<SocketAddr> {
     let (ip, port) = text.split_once(':')?;
     let port = u16::from_str_radix(port, 16).ok()?;
@@ -215,8 +226,8 @@ fn address(text: &str, v6: bool) -> Option<SocketAddr> {
             return None;
         }
         let mut bytes = [0u8; 16];
-        for (i, chunk) in bytes.chunks_exact_mut(4).enumerate() {
-            chunk.copy_from_slice(&word(ip.get(i * 8..i * 8 + 8)?)?);
+        for (i, four) in bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *four = word(ip.get(i * 8..i * 8 + 8)?)?;
         }
         IpAddr::V6(Ipv6Addr::from(bytes))
     } else {
@@ -241,13 +252,10 @@ mod tests {
     fn spelled(addr: SocketAddr) -> String {
         let words = |bytes: &[u8]| {
             bytes
-                .chunks_exact(4)
-                .map(|w| {
-                    format!(
-                        "{:08X}",
-                        u32::from_ne_bytes(w.try_into().expect("four bytes"))
-                    )
-                })
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|four| format!("{:08X}", u32::from_ne_bytes(*four)))
                 .collect::<String>()
         };
         match addr.ip() {

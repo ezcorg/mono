@@ -928,12 +928,15 @@ async fn the_sockets_peer_and_owner_are_checked() {
     // The same account over the TCP port, with the same program: its
     // socket is not this user's, so it is the same stranger there (before
     // mission 11 it was "a local program" and listed shared components).
-    let out = as_nobody(&["capability", "list", "--daemon", &daemon.url], false);
-    assert!(
-        !out.status.success(),
-        "another uid on the TCP port listed components: {}",
-        String::from_utf8_lossy(&out.stdout)
-    );
+    // Where the kernel keeps a record of that, which is Linux.
+    if cfg!(target_os = "linux") {
+        let out = as_nobody(&["capability", "list", "--daemon", &daemon.url], false);
+        assert!(
+            !out.status.success(),
+            "another uid on the TCP port listed components: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
     // While this user's command line on that port still does.
     let mine = cli(&daemon, &["capability", "list"]);
     assert!(
