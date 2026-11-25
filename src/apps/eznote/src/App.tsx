@@ -288,11 +288,14 @@ function App() {
     // (search, links, versions) are then the host's too.
     const handle = await localHandle();
     const opening = performance.now();
-    const notesVault = await Vault.open(chosen.host.fs, { identity: handle });
+    // (Made inside `overHost`, from the files it is handed: the vault
+    // cannot be opened over any others by a slip.)
+    let notesVault!: Vault;
+    const host = overHost(chosen.host, (files) => (notesVault = new Vault(files, { identity: handle })).fs);
+    await notesVault.ready;
     report(performance.now() - opening);
     vault = notesVault;
     fs = notesVault.fs;
-    const host = overHost(chosen.host, () => notesVault.fs);
 
     // The note the command line named, else the most recent one, else a
     // fresh scratch (not written when read-only: the tab shows it empty).

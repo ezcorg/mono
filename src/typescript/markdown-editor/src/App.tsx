@@ -803,10 +803,11 @@ function App() {
       let host: EditorHost = chosen.host;
       if (onDaemon) {
         const signing = side?.device ? { versions: { signer: side.device.signer } } : {};
-        const daemonVault = new Vault(chosen.host.fs, { identity: 'theo', ...signing });
+        // (Made inside `overHost`, from the files it is handed.)
+        let daemonVault!: Vault;
+        const own = overHost(chosen.host, (files) => (daemonVault = new Vault(files, { identity: 'theo', ...signing })).fs);
         made = { vault: daemonVault, opened: daemonVault.ready };
         const terminalsOn = localStorage.getItem(`${HOST_KEY}.terminals`) === '1';
-        const own = overHost(chosen.host, () => daemonVault.fs);
         host = {
           ...own,
           actions: () => [
