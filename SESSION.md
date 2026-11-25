@@ -3851,3 +3851,43 @@ Store busy (`store-busy`), found while fixing:
   "+" beside "comments" stands 8px over its row. On the chosen row of a
   code window's list the file's icon is not drawn. (All in both designs,
   none of them B's.)
+
+## Mission 11, the lead (found on the way)
+
+- Every `dev` call on a changed `/work/mono` tree copies the repository
+  into the nix store and nothing roots the copies: 279 dead `-source`
+  paths held 57 GB at hour 1, 7 GB more two hours later. The disk fell
+  to 16 GB free while two builders compiled.
+  `nix-store --gc --print-dead | grep -- '-source$' | xargs -n 40 nix-store --delete`
+  frees them (only dead paths go).
+- `check-release.sh` refuses `/work/mono` because of the untracked
+  `AGENTS.md` at its root ("the tree is not clean"): `--allow-dirty`
+  there, or a clean clone. The file was untracked at the mission's
+  start and is left so.
+- `check-icanhaz-sdk.sh` read the editor's `dist` without building it:
+  on a tree whose `dist` was stale it failed at eznote's typecheck.
+  It builds what it needs now; the other gates that read a `dist`
+  (`check-tray.sh`? eznote's `test:all`) were not looked at for the
+  same.
+- A capture run against a dev server broke when a gate ran
+  `pnpm install` under it (Vite re-optimised, the page reloaded
+  mid-scene, the script waited for ever on an editor that was gone).
+  `A.mjs` has no overall deadline a scene.
+- Two builders drove real windows on one Xvfb display (`:14`) at the
+  same time; one run clicked and typed while the other's windows were
+  up. The capture scripts take a display now; nothing allots them.
+- `/work/wt/lib/keep-both.py` resolves a both-appended SESSION.md by
+  keeping both sides: a builder that *moves* its own lines makes
+  duplicates under two headings (three of E's were removed by hand).
+- `tabs-2-title-bar-with-the-tabs` read every `.ezco-mde-context-menu-note`
+  in the app's menu and broke when item D added a line there: a
+  scenario that asks for "the menu's note" is fragile to any second
+  one.
+- `rig agent usage` (the operator's m130) is not a command in the
+  guest: the lead cannot read the window and acts on the readings the
+  operator sends.
+- Five Fable agents and the lead reached the account's Fable limit 55
+  minutes after the start (HTTP 429, "You've reached your Fable
+  limit"): every agent stopped mid-step and the lead with them, for
+  ten hours. Nothing was lost because worktrees keep uncommitted
+  files and each agent resumes by its id with its context.
