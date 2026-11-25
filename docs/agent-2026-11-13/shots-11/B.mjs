@@ -480,7 +480,9 @@ export const SCENES = [
             await page.locator(PAGE).waitFor({ timeout: 8000 })
             await rest(page)
             await shoot('')
-            for (const [section, state] of [['Typing', 'typing'], ['Shortcuts', 'shortcuts']]) {
+            // (Advanced holds the host's row and what item D and C added: where
+            // the notes are, the terminal's records.)
+            for (const [section, state] of [['Typing', 'typing'], ['Shortcuts', 'shortcuts'], ['Advanced', 'advanced']]) {
                 await page.locator(`${PAGE} [role="tab"]`).filter({ hasText: section }).first().click()
                 await page.mouse.move(c.width - 3, 897)
                 await settle(page, 400)

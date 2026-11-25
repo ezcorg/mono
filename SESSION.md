@@ -3751,3 +3751,16 @@ Store busy (`store-busy`), found while fixing:
   fulfils from a route cannot open one; a page served from loopback can.
 - (fix round) The `surface` consent page also shows "Approve &
   remember" for a request that proved no key.
+
+- The host's screen (`@joinezco/icanhaz-sdk`, `screen.ts`) reads
+  `--ezco-mde-text`, `--ezco-mde-muted`, `--ezco-mde-accent-contrast`
+  and (until B's round) `--ezco-mde-border`: tokens nothing defines
+  (the editor's are `--ezco-mde-fg`, `--ezco-mde-context-menu-item-color-muted`,
+  `--ezco-mde-accent-fg`), so it is drawn in the system's colours
+  (`CanvasText`, `GrayText`) whatever the theme set on the root says.
+  B changed the one that drew a line; the three colours are as they
+  were.
+- A tab in a pane's bar or a code window had no keyboard focus ring in
+  either design: codeblock's strip draws `:focus-visible` as `:hover`
+  with `outline: none`. B added the accent's ring in the editor's
+  scopes; a strip used outside the editor still has none.

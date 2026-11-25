@@ -105,6 +105,9 @@ its component drew before in `lines`:
 | `--ezco-mde-surface-panel` | the side panel with the tabs in the bar | none (it is part of the page) | sunken |
 | `--ezco-mde-surface-band` | a band of controls in a card (the doodle's tools) | clear, under the sheet's rule | the fill: a step deeper than the sheet |
 | `--ezco-mde-surface-chosen` | a chosen tool on a band | a faint tint inside a ring (`--ezco-mde-chosen-ring`) | a fill strong enough alone, no ring |
+| `--ezco-mde-surface-drawer` | the side panel as a drawer over a narrow pane | the menus' surface | white (light); raised (dark), so the darkest panel docked is not the lightest as a drawer |
+| `--ezco-mde-surface-tile` | an icon's tile in a menu's row (the slash menu's) | a near-white wash | the field's fill |
+| `--ezco-mde-surface-selected`, `-shown` | a card moved to, a card shown (the history's entries) | the card's own, inside an accent hairline (`--ezco-mde-line-selected`, `-shown`) | a tint of the accent, and for the one shown a 2px bar (`--ezco-mde-mark-shown`) |
 
 Five tokens are set only in `none`: `--ezco-mde-surface-code`,
 `--ezco-mde-surface-code-tab` (a code window's tab that is not shown:
@@ -356,8 +359,9 @@ Marks of state, one at a time:
 - a panel's current row that is not its one solid row: the outline's
   heading, the open file beside the tabs' list, the settings' chosen
   section (a 2px accent bar beside a pale tint);
-- the thread looked at and the version shown (an accent ring on that one
-  card); a reaction you gave (an accent ring on its chip);
+- the thread looked at in the comments panel (an accent edge on that
+  one card); the version shown in the history (a 2px accent bar beside
+  a tint); a reaction you gave (an accent ring on its chip);
 - status rings on a disc (unread, waiting, a draft).
 
 Controls whose line is the control:
@@ -379,6 +383,22 @@ Focus:
 
 Inside code: the caret, a selection, a fold's mark (the code theme's
 own).
+
+## Surfaces that came after the tokens
+
+Item D's surfaces were written while this design was being built, and
+are the first test of "a component added later needs no rule of its
+own". The line over a note whose save the host did not take, the mark
+on the menu's button and the host's line in the menu and on the
+settings page needed nothing: they are a conflict's bar, a dot and
+rows. Two things read tokens that nothing defined and kept a hairline
+in `none`; both were fixed in the component's rule, not with an
+override: the question before closing a tab with unsaved words (the
+menus' old tokens: now the overlay's surface, edge and elevation), and
+the second button of the host's screen (`--ezco-mde-border`: now
+`--ezco-mde-line-field`). The host's screen stands where no editor is
+yet, so a host that shows it mounts the sheet first (`mountStyles()`),
+as the demo does. `borderless.test.ts` holds all of them.
 
 ## For authors: how a new component stays borderless-ready
 
@@ -403,11 +423,6 @@ own).
 - The shown tab is the note's white in light and a step over the
   note's ground in dark: one idea (the strongest thing in its bar),
   two colours, because dark's ground is too near the bar's.
-- Not reached in the fix round, still as the reader found them: the
-  drawer in dark at the overlay step while the docked panel is the
-  darkest surface; the slash menu's icon tiles nearly white on white in
-  light; the history's shown entry a filled card with a 1px accent
-  outline.
 
 ## Not covered
 

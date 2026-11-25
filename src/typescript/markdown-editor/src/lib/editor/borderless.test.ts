@@ -57,6 +57,10 @@ const NOTE = [
     '',
     'Is it worth grafting a second variety onto the Bramley?',
     '',
+    '## Winter',
+    '',
+    'The hawthorn first.',
+    '',
 ].join('\n')
 const FILES = {
     'orchard.md': NOTE,
@@ -540,6 +544,10 @@ describe('The `none` design', () => {
             await waitFor(() => selected().length === 2 && selected().every((row) => row.solid), 5000)
             expect(selected().map((row) => row.solid)).toEqual([true, true])
             expect(selected().map((row) => row.radius)).toEqual(['5px', '4px'])
+            // A heading a level down: its row's box starts 12px further in.
+            const lefts = () => [...body().querySelectorAll<HTMLElement>('.ezco-mde-sidebar-link')].map((link) => Math.round(link.getBoundingClientRect().left))
+            expect(lefts().length).toBe(2)
+            expect(lefts()[1] - lefts()[0]).toBe(12)
 
             await design(workspace, 'none')
             // Without the tabs' list: the open file is the one solid row,
@@ -548,7 +556,10 @@ describe('The `none` design', () => {
             const alone = selected()
             expect(alone.map((row) => [row.what, row.solid])).toEqual([['ezco-mde-sidebar-link', false], ['ezco-mde-files-item', true]])
             expect(getComputedStyle(body().querySelector('.ezco-mde-sidebar-link.is-active')!).boxShadow).toContain('inset')
-            // One box for both: the same edges, the same radius.
+            // Every heading's row is the same box whatever its depth (the
+            // depth is inside it), and one box with the file's row: the
+            // same edges, the same radius.
+            expect(lefts()[1]).toBe(lefts()[0])
             expect(new Set(alone.map((row) => row.radius)).size).toBe(1)
             expect(Math.abs(alone[0].left - alone[1].left)).toBeLessThanOrEqual(2)
             expect(Math.abs(alone[0].right - alone[1].right)).toBeLessThanOrEqual(2)
