@@ -221,6 +221,9 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
             for (const action of host.actions?.() ?? []) {
                 rows.push({
                     label: action.label,
+                    // No picture of its own: the column is kept, so its
+                    // words stand under the other rows' and the host's line.
+                    icon: '',
                     onSelect: () => {
                         close()
                         action.run()
