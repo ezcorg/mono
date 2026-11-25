@@ -209,7 +209,9 @@ export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
             return none('lacking', failure.message, [again('Try again'), usePlatform], probeMs)
         }
         // It answered the probe and then went: as not there.
-        if (chosen === 'auto') return onPlatform('no-daemon', `${daemon.label} stopped answering at this start: ${failure.message}`, probeMs)
+        // (The failure's own sentence says which: it stopped answering,
+        // or it is not the daemon this shell first met.)
+        if (chosen === 'auto') return onPlatform('no-daemon', failure.message, probeMs)
         return none('unavailable', failure.message, [again('Try again'), usePlatform], probeMs)
     }
 }

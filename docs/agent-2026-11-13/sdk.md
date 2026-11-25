@@ -18,38 +18,37 @@ Mission 11, item D. The maintainer's words (the brief, then m123):
 > host (consider a connection to a remote `icanhaz` instance, but local
 > editor), rather than mixing and matching between say, browser and tray.
 
-This note is the design. "As built" at its end says what exists.
+The design was written first and attacked by a fresh reader of the code
+(twenty findings); this is the design as it stands after, and "Critique"
+answers each finding. "As built" at the end says what exists.
 
 ## The question behind it
 
 He had the tray open and neither the editor's demo nor eznote asked it
-for anything. Why, today:
+for anything. Why, before this work:
 
-- **eznote** never connects to a daemon. Files are Tauri's, terminals
-  its own PTY (`src-tauri/src/terminal.rs`), and it gives the editor no
-  `Inference`, so the prose actions are not offered at all.
-- **The editor's demo** (`src/typescript/markdown-editor`, port 5173)
-  never connects either: its vault is in the browser's storage and it
-  has no terminal and no model.
-- A page that *does* connect (see "the route we had") would still raise
-  no prompt at a tray the first time: the tray's host list is strict, so
-  a request from an origin the user has not approved is refused
-  unanswered and only recorded for review (`Hosts`, `strict`;
-  `broker.rs`).
+- **eznote** never connected to a daemon. Files were Tauri's, terminals
+  its own PTY (`src-tauri/src/terminal.rs`), and it gave the editor no
+  `Inference`, so the prose actions were not offered at all.
+- **The editor's demo** (`src/typescript/markdown-editor`) never
+  connected either: its vault is in the browser's storage and it has no
+  terminal and no model.
+- A page that *does* connect (see "the route we had") raises no prompt
+  at a tray the first time: the tray's host list is strict, so a request
+  from an origin the user has not approved is refused unanswered and
+  only recorded for review (`Hosts`, `strict`; `broker.rs`).
 
 ## Words
 
 - **Host**: where a note's files live and where its programs and models
   run. One of: *the platform's own* (the browser's storage for a page;
-  the computer through Tauri for eznote) or *an icanhaz daemon* (on this
-  computer, or on another).
+  the computer through Tauri for eznote) or *an icanhaz daemon*.
 - **Shell**: the window the editor is drawn in (the page, eznote's
   webview and its Rust side): the screen, the keyboard, the clipboard,
   opening a link in the browser, fetching a link's preview. Always here,
   never part of a host.
 - **Function**: something the editor does through its host: files (with
-  watching), terminals, the prose actions' model, and later a language
-  server run as a host process.
+  watching), terminals, the prose actions' model.
 
 ## The rule: one host for everything
 
@@ -62,139 +61,199 @@ a browser cannot run processes unless icanhaz grants them, "though then
 […] the editor would likely also require the host filesystem vs.
 something browser-native like indexeddb, otherwise it would not make
 much sense". A terminal on one machine beside files on another is the
-case that makes no sense; one host removes it by construction, and makes
-the remote case plain: a local editor on a remote daemon has that
-machine's files, shells and models, and says so.
+case that makes no sense; one host removes it by construction.
 
-The earlier brief's requirement (a refusal must never fall back silently
-to an unscoped local implementation) now follows from the rule and needs
-no table of its own.
+### Under `auto` the notes are the same folder on either host
+
+The first design let `auto` show the daemon's own tree. That was wrong
+twice (findings 1 and 2): a default tray serves a seeded demo tree under
+the temp directory, so the maintainer's own first try would have shown
+him `secret.txt` in place of his notes and written new notes under
+`/tmp`; and the host would have changed between starts with the tray's
+comings and goings, his notes appearing and vanishing with it.
+
+So: **`auto` chooses a daemon only if it serves the notes' own folder**
+(eznote's vault directory lies inside the daemon's root), and the files'
+request names that folder, not `/`. Then a start that lands on the
+daemon and a start that lands on the platform's host read and write the
+very same directory. "Falls back to the currently existing platform
+specific implementations" is true across starts, and moves nobody's
+notes.
+
+- A daemon rooted elsewhere **lacks the files**. It is passed over, the
+  window opens on the platform's host as it always did, and the host
+  line says why and what would change it: "icanhaz on this computer
+  serves `/tmp/icanhaz-demo-root`, not your notes in
+  `~/Documents/eznote`: start it with its root at or above that folder".
+- The daemon's own tree as the notes happens only by **explicit
+  choice** (`icanhaz`): the remote case he names, and the demo's. It is
+  never what `auto` lands on.
+- **How the root is learned.** A daemon tells where its files are only
+  through a files' grant (`workspace.root-path`). So the SDK asks one
+  read-only grant over the root ("see where this icanhaz keeps its
+  files … read-only, given back at once"), reads the path, releases the
+  grant, and remembers the root. Cost at a first meeting: the
+  registration, this glance, then the files of the folder: **three
+  prompts when the daemon serves the notes, two when it is passed
+  over**; none at later starts (the application's grants are held; the
+  root is remembered and checked again against what the files' grant is
+  rooted at, before a note is read). A root that moved is found by that
+  check, or by "Look for icanhaz again" on the host line.
+- **The host last used is recorded.** Under `auto`, a start that lands
+  on the platform after one on the daemon says so on the host line
+  ("icanhaz was not found at this start; this window is on this computer
+  directly"). The notes are the same; the terminals and the model are
+  not, and that is said, not left to be noticed.
 
 ### Necessary and optional
 
-- **Files are necessary.** A host that cannot give the files (no
-  `filesystem` capability shipped, `no-provider`) *lacks* them: it is
-  not chosen, the next candidate is, and the editor says why on its host
-  line ("icanhaz on this computer was passed over: it serves no files").
-  Lacking is a property of the host, found before anything is used.
-- **Terminals and the model are optional.** A host without one (no
-  inference backend configured; a read-only window) leaves that function
-  absent or failing with the host's reason. It is never taken from
-  another host.
+- **Files are necessary.** A host that cannot give them (it does not
+  serve the folder; no `filesystem` capability) *lacks* them: under
+  `auto` it is not chosen and the editor says why; under `icanhaz` the
+  editor has no host.
+- **Terminals and the model are optional.** A host without one leaves
+  that function absent or failing with the host's reason. It is never
+  taken from another host.
 - **Refusing is not lacking.** A person saying no at the tray (to the
   application, to the files) is an answer. The editor then has **no
   host**: it shows who refused and two buttons, "Ask again" and "Use
-  this computer directly" (the page: "Use this browser"). Only that
-  press, an explicit act, moves to the platform's host, and it is
-  remembered as the choice. A refusal is remembered too, so quitting the
-  tray and starting the app again does not quietly land on the platform
-  host: the same screen is shown ("icanhaz refused this last time").
-  This is `modes.md`'s "never down by itself", for the same reason.
+  this computer directly" (the page: "Use this browser directly"). Only
+  that press moves to the platform's host, and it is remembered as the
+  choice. A refusal is remembered too, so quitting the tray and starting
+  again does not quietly land on the platform's host: the same screen is
+  shown ("… (last time)"). `modes.md`'s "never down by itself".
 
 ### How the host is chosen
 
 One function, `chooseHost`, in the SDK. Input: the platform's host (a
-factory, not yet opened), the icanhaz candidate (how to reach it), and
-the **choice**, a per-install value kept by the shell (not in the vault:
-the vault's place depends on it):
+factory, made only if chosen), the link to a daemon, the notes' folder
+(eznote), and the **choice**, a per-install value kept by the shell
+(`localStorage`; not in the vault, whose place depends on it):
 
 | choice | what happens at start |
 |---|---|
-| `auto` (eznote's default) | probe the daemon; reachable and trusted: icanhaz. Not there: the platform's host, as today, nothing asked. Refused: no host (above). |
-| `platform` | the platform's host. The daemon is not probed. |
-| `icanhaz` | the daemon or nothing: not there is "no host: icanhaz is not answering", with the same two buttons. |
+| `auto` (eznote's default) | probe; a daemon that serves the folder: icanhaz. None, or one that does not: the platform's host on the same folder, with the line that says why. Refused: no host. |
+| `platform` (the demo's default) | the platform's host. The daemon is not probed. |
+| `icanhaz` | the daemon's own tree, or nothing: not there is "no host: … is not answering", with "Try again" and the platform's button. |
 
-The result is data, shown on the host line and kept for tests:
-`{ host: 'icanhaz' | 'platform' | null, why: 'chosen' | 'no-daemon' |
-'refused' | 'lacking' | 'unavailable', … }`.
+The result is data, shown on the host line and read by tests:
+`{ host, on: 'icanhaz' | 'platform' | null, why: 'chosen' | 'no-daemon'
+| 'refused' | 'lacking' | 'unavailable' | 'pinned', detail, actions,
+probeMs }`.
 
-- **A daemon that appears later** changes nothing in a running window
-  (as `modes.md`: "the choice does not change until the next start").
-  It is looked for at the next start of a window; the host line's menu
-  has "Choose the host again", which reloads the window.
-- **A user who wants the platform's host though a daemon runs** sets the
-  choice to `platform` (the host line's menu, the settings page).
-- **The demo's default is `platform`**, eznote's `auto`. A web page
-  should not open a socket to the visitor's machine unasked (browsers
-  are starting to gate exactly that), and the editor's test suites run
-  on machines with a tray. The demo connects when told: `?host=icanhaz`
-  (with `&ws=` for another address) or the host line's menu, remembered
-  for the origin. eznote is the user's own program and probes a path it
-  owns, so it tries by itself, which is what he asked for.
+- **A daemon that appears later** changes nothing in a running window.
+  It is looked for at the next start; the host line has "Look for
+  icanhaz again" (the platform's) and "Choose the host again" (the
+  daemon's), which reload the window.
+- **A user who wants the platform's host though a daemon serves the
+  notes** presses "Use this computer directly": the choice `platform`.
+- **The first meeting** (a daemon found, eznote not yet an application
+  there): registration is asked at start, so the tray prompts, which is
+  what he expected to see. The window meanwhile shows "Waiting for
+  icanhaz on this computer: approve eznote in its tray. Its key there
+  should read `0ebb-0529-…`" and, from its first frame, "Use this
+  computer directly", which opens the same notes at once.
+- **Budgets.** The socket must accept within 2 s; `hello` and `prove`
+  have the client's 5 s each; a wait on a person is its own state (up
+  to 130 s a prompt, the daemon's own bound) and never hides the
+  platform's button. Past a budget the daemon is "found and not used"
+  (`auto`: the platform's host, said) or `unavailable` (`icanhaz`).
+- **The demo's default is `platform`.** A web page does not open a
+  socket to its visitor's machine unasked. `?host=icanhaz` (with `&ws=`
+  for another loopback address) brings up a question that says what
+  will happen and what approving the page's address at the tray means;
+  the press on "Connect" is what connects and is remembered. The host
+  line's menu asks the same way and goes back.
+- **Per window.** Each eznote window chooses for its own folder.
+  `eznote <folder>` naming another folder than eznote's own notes is on
+  the platform's host whatever the choice (`pinned`: "this folder was
+  named on the command line").
 
 ### Who enforces it
 
 Both, each its half.
 
-- **The SDK chooses**: `chooseHost` returns one `EditorHost` or none. It
-  never returns parts.
-- **The editor refuses a mix**: a new option `host` on `createEditor`
-  (and the workspace's editor options). Given a host, the editor takes
-  `fs`, `terminal` and `inference` from it; giving any of those three
-  beside `host` throws at creation ("the host gives the files, the
-  terminals and the model: `terminal` was also given"). A test tries the
-  mix and fails. Without `host` the options work as before (existing
-  embedders are untouched), which is the only way to mix, and it is the
-  embedder writing it down.
+- **The SDK chooses**: `chooseHost` returns one `EditorHost` or none,
+  never parts.
+- **The editor refuses a mix**: the option `host` on `createEditor`.
+  Given a host, the editor takes `fs.fs`, `terminal` and `inference`
+  from it; any of those, or `toolbar.fs`, given beside it from somewhere
+  else throws at creation. Without `host` the options work one by one as
+  before (existing embedders are untouched): that is the only way left
+  to mix, and it is the embedder writing it down.
+- **What the editor cannot check**: the options a vault supplies
+  (`files`, `versions`, `search`, `links`, `fileTree`'s listing,
+  `settings`' files, `share`). They carry nothing to compare. They are
+  the host's when the vault was opened over the host's files, and
+  `overHost(host, (fs) => view)` is how a shell says so: the view is
+  built from the host's own files. A test holds the limit as a limit.
 - **The editor says which host it is on**: `host.label` and
-  `host.state()` on a line at the foot of the app's menu, and on the
-  settings page.
+  `host.state()` on a line at the foot of the app's menu, and a row
+  under Advanced on the settings page with what the host gives, what it
+  lacks, and its actions.
 
 ## Where it lives
 
-- **`@joinezco/markdown-editor`** gets the interface and the rule:
+- **`@joinezco/markdown-editor`** has the interface and the rule:
   `EditorHost` (made of its own interfaces: the files' `VfsInterface`,
   `TerminalHost`, `Inference`), the `host` option, the refusal of a mix,
-  the host line. So the integration point is the editor's, as he wrote.
+  the host line. The integration point is the editor's, as he wrote.
 - **`@joinezco/icanhaz-sdk`** (new, `src/typescript/icanhaz-sdk`, beside
   the editor it serves) holds the implementations and the one place that
-  decides: `chooseHost`, `icanhazHost` (over a transport),
-  `platformHost` (wraps what a shell already has), `browserHost` (the
-  browser's storage as a host), the relay transport, the choice's store.
-  Both the demo and eznote call it; eznote owns nothing but its Tauri
-  glue.
+  decides: `chooseHost`, `daemonHost` (a daemon over a transport),
+  `platformHost` (what a shell already has, as one host), `pageLink` (a
+  page's route), `relayTransport` (a native shell's), the choice's
+  store, the screen shown while there is no host. The demo and eznote
+  both call it; eznote owns nothing but its Tauri glue.
 - Not inside the editor's package, for two reasons. The owner's rule in
   the editor's `CLAUDE.md`: "The editor does not know icanhaz. It
   consumes interfaces […] Keep that direction". And the editor is a
-  published library: the daemon's client (the wRPC codec, the generated
-  bindings, share bundles) would ship to every embedder that never meets
-  a daemon.
-- **`@joinezco/icanhaz-web` stays the daemon's browser client** (the
-  transport, the bindings, `wrpcFilesystem`, `openTerminal`,
-  `editorInference`, the LSP and links providers). The SDK imports it;
-  nothing is copied. What moves: nothing but two exports added to its
-  `lib.ts` (the transport and the three providers were reachable only by
-  path).
-- **icanhaz names neither eznote nor the editor's hosts.** Nothing under
-  `src/apps/icanhaz/` gains "eznote"; the SDK depends on icanhaz, never
-  the reverse. A grep in the gate holds it.
+  published library: the daemon's client would ship to every embedder
+  that never meets a daemon.
+- **`@joinezco/icanhaz-web` stays the daemon's browser client.** The SDK
+  imports it; nothing is copied. Changed there, with no application
+  named: `Refused` and `Unreachable` as error types; `onClose` on
+  streaming sessions (generated); a terminal and a completion that end
+  when their call does; `filesystemAlive`; `lib.ts` exporting the
+  transport, the typed broker request and the three functions.
+- **icanhaz names no application.** Nothing in the source under
+  `src/apps/icanhaz/` names eznote; the gate greps source files (prose
+  and build files that name the sibling app whose build they share are
+  as they were). The SDK depends on icanhaz, never the reverse.
 
-### The browser implementations (m123, 3)
+### The browser implementations (m123, 3): composed, not moved
 
-Taken in **by composition, not by moving code**. The SDK gets
-`browserHost()`: the browser's store (`@joinezco/storage/browser`'s
-`browserVfs`) presented as an `EditorHost` with no terminal and no model,
-which is all a browser has. The store itself stays in
-`@joinezco/storage`: it is a storage backend with users that are not
-editors (the vault's tests, the shared worker, the archive import), and
-the SDK depending on storage is the right direction; storage depending
-on an SDK that depends on the editor would be a cycle. The demo's own
-vault opening (a deferred filesystem with a progress bar, device keys,
-live sharing) is the demo's and stays there; it is handed to the SDK as
-its platform host through `platformHost`. Tauri's are supplied by eznote
-the same way (the SDK cannot depend on `@tauri-apps/api`).
+`platformHost` wraps what a shell already has (its files, and where it
+has them its terminals and model) into one `EditorHost`; the demo hands
+it its own vault's files, eznote Tauri's files and its PTY. That is the
+whole of "the SDK acquires the browser implementations", and moving the
+code itself would not be clean:
+
+- the browser's store (`@joinezco/storage/browser`) is a storage backend
+  with users that are not editors (the vault's tests, the shared worker,
+  the archive import); the SDK depending on storage is the right
+  direction, storage depending on an SDK that depends on the editor
+  would be a cycle;
+- the demo's opening of its vault (a deferred filesystem with a restore
+  bar, seeds, device keys, live sharing) is the demo's;
+- the SDK cannot depend on `@tauri-apps/api`, so Tauri's are supplied by
+  eznote the same way in any case.
+
+A `browserHost()` of the SDK's own was written and cut (finding 13): it
+duplicated one call to `browserVfs` and pulled storage's workers into
+every importer.
 
 ## Which function maps to which capability
 
 | function | capability | through icanhaz? | why |
 |---|---|---|---|
-| files | `filesystem` (real `wasi:filesystem`, jailed under the daemon's root) | yes: they define the host | the vault is the host's directory |
-| watching | `watch` | yes | `wrpcFilesystem` already follows outside edits with it |
-| the host path of the files | `workspace` | yes | the host line shows it; a native language server needs it |
+| files | `filesystem` (real `wasi:filesystem`, rooted under the daemon's root) | yes: they define the host | the vault is the host's directory |
+| watching | `watch` | yes | `wrpcFilesystem` follows outside edits with it |
+| the host path of the files | `workspace` | yes | how the root is learned and checked; shown on the host's row |
 | terminals | **`terminal`**, not `process` | yes | below |
 | prose actions | `inference` | yes | the daemon holds the key; eznote has no model otherwise |
-| native language servers | `process` (an image pinned at consent) | mapped, **not wired** this mission | `createWrpcLspProvider` exists; which servers to offer is its own item |
-| link previews, opening a URL | none | no: the shell's | no capability fetches the web (`sockets` is declared and elided); a preview reads nothing of the host |
+| native language servers | `process` | mapped, **not wired** | `createWrpcLspProvider` exists; which servers to offer is its own item |
+| link previews, opening a URL | none | no: the shell's | no capability fetches the web; below |
 | backlinks, search | none needed | the vault's own index over the host's files | computed in the window from files read through the host |
 
 **`terminal`, not `process`.** The brief names `process`; the daemon's
@@ -202,88 +261,100 @@ the same way (the SDK cannot depend on `@tauri-apps/api`).
 (built for language servers): no resize, no job control, `isatty` false.
 A shell under it would need `guest-chooses-argv` on a shell image, which
 is "run anything" under a narrower name. `terminal` is "a shell as you"
-in a real PTY, and `@joinezco/icanhaz-web` already drives it.
+in a real PTY, and the web client already drives it.
 
-One gap: a `terminal` session starts in the daemon user's home, and the
-interface has no working directory. eznote's own PTY starts in the
-note's folder. Under an icanhaz host the SDK sends `cd -- '<root>/<the
-note's folder>'` as the session's first input when the workspace
-capability gave the root (visible in the terminal, honest about what it
-is). A `cwd` in `terminal-request`, shown at consent, is the real fix
-and is listed in `next.md`.
+**Where a terminal starts.** In the daemon user's home: the daemon's
+interface has no working directory, and eznote's own PTY starts in the
+note's folder. The first design typed a `cd` into the session; cut
+(finding 8): a folder's name typed into an unjailed shell is a command
+unless escaped exactly for whatever `$SHELL` is, and input sent before
+the prompt can be eaten. The host's row says "a terminal starts in its
+home folder". A working directory in the daemon's `terminal-request`,
+shown at consent, is in `next.md`.
 
-**Files, squarely.** Under an icanhaz host the notes are **a directory
-under the daemon's root** (`ICANHAZ_ROOT`, else `<data dir>/root`; a
-tray started with neither serves a demo tree under the temp directory),
-not `~/Documents/eznote`. A filesystem request names a path under that
-root and nothing outside it: the root is the operator's, by design. The
-SDK asks for the root itself (`/`; an option names another path, and the
-web client's own demo asks for `/jail/`). So:
+**Files, squarely.**
 
-- A user whose daemon is rooted at their notes (`ICANHAZ_ROOT=
-  ~/Documents/eznote`) gets the same notes either way, plus consent,
-  the model and scoped shells.
-- A user with a default tray who approves eznote sees the daemon's
-  tree. The consent card's reason says it ("its notes will be this
-  daemon's files"), the host line says it with the path, and the menu
-  beside it goes back.
+- What is asked: read, write, create, delete and watch, since the editor
+  does all five. (The daemon maps any of write, create, delete to
+  read-write, and its watch does not look at the watch right: its own
+  coarseness, in `SESSION.md`.)
+- Under `auto`: the notes' own folder, as above. Under `icanhaz`: the
+  daemon's root.
+- **What moves with the host** when the notes differ by host (the
+  explicit choice): everything the vault keeps in the folder, so the
+  settings (`.settings/`: theme, keys), the version log and the vault's
+  identity (`.vault/`), comments and reactions. Under `auto` they do not
+  move, because the folder does not.
 - A user who only wanted the model cannot have the daemon's model over
-  the computer's own files: that is the mix the rule forbids. Their
-  choices are the daemon as host, or `platform` and no model.
-- `eznote <folder>` on the command line names a folder on this
-  computer: that window is on the platform's host, whatever the choice
-  (the host line says "named on the command line").
-- What would make the local case natural is a filesystem grant over a
-  directory the application names, shown at consent ("eznote: read and
-  write ~/Documents/eznote"). A daemon change in the jail, not made
-  here; in `next.md`. (Asking for `eznote/` under a root of
-  `~/Documents` would land on the same folder, but the folder must
-  exist and two prompts come before finding out: not taken.)
-- Cost: a read through the daemon is three calls (open, read, drop) on
-  a socket against Tauri's one IPC. Measured in "As built".
+  files the daemon does not serve: that is the mix the rule forbids.
+  Their way is to root the daemon at or above the notes.
+- What would make the local case natural is a files' grant over a
+  directory the application names, shown at consent. A daemon change in
+  the jail; in `next.md`, worded without any application's name.
+- **Cost.** A read through the daemon is three calls (open, read, drop)
+  each a trip through Tauri's IPC and the socket, against Tauri's one
+  IPC. `Vault.open` reads every note once. Measured in "As built"; the
+  number that fails it is there too.
+
+**Link previews** are the shell's: fetched by eznote's Rust side (the
+demo's dev server) from this machine, and cached in the vault's state,
+which is on the host. Under a remote host that means notes written there
+make this machine fetch their URLs and write the answers there. The
+remote case is design only; when it is built, previews are off under a
+remote host unless turned on.
 
 ## How each shell reaches a daemon
 
 One client in TypeScript for both. `@joinezco/icanhaz-web`'s `Transport`
 is two methods (`exchange`, `openDuplex`: byte streams, one per call);
 everything above it (files, terminals, the model) is shared. The shells
-differ only in the transport and in how a grant is asked for.
+differ only in the transport and in how a grant is asked for
+(`DaemonLink`).
 
 ### A page: the route we had
 
 It never went: `src/apps/icanhaz/web/editor-demo.html` (2026-09-09,
 `3eea7fe0`) is the editor in a browser on the daemon's files, and its
 browser suite still runs it against a real `icanhazd`. What was missing
-is that the *editor's own demo* never used it, and that it only shows
-its consent at a tray after a step nobody is told about.
+is that the *editor's own demo* never used it, and that a tray shows no
+consent for a page until a step nobody is told about.
 
-What the daemon offers a web origin today, unchanged by this work:
+What the daemon offers a web origin, unchanged by this work:
 
 - **The listener**: WebSocket on `127.0.0.1:7777` (the tray's and
-  `icanhazd`'s default; WebTransport on 7778 beside it), accepting
-  handshakes that carry an `Origin` (`browsers`, on in the tray).
-- **Identity**: the `Origin` header, which the browser sets and page
-  script cannot. Only from loopback: an origin claimed from another
-  machine is refused (access round 3, E5), since any program can send
-  the header.
+  `icanhazd`'s default), accepting handshakes that carry an `Origin`
+  (`browsers`, on in the tray).
+- **Identity**: the `Origin` header. A browser sets it and page script
+  cannot; **any other program can** (see the security statement). An
+  origin claimed from another machine is refused (access round 3, E5).
 - **Trust**: the origin must be on the tray's host list. The first
   request from a new origin is `not-authorized`, with no prompt, and the
   origin appears under Hosts as seen; the user approves it there.
 - **Consent**: then each grant is asked at the tray, held by the origin,
-  for an hour; an approval can be remembered (a pairing secret, kept in
-  the origin's IndexedDB), which skips the prompt next time.
+  for ten minutes (`GRANT_TTL`, 600 s).
 
-What the SDK adds is the missing sentence: on `not-authorized` the page
-says "icanhaz does not know this page yet: approve `http://localhost:5173`
-under Hosts in the tray, then Ask again". Nothing is loosened at the
-daemon.
+What the SDK's page route does with it:
 
-Not possible today, and said on the host line's menu: a page on `https:`
-(a `ws://` socket is mixed content there; the WebTransport listener
-needs a certificate the page pins), and a page reaching a daemon on
-another machine (E5). The remote route for a page is iroh
-(`@joinezco/iroh-web`, the page as a peer the tray approves): design
-only.
+- on `not-authorized` it says: "icanhaz does not know
+  `http://localhost:5173` yet. In the tray, under Hosts, approve it,
+  then ask again. That approves whatever is served at this address, and
+  any program on this computer that claims it";
+- **it stores and presents no pairing secret**: a remembered approval is
+  a secret one program on the port could collect and replay. Each grant
+  is asked; a files' grant that lapses (ten minutes) makes the next save
+  fail and say so, and "Choose the host again" asks again;
+- **loopback only**: `ws=` is refused unless `ws://` to `127.0.0.1`,
+  `localhost` or `[::1]`, and a link's `ws=` is shown and used only on a
+  press in the page;
+- **no terminal** unless turned on in the page's menu, and then a jailed
+  shell (`jailed: true`);
+- **the model is asked with a budget** (`state.tokens < 200000`), shown
+  on the consent card.
+
+Not possible today, and said: a page on `https:` (a `ws://` socket is
+mixed content there; the WebTransport listener needs a certificate the
+page pins), and a page reaching a daemon on another machine (E5). The
+remote route for a page is iroh (`@joinezco/iroh-web`): design only.
 
 ### eznote: its Rust side on the daemon's socket
 
@@ -304,121 +375,279 @@ So the Rust side (`src-tauri/src/icanhaz.rs`, an inlined plugin beside
 (the operator's standing default), with `icanhaz-client` (no cel-cpp):
 
 - **Found**: `icanhaz_client::home::home()`'s `icanhazd.sock`, nothing
-  else searched. Trusted as `modes.md` trusts it: the identity file
-  beside it read with its owner and mode checks, the socket's peer
-  credentials (this uid) before a byte is sent, then the handshake.
+  else searched. Trusted as `modes.md` trusts it: the socket this user's
+  alone, the identity file beside it read with its owner and mode
+  checks, the peer's uid before a byte is sent, then the handshake.
 - **Identity**: the name `eznote` and an Ed25519 key made on first use,
   in the app's data directory (`icanhaz/application.key`, `0600`, the
-  directory `0700`). The daemon's identity is pinned from
-  `identity.pub` at the first proved session and recorded beside the
-  key; a daemon answering with another is refused, with the file to
-  delete if it was replaced on purpose.
-- **A relay, not a second client**: after the handshake the Rust side
+  directory `0700`). The daemon's identity is pinned from `identity.pub`
+  at the first proved session (`icanhaz/daemon.pin`); a daemon answering
+  as another is found and not used, with the file to delete if it was
+  replaced on purpose.
+- **A pipe, not a second client**: after the handshake the Rust side
   carries byte streams between the webview and the socket (`open`,
-  `write`, `end`, `close`, a channel back), nothing else. The webview
-  speaks the same wRPC as a page, through a `Transport` over Tauri's
-  IPC. `icanhaz-client` gains one method for it, `MuxClient::open_stream`
-  (a raw stream on the proved socket).
+  `write`, `end`, `close`, a channel back). The webview speaks the same
+  wRPC as a page, through `relayTransport`. `icanhaz-client` gains one
+  method for it, `MuxClient::open_stream`.
+- **Only a host's interfaces are carried** (finding 11): the Rust side
+  reads each stream's first bytes, as the daemon does, and carries
+  `filesystem`, `wasi:filesystem`, `watch`, `workspace`, `terminal`,
+  `inference` and `resources` only. The page's script cannot register
+  applications or ask the broker as eznote by the pipe.
 - **Grants** are asked by the Rust side (`applications.held`, else
   `request-for`), for the subject `editor`, and handed to the webview as
   tokens: an application's grants do not lapse and are found again at
-  the next start, so the tray asks once.
+  the next start, so the tray asks once. Their reasons say "until you
+  revoke it". Tokens are bearer: they are never logged or stored.
 
 Not on Windows (no Unix socket there: the platform's host). A remote
 daemon for eznote is `icanhaz-client`'s `iroh` feature behind the same
-relay, with the choice naming a locator: design only.
+pipe, with the choice naming a locator: design only.
 
 ## What is declared, asked and seen
 
-eznote, first start with a tray running (each with a shot of the real
-tray in `shots-11/`, named in "As built"):
+eznote, first start with a tray that serves the notes:
 
 1. **Registration.** `applications.register("eznote", key, reason)`.
-   The tray shows the name and the key's fingerprint. Reason: "eznote,
-   the notes app: to keep its notes, terminals and writing help on this
-   icanhaz". The window meanwhile shows "Waiting for icanhaz: approve
-   eznote in the tray" and the button to use the computer directly.
-2. **Files**, at once (necessary): `filesystem` over the daemon's
-   root, read, write, create. Reason: "open and save notes; they will be this
-   daemon's files, not ~/Documents/eznote". Held by `editor (eznote)`.
-3. **Terminals**, the first time a terminal block is drawn: `terminal`
-   (the host's shell, not jailed). Reason: "a terminal block in a note".
-4. **The model**, the first time a prose action runs: `inference`, any
-   configured model. Reason: "writing help in a note (rewrite,
-   summarize, continue, ask)". The commands are in the menus from the
-   start under an icanhaz host; the first use asks.
+   The tray shows the name and the key's fingerprint, which the waiting
+   window shows too. Reason: "eznote, the notes app: to keep its notes,
+   terminals and writing help on this icanhaz when it serves the notes
+   folder (until you remove it)".
+2. **A glance**, once: `filesystem` over the root, read-only. Reason:
+   "see where this icanhaz keeps its files, to know whether your notes
+   folder is among them (read-only, given back at once)".
+3. **Files**: `filesystem` over the notes' folder (`/eznote` under a
+   root of `~/Documents`), read, write, create, delete, watch. Reason:
+   "open and save your notes (until you revoke it)". Held by
+   `editor (eznote)`.
+4. **Terminals**, the first time a terminal block is drawn: `terminal`
+   (the host's shell). Reason: "a terminal block in a note (until you
+   revoke it)".
+5. **The model**, the first time a prose action runs: `inference`, any
+   configured model. Reason: "writing help in a note: rewrite,
+   summarize, continue, ask (until you revoke it)". The commands are in
+   the menus from the start under an icanhaz host; the first use asks.
 
 After: the tray's Grants tab lists `eznote`, under it `editor`, with
-the three grants, each narrowed (`state.tokens < 50000` on the model) or
-revoked there; Hosts lists `eznote` with its fingerprint and "Remove".
+the grants, each narrowed or revoked there; Hosts lists `eznote` with
+its fingerprint and "Remove".
 
-A page: its origin under Hosts (approved by the user), then the same
-three grants held by the origin, asked at the same moments.
+A page: its origin under Hosts (approved by the user), then files and
+the model held by the origin, asked at the same moments, for ten
+minutes each.
+
+## From what is seen to what is said
+
+One table, the code's (`asHostError`, `denied`, eznote's
+`session_failure` and `denied_failure`); nothing is told apart by
+reading a sentence but the client crate's two session refusals, which
+carry no type.
+
+| what is observed | outcome | `auto` | `icanhaz` | the sentence |
+|---|---|---|---|---|
+| no socket file; a port nothing listens on | not there | platform | no host (`unavailable`) | "… is not answering: no icanhaz socket at …" |
+| a socket nobody serves (connection refused) | not there | platform | `unavailable` | "nothing serves … (the daemon is not running)" |
+| the socket of another account, open to others, or without an identity file | found, not used | platform, said | `unavailable` | "icanhaz was found and not used: … gives its group or others access" |
+| the socket does not accept in 2 s; a page's socket silent for 1.5 s | found, not used / not there | platform, said | `unavailable` | "… did not answer within 2s" |
+| a page's socket opens and closes at once (`browsers` off) | found, not used | platform, said | `unavailable` | "the daemon at … serves no pages" |
+| `hello` or `prove` unanswered (5 s), the socket dying mid-handshake | `away` | platform, said | `unavailable` | "icanhaz stopped answering at this start (…)" |
+| the daemon answers as another identity than the pinned one | `away` (found, not used) | platform, said | `unavailable` | "… it is not the daemon eznote first met here … delete `daemon.pin`" |
+| `register`: `user-rejected` | `refused` | no host | no host | "icanhaz refused eznote: registering it was declined at the tray" |
+| `register`: `not-authorized` (the name is held by another key, or was given to the daemon at its start) | `refused` | no host | no host | "this icanhaz already knows an application named eznote under another key than this one (…)" |
+| a grant: `user-rejected` | `refused` | no host (files) / the function stops | same | "icanhaz refused the files for eznote: it was declined at the tray" |
+| a grant: `not-authorized` on a page's first request (the origin is not on Hosts) | `refused` | — | no host | "icanhaz does not know `<origin>` yet. In the tray, under Hosts, approve …" |
+| a grant: `not-authorized` on an application's bound session (it was removed at the tray) | `refused` | no host | no host | "icanhaz no longer knows eznote (it was removed at the tray)" |
+| a grant: `revoked`, `quota`, `invalid-scope`, `out-of-scope` | `refused` | as above | as above | the daemon's own sentence after "icanhaz refused …" |
+| a grant: `no-provider`, `unsupported`; "no model" | `lacking` | platform (files) / the function absent | no host (files) | "this icanhaz has nothing that gives …" |
+| the root does not contain the notes' folder | `lacking` | platform, said | (not asked: its own tree) | "… serves `<root>`, not your notes in `<folder>`: start it with its root at or above that folder" |
+| nobody answers a prompt in 130 s | `refused` | no host | no host | "nobody answered icanhaz's question about … within 130s" |
+| mid-session: a file call fails and the daemon says the grant is no good | `refused` | the files stop | same | "not saved: the files' grant for … is no longer good (revoked at the tray, or lapsed)" |
+| mid-session: a call fails and the daemon does not answer | `away` | everything stops | same | "icanhaz is not answering (…)" |
+| a version of the wire the daemon does not speak | `away` | platform, said | `unavailable` | the transport's error; there is one version today and nothing to tell apart |
+
+`not-authorized` has a fourth meaning at the daemon (a consent set to
+approve one application only): it reaches a page as the Hosts sentence,
+which is wrong for it; only a daemon configured that way shows it.
 
 ## Refused, revoked, gone
 
 | what happens | files | a terminal | a prose action |
 |---|---|---|---|
-| no daemon at start (`auto`) | the platform's host for everything, as today; nothing asked, nothing said but the host line | | |
-| the application or the files are refused at start | no host: the refusal screen (who refused, "Ask again", "Use this computer directly") | | |
-| the function's grant is refused | (above) | the block says "icanhaz refused a terminal for eznote; change it in the tray's Grants, then run it again" | the panel says the same for the model |
-| revoked mid-session | the next read or save fails; a line over the note: "not saved: icanhaz revoked the files", with "Ask again"; edits stay in the window | the session ends (the daemon closes it); the block says revoked | the stream ends with the error; the panel says revoked |
-| the daemon dies mid-session | the same line: "icanhaz is not answering"; the next save retries the same socket | its shell was the daemon's child: it ends, the block says the host went away | the stream ends with an error |
-| the daemon comes back | the next call reconnects and proves both keys again; the files' grant is found by `held` | a new block opens a session | the next ask works |
-| the next use after a refusal | "Ask again" asks the tray again | running the block again asks again | the next action asks again |
+| no daemon at start (`auto`) | the platform's host for everything, as before this work; nothing asked | | |
+| the application or the files are refused at start | no host: the refusal screen ("Ask again", "Use this computer directly") | | |
+| the function's grant is refused | (above) | the block says "icanhaz refused a terminal for eznote: …"; running it again asks again | the panel says the same for the model; the next action asks again |
+| revoked mid-session | the next read or save fails with "not saved: … no longer good"; the host's line and row say it, with "Choose the host again"; edits stay in the window | the session ends as a shell's exit does (the daemon closes its output; the block cannot be told why); the next block finds the grant refused and says so, the one after asks | the answer ends with the refusal; the next action asks |
+| a page's grant lapses (ten minutes) | as revoked: the next save fails and says so; "Choose the host again" asks again | | |
+| the daemon dies mid-session | the next call fails with "icanhaz is not answering"; the host's line says it | its shell was the daemon's child: the block gets "[the host ended this terminal]" and an exit | the answer ends with an error |
+| the daemon comes back | **nothing by itself**: the window stays without until "Choose the host again" reloads it | | |
 
-A refusal is never cached past the next explicit act: each "again" is a
-new request and a new prompt. Nothing asks in a loop. A registration the
-person refused is not asked again until "Ask again" is pressed.
+The last row is the simple thing, on purpose (finding 10): the daemon
+forgets every handle of a dead connection, the files' root and the
+vault's watch among them. Mending that under a vault that is being read
+is work, not a retry; a window whose host went away stays so until a
+person starts it again. "Choose the host again" reloads the window, and
+with edits the host never took it asks first and offers the note's text
+to the clipboard.
 
-The platform's host steps in for none of these. A window on icanhaz
-whose daemon is gone stays without until it is back or the user presses
-"Choose the host again".
+A refusal is never cached past the next explicit act. Nothing asks in a
+loop. The platform's host steps in for none of these.
 
 ## The security statement
 
-What each can do now that it could not before:
+What each can do now that it could not before. "Nothing" is true of the
+Unix socket only; the page's route runs on a loopback TCP port, and that
+is said plainly here and where the page asks to be approved.
 
-- **A web page**: nothing at the daemon; its listener, its host list
-  and its consent are untouched. The editor's demo now *asks* when told
-  to, as any page already could.
-- **eznote's own page** can speak as the application `eznote` on its
-  proved socket (that is the feature). The relay's commands are granted
-  to eznote's windows only (`capabilities/default.json`), as the
-  terminal plugin's are; a frame from another origin (an embedded
-  player) has no IPC.
-- **A plugin** (the editor's): nothing. It is handed neither the
+**eznote's route (the `0600` socket).**
+
+- **A web page**: nothing. The pipe's commands are granted to eznote's
+  windows only (`capabilities/default.json`), as the terminal plugin's
+  are; a frame from another origin (an embedded player) has no IPC.
+- **eznote's own page** can make a host's calls as the application
+  `eznote` (that is the feature) and nothing else of an application's:
+  the pipe carries seven interfaces and refuses `applications`,
+  `broker`, `components`, `configuration` and `operator`. A script
+  injected into eznote's page already had a PTY through the terminal
+  plugin; it now also has the grants eznote holds.
+- **A plugin** of the editor's: nothing. It is handed neither the
   transport nor a token.
 - **A remote peer**: nothing. No listener is added; `eznote` is not
   allowed to bind from another machine (the tray's switch, off).
-- **Another local user**: nothing. The socket is `0600` with a uid
-  check on both ends; the key file is `0600` in a `0700` directory. A
-  program of the *same* user can read the key and be `eznote` at the
-  daemon, as it can already read the notes and run a shell.
+- **Another local user**: nothing on this route. The socket is `0600`
+  with a uid check on both ends; the key file is `0600` in a `0700`
+  directory. **But** see the daemon's own fault below (d).
+- **A program of the same user** can read the key and be `eznote`, as
+  it can already read the notes and run a shell.
 
-Tests hold "nothing" where it can be shown: a page whose origin is not
-approved gets no prompt and no grant; a connection without eznote's key
-is not `eznote`; a token is refused after its revocation; the mix is
-refused by the editor.
+**The page's route (loopback TCP, `127.0.0.1:7777`).** The daemon's
+listener, host list and consent are untouched; what is new is that the
+demo has its user approve the demo's address under Hosts. What that
+approval is worth:
+
+- **(a) Any local program can be the approved origin.** The `Origin`
+  header is only refused from another machine; on loopback a program of
+  any account sends `Origin: http://localhost:5173` and is that origin
+  (`serve.rs`; the client crate ships it as `MuxClient::as_page`). Its
+  prompts at the tray then carry the demo's address and any reason it
+  writes. So approving the page's address approves **whatever is served
+  there and any program on this computer that claims it**: the page
+  says so in those words.
+- **(b) A pairing secret could be collected and replayed.** The web
+  client presents a remembered approval's secret to whatever answers on
+  the port, and the secret is per origin, not per daemon. The SDK's
+  route therefore stores none and presents none; every grant is asked.
+- **(c) An address in a link.** `ws=` is used only for loopback, and
+  only after a press that shows it.
+- **(d) The name `eznote` can be registered by another account first**,
+  through the same port: `applications.register` from an anonymous
+  loopback caller goes straight to the tray's prompt, which shows a name
+  and a fingerprint. Approved, that account is `eznote` and the real
+  one is refused. eznote's waiting screen shows its fingerprint to
+  match, and "the name is held by another key" is told from "refused".
+- **A remote peer**: nothing. **A plugin**: nothing.
+
+(a) is the listener's nature and (b), (d) are faults in the daemon as it
+stood. They are not this item's to fix: both are in `SESSION.md` with
+file and line, and are being fixed in the daemon this mission by another
+builder. The SDK's defaults stay as they are whatever is fixed.
+
+Tests hold what can be shown: a page whose origin is not approved gets
+no prompt and no grant (with the host list seeded, since `icanhazd` is
+permissive on an empty one and the strict list is the tray's); an
+address that is not loopback is refused before a byte goes; a
+connection with another key is not `eznote`; the pipe refuses the five
+interfaces; a token is refused after its revocation; the mix is refused
+by the editor.
 
 ## What tests must show
 
-With a real `icanhazd` in a temporary directory and the echo model:
+With a real `icanhazd` in a temporary home and the echo model:
 
 - no daemon: the platform's host for everything, nothing asked, and the
-  probe's time (it must not hold the first paint);
-- consent given: a file read, a terminal and a prose action all go
-  through the daemon;
-- denied: no host, said; the platform's is not used until chosen; asked
-  again on "Ask again";
-- revoked mid-session: the next call is refused and said;
-- the daemon killed mid-session: per the table; back: reconnects;
+  probe's time;
+- consent given: a file read and a save, a terminal and a prose action
+  all go through the daemon, each asked when first used;
+- denied: no host, said; the platform's is not used until chosen;
+  remembered; asked again on "Ask again";
+- revoked mid-session and the daemon killed mid-session: per the table;
 - a mix: refused at `createEditor`;
-- nothing under `src/apps/icanhaz/` names eznote.
+- icanhaz's source names no application.
 
 ## Critique
 
-(The attacker's findings and the answer to each go here.)
+The attack's findings (`m11-d-attack-findings.md`), each answered.
+
+1. **Taken** (blocker). `auto` never shows the daemon's tree: it
+   chooses a daemon only if it serves the notes' folder, asks the files
+   of that folder, and passes over a daemon rooted elsewhere (the seeded
+   demo tree above all) with a sentence. "Under `auto` the notes are the
+   same folder on either host".
+2. **Taken** (blocker), by the same rule rather than the finding's own
+   fix (an in-app question at start): with the folder the same on
+   either host, a start that lands on the other host moves no notes, so
+   there is nothing to ask. The host last used is recorded and a start
+   that lands on the platform after the daemon says so. Explicit
+   `icanhaz` and not there is no host; a refusal is remembered.
+3. **Taken** (blocker). The statement is rewritten: "nothing" is said
+   of the Unix socket only, and (a) to (d) are said under the page's
+   route. In the SDK: no pairing stored or presented; `ws=` loopback
+   only and used only after a press; no terminal on the page route
+   unless turned on, then jailed; eznote's waiting screen shows its
+   fingerprint, and a name held by another key is told from a refusal.
+   The two daemon faults are **not fixed here** (the lead's decision):
+   `SESSION.md`, with file and line.
+4. **Taken.** The page's question and its `not-authorized` sentence say
+   that approving the address approves whatever is served there and any
+   local program that claims it. The README says to remove the host
+   after trying the demo.
+5. **Taken.** The daemon tests seed `ICANHAZ_HOSTS`, and give the
+   daemon a home of its own rather than `ICANHAZ_DATA_DIR` (with one,
+   `icanhazd` keeps its host list in memory and holds no origin to it).
+   The strict list with no prompt is the tray's; `icanhazd` is held to
+   a seeded list in the tests, and the note says which is which.
+6. **Taken.** `Refused` and `Unreachable` out of the web client; the
+   table "From what is seen to what is said", with `unavailable`'s
+   rows; the budgets; waiting on a person as its own state with the
+   platform's button beside it. One limit said under the table: the
+   fourth meaning of `not-authorized`.
+7. **Taken.** `overHost` takes a function of the host's own files. The
+   note lists the options that are the vault's and that the editor
+   cannot check; the mix test tries a view over the host and `files`.
+8. **Taken: cut.** No `cd` is typed. A terminal starts where the daemon
+   starts it; the host's row says so.
+9. **Taken.** Read, write, create, delete and watch are asked. The
+   daemon's coarse mapping is a line in `SESSION.md`.
+10. **Taken.** No transparent reconnect: "the daemon comes back" has its
+    row and says nothing happens by itself. A page's grant lapsing has
+    its row: ten minutes (`GRANT_TTL`, read from the code and seen in
+    `icanhaz grants list`: "lapses in 599s"), not the hour the first
+    draft said; it is asked again by "Choose the host again", not before
+    the lapse. "Choose the host again" with unsaved edits asks first and
+    offers the note's text.
+11. **Taken.** The pipe reads each stream's first bytes and carries a
+    host's seven interfaces only; a Rust test tries the other five.
+    Tokens are not logged or stored by the SDK or the Rust side.
+12. **Taken.** The gate's grep is on source files (`*.rs`, `*.ts`,
+    `*.tsx`, `*.wit`, `*.mjs`), not prose or build files; `next.md` is
+    worded without the name.
+13. **Taken.** Said to the lead, who cut: the remote case (design),
+    `browserHost()`, language servers, pairing on the page route, the
+    narrowing shots. Files through the daemon are built, on the same
+    folder.
+14. **Taken, in words.** Link previews under a remote host: said under
+    the capability table; off there when the remote case is built.
+15. **Taken, in words.** Settings, the version log and the vault's
+    identity move with the host when the notes do: "Files, squarely".
+16. **Taken.** The measure and the number that fails it are in "As
+    built".
+17. **Taken.** The choice is made per window for its folder; a folder
+    named on the command line is the platform's host.
+18. **Taken.** The page's model grant carries `state.tokens < 200000`.
+    eznote's does not: its grants are an application's, narrowed at the
+    tray like any, and a budget chosen by eznote would be a guess.
+19. **Taken**, as the rule for all three: the page route uses no
+    pairing.
+20. **Taken.** eznote's reasons say "until you revoke it".
 
 ## As built
 
