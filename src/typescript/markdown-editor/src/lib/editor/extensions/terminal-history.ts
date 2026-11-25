@@ -182,9 +182,23 @@ function release(who: object): void {
     for (const [path, owner] of owners) if (owner === who) owners.delete(path)
 }
 
+/**
+ * Every view of each record in this page, to be told when the record is
+ * cleared. "Clear history" is the reader's wish to forget what a terminal
+ * showed: asked in one view, it must hold in the others, or a view still
+ * showing the old screen writes it back at its next output.
+ */
+const viewers = new Map<string, Map<object, () => void>>()
+
 // ==============================================================================
 // A block's history
 // ==============================================================================
+
+/** What a clearing did: the record `cleared` (deleted, or there was none),
+ *  `kept` because it is another note's (a copy that has no record of its
+ *  own yet), or `failed` to be deleted. */
+export type Cleared = 'cleared' | 'kept' | 'failed'
+
 
 /** What terminal.ts is given for a block (`mountTerminal`'s `history`). */
 export interface TerminalHistory {
@@ -215,8 +229,16 @@ export interface TerminalHistory {
      * overtaken by a newer one before its turn is dropped.
      */
     save(snapshot: TerminalSnapshot): Promise<boolean>
-    /** Delete the record. The link stays; the next save writes a new file. */
-    clear(): Promise<void>
+    /**
+     * Delete the record, whichever view asks (a clearing is the reader's
+     * wish, not a write to be raced for), and tell every other view of it
+     * in the page (`onCleared`). The link stays; the next save writes a
+     * new file. Says what was done, for the line the reader is shown.
+     */
+    clear(): Promise<Cleared>
+    /** Be told when another view cleared this record: drop what is shown
+     *  of it. */
+    onCleared(listener: () => void): void
     /** This view is going: another may write the record. */
     release(): void
 }
@@ -254,6 +276,33 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
         return isHistoryPath(path) ? path : null
     }
 
+    // Another view cleared the record this one shows or writes: this
+    // view's listener drops its rows at once (which also stops a write
+    // about to be made), and a write already on its way to the disk is
+    // waited out and deleted again.
+    let listener: (() => void) | null = null
+    const forgotten = () => {
+        listener?.()
+        queued = null
+        const path = linked()
+        const fs = options.fs()
+        void writing
+            .catch(() => false)
+            .then(async () => {
+                if (fs && path && (await fs.exists(path))) await fs.unlink(path)
+            })
+            .catch(() => {})
+    }
+    // Listed under the record this fence names now (its link can change).
+    const watch = () => {
+        for (const [, views] of viewers) views.delete(who)
+        const path = linked()
+        if (!path) return
+        const views = viewers.get(path) ?? new Map<object, () => void>()
+        views.set(who, forgotten)
+        viewers.set(path, views)
+    }
+
     // A fence with no link yet (or a copy's, naming the original's
     // record): named now, a change to the note of one word, made once.
     function link(): string | null {
@@ -263,6 +312,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
         const fresh = newHistoryPath()
         if (!options.name(fresh)) return null
         foreign = false
+        watch()
         return fresh
     }
 
@@ -286,6 +336,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             await Promise.resolve(options.ready?.()).catch(() => {})
             const fs = options.fs()
             const path = linked()
+            watch()
             if (!fs || !path || !options.enabled()) return null
             let text: string
             try {
@@ -325,22 +376,33 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             await writing.catch(() => false)
             const fs = options.fs()
             const path = linked()
-            if (!fs || !path) return
+            // No link: nothing was ever stored for this fence.
+            if (!fs || !path) return 'cleared'
             if (foreign) {
                 // The original's record is not this note's to delete: this
                 // fence is given a link of its own, with nothing behind it.
-                if (options.name(newHistoryPath())) foreign = false
-                return
+                if (options.name(newHistoryPath())) {
+                    foreign = false
+                    watch()
+                }
+                return 'kept'
             }
-            if (!claim(path, who)) return
             try {
                 if (await fs.exists(path)) await fs.unlink(path)
             } catch (error) {
                 console.error('The terminal history could not be deleted:', error)
+                return 'failed'
             }
+            for (const [view, forget] of viewers.get(path) ?? []) if (view !== who) forget()
+            return 'cleared'
+        },
+        onCleared(heard) {
+            listener = heard
         },
         release() {
             release(who)
+            for (const [, views] of viewers) views.delete(who)
+            listener = null
         },
     }
 }

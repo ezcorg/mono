@@ -762,6 +762,66 @@ describe('Terminal history, after the critique', () => {
         expect(await a.fs.exists(path)).toBe(false)
     })
 
+    it('deletes the record when "Clear history" is asked in a view that is not its writer, clears the other view too, and says what it did', async () => {
+        const one = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, one.host)
+        const path = await ran(a, one.sessions, 'export TOKEN=hunter2\r\n$ ')
+        // A second view of the note, which is not the record's writer.
+        const two = scriptedHost()
+        const b = await reopen(a, two.host)
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        expect(terminals(b.editor)[0].lines.join('\n')).toContain('hunter2')
+        expect(await clearTerminalHistory(b.editor, blockAt(b.editor))).toBe(true)
+        // The file is gone, and the line said so truthfully.
+        expect(await b.fs.exists(path)).toBe(false)
+        await waitFor(() => (b.editor.storage as any).testing.state().toolbar?.status === 'Terminal history cleared', 3000)
+        expect(terminals(b.editor)[0].lines.join('\n')).not.toContain('hunter2')
+        // The writer's view dropped what it showed of it, and keeps its session.
+        await waitFor(() => !terminals(a.editor)[0].lines.join('\n').includes('hunter2'), 3000)
+        expect(terminals(a.editor)[0].session).toBe('running')
+        expect(one.sessions[0].closed).toBe(false)
+        // Nothing either view prints or does brings the token back.
+        one.sessions[0].print('after\r\n$ ')
+        await waitFor(async () => (await a.fs.exists(path)) && parseRecord(await a.fs.readFile(path))!.body.includes('after'), 8000)
+        expect(parseRecord(await a.fs.readFile(path))!.body).not.toContain('hunter2')
+    })
+
+    it('does not write a cleared record back from another view that still showed it', async () => {
+        const one = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, one.host)
+        const path = await ran(a, one.sessions, 'export TOKEN=hunter2\r\n$ ')
+        const two = scriptedHost()
+        const b = await reopen(a, two.host)
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        expect(terminals(b.editor)[0].lines.join('\n')).toContain('hunter2')
+        // The writer clears, and is closed.
+        expect(await clearTerminalHistory(a.editor, blockAt(a.editor))).toBe(true)
+        expect(await a.fs.exists(path)).toBe(false)
+        a.editor.destroy()
+        // The other view no longer shows it; a session there records its own output alone.
+        await waitFor(() => !terminals(b.editor)[0].lines.join('\n').includes('hunter2'), 3000)
+        await waitFor(() => two.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
+        two.sessions[0].print('one line\r\n$ ')
+        await waitFor(async () => (await b.fs.exists(path)) && parseRecord(await b.fs.readFile(path))!.body.includes('one line'), 8000)
+        expect(parseRecord(await b.fs.readFile(path))!.body).not.toContain('hunter2')
+    })
+
+    it('says a copy\'s clearing kept the original\'s record, and keeps it', async () => {
+        const { files, path } = stored('the original\'s output\r\n$ ')
+        const original = files[path]
+        const { host, sessions } = scriptedHost()
+        // A copy of the note: its fence names the original's record.
+        const a = await open({ ...files, 'copy.md': files['note.md'] }, host, { path: 'copy.md' })
+        await waitFor(() => terminals(a.editor)[0]?.session === 'waiting', 5000)
+        expect(await clearTerminalHistory(a.editor, blockAt(a.editor))).toBe(true)
+        await waitFor(() => (a.editor.storage as any).testing.state().toolbar?.status === 'Cleared here; the record is another note’s, and was kept', 3000)
+        expect(await a.fs.readFile(path)).toBe(original)
+        // The copy no longer shows it, nor names it.
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0].session === 'running', 5000)
+        expect(terminals(a.editor)[0].lines.join('\n')).not.toContain('original')
+        expect(linkOf(getMarkdownContent(a.editor))).not.toBe(path)
+    })
+
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {
         const ten = Array.from({ length: 10 }, (_, i) => `forged row ${i + 1}`)
         const { files } = stored(`${ten.join('\r\n')}\x1b[H`)

@@ -27,7 +27,7 @@
  * new shell started under it on the first key.
  */
 import { showToolbarStatus } from './toolbar'
-import { bytesOf, CUT_MARK, HISTORY_MAX_BYTES, HISTORY_SAVE_MAX_WAIT, HISTORY_SAVE_PAUSE, HISTORY_SCROLLBACK, type TerminalHistory, type TerminalRecord, type TerminalSnapshot } from './terminal-history'
+import { bytesOf, type Cleared, CUT_MARK, HISTORY_MAX_BYTES, HISTORY_SAVE_MAX_WAIT, HISTORY_SAVE_PAUSE, HISTORY_SCROLLBACK, type TerminalHistory, type TerminalRecord, type TerminalSnapshot } from './terminal-history'
 
 /** The fence's language, which makes a code block a terminal. */
 export const TERMINAL_LANGUAGE = 'terminal'
@@ -152,8 +152,8 @@ export interface MountedTerminal {
     /** Close the session and take the terminal down, its history written first. */
     destroy(): void
     /** Delete the stored history and empty the scrollback; the running
-     *  session and its prompt line stay. */
-    clearHistory(): Promise<void>
+     *  session and its prompt line stay. Says what became of the record. */
+    clearHistory(): Promise<Cleared>
     /** Write the history now, if anything was printed since it was last
      *  written. Resolves once the file is. */
     saveHistory(quick?: boolean): Promise<void>
@@ -184,11 +184,17 @@ export async function clearTerminalHistory(editor: { view: { nodeDOM(pos: number
     const box = dom?.querySelector?.<HTMLElement>(':scope > .ezco-mde-terminal')
     const terminal = box ? terminalAt(box) : undefined
     if (!terminal) return false
-    await terminal.clearHistory()
+    const did = await terminal.clearHistory()
+    // What was done, as it was done: the line is not a wish.
+    const said = {
+        cleared: 'Terminal history cleared',
+        kept: 'Cleared here; the record is another note’s, and was kept',
+        failed: 'The terminal’s record could not be deleted',
+    }[did]
     // A tick later: asked from a menu, the press that asked is still on
     // its way up, and the toolbar takes a press outside it for "put the
     // line away".
-    setTimeout(() => showToolbarStatus(editor, 'Terminal history cleared'))
+    setTimeout(() => showToolbarStatus(editor, said))
     return true
 }
 
@@ -571,6 +577,40 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         void currentCwd()
     }
 
+    // What this view shows of the record is forgotten: asked here ("Clear
+    // history"), or in another view of the same record. The restored rows
+    // and the scrollback go; a running session and the line its prompt is
+    // on stay.
+    const dropRecord = async () => {
+        unschedule()
+        clears++
+        dirty = false
+        everCut = false
+        record = null
+        unfade()
+        boundary?.dispose()
+        rule?.dispose()
+        boundary = rule = null
+        if (!term || destroyed) return
+        if (session === 'none') {
+            // Nothing left to show, and no shell: how to link one.
+            observer?.disconnect()
+            term.dispose()
+            term = null
+            noShell(host, options.font, !!options.readOnly)
+            return
+        }
+        if (session === 'waiting') {
+            // A terminal with no record starts its shell, as a new one does.
+            term.reset()
+            await open()
+            return
+        }
+        // The scrollback and the screen go; the line the prompt is on stays.
+        term.clear()
+    }
+    history?.onCleared(() => void dropRecord().catch(failed))
+
     void (async () => {
         const loaded = history ? await history.load(!!terminal).catch(() => null) : null
         if (destroyed) return
@@ -717,30 +757,9 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
             unschedule()
             clears++
             dirty = false
-            await history?.clear()
-            everCut = false
-            record = null
-            unfade()
-            boundary?.dispose()
-            rule?.dispose()
-            boundary = rule = null
-            if (!term || destroyed) return
-            if (session === 'none') {
-                // Nothing left to show, and no shell: how to link one.
-                observer?.disconnect()
-                term.dispose()
-                term = null
-                noShell(host, options.font, !!options.readOnly)
-                return
-            }
-            if (session === 'waiting') {
-                // A terminal with no record starts its shell, as a new one does.
-                term.reset()
-                await open()
-                return
-            }
-            // The scrollback and the screen go; the line the prompt is on stays.
-            term.clear()
+            const did = (await history?.clear()) ?? 'cleared'
+            await dropRecord()
+            return did
         },
         saveHistory: (quick = false) => save(quick),
         state() {
