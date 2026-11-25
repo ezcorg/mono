@@ -20,6 +20,7 @@
 // - `noshell` (after only): the same note in an editor with no shell
 //   (`?noshell`): the record read-only.
 // - `menu` (after only): the block's menu with "Clear history".
+// - `setting` (after only): the settings page's row, Notes, Terminal.
 // - `whole`: the window, for context.
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -142,7 +143,9 @@ try {
             await page.locator('.cm-editor[data-terminal] .xterm-screen').hover()
             const glyph = page.locator('.ezco-mde-gutter .ezco-mde-block-icon[data-block-type="ezcodeBlock"]').first()
             if (await glyph.count()) {
-                await glyph.click()
+                // (The active block's indicator stands over its glyph and
+                // opens the same menu: the press lands on whichever is there.)
+                await glyph.click({ force: true })
                 await page.locator('.ezco-mde-context-menu').first().waitFor({ timeout: 3000 })
                 await settle(page, 300)
                 await shoot('menu', await clipOf(page))
@@ -152,6 +155,15 @@ try {
             // The same note where no shell is linked.
             await openNote(page, 'tabs&nopeer&noshell')
             await shoot('noshell', await clipOf(page))
+
+            // The setting's row: Settings, Notes, the Terminal card.
+            await page.evaluate(() => window.workspace.openSettings('notes'))
+            const row = page.locator('.ezco-mde-settings-row', { hasText: 'Keep terminal history' }).first()
+            await row.waitFor({ timeout: 5000 })
+            await settle(page, 400)
+            const card = await row.locator('xpath=ancestor::*[contains(@class,"ezco-mde-settings-card")][1]').boundingBox()
+            const size = page.viewportSize()
+            if (card) await shoot('setting', { x: Math.max(0, Math.floor(card.x - 24)), y: Math.max(0, Math.floor(card.y - 40)), width: Math.min(size.width - Math.max(0, Math.floor(card.x - 24)), Math.ceil(card.width + 48)), height: Math.ceil(card.height + 64) })
         }
         await context.close()
     }

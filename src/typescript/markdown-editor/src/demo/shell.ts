@@ -25,7 +25,7 @@ const DIM = '\x1b[2m'
 const OFF = '\x1b[0m'
 
 /** The first line of every session: what this is, plainly. */
-export const STAND_IN_BANNER = 'demo shell, a stand-in in this page: no programs run. Type help.'
+export const STAND_IN_BANNER = 'demo shell: a stand-in, no programs run. Type help.'
 
 const HELP = [
     'This is the demo\'s stand-in shell, not a real one. Built in:',
