@@ -870,7 +870,7 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         const change = card([
             plainRow(
                 'Change a shortcut',
-                'In the settings file, a line for each key. Mod is ⌘ on a Mac and Ctrl elsewhere.\n`bold: Mod-Shift-b`',
+                'In the settings file, a line for each key.\n`bold: Mod-Shift-b` (Mod is ⌘ on a Mac, Ctrl elsewhere)',
                 button('Change in the settings file', () => openFile(settings.file(scope) ?? settings.file('global'))),
             ),
         ])
