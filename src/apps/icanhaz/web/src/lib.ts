@@ -12,7 +12,7 @@ export type { Bundle, Share, OpenedBundle, CertificateRoot } from "./share";
 // What a host of the editor is built from (`@joinezco/icanhaz-sdk`): the
 // transport and its pairing, the broker's typed request, and the three
 // functions over a grant. One client, whoever carries its bytes.
-export { connect, NoReply, Refused, Unreachable, WebSocketTransport } from "./wrpc";
+export { connect, Failed, NoReply, Refused, Unreachable, WebSocketTransport } from "./wrpc";
 export type { ConnectOptions, Duplex, Transport } from "./wrpc";
 export { requestScoped as brokerRequestScoped } from "./generated/broker";
 export type { CapabilityKind, Denied } from "./generated/broker";

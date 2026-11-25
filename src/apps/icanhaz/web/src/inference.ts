@@ -9,7 +9,7 @@
 //! deltas (0), then a usage record (1). An abort closes the call.
 
 import type { CompletionEvent, CompletionRequest, Inference } from "@joinezco/markdown-editor";
-import { Refused, type Transport } from "./wrpc";
+import { Failed, Refused, type Transport } from "./wrpc";
 import { requestScoped } from "./generated/broker";
 import { open, sessionComplete, sessionModels } from "./generated/inference";
 
@@ -93,10 +93,11 @@ export function editorInference(transport: Transport, grant: () => Promise<strin
                     const payload = new TextDecoder().decode(bytes.subarray(at + 5, at + 5 + length));
                     if (kind === 0) push({ type: "text", text: payload });
                     else if (kind === 2) {
-                        // The stream's error frame ends it: an answer that
-                        // failed (the gate's refusal mid-stream, the
-                        // provider's error) must not read as an empty one.
-                        failure = new Refused(payload, payload);
+                        // The stream's error frame ends it: the provider's
+                        // error. An answer that failed must not read as an
+                        // empty one, nor as the daemon's refusal (the gate's
+                        // own comes as the call's error, above).
+                        failure = new Failed(payload);
                         done = true;
                         wake?.();
                     } else if (kind === 1) {

@@ -13,7 +13,7 @@
  */
 import type { EditorHost, HostAction, HostState, Inference, TerminalHandle, TerminalHost } from '@joinezco/markdown-editor'
 import type { VfsInterface } from '@joinezco/storage'
-import { editorInference, filesystemAlive, openTerminal, workspaceRoot, wrpcFilesystem, type Transport } from '@joinezco/icanhaz-web'
+import { editorInference, Failed, filesystemAlive, openTerminal, workspaceRoot, wrpcFilesystem, type Transport } from '@joinezco/icanhaz-web'
 import { asHostError, HostError, type DaemonLink, type GrantKind } from './link'
 
 /** What the daemon does for a grant, as this module needs it: the seam
@@ -310,6 +310,10 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
                 yield* current.complete(request, completion)
             } catch (error) {
                 if (completion?.signal?.aborted) throw error
+                // The provider's own error: the model failed this once.
+                // The session and its grant are good; nothing is asked
+                // again, nothing is remembered.
+                if (error instanceof Failed) throw new Error(`The model failed: ${error.message}`)
                 if (model === current) model = null
                 forget('model')
                 // A prompt declined just now comes as the link's own

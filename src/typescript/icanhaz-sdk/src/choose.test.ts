@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { memoryVfs } from '@joinezco/storage'
 import type { EditorHost, Inference, TerminalHandle } from '@joinezco/markdown-editor'
-import { Refused, type Transport } from '@joinezco/icanhaz-web'
+import { Failed, Refused, type Transport } from '@joinezco/icanhaz-web'
 import { chooseHost, type ChooseOptions } from './choose'
 import { memoryChoice, type HostChoice } from './choice'
 import type { DaemonFunctions } from './daemon-host'
@@ -403,6 +403,36 @@ describe('A daemon as the host, mid-session', () => {
         expect(fake.asked).toEqual(['look', 'files', 'terminal'])
         for await (const event of host.inference!.complete({ messages: [] })) expect(event).toEqual({ type: 'text', text: 'from the daemon' })
         expect(fake.asked).toEqual(['look', 'files', 'terminal', 'model'])
+    })
+
+    it('a model whose provider failed is the model’s failure: no refusal, no new question', async () => {
+        const fake = daemon()
+        const { options, store } = setup('auto', fake)
+        let fail = true
+        const functions = fake.functions
+        fake.functions = () => ({
+            ...functions(),
+            model: (grant) => ({
+                async *complete() {
+                    await grant()
+                    if (fail) throw new Failed('the provider is overloaded')
+                    yield { type: 'text' as const, text: 'an answer' }
+                },
+            }),
+        })
+        const host = (await chooseHost(options)).host!
+        const ask = async () => {
+            let out = ''
+            for await (const event of host.inference!.complete({ messages: [] })) if (event.type === 'text') out += event.text
+            return out
+        }
+        await expect(ask()).rejects.toThrow('The model failed: the provider is overloaded')
+        await expect(ask()).rejects.not.toMatchObject({ outcome: 'refused' })
+        fail = false
+        expect(await ask()).toBe('an answer')
+        // The grant was asked for once; nothing was remembered as a refusal.
+        expect(fake.asked.filter((kind) => kind === 'model')).toHaveLength(1)
+        expect(store.refused()).toBeNull()
     })
 
     it('a refused terminal stops and says so; the next block asks again', async () => {

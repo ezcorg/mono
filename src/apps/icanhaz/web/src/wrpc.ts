@@ -183,6 +183,16 @@ export class Refused extends Error {
     }
 }
 
+/** What was asked of a capability failed on its own account (a model's
+ *  provider answered with an error): the daemon neither refused nor went
+ *  away, and asking its person again would change nothing. */
+export class Failed extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "Failed";
+    }
+}
+
 /** The daemon could not be reached, or its connection died under a call:
  *  no socket, a socket that closed. Never the daemon's answer. */
 export class Unreachable extends Error {
