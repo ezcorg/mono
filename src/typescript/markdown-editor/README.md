@@ -1321,12 +1321,18 @@ before its vault is read, and gives it to the settings as the host's
 default (`setHostDefault`); the demo keeps nothing of its own.
 
 **The settings page** is the settings as a person changes them, laid out
-as a macOS settings window: a sidebar of sections (a tinted column the
-height of the page at its left edge, 220px, each section's icon white in
-a coloured tile) and a pane whose cards stand
+as a macOS settings window: a sidebar of sections (a column the height
+of the page at its left edge, each section's icon white in a coloured
+tile) and a pane whose cards stand
 in one centred column of at most 640px, each row a label in plain words,
 one quiet line and a control (a switch, a segmented control, a pop-up, a
-slider between two words, a field). Under 720px the sections are a row
+slider between two words, a field) on the row's centre line. Its
+surfaces are the app's own: the page paints no ground (it stands on the
+note's), the sidebar is a side panel like the tab list's and the
+outline's (the note's surface, their hairline down its inner edge, their
+width, insets and rows, its first row the rows' inset under its top),
+and the cards alone have a fill (the ink at 3% over the ground, in the
+menus' hairline), which is what makes them cards in both themes. Under 720px the sections are a row
 of pills over the pane, which scrolls and fades at an edge with more
 past it. The page takes the focus itself when it opens and draws no
 ring: the chosen section is marked by its fill, and a ring is the

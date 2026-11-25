@@ -628,7 +628,7 @@ describe('The settings page’s controls', () => {
 
 describe('The settings page’s layout', () => {
     for (const width of [1400, 1000]) {
-        it(`is a settings window at ${width}px: a tinted sidebar the height of the page at its left edge, the cards a centred column of at most 640px`, async () => {
+        it(`is a settings window at ${width}px: a sidebar the height of the page at its left edge, on the page’s own ground, the cards a centred column of at most 640px`, async () => {
             const { element, button } = await open(width)
             const page = await settingsAt(button, element, 'Notes')
             const host = box(page)
@@ -644,19 +644,39 @@ describe('The settings page’s layout', () => {
             expect(side.width).toBeCloseTo(220, 0)
             expect(side.top).toBeCloseTo(body.top, 0)
             expect(side.bottom).toBeGreaterThanOrEqual(body.bottom - 1)
-            // Three grounds: the sidebar's, the page's, the cards'; a
-            // hairline at the sidebar's inner edge.
+            // One ground, the note's (mission 11, A7: the page and its
+            // sidebar had tints of their own, "distinct from the editor's
+            // and any other side panels"): the page and the sidebar are on
+            // it, the side panels' hairline at the sidebar's inner edge,
+            // and the cards alone have a fill.
             const ground = (el: Element) => getComputedStyle(el).backgroundColor
+            const probe = document.createElement('i')
+            probe.style.cssText = 'background: var(--ezco-mde-bg); border-right: 1px solid var(--ezco-mde-divider)'
+            page.appendChild(probe)
+            const [note, hairline] = [getComputedStyle(probe).backgroundColor, getComputedStyle(probe).borderRightColor]
+            probe.remove()
             const card = page.querySelector('.ezco-mde-settings-card')!
-            expect(ground(sideEl)).not.toBe('rgba(0, 0, 0, 0)')
+            // (The page paints nothing: what is under it is the note's.)
+            expect(ground(page)).toBe('rgba(0, 0, 0, 0)')
+            expect(ground(sideEl)).toBe(note)
             expect(ground(card)).not.toBe('rgba(0, 0, 0, 0)')
-            expect(new Set([ground(sideEl), ground(page), ground(card)]).size).toBe(3)
+            expect(ground(card)).not.toBe(note)
             expect(getComputedStyle(sideEl).borderRightWidth).toBe('1px')
+            expect(getComputedStyle(sideEl).borderRightColor).toBe(hairline)
             for (const tab of tabsOf(page)) {
                 expect(box(tab).height).toBe(28)
                 expect(box(tab).left - side.left).toBeCloseTo(8, 0)
                 expect(side.right - box(tab).right).toBeCloseTo(9, 0)
             }
+            // No stray row over the first section (it was 32px of padding,
+            // to level the row with the pane's title): the list begins the
+            // rows' own inset under the sidebar's top, as every side
+            // panel's list does, and nothing is drawn in between.
+            const sidebar = page.querySelector<HTMLElement>('.ezco-mde-settings-sidebar')!
+            expect(sideEl.firstElementChild).toBe(sidebar)
+            expect(sidebar.firstElementChild).toBe(tabsOf(page)[0])
+            expect(getComputedStyle(sidebar, '::before').content).toBe('none')
+            expect(box(tabsOf(page)[0]).top - side.top).toBe(4)
             // The pane fills the rest; its column is centred in it, 32px down.
             expect(pane.left).toBeCloseTo(side.right, 0)
             expect(pane.right).toBeCloseTo(host.right, 0)

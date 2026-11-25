@@ -992,6 +992,72 @@ describe('The side panel’s button (mission 11, A1)', () => {
     })
 })
 
+// ==============================================================================
+// Mission 11, A7: the settings page's surfaces are the app's own
+// ==============================================================================
+//
+// The maintainer: "The 'Settings' page side panel seems to have an
+// inexplicable row of padding. It also doesn't entirely make sense for the
+// panel and the page to have their own background color that is distinct
+// from the editor's and any other side panels." Measured against a real
+// side panel beside a real note, in both themes.
+describe('The settings page beside the side panels (mission 11, A7)', () => {
+    /** What a person sees behind `element`: the first ground painted, from it outwards. */
+    const painted = (element: Element) => {
+        for (let el: Element | null = element; el; el = el.parentElement) {
+            const colour = getComputedStyle(el).backgroundColor
+            if (colour !== 'rgba(0, 0, 0, 0)') return colour
+        }
+        return 'rgba(0, 0, 0, 0)'
+    }
+    for (const theme of ['light', 'dark'] as const) {
+        it(`the page is on the note’s ground and its sidebar is a side panel like the others: ground, hairline, insets, rows (${theme})`, async () => {
+            document.documentElement.setAttribute('data-theme', theme)
+            try {
+                const { workspace, pane } = await open({ width: 1400 })
+                // A note with its side panel (the tab list over the outline).
+                const note = {
+                    ground: painted(pane.editor.view.dom),
+                    panel: painted(section(pane)!),
+                    hairline: [getComputedStyle(rail(pane)).borderInlineEndWidth, getComputedStyle(rail(pane)).borderInlineEndColor],
+                    width: rail(pane).getBoundingClientRect().width,
+                    first: rows(pane)[0].getBoundingClientRect().top - rail(pane).getBoundingClientRect().top,
+                    inset: rows(pane)[0].getBoundingClientRect().left - rail(pane).getBoundingClientRect().left,
+                    row: [rows(pane)[0].getBoundingClientRect().height, getComputedStyle(rows(pane)[0]).borderTopLeftRadius, getComputedStyle(rows(pane)[0]).paddingLeft],
+                }
+                workspace.openSettings()
+                await waitFor(() => drawn(body(pane).querySelector('.ezco-mde-settings-tab')), 5000)
+                await frames(2)
+                const page = body(pane).querySelector<HTMLElement>('.ezco-mde-settings-page')!
+                const side = body(pane).querySelector<HTMLElement>('.ezco-mde-settings-side')!
+                const tabs = [...side.querySelectorAll<HTMLElement>('.ezco-mde-settings-tab')]
+                expect({
+                    ground: painted(page),
+                    panel: painted(side),
+                    hairline: [getComputedStyle(side).borderInlineEndWidth, getComputedStyle(side).borderInlineEndColor],
+                    width: side.getBoundingClientRect().width,
+                    first: tabs[0].getBoundingClientRect().top - side.getBoundingClientRect().top,
+                    inset: tabs[0].getBoundingClientRect().left - side.getBoundingClientRect().left,
+                    row: [tabs[0].getBoundingClientRect().height, getComputedStyle(tabs[0]).borderTopLeftRadius, getComputedStyle(tabs[0]).paddingLeft],
+                }).toEqual(note)
+                // Neither has a ground of its own any more: the page
+                // paints none (it stands on whatever the note does), and
+                // the sidebar's is the note's token, as the tab list's is.
+                expect(getComputedStyle(page).backgroundColor).toBe('rgba(0, 0, 0, 0)')
+                expect(getComputedStyle(side).backgroundColor).toBe(token(pane.element, 'var(--ezco-mde-bg)'))
+                // The cards still read as cards on it: a fill that is not
+                // the ground's, inside a hairline.
+                const card = page.querySelector<HTMLElement>('.ezco-mde-settings-card')!
+                expect(painted(card)).not.toBe(note.ground)
+                expect(getComputedStyle(card).backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
+                expect(getComputedStyle(card).borderTopWidth).toBe('1px')
+            } finally {
+                document.documentElement.removeAttribute('data-theme')
+            }
+        })
+    }
+})
+
 describe('Tabs in the side panel: the fix round', () => {
     for (const theme of ['light', 'dark'] as const) {
         it(`the shown tab is the strong mark and the outline’s current heading the quiet one; every name reads at 4.5:1 or better (${theme})`, async () => {

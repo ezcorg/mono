@@ -6,10 +6,6 @@ const darkModeStyles: Record<string, string> = {
     '--ezco-mde-code-bg': 'var(--ezco-mde-code-bg-dark)',
     '--ezco-mde-bg': 'var(--ezco-mde-bg-dark)',
     '--ezco-mde-fg': '#e4e4e7',
-    // The settings page's ground. Dark: the note's own (its cards are the
-    // menus' lighter surface, and read as cards on it already; a tint
-    // would close that gap).
-    '--ezco-mde-settings-ground': 'var(--ezco-mde-bg)',
     '--ezco-mde-table-bg': 'var(--cm-toolbar-bg-dark)',
     '--ezco-mde-divider': 'rgba(255, 255, 255, 0.14)',
     // Popover surface (block-action / selection menus, link popover, search
@@ -560,9 +556,6 @@ export const styleModule: StyleModule = new StyleModule({
         '--ezco-mde-code-bg': 'var(--ezco-mde-code-bg-light)',
         '--ezco-mde-bg': 'var(--ezco-mde-bg-light)',
         '--ezco-mde-fg': '#1d1d1f',
-        // The settings page's ground. Light: the ink at 2.5% over the
-        // note's white, so a white card reads as a card.
-        '--ezco-mde-settings-ground': 'color-mix(in srgb, var(--ezco-mde-fg) 2.5%, var(--ezco-mde-bg))',
         '--ezco-mde-table-bg': 'var(--cm-toolbar-bg-light)',
         '--ezco-mde-divider': 'rgba(0, 0, 0, 0.12)',
 
@@ -2736,12 +2729,19 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde--settings > .ezco-mde-content > .ezco-mde-rail > .ezco-mde-sidebar, .ezco-mde--settings > .ezco-mde-content > .ezco-mde-rail:not(:has(> :not([hidden], .ezco-mde-sidebar)))': {
         display: 'none',
     },
-    // A settings window: [ side | pane ]. The side is a tinted column
-    // the height of the page at its left edge; the pane is the rest, its
-    // cards one column of at most 640px centred in it. Three grounds, so
-    // each reads as itself in both themes: the side's (the ink at 4% over
-    // the page's), the page's (`--ezco-mde-settings-ground`), the cards'
-    // (the menus' surface).
+    // A settings window: [ side | pane ]. The side is a column the height
+    // of the page at its left edge; the pane is the rest, its cards one
+    // column of at most 640px centred in it.
+    //
+    // The surfaces are the app's own (mission 11, A7; the maintainer: "It
+    // also doesn't entirely make sense for the panel and the page to have
+    // their own background color that is distinct from the editor's and
+    // any other side panels"). The page has no ground of its own: it
+    // stands on the note's. Its side is a side panel like the tab list's
+    // and the outline's: the note's surface, their hairline down its
+    // inner edge, their width, their insets, their rows. Mission 10 had
+    // tinted the light page because white cards on white vanished; that
+    // is solved in the cards now (below), the only fill on the page.
     '.ezco-mde-settings-page': {
         flex: '1 1 0',
         'min-width': 0,
@@ -2752,7 +2752,6 @@ export const styleModule: StyleModule = new StyleModule({
         'font-size': '13px',
         'line-height': '18px',
         color: 'var(--ezco-mde-context-menu-color)',
-        background: 'var(--ezco-mde-settings-ground)',
         // It holds the focus when it opens, and draws nothing for it: a
         // ring is for a key pressed on one of its controls.
         outline: 'none',
@@ -2765,21 +2764,24 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde-settings-side': {
         flex: 'none',
-        width: '220px',
+        width: 'var(--ezco-mde-rail-width)',
         'box-sizing': 'border-box',
-        'border-right': '1px solid var(--ezco-mde-context-menu-border)',
-        background: 'color-mix(in srgb, var(--ezco-mde-fg) 4%, var(--ezco-mde-settings-ground))',
+        'border-inline-end': '1px solid var(--ezco-mde-divider)',
+        background: 'var(--ezco-mde-bg)',
     },
-    // The sidebar: one row per section, 28px, inset 8px; it stays at the
-    // top of the column while a long section scrolls. Its first row is
-    // level with the pane's title.
+    // The sidebar: one row per section, the side panels' rows (28px, the
+    // rows' own corner and padding, inset 8px); it stays at the top of
+    // the column while a long section scrolls. It begins the rows' inset
+    // under the column's top, as the tab list does. (It had 32px of
+    // padding there, to level its first row with the pane's title: the
+    // "inexplicable row of padding" the maintainer saw, more than a
+    // row's height of nothing over the first section.)
     '.ezco-mde-settings-sidebar': {
         display: 'flex',
         'flex-direction': 'column',
-        gap: '2px',
         position: 'sticky',
         top: '0',
-        padding: '32px 8px 16px',
+        padding: 'var(--ezco-mde-row-inset) 8px',
     },
     '.ezco-mde-settings-tab': {
         // Its tile's colour, unless its section has one below: the
@@ -2791,9 +2793,9 @@ export const styleModule: StyleModule = new StyleModule({
         height: '28px',
         'box-sizing': 'border-box',
         margin: '0',
-        padding: '0 8px',
+        padding: '0 var(--ezco-mde-row-pad-x)',
         border: '0',
-        'border-radius': '6px',
+        'border-radius': 'var(--ezco-mde-row-radius)',
         background: 'transparent',
         color: 'var(--ezco-mde-context-menu-color)',
         font: 'inherit',
@@ -2817,8 +2819,6 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-accent-fg)',
     },
     '.ezco-mde-settings-tab-icon > svg': { display: 'block', width: '13px', height: '13px' },
-    // The label: a box, so it can keep the width its bold form takes
-    // (settings-page.ts `reserve`) and nothing moves when the choice does.
     '.ezco-mde-settings-tab-label': {
         display: 'inline-block',
     },
@@ -2921,10 +2921,16 @@ export const styleModule: StyleModule = new StyleModule({
         'line-height': '16px',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
+    // A card reads as a card on the note's ground in both themes by a
+    // fill of its own: the ink at 3% over that ground (the tabs' tint is
+    // the same mix at 6%), inside the menus' hairline. In light a step
+    // under the page's white (a white card on white vanished; mission 10
+    // tinted the page instead), in dark a step over it (the menus'
+    // surface there, within a level).
     '.ezco-mde-settings-card': {
         border: '1px solid var(--ezco-mde-context-menu-border)',
         'border-radius': '10px',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        background: 'color-mix(in srgb, var(--ezco-mde-fg) 3%, var(--ezco-mde-bg))',
     },
     // A row: at least 44px, the label (and its quiet line) at the left,
     // the control at the right, on the label's line; a hairline between
