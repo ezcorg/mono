@@ -96,7 +96,8 @@ async function open(width = 1200) {
     const workspace = createWorkspace({
         element,
         open: 'orchard.md',
-        editor: () => ({ fs: { fs: vault.fs, autoSave: true }, toolbar: { fs: vault.fs }, search: vault.search, files: vault.files, comments: { author: 'theo', index: vault.comments, reactions: vault.reactions } }),
+        // (With a side panel, as the hosts have: the outline and the files.)
+        editor: () => ({ fs: { fs: vault.fs, autoSave: true }, toolbar: { fs: vault.fs }, search: vault.search, files: vault.files, links: { resolver: vault.links, index: vault.links }, sidebar: {}, fileTree: {}, comments: { author: 'theo', index: vault.comments, reactions: vault.reactions } }),
     })
     const editor = workspace.focused().editor
     await waitFor(() => editor.getText().includes('Twelve trees'), 8000)
@@ -287,17 +288,12 @@ function parseToRgb(value: string): string {
 // `none`: no line outside the kept list
 // ==============================================================================
 
-// TODO(m11 B, stage 3): the pane's bar, its tabs and its list are mapped
-// onto the tokens once builder A's changes to them have landed; until
-// then they draw their hairlines in both designs and are left out here.
-const AWAITING = [...KEPT, { match: '.ezco-mde-pane-head, .ezco-mde-pane-head *', reason: 'awaiting stage 3' }]
-
 /** The lines drawn now that the kept list does not name. */
-const strays = () => visibleLines(AWAITING).filter((line) => !line.kept).map((line) => `${line.component} (${line.kind}) at ${line.where}`)
+const strays = () => visibleLines(KEPT).filter((line) => !line.kept).map((line) => `${line.component} (${line.kind}) at ${line.where}`)
 
 /** The main scenes, each opened as a person would. `leave` puts the
  *  page back for the next. */
-const SCENES: { name: string; enter: (made: Awaited<ReturnType<typeof open>>) => Promise<void>; leave?: () => Promise<void> }[] = [
+const SCENES: { name: string; enter: (made: Awaited<ReturnType<typeof open>>) => Promise<void>; leave?: (made: Awaited<ReturnType<typeof open>>) => Promise<void> }[] = [
     { name: 'the note at rest', enter: async () => {} },
     {
         name: 'a code window holding the caret',
@@ -342,6 +338,24 @@ const SCENES: { name: string; enter: (made: Awaited<ReturnType<typeof open>>) =>
         },
     },
     {
+        name: 'three tabs in the bar',
+        enter: async ({ workspace, element }) => {
+            workspace.open('map.md', { newTab: true })
+            await waitFor(() => element.querySelectorAll('.ezco-mde-pane-head .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-tab:not(.cm-toolbar-tab-add)').length >= 1, 5000)
+        },
+    },
+    {
+        name: 'the tabs in the side panel',
+        enter: async ({ workspace, element }) => {
+            await workspace.settings.set('layout.tabs', 'side')
+            await waitFor(() => !!element.querySelector('.ezco-mde-pane.is-side-tabs .ezco-mde-side-tabs-row'), 5000)
+        },
+        leave: async ({ workspace, element }) => {
+            await workspace.settings.set('layout.tabs', 'top')
+            await waitFor(() => !element.querySelector('.ezco-mde-pane.is-side-tabs'), 5000)
+        },
+    },
+    {
         name: 'the comments panel',
         enter: async ({ editor, element }) => {
             await waitFor(() => !!element.querySelector('.ezco-mde-comment-tag'), 8000)
@@ -349,6 +363,22 @@ const SCENES: { name: string; enter: (made: Awaited<ReturnType<typeof open>>) =>
             await waitFor(() => !!element.querySelector('.ezco-mde-comment-card'), 5000)
         },
         leave: async () => {},
+    },
+    {
+        name: 'a split',
+        enter: async ({ workspace, editor, element }) => {
+            void editor
+            void element
+            workspace.split('row')
+            await waitFor(() => workspace.panes().length === 2 && !!document.querySelector('.ezco-mde-split-handle'), 5000)
+        },
+    },
+    {
+        name: 'the settings page',
+        enter: async ({ workspace, element }) => {
+            workspace.openSettings('appearance')
+            await waitFor(() => !!element.querySelector('.ezco-mde-pane-body:not([hidden]) .ezco-mde-settings-page'), 5000)
+        },
     },
 ]
 
@@ -369,7 +399,7 @@ describe('The `none` design', () => {
                 await frames()
                 const lines = strays()
                 if (lines.length) found[scene.name] = lines
-                await scene.leave?.()
+                await scene.leave?.(made)
             }
             expect(found).toEqual({})
         })

@@ -32,7 +32,7 @@ const { KEPT, visibleLines } = await import(path.resolve(here, '../../../src/typ
 
 const narrow = flag('--narrow')
 const theme = opt('--theme', '')
-const conditions = CONDITIONS.filter((c) => (narrow || c.width >= 1000) && (!theme || c.theme === theme))
+const conditions = CONDITIONS.filter((c) => !theme || c.theme === theme)
 const jobs = Number(opt('--jobs', '3'))
 
 /** component → kind → { lines, none, kept: Set<reason>, unkept: [where] } */
@@ -40,7 +40,9 @@ const table = new Map()
 const failed = []
 const browser = await launch()
 const work = []
-for (const scene of SCENES.filter((s) => wanted(s.name))) for (const condition of conditions) if (scene.narrow !== false || condition.width >= 1000) work.push({ scene, condition })
+// 1400 wide, and 700 for the scenes that exist only narrow (the drawer),
+// or for all of them with `--narrow`.
+for (const scene of SCENES.filter((s) => wanted(s.name))) for (const condition of conditions.filter((c) => narrow || c.width >= 1000 || scene.wide === false)) if ((scene.narrow !== false || condition.width >= 1000) && (scene.wide !== false || condition.width < 1000)) work.push({ scene, condition })
 
 const one = async ({ scene, condition }) => {
     let context

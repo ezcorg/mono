@@ -464,7 +464,8 @@ type Rules = Record<string, Record<string, string | number>>;
  * - `--cm-tab-gcol`, `--cm-tab-glineno`: the first tab's, with `gutter`;
  * - `--cm-background`, `--cm-foreground`: the surface and the ink.
  * - `--cm-tab-list-bg` (optional): the dropdown's surface where it is not
- *   the tab's own; `--cm-tab-shadow` (optional): what lifts it.
+ *   the tab's own; `--cm-tab-shadow` (optional): what lifts it;
+ *   `--cm-tab-hover` (optional): a tab pointed at.
  *
  * `gutter` (a code window's): the first tab keeps the code's gutter column,
  * its glyph on the line numbers and its name on the code, shown or not. A
@@ -586,7 +587,9 @@ export function tabStripStyles(S: string, panel: string, { gutter }: { gutter: b
         },
         [`${S} .cm-toolbar-tab:hover, ${S} .cm-toolbar-tab:focus-visible`]: {
             opacity: 1,
-            background: 'color-mix(in srgb, var(--cm-foreground) 10%, var(--cm-background))',
+            // (`--cm-tab-hover`: a host whose shown tab is not the
+            // strongest tint of the strip says what a pointed-at tab is.)
+            background: 'var(--cm-tab-hover, color-mix(in srgb, var(--cm-foreground) 10%, var(--cm-background)))',
             outline: 'none',
         },
         // As the field lays its glyph out: at the inline end of a box the

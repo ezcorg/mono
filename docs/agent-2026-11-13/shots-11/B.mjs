@@ -28,6 +28,24 @@ import { CONDITIONS, EMBEDS, NOTE, MAP, PLAN, TALKS, boxAround, flag, launch, op
 const BODY = '.ezco-mde-pane-body:not([hidden]) .ezco-mde-body'
 const mod = 'Control'
 
+const HEAD = '.ezco-mde-pane.is-focused > .ezco-mde-pane-head'
+
+/** Three tabs in the focused pane, `shown` the one shown (the middle). */
+async function threeTabs(page, shown = NOTE) {
+    for (const file of [PLAN, MAP, NOTE].filter((f) => f !== shown)) {
+        await page.evaluate((p) => window.workspace.open(p, { newTab: true }), file)
+        await page.waitForFunction((p) => window.editor?.storage.persistence?.options.filepath === p, file, { timeout: 30_000 })
+    }
+    const tabs = await page.evaluate(() => window.workspace.focused().tabs.tabs().map((t) => ({ id: t.id, path: t.path })))
+    const first = tabs.find((t) => t.path === shown)
+    await page.evaluate((id) => window.workspace.focused().tabs.activate(id), first.id)
+    await page.waitForFunction((p) => window.editor?.storage.persistence?.options.filepath === p && window.editor.getText().length > 0, shown, { timeout: 30_000 })
+    // The strip measures its tabs again after a switch: "+" comes to
+    // rest a moment later.
+    await still(page, `${HEAD} .cm-toolbar-tab-add`)
+    await settle(page, 300)
+}
+
 /** The caret at the end of the note's last paragraph, on a new empty line. */
 async function newLine(page) {
     await page.evaluate(() => window.editor.commands.focus('end'))
@@ -354,6 +372,125 @@ export const SCENES = [
             await shoot('', await boxAround(page, ['.ezco-mde-share-dialog'], { l: 60, t: 60, r: 60, b: 60 }))
         },
     },
+    // ---- The window's own parts: the bar, the tabs, the side panel, a
+    // split, the drawer, the settings page.
+    {
+        name: 'bar',
+        what: 'The title row and tab bar: three tabs, the shown one, one pointed at, the keyboard’s ring',
+        async run(page, c, shoot) {
+            await threeTabs(page)
+            const clip = () => ({ x: 0, y: 0, width: Math.min(c.width, 760), height: 96 })
+            await rest(page)
+            await shoot('', clip())
+            await page.locator(`${HEAD} .cm-toolbar-tab:not(.cm-toolbar-tab-add)`).first().hover()
+            await settle(page, 250)
+            await shoot('hover', clip())
+            await page.locator(`${HEAD} .ezco-mde-side-toggle`).first().focus()
+            await page.keyboard.press('Tab')
+            await page.mouse.move(c.width - 3, 897)
+            await settle(page, 250)
+            await shoot('focus', clip())
+        },
+    },
+    {
+        name: 'side-panel',
+        what: 'The side panel beside the note: the outline over the files',
+        narrow: false,
+        note: MAP,
+        async run(page, c, shoot) {
+            await page.evaluate(() => window.editor.commands.toggleFileTree())
+            await page.locator('.ezco-mde-pane-body:not([hidden]) .ezco-mde-files-item').first().waitFor({ timeout: 8000 })
+            await rest(page)
+            await shoot('')
+            await page.locator('.ezco-mde-pane-body:not([hidden]) .ezco-mde-files-item').nth(1).hover()
+            await settle(page, 250)
+            await shoot('hover', await boxAround(page, ['.ezco-mde-pane-body:not([hidden]) .ezco-mde-rail'], { l: 24, t: 48, r: 120, b: 24 }))
+        },
+    },
+    {
+        name: 'tabs-side',
+        what: 'The tabs as a list in the side panel: the shown tab, a row pointed at, the search pill in the bar',
+        narrow: false,
+        note: MAP,
+        async run(page, c, shoot) {
+            await threeTabs(page, MAP)
+            await page.evaluate(() => window.workspace.settings.set('layout.tabs', 'side'))
+            await page.locator('.ezco-mde-side-tabs-row:visible').first().waitFor({ timeout: 10_000 })
+            await rest(page)
+            await shoot('')
+            await page.locator('.ezco-mde-side-tabs-row:visible').nth(1).hover()
+            await settle(page, 250)
+            await shoot('hover', { x: 0, y: 0, width: 620, height: 420 })
+            await page.locator('.ezco-mde-bar-search:visible').first().hover()
+            await settle(page, 250)
+            await shoot('pill', { x: 0, y: 0, width: c.width, height: 96 })
+        },
+    },
+    {
+        name: 'split',
+        what: 'Two panes side by side: what tells them apart with no line between them',
+        narrow: false,
+        async run(page, c, shoot) {
+            await page.evaluate(() => window.editor.commands.focus('start'))
+            await page.keyboard.press(`${mod}+\\`)
+            await page.waitForFunction(() => window.workspace.panes().length === 2, null, { timeout: 8000 })
+            await page.evaluate((p) => window.workspace.open(p), PLAN)
+            await page.waitForFunction((p) => window.editor?.storage.persistence?.options.filepath === p && window.editor.getText().length > 0, PLAN, { timeout: 30_000 })
+            await rest(page)
+            await shoot('')
+            await shoot('seam', { x: Math.round(c.width / 2) - 260, y: 0, width: 520, height: 300 })
+        },
+    },
+    {
+        name: 'drawer',
+        what: 'The side panel as a drawer over the note in a narrow window',
+        wide: false,
+        note: MAP,
+        async run(page, c, shoot) {
+            await rest(page)
+            await page.locator(`${HEAD} .ezco-mde-side-toggle`).first().click()
+            await page.locator('.ezco-mde-rail.is-peek').first().waitFor({ timeout: 8000 })
+            await page.mouse.move(c.width - 3, 897)
+            await settle(page, 400)
+            await shoot('')
+        },
+    },
+    {
+        name: 'settings',
+        what: 'The settings page: its sidebar, its cards, a segmented control, switches, fields, keycaps',
+        async run(page, c, shoot) {
+            const PAGE = '.ezco-mde-pane-body:not([hidden]) .ezco-mde-settings-page'
+            await page.evaluate(() => window.workspace.openSettings('appearance'))
+            await page.locator(PAGE).waitFor({ timeout: 8000 })
+            await rest(page)
+            await shoot('')
+            for (const [section, state] of [['Typing', 'typing'], ['Shortcuts', 'shortcuts']]) {
+                await page.locator(`${PAGE} [role="tab"]`).filter({ hasText: section }).first().click()
+                await page.mouse.move(c.width - 3, 897)
+                await settle(page, 400)
+                await shoot(state)
+            }
+            // A field written in: the note's font, Custom…
+            await page.locator(`${PAGE} [role="tab"]`).filter({ hasText: 'Appearance' }).first().click()
+            const font = page.locator(`${PAGE} .ezco-mde-settings-row[data-path="editor.font"]`)
+            await font.locator('select').selectOption({ label: 'Custom…' })
+            await page.locator(`${PAGE} .ezco-mde-settings-field`).first().waitFor({ timeout: 5000 })
+            await page.keyboard.type('Georgia')
+            await page.mouse.move(c.width - 3, 897)
+            await settle(page, 300)
+            await shoot('field', await boxAround(page, [`${PAGE} .ezco-mde-settings-card`], { l: 24, t: 24, r: 24, b: 24 }))
+        },
+    },
+    {
+        name: 'single',
+        what: 'The single editor (no workspace): its floating bar and list',
+        query: '?notabs&nopeer',
+        narrow: false,
+        async run(page, c, shoot) {
+            await rest(page)
+            await shoot('', { x: 0, y: 0, width: c.width, height: 420 })
+        },
+    },
 ]
 
 // ------------------------------------------------------------------------------
@@ -368,7 +505,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const browser = await launch()
     const failed = []
     const work = []
-    for (const scene of SCENES.filter((s) => wanted(s.name))) for (const condition of CONDITIONS) if (scene.narrow !== false || condition.width >= 1000) work.push({ scene, condition })
+    for (const scene of SCENES.filter((s) => wanted(s.name))) for (const condition of CONDITIONS) if ((scene.narrow !== false || condition.width >= 1000) && (scene.wide !== false || condition.width < 1000)) work.push({ scene, condition })
     const one = async ({ scene, condition }) => {
         let context
         try {

@@ -206,7 +206,7 @@ export async function setDesign(page, design) {
 
 /** Open `file` in the focused pane's shown tab and wait for its text. */
 export async function show(page, file) {
-    await page.evaluate((p) => (window.workspace ? window.workspace.open(p) : window.editor.commands.loadFile(p)), file)
+    await page.evaluate((p) => (window.workspace ? window.workspace.open(p) : window.editor.storage.persistence.loadFile(p)), file)
     await page.waitForFunction((p) => window.editor?.storage.persistence?.options.filepath === p && window.editor.getText().length > 0, file, { timeout: 30_000 })
     await page.evaluate(() => window.editor.storage.testing?.whenIdle?.())
 }
