@@ -279,6 +279,23 @@ async fn a_proof_counts_once_here_from_its_origin_while_fresh() {
         .expect("wrpc ok");
     assert!(other.is_err(), "a pairing covers what was approved");
 
+    // A page's proof heard and said from another origin's socket, while
+    // the person approves that origin and chooses to remember: the key is
+    // not that origin's, and the approval is remembered for nobody. (A
+    // fresh key, so nothing but the origin in the signature stands
+    // between the other origin and pairing it as its own.)
+    let stolen = attended
+        .request(
+            page(EVIL),
+            terminal(),
+            "heard".to_string(),
+            Page::new(&store, NOTES).proof(),
+        )
+        .await
+        .expect("wrpc ok")
+        .expect("approved");
+    assert_eq!(stolen.pairing, None, "another origin paired a page's key");
+
     // A request that proved no key is remembered for nobody, whatever the
     // person chose: the next one is asked again.
     let old_client = attended

@@ -703,6 +703,18 @@ pub enum Via {
     WebTransport { loopback: bool, owner: PeerOwner },
 }
 
+/// A caller as its listener sees it at accept: all that [`admit`] goes by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Arrival {
+    /// The listener it arrived on, and what that knows of its peer.
+    pub via: Via,
+    /// Its handshake carried an `Origin`: it says it is a page.
+    pub origin: bool,
+    /// The listener serves pages ([`WsAccess::browsers`]; the WebTransport
+    /// listener has no such switch and always says so).
+    pub browsers: bool,
+}
+
 /// Why [`admit`] turned a caller away before anything was served.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
@@ -729,9 +741,8 @@ impl std::fmt::Display for Refusal {
 }
 
 /// **The one decision about who a caller is** (mission 11, E(a), replacing
-/// the checks each accept path made for itself): from what the transport
-/// saw (`via`), whether the handshake carried an `Origin`, and whether this
-/// daemon serves pages, the caller's [`Locality`] or a [`Refusal`]. Every
+/// the checks each accept path made for itself): from what the listener
+/// saw of a caller (an [`Arrival`]), its [`Locality`] or a [`Refusal`]. Every
 /// listener's accept asks this and nothing else decides: the WebSocket over
 /// TCP and over the Unix socket ([`serve_ws_connection`]) and WebTransport
 /// ([`serve_webtransport_all`]). (iroh proves a key instead, and the
@@ -752,7 +763,12 @@ impl std::fmt::Display for Refusal {
 ///    program from a loopback socket of this user's; otherwise a stranger,
 ///    which gets the application handshake (`anonymous_may_call`) where
 ///    the transport has one.
-pub fn admit(via: Via, origin: bool, browsers: bool) -> Result<Locality, Refusal> {
+pub fn admit(arrival: Arrival) -> Result<Locality, Refusal> {
+    let Arrival {
+        via,
+        origin,
+        browsers,
+    } = arrival;
     /// Whose the peer is, by what its listener can know.
     enum Peer {
         /// On the daemon's `0600` socket, from its own uid.
@@ -851,8 +867,10 @@ pub fn channel_is_local(channel: &str) -> bool {
 }
 
 /// The one decision: may this invocation (`instance#name`) be served to
-/// the caller `cx` proves? Everyone but a remote anonymous caller, yes (the
-/// handlers decide the rest); that one, only the application handshake.
+/// the caller `cx` proves? Everyone but an anonymous stranger, yes (the
+/// handlers decide the rest); that one (`cx.remote`: another machine, or
+/// another account on this one, as [`admit`] found), only the application
+/// handshake.
 pub fn anonymous_may_call(cx: &ReqCtx, instance: &str, name: &str) -> bool {
     let anonymous = cx.origin.is_none() && cx.peer.is_none() && cx.app.is_none();
     if !(anonymous && cx.remote) {
@@ -1236,7 +1254,12 @@ async fn serve_ws_connection<S>(
             // name, so there it is refused outright. (E5's brief allowed
             // an option naming origins served off loopback behind a
             // pairing; not built.)
-            let locality = match admit(via, origin.is_some(), access.browsers) {
+            let arrival = Arrival {
+                via,
+                origin: origin.is_some(),
+                browsers: access.browsers,
+            };
+            let locality = match admit(arrival) {
                 Ok(locality) => locality,
                 Err(refusal) => {
                     tracing::info!(?origin, ?via, "refused: {refusal}");
@@ -1580,7 +1603,12 @@ pub async fn serve_webtransport_all(
                                 PeerOwner::NotThisUser
                             },
                         };
-                        let locality = match admit(via, origin.is_some(), true) {
+                        let arrival = Arrival {
+                            via,
+                            origin: origin.is_some(),
+                            browsers: true,
+                        };
+                        let locality = match admit(arrival) {
                             Ok(locality) => locality,
                             Err(refusal) => {
                                 tracing::info!(%peer, ?via, "WebTransport refused: {refusal}");
@@ -1720,16 +1748,6 @@ mod admit_tests {
     use super::*;
     use quickcheck::{Arbitrary, Gen, QuickCheck};
 
-    /// A caller as a listener sees it at accept.
-    #[derive(Clone, Debug)]
-    struct Caller {
-        via: Via,
-        /// The handshake carried an `Origin`.
-        origin: bool,
-        /// The daemon serves pages.
-        browsers: bool,
-    }
-
     /// What it then calls, and the application whose key it proved on the
     /// socket, if it did (`applications.prove`).
     #[derive(Clone, Debug)]
@@ -1739,7 +1757,7 @@ mod admit_tests {
         session: Option<String>,
     }
 
-    impl Arbitrary for Caller {
+    impl Arbitrary for Arrival {
         fn arbitrary(g: &mut Gen) -> Self {
             let owner = *g
                 .choose(&[
@@ -1757,7 +1775,7 @@ mod admit_tests {
                     Via::WebTransport { loopback, owner },
                 ])
                 .expect("four listeners");
-            Caller {
+            Arrival {
                 via,
                 origin: bool::arbitrary(g),
                 // The WebTransport listener has no `browsers` switch (it is
@@ -1816,7 +1834,7 @@ mod admit_tests {
     /// The rule as each accept path applied it before mission 11, kept as
     /// the comparison: a loopback address was local whoever held the
     /// socket, and so was any uid on the Unix socket.
-    fn before(c: &Caller) -> Result<Locality, ()> {
+    fn before(c: &Arrival) -> Result<Locality, ()> {
         let locality = match c.via {
             Via::Unix { same_uid: true } => Locality::Operator,
             Via::Unix { same_uid: false } => Locality::Loopback,
@@ -1881,13 +1899,9 @@ mod admit_tests {
         )
     }
 
-    fn holds(caller: Caller, call: Call) -> bool {
-        let Caller {
-            via,
-            origin,
-            browsers,
-        } = caller.clone();
-        let now = admit(via, origin, browsers);
+    fn holds(caller: Arrival, call: Call) -> bool {
+        let Arrival { via, origin, .. } = caller;
+        let now = admit(caller);
         let was = before(&caller);
 
         // Nothing is loosened: nobody is given more than before.
@@ -1952,7 +1966,7 @@ mod admit_tests {
     fn no_caller_without_this_users_proof_is_local() {
         QuickCheck::new()
             .tests(5_000)
-            .quickcheck(holds as fn(Caller, Call) -> bool);
+            .quickcheck(holds as fn(Arrival, Call) -> bool);
     }
 
     /// The table, case by case, for the reader (the property checks all of
@@ -1964,27 +1978,36 @@ mod admit_tests {
         let tcp = |loopback, owner| Via::Tcp { loopback, owner };
         let wt = |loopback, owner| Via::WebTransport { loopback, owner };
         let socket = |same_uid| Via::Unix { same_uid };
+        // On a daemon that serves pages: a caller with no origin, and one
+        // with; then a page where none are served.
+        let on = |via, origin, browsers| {
+            admit(Arrival {
+                via,
+                origin,
+                browsers,
+            })
+        };
+        let native = |via| on(via, false, true);
+        let page = |via| on(via, true, true);
+        let unserved_page = |via| on(via, true, false);
         // No origin: a native client.
-        assert_eq!(admit(socket(true), false, true), Ok(Operator));
-        assert_eq!(admit(socket(false), false, true), Ok(Remote));
-        assert_eq!(admit(tcp(true, ThisUser), false, true), Ok(Loopback));
-        assert_eq!(admit(tcp(true, NotThisUser), false, true), Ok(Remote));
-        assert_eq!(admit(tcp(true, Unattributable), false, true), Ok(Loopback));
-        assert_eq!(admit(tcp(false, ThisUser), false, true), Ok(Remote));
-        assert_eq!(admit(wt(true, ThisUser), false, true), Ok(Loopback));
+        assert_eq!(native(socket(true)), Ok(Operator));
+        assert_eq!(native(socket(false)), Ok(Remote));
+        assert_eq!(native(tcp(true, ThisUser)), Ok(Loopback));
+        assert_eq!(native(tcp(true, NotThisUser)), Ok(Remote));
+        assert_eq!(native(tcp(true, Unattributable)), Ok(Loopback));
+        assert_eq!(native(tcp(false, ThisUser)), Ok(Remote));
+        assert_eq!(native(wt(true, ThisUser)), Ok(Loopback));
+        assert_eq!(native(wt(true, NotThisUser)), Err(Refusal::NothingToCall));
         assert_eq!(
-            admit(wt(true, NotThisUser), false, true),
-            Err(Refusal::NothingToCall)
-        );
-        assert_eq!(
-            admit(wt(false, Unattributable), false, true),
+            native(wt(false, Unattributable)),
             Err(Refusal::NothingToCall)
         );
         // An origin: a page, from this user's browser only.
-        assert_eq!(admit(tcp(true, ThisUser), true, true), Ok(Loopback));
-        assert_eq!(admit(wt(true, ThisUser), true, true), Ok(Loopback));
-        assert_eq!(admit(socket(true), true, true), Ok(Loopback));
-        assert_eq!(admit(tcp(true, Unattributable), true, true), Ok(Loopback));
+        assert_eq!(page(tcp(true, ThisUser)), Ok(Loopback));
+        assert_eq!(page(wt(true, ThisUser)), Ok(Loopback));
+        assert_eq!(page(socket(true)), Ok(Loopback));
+        assert_eq!(page(tcp(true, Unattributable)), Ok(Loopback));
         for stranger in [
             tcp(true, NotThisUser),
             tcp(false, ThisUser),
@@ -1993,16 +2016,13 @@ mod admit_tests {
             socket(false),
         ] {
             assert_eq!(
-                admit(stranger, true, true),
+                page(stranger),
                 Err(Refusal::OriginFromAStranger),
                 "{stranger:?}"
             );
         }
-        assert_eq!(
-            admit(tcp(true, ThisUser), true, false),
-            Err(Refusal::NoBrowsers)
-        );
-        assert_eq!(admit(socket(true), true, false), Err(Refusal::NoBrowsers));
+        assert_eq!(unserved_page(tcp(true, ThisUser)), Err(Refusal::NoBrowsers));
+        assert_eq!(unserved_page(socket(true)), Err(Refusal::NoBrowsers));
     }
 }
 

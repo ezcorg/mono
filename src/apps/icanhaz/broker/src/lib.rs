@@ -68,13 +68,16 @@ pub struct ReqCtx {
     /// socket binds nobody. `None` where the transport has none to give
     /// (in-process, WebTransport, iroh): no handshake binds there.
     pub channel: Option<String>,
-    /// The connection is known not to be from this machine: a TCP or QUIC
-    /// peer address that is not loopback. A Unix socket, the in-process
-    /// transport and a loopback peer are not remote. Every network
-    /// transport sets it from what it knows; `false` (the default) is what
-    /// in-process callers and tests construct. The anonymous principal (no
-    /// origin, no peer key, no application) is local only when this is
-    /// `false`: the host review's C5, decided in one place
+    /// The connection is a stranger's: a TCP or QUIC peer address that is
+    /// not loopback, and since mission 11 (E(a)) a loopback peer whose
+    /// socket this user does not own, or the Unix socket from another uid
+    /// (`icanhaz_host::serve::admit` decides). The daemon's own socket from
+    /// its own uid, the in-process transport and a loopback peer of this
+    /// user's are not. Every network transport sets it from what it knows;
+    /// `false` (the default) is what in-process callers and tests
+    /// construct. The anonymous principal (no origin, no peer key, no
+    /// application) is local only when this is `false`: the host review's
+    /// C5, decided in one place
     /// (`icanhaz_host::serve::anonymous_may_call`).
     pub remote: bool,
     /// The connection is the operator's own: the daemon's `0600` Unix
@@ -83,9 +86,10 @@ pub struct ReqCtx {
     /// operator rights (every component, `remove`/`publish`/visibility, the
     /// operator's own grants) exist only there and in-process (the tray,
     /// which calls the services directly). An anonymous caller on loopback
-    /// TCP, or on the socket from another uid, is a *loopback* caller with
-    /// no more than a page's surface. `false` (the default) is the safe
-    /// reading; tests standing in for the operator use [`ReqCtx::operator`].
+    /// TCP from a socket this user owns is a *loopback* caller with no
+    /// more than a page's surface; from anyone else's socket, a stranger
+    /// (see `remote`). `false` (the default) is the safe reading; tests
+    /// standing in for the operator use [`ReqCtx::operator`].
     pub operator: bool,
     /// Fired when the invocation's stream is reset (its caller gave up, or
     /// the socket died): the multiplexed WebSocket sets it, and iroh when

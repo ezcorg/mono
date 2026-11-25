@@ -4400,7 +4400,9 @@ pub fn peer_principal(peer: &ezcap::PublicKey) -> Principal {
 }
 
 /// The principal of an anonymous caller that is not the operator: a
-/// program on loopback TCP, or on the Unix socket from another account.
+/// program of this user's on loopback TCP (another account's, there or on
+/// the Unix socket, is a stranger and is served nothing past the
+/// application handshake: `icanhaz_host::serve::admit`).
 /// Its own principal (not the operator's `local`), so it holds and lists
 /// only its own grants, goes through the hosts list like a page, and the
 /// consent prompt names it "a local program".
