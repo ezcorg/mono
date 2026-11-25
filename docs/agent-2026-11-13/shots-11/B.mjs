@@ -324,6 +324,9 @@ export const SCENES = [
             await settle(page, 500)
             await page.evaluate(() => window.editor.commands.toggleHistoryPanel())
             await page.locator('.ezco-mde-history-entry').first().waitFor({ timeout: 10_000 })
+            // At rest: opening the panel leaves the keyboard's focus on its
+            // newest entry, whose ring is not a window nobody has touched.
+            await page.evaluate(() => document.activeElement?.blur?.())
             await page.evaluate(() => document.querySelectorAll('.ezco-mde-pane-body').forEach((b) => (b.scrollTop = 0)))
             await rest(page)
             await shoot('')

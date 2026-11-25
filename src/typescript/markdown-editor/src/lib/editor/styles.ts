@@ -112,6 +112,7 @@ const linesDesign: Record<string, string> = {
     // in `none` white in light and the raised step in dark, where the
     // overlay's would make the darkest panel of the window its lightest.
     '--ezco-mde-surface-drawer': 'var(--ezco-mde-context-menu-bg)',
+    '--ezco-mde-drawer-inset': '12px',
     // An icon's tile in a menu's row (the slash menu's).
     '--ezco-mde-surface-tile': 'rgba(245, 245, 245, 0.06)',
     // A card that is the one moved to, and the one shown (the history's
@@ -152,6 +153,11 @@ const linesDesign: Record<string, string> = {
     '--ezco-mde-surface-overlay': 'var(--ezco-mde-context-menu-bg)',
     // A field or a quiet button, on whatever it stands on.
     '--ezco-mde-surface-field': 'var(--ezco-mde-context-menu-bg)',
+    // A reply's field while it is written in: a stronger neutral edge
+    // (the ink at 35%, never the accent: mission 10); in `none`, where a
+    // field has no edge, the app's focus ring as every other field's.
+    '--ezco-mde-line-composing': 'color-mix(in srgb, var(--ezco-mde-fg) 35%, transparent)',
+    '--ezco-mde-ring-composing': 'none',
     // A control on a card (the settings page's selects, fields, buttons
     // and keycaps): as a field; in `none` white on the card's tint in
     // light, as the chosen segment is, where a fill was grey on grey.
@@ -225,7 +231,9 @@ const flatLight: Record<string, string> = {
     '--ezco-mde-flat-hover': 'rgba(0, 0, 0, 0.085)',
     // A chosen tool on a band of tools: ink strong enough without a ring.
     '--ezco-mde-flat-chosen': 'rgba(0, 0, 0, 0.14)',
-    '--ezco-mde-flat-drawer': '#ffffff',
+    // (The chrome's own tint, so the drawer's rows are the docked
+    // panel's: on white the same tint and bar read paler.)
+    '--ezco-mde-flat-drawer': 'var(--ezco-mde-flat-sunken)',
     // Ink over whatever the field stands on, so it steps from a bar as
     // it does from the note or a card.
     '--ezco-mde-flat-fill': 'rgba(0, 0, 0, 0.075)',
@@ -303,6 +311,7 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-outline-step-inner': '0.75rem',
     '--ezco-mde-gap-section': '16px',
     '--ezco-mde-surface-drawer': 'var(--ezco-mde-flat-drawer)',
+    '--ezco-mde-drawer-inset': '0px',
     '--ezco-mde-surface-tile': 'var(--ezco-mde-flat-fill)',
     '--ezco-mde-line-selected': 'transparent',
     '--ezco-mde-surface-selected': 'color-mix(in srgb, var(--ezco-mde-accent) 7%, var(--ezco-mde-flat-raised))',
@@ -326,6 +335,8 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-surface-overlay': 'var(--ezco-mde-flat-overlay)',
     '--ezco-mde-surface-field': 'var(--ezco-mde-flat-fill)',
     '--ezco-mde-surface-control': 'var(--ezco-mde-flat-control)',
+    '--ezco-mde-line-composing': 'var(--ezco-mde-accent)',
+    '--ezco-mde-ring-composing': '0 0 0 1px var(--ezco-mde-accent)',
     '--ezco-mde-surface-field-clear': 'var(--ezco-mde-flat-fill)',
     '--ezco-mde-surface-inset': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-surface-sheet': 'var(--ezco-mde-flat-sheet)',
@@ -2797,7 +2808,9 @@ export const styleModule: StyleModule = new StyleModule({
             height: 'var(--ezco-mde-rail-height, 100vh)',
             background: 'var(--ezco-mde-surface-drawer)',
             'box-sizing': 'border-box',
-            'padding-inline-end': '12px',
+            // (`none`: the docked panel's own insets, 8px at its rows'
+            // end, not 12px more.)
+            'padding-inline-end': 'var(--ezco-mde-drawer-inset)',
             'border-inline-end': '1px solid var(--ezco-mde-line-overlay)',
             // Its own shadow, and the note dimmed under it (a spread the
             // pane's scroller clips to the pane): a layer, not a column.
@@ -6627,7 +6640,8 @@ export const styleModule: StyleModule = new StyleModule({
     // (the ink at 35%, never the accent): with the blue border gone a
     // focused field was the same as a resting one (the fix round's 7).
     '.ezco-mde-comment-reply-field.is-composing:focus-within': {
-        'border-color': 'color-mix(in srgb, var(--ezco-mde-fg) 35%, transparent)',
+        'border-color': 'var(--ezco-mde-line-composing)',
+        'box-shadow': 'var(--ezco-mde-ring-composing)',
     },
     // Floating (the default, or a column or panel with no room): over the
     // note, the comment being looked at by its text, pointing at it; the
