@@ -8,7 +8,7 @@
 //! build.rs declares them) and the capability file names what the window may
 //! do instead of every app command being callable by default.
 //!
-//! - `open(cols, rows, cwd?, host_cwd?, output, exit) -> id` spawns the
+//! - `open(cols, rows, cwd?, host_cwd?, vault?, output, exit) -> id` spawns the
 //!   shell. `output` is a `tauri::ipc::Channel` the PTY's bytes are sent
 //!   through as raw (binary) messages; `exit` hears the shell's exit code,
 //!   once.
@@ -238,10 +238,39 @@ fn login_shell() -> Option<String> {
 /// `restored` first, since that is the point of restoring; it falls back
 /// rather than failing because a record can outlive its directory (a
 /// checkout deleted, a volume not mounted).
-fn start_dir(restored: Option<PathBuf>, cwd: Option<PathBuf>) -> Option<PathBuf> {
+///
+/// `restored` comes from a file of the vault, and a vault can be cloned
+/// or synced from anywhere: a record could name any directory on the
+/// disk, and a shell that starts in one runs what that directory's
+/// tooling runs at a prompt (a git-aware prompt reads `.git/config`). So
+/// it is taken only if it is absolute (a relative one would be read from
+/// the app's own directory) and, links resolved, inside one of `within`:
+/// the vault's folder and the user's home, where a shell the user opened
+/// in a note could plausibly have been. Anything else: the note's folder.
+fn start_dir(
+    restored: Option<PathBuf>,
+    cwd: Option<PathBuf>,
+    within: &[PathBuf],
+) -> Option<PathBuf> {
+    let inside = |dir: &PathBuf| {
+        let Ok(real) = dir.canonicalize() else {
+            return false;
+        };
+        within
+            .iter()
+            .filter_map(|root| root.canonicalize().ok())
+            .any(|root| real.starts_with(root))
+    };
     restored
-        .filter(|dir| dir.is_dir())
+        .filter(|dir| dir.is_absolute() && dir.is_dir() && inside(dir))
         .or_else(|| cwd.filter(|dir| dir.is_dir()))
+}
+
+/// The user's home folder, as the environment names it.
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute())
 }
 
 /// The working directory of process `pid`, if the platform can say.
@@ -285,6 +314,7 @@ async fn open<R: Runtime>(
     rows: u16,
     cwd: Option<PathBuf>,
     host_cwd: Option<PathBuf>,
+    vault: Option<PathBuf>,
     output: Channel<InvokeResponseBody>,
     exit: Channel<u32>,
 ) -> Result<u32, String> {
@@ -308,7 +338,8 @@ async fn open<R: Runtime>(
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "eznote");
     // A directory that is not one is left out: the shell starts at home.
-    if let Some(dir) = start_dir(host_cwd, cwd) {
+    let within: Vec<PathBuf> = vault.into_iter().chain(home_dir()).collect();
+    if let Some(dir) = start_dir(host_cwd, cwd, &within) {
         cmd.cwd(dir);
     }
 
@@ -672,32 +703,89 @@ mod tests {
     #[test]
     fn a_restored_shell_starts_where_the_last_one_was_if_that_is_still_a_directory() {
         let scratch = Scratch::new("start");
-        let restored = scratch.0.join("api");
-        let note = scratch.0.join("notes");
+        let vault = scratch.0.join("vault");
+        let restored = vault.join("api");
+        let note = vault.join("notes");
         std::fs::create_dir_all(&restored).expect("the scratch directory is writable");
         std::fs::create_dir_all(&note).expect("the scratch directory is writable");
+        let within = [vault.clone()];
 
         // The restored directory wins over the note's folder.
         assert_eq!(
-            start_dir(Some(restored.clone()), Some(note.clone())),
+            start_dir(Some(restored.clone()), Some(note.clone()), &within),
             Some(restored.clone())
         );
         // Gone since (a checkout deleted): the note's folder.
         std::fs::remove_dir(&restored).expect("the directory is empty");
         assert_eq!(
-            start_dir(Some(restored.clone()), Some(note.clone())),
+            start_dir(Some(restored.clone()), Some(note.clone()), &within),
             Some(note.clone())
         );
         // A file where the directory was is no directory either.
         std::fs::write(&restored, b"not a directory").expect("the scratch directory is writable");
         assert_eq!(
-            start_dir(Some(restored.clone()), Some(note.clone())),
+            start_dir(Some(restored.clone()), Some(note.clone()), &within),
             Some(note.clone())
         );
         // No record: the note's folder, as before; neither: the shell's own choice.
-        assert_eq!(start_dir(None, Some(note.clone())), Some(note));
-        assert_eq!(start_dir(Some(restored), None), None);
-        assert_eq!(start_dir(None, None), None);
+        assert_eq!(start_dir(None, Some(note.clone()), &within), Some(note));
+        assert_eq!(start_dir(Some(restored), None, &within), None);
+        assert_eq!(start_dir(None, None, &within), None);
+    }
+
+    #[test]
+    fn a_record_cannot_start_a_shell_outside_the_vault_and_the_home() {
+        let scratch = Scratch::new("confine");
+        let vault = scratch.0.join("vault");
+        let note = vault.join("notes");
+        let home = scratch.0.join("home");
+        let project = home.join("src/api");
+        // A checkout from somewhere, beside neither.
+        let elsewhere = scratch.0.join("cloned-repo");
+        for dir in [&note, &project, &elsewhere] {
+            std::fs::create_dir_all(dir).expect("the scratch directory is writable");
+        }
+        let within = [vault.clone(), home.clone()];
+
+        // Inside the vault or the home: taken.
+        assert_eq!(
+            start_dir(Some(project.clone()), Some(note.clone()), &within),
+            Some(project.clone())
+        );
+        // A real directory, but outside both: the note's folder.
+        assert_eq!(
+            start_dir(Some(elsewhere.clone()), Some(note.clone()), &within),
+            Some(note.clone())
+        );
+        assert_eq!(
+            start_dir(Some(PathBuf::from("/")), Some(note.clone()), &within),
+            Some(note.clone())
+        );
+        // Relative (read from wherever the app was started): never.
+        assert_eq!(
+            start_dir(Some(PathBuf::from(".")), Some(note.clone()), &within),
+            Some(note.clone())
+        );
+        // Inside by its name, outside by where it leads: a link is resolved first.
+        #[cfg(unix)]
+        {
+            let way_out = vault.join("way-out");
+            std::os::unix::fs::symlink(&elsewhere, &way_out).expect("links can be made");
+            assert_eq!(
+                start_dir(Some(way_out), Some(note.clone()), &within),
+                Some(note.clone())
+            );
+            let dotted = vault.join("notes/../../cloned-repo");
+            assert_eq!(
+                start_dir(Some(dotted), Some(note.clone()), &within),
+                Some(note.clone())
+            );
+        }
+        // With nowhere named, nothing from a record is taken.
+        assert_eq!(
+            start_dir(Some(project), Some(note.clone()), &[]),
+            Some(note)
+        );
     }
 
     /// The whole path the editor relies on, with a real PTY: a shell told to

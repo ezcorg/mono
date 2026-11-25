@@ -75,6 +75,9 @@ export function tauriTerminal(notesDir: string): TerminalHost {
                 // Where this terminal's last session was, from its record:
                 // an absolute path already, never joined to the vault's.
                 ...(hostCwd ? { hostCwd } : {}),
+                // The vault's folder: a directory from a record is taken
+                // only inside it or the user's home (the Rust side checks).
+                vault: notesDir,
                 output,
                 exit,
             })
