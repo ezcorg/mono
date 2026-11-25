@@ -118,6 +118,9 @@ export function encodeRecord(snapshot: TerminalSnapshot, saved: string, note?: s
  *  format's version, a header that does not parse): nothing is restored
  *  from it, and the next write replaces it. */
 export function parseRecord(text: string): TerminalRecord | null {
+    // Far over anything this editor writes (the body's cap, and room for a
+    // header): not ours, and not worth feeding to a terminal.
+    if (text.length > 4 * HISTORY_MAX_BYTES) return null
     const end = text.indexOf('\n')
     if (end < 0) return null
     let header: Record<string, unknown>
@@ -191,9 +194,12 @@ export interface TerminalHistory {
      * The stored record, if there is one to show: null with the setting
      * off, no link, no file, or a file that is no record. `owner` is false
      * when another view of the page writes this record (this one will
-     * not).
+     * not). `writer`: whether this view can write at all (it has a shell).
+     * One that only shows a record (no host, a note only shown) claims
+     * nothing, or a preview drawn first would keep the real terminal from
+     * ever recording.
      */
-    load(): Promise<{ record: TerminalRecord; owner: boolean } | null>
+    load(writer?: boolean): Promise<{ record: TerminalRecord; owner: boolean } | null>
     /**
      * Give the fence its link now, if it has none of its own yet (a new
      * terminal, a copied note's): asked when a session first prints, so
@@ -273,7 +279,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
     return {
         enabled: () => options.enabled(),
         link: () => link() !== null,
-        async load() {
+        async load(writer = true) {
             // The settings first: a terminal drawn before they are read
             // would take the default, and write a record its reader had
             // turned off.
@@ -297,7 +303,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
                 foreign = false
             }
             // A copy owns nothing of the original's: it will write its own.
-            return { record, owner: foreign ? true : claim(path, who) }
+            return { record, owner: foreign || !writer ? true : claim(path, who) }
         },
         save(snapshot) {
             queued = snapshot

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect } from 'vitest'
-import { userEvent } from '@vitest/browser/context'
+import { commands, userEvent } from '@vitest/browser/context'
 import { isHidden, type FileOperations, type VfsInterface } from '@joinezco/storage'
 import { shareClosure } from '@joinezco/vault'
 import type { TerminalHandle, TerminalHost, TerminalState } from './terminal'
@@ -18,6 +18,12 @@ import { settingsOf, type MarkdownEditor } from '..'
  * reads what was typed. "Closing the editor" is destroying it; "reopening"
  * is a new editor on the same vault and note.
  */
+declare module '@vitest/browser/context' {
+    interface BrowserCommands {
+        pointerStroke(points: [number, number][]): Promise<void>
+    }
+}
+
 const { openVault } = trackEditors()
 
 interface Session {
@@ -74,6 +80,18 @@ const NOTE = '# Release\n\nRun the checks.\n\n```terminal\n```\n\nThen tag it.\n
 const terminals = (editor: MarkdownEditor) => (editor.storage as any).testing.state().terminals as TerminalState[]
 const windows = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('.cm-editor[data-terminal]')]
 const screenOf = (c: HTMLElement) => c.querySelector<HTMLElement>('.cm-editor[data-terminal] .xterm-screen')!
+/**
+ * A press in the middle of the terminal's screen, by the real pointer
+ * (vitest.config.ts, `pointerStroke`). Not `userEvent.click(element)`: it
+ * finds the element again by its text, and a terminal's text changes under
+ * it (the rule redrawn as a session starts, xterm's own measuring element).
+ */
+async function press(container: HTMLElement): Promise<void> {
+    const screen = screenOf(container)
+    screen.scrollIntoView({ block: 'center' })
+    const box = screen.getBoundingClientRect()
+    await commands.pointerStroke([[box.left + box.width / 2, box.top + box.height / 2]])
+}
 const linkOf = (markdown: string) => /```terminal (\S+)/.exec(markdown)?.[1] ?? null
 /** The rule's text, however many rows it wrapped to (spaces left out: a
  *  row's trailing blank is not in `lines`). */
@@ -137,7 +155,7 @@ describe('Terminal history', () => {
         expect(second.sessions.length).toBe(0)
 
         // A key in the terminal: a shell, where the last one was, and the key typed into it.
-        await userEvent.click(screenOf(b.container))
+        await press(b.container)
         await waitFor(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true, 2000)
         expect(second.sessions.length).toBe(0)
         await userEvent.keyboard('l')
@@ -210,7 +228,7 @@ describe('Terminal history', () => {
         const asked: object[] = []
         const openOf = host.open
         host.open = (req) => (asked.push(req), openOf(req))
-        await userEvent.click(screenOf(b.container))
+        await press(b.container)
         await userEvent.keyboard('w')
         await waitFor(() => sessions.length === 2 && terminals(b.editor)[0].session === 'running', 5000)
         expect(asked).toEqual([{ cols: terminals(b.editor)[0].cols, rows: TERMINAL_ROWS, cwd: '/' }])
@@ -351,7 +369,7 @@ describe('Terminal history', () => {
         await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
         expect(terminals(b.editor)[0].lines[0]).toBe('$ tagged v1')
         // Its next write is the same file, now the moved note's.
-        await userEvent.click(screenOf(b.container))
+        await press(b.container)
         await userEvent.keyboard('{Enter}')
         await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
         second.sessions[0].print('moved\r\n$ ')
@@ -369,7 +387,7 @@ describe('Terminal history', () => {
         await waitFor(() => terminals(c.editor)[0]?.session === 'waiting', 5000)
         expect(terminals(c.editor)[0].lines).toContain('$ moved')
         // …and at its first write takes a file of its own, the original's as it was.
-        await userEvent.click(screenOf(c.container))
+        await press(c.container)
         await userEvent.keyboard('{Enter}')
         await waitFor(() => third.sessions.length === 1 && terminals(c.editor)[0].session === 'running', 5000)
         third.sessions[0].print('in the copy\r\n$ ')
@@ -426,10 +444,10 @@ describe('Terminal history', () => {
         expect(b.container.querySelector('.xterm-rows .xterm-fg-208')?.textContent).toBe('orange')
         // The new session gets a terminal with nothing switched on: a paste
         // is typed as it is, and a click sends no mouse report.
-        await userEvent.click(screenOf(b.container))
+        await press(b.container)
         await userEvent.keyboard('x')
         await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
-        await userEvent.click(screenOf(b.container))
+        await press(b.container)
         await userEvent.keyboard('{ArrowUp}')
         await waitFor(() => second.sessions[0].written.join('').endsWith('\x1b[A'), 3000)
         expect(second.sessions[0].written.join('')).toBe('x\x1b[A')
@@ -516,7 +534,7 @@ describe('Terminal history', () => {
         await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
         expect(terminals(b.editor)[0].lines[0]).toBe('$ first view')
         expect(ruleIn(terminals(b.editor)[0].lines)).toContain('·anotherviewkeepsthishistory·pressakeytostartanewsession──')
-        await userEvent.click(screenOf(b.container))
+        await press(b.container)
         await userEvent.keyboard('{Enter}')
         await waitFor(() => two.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
         expect(two.sessions[0]).not.toBe(one.sessions[0])
@@ -548,9 +566,21 @@ describe('Terminal history', () => {
         expect(lines[0]).toBe('$ built in 4.2s')
         expect(lines.at(-1)).toMatch(/^── restored from .+ · no shell is linked here ──$/)
         // Typing there goes nowhere, and nothing is written back.
-        await userEvent.click(screenOf(b.container))
+        await press(b.container)
         await userEvent.keyboard('ls{Enter}')
         expect(terminals(b.editor)[0].lines).toEqual(lines)
+        // A view with no shell never becomes the record's writer: with it
+        // still open, a terminal on the same note records as the only one.
+        const second = scriptedHost()
+        const live = await reopen(a, second.host)
+        await waitFor(() => terminals(live.editor)[0]?.session === 'waiting', 5000)
+        expect(ruleIn(terminals(live.editor)[0].lines)).not.toContain('anotherview')
+        await press(live.container)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => second.sessions.length === 1 && terminals(live.editor)[0].session === 'running', 5000)
+        second.sessions[0].print('beside a preview\r\n$ ')
+        const path = linkOf(getMarkdownContent(live.editor))!
+        await waitFor(async () => parseRecord(await live.fs.readFile(path))!.body.includes('beside a preview'), 8000)
         // A note with no record still says how to link a shell.
         const c = await open({ 'fresh.md': NOTE }, undefined)
         expect(terminals(c.editor)).toEqual([])
@@ -572,6 +602,10 @@ describe('Terminal history', () => {
         expect(isHistoryPath('.terminal/../plan.log')).toBe(false)
         expect(isHistoryPath('.terminal/a/b.log')).toBe(false)
         expect(isHistoryPath('/.terminal/abc.log')).toBe(false)
+        // A file far over what a record can weigh is not read as one.
+        expect(parseRecord(encodeRecord({ cols: 80, rows: 16, cut: false, alt: false, body: 'x'.repeat(4 * HISTORY_MAX_BYTES) }, '2026-11-20T10:00:00.000Z'))).toBe(null)
+        expect(parseRecord(encodeRecord({ cols: 80, rows: 16, cut: false, alt: false, body: 'ok' }, '2026-11-20T10:00:00.000Z'))?.body).toBe('ok')
+        expect(parseRecord(encodeRecord({ cols: 100000, rows: 16, cut: false, alt: false, body: 'ok' }, '2026-11-20T10:00:00.000Z'))).toBe(null)
         expect(historyPathsIn('```terminal ../x.log\n```\n\n```terminal .terminal/ok_1.log\n```')).toEqual(['.terminal/ok_1.log'])
         a.editor.destroy()
 
@@ -584,12 +618,12 @@ describe('Terminal history', () => {
         const b = await reopen(b0, second.host)
         await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
         expect(terminals(b.editor)[0].lines[0]).toBe('hello')
-        await userEvent.click(screenOf(b.container))
+        await press(b.container)
         await userEvent.keyboard('a')
         await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
         // Its modes are off too: an arrow is the plain sequence, not the
         // application one the record asked for.
-        await userEvent.click(screenOf(b.container))
+        await press(b.container)
         await userEvent.keyboard('{ArrowUp}')
         await waitFor(() => second.sessions[0].written.join('').length > 1, 3000)
         expect(second.sessions[0].written.join('')).toBe('a\x1b[A')

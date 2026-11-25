@@ -237,7 +237,8 @@ are left where they are until cleared.
   its own shell, as before. The first to mount **owns** the record and
   writes it; the other shows the record as it was when it mounted and
   writes nothing (its rule says so). When the owner goes, the other
-  takes over at its next write.
+  takes over at its next write. A view that can write nothing (no shell:
+  a preview, a note only shown) never owns.
 - **Two windows or devices**: no coordination. Each write is a whole
   record; the last writer wins. The vault's own sync never carries the
   file, so two devices each keep their own.
@@ -294,7 +295,8 @@ Ways the record can be wrong or stale:
   down does not wait for an asynchronous write.
 - **A partial write**: the header's `length` disagrees with the body;
   what is there is shown and the rule says `(incomplete)`. A header that
-  does not parse: nothing is restored, the next write replaces the file.
+  does not parse, another format version, a size no terminal has, or a
+  file over 1 MB: nothing is restored, the next write replaces the file.
 - **Two windows on one vault**: last writer wins, whole records.
 - **A resize** reflows soft-wrapped lines only.
 - **The working directory** is the last one seen at a save: a `cd`
@@ -310,7 +312,8 @@ Ways the record can be wrong or stale:
 What can leak where: section 5.
 
 Orphan records (never deleted): a note deleted outside the editor or by
-another tool; a block deleted right before the app is killed; a note
+another tool; a folder deleted with notes in it (only a note's own
+deletion reads its fences); a block deleted right before the app is killed; a note
 saved by an old editor (the link dropped); a note closed or killed
 between a terminal's first output and the note's next save (the record
 is written, the link is not: with "Save as you type" off, until you

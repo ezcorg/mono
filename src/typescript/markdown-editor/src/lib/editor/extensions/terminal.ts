@@ -506,6 +506,8 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         const shown = term
         if (record) await drawRule('running')
         if (record) await written('\r\n')
+        // Taken down while the rule was drawn: no shell is started for it.
+        if (destroyed) return
         try {
             handle = await terminal.open({ cols: shown.cols, rows: shown.rows, cwd: options.cwd, ...(record?.cwd ? { hostCwd: record.cwd } : {}) })
         } catch (error) {
@@ -548,7 +550,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
     }
 
     void (async () => {
-        const loaded = history ? await history.load().catch(() => null) : null
+        const loaded = history ? await history.load(!!terminal).catch(() => null) : null
         if (destroyed) return
         if (!terminal && !loaded) {
             noShell(host, options.font, !!options.readOnly)
