@@ -520,6 +520,33 @@ describe('A daemon as the host, mid-session', () => {
         expect(host.state!().detail).toContain('was started again')
     })
 
+    it('a save is whole or not at all: written beside the note, then put in its place', async () => {
+        const fake = daemon()
+        const calls: string[] = []
+        const functions = fake.functions
+        fake.functions = () => ({
+            ...functions(),
+            async mount() {
+                const files = memoryVfs({ '/sub/note.md': 'old text, longer than the new\n' })
+                return {
+                    ...files,
+                    writeFile: async (path: string, data: string) => (calls.push(`write ${path}`), files.writeFile(path, data)),
+                    rename: async (from: string, to: string) => (calls.push(`rename ${from} -> ${to}`), files.rename(from, to)),
+                }
+            },
+        })
+        const host = (await chooseHost(setup('auto', fake).options)).host!
+        await host.fs.writeFile('/sub/note.md', 'new\n')
+        expect(await host.fs.readFile('/sub/note.md')).toBe('new\n')
+        // Never onto the note itself (a daemon that died mid-write would
+        // leave new text with the old tail): a hidden file beside it,
+        // renamed over it.
+        expect(calls).toHaveLength(2)
+        expect(calls[0]).toMatch(/^write \/sub\/\.note\.md\.[0-9a-z]+\.tmp$/)
+        expect(calls[1]).toBe(`rename ${calls[0]!.slice('write '.length)} -> /sub/note.md`)
+        expect((await host.fs.readDir('/sub')).map((entry) => (typeof entry === 'string' ? entry : entry[0]))).toEqual(['note.md'])
+    })
+
     it('a file that is simply not there is the file’s own error, not the host’s', async () => {
         const fake = daemon()
         const host = await onDaemon(fake)

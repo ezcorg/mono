@@ -227,11 +227,39 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
         }
     }
 
+    /**
+     * A save, whole or not at all. The daemon's client overwrites a file
+     * in place and then trims it: a daemon that dies between the two
+     * leaves the new text with the old one's tail, which the next start
+     * (on either host: the folder is the same) would show as the note. So
+     * a note is written to a hidden file beside it and renamed over it,
+     * which is one step on the daemon's disk. Hidden, so the vault's index
+     * and the file tree pass over it for the moment it exists.
+     *
+     * TODO: the note's own mode is not carried to the new file (a note
+     * made executable loses that at its next save).
+     */
+    const saveWhole = async (path: string, data: string): Promise<void> => {
+        const cut = path.lastIndexOf('/')
+        const nonce = Math.random().toString(36).slice(2, 10)
+        const beside = `${path.slice(0, cut + 1)}.${path.slice(cut + 1)}.${nonce}.tmp`
+        try {
+            await files.writeFile(beside, data)
+            await files.rename(beside, path)
+        } catch (error) {
+            // Nothing half done is left where the note is; the stray
+            // file, if it was made, goes if the daemon still answers.
+            await files.unlink(beside).catch(() => {})
+            throw error
+        }
+    }
+
     // Every method of the filesystem through the guard. `watch` is a
     // stream, not a call: it ends when the daemon goes.
     const fs = new Proxy({} as VfsInterface, {
         get(_target, name: string) {
             const member = (files as unknown as Record<string, unknown>)[name]
+            if (name === 'writeFile') return (path: string, data: string) => guarded(() => saveWhole(path, data))
             if (typeof member !== 'function' || name === 'watch') return typeof member === 'function' ? member.bind(files) : member
             return (...args: unknown[]) => guarded(() => (member as (...a: unknown[]) => Promise<unknown>).apply(files, args))
         },
