@@ -91,7 +91,7 @@ for (const row of rows) {
 }
 out.push(`| **all** | | **${total('lines')}** | **${total('none')}** | |`)
 console.log(out.join('\n'))
-console.log(`\n${conditions.length} conditions (${[...new Set(conditions.map((c) => c.theme))].join(', ')}; ${narrow ? '1400 and 700' : '1400'}), ${SCENES.filter((s) => wanted(s.name)).length} scenes.`)
+console.log(`\nBoth themes (${[...new Set(conditions.map((c) => c.theme))].join(', ')}), ${narrow ? '1400 and 700px' : '1400px (700 for the scenes that are only narrow)'}, ${SCENES.filter((s) => wanted(s.name)).length} scenes, every state each is shot in.`)
 
 const findings = rows.filter((row) => row.unkept.length)
 if (findings.length) {

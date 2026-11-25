@@ -15,8 +15,9 @@
  * line in `none` is a finding: the test fails on it.
  *
  * A focus ring is not in this list by name: an `outline` on the element
- * holding the focus (or holding what does) is a ring by definition, and
- * is counted under "focus ring".
+ * holding the focus (or holding what does), or a ring drawn as a shadow
+ * on that element, is a focus ring by definition and is counted under
+ * "focus ring".
  */
 export const KEPT = [
     // ---- Content: lines the writer made, or that mean something in the note.
@@ -29,7 +30,7 @@ export const KEPT = [
     { match: '.ezco-mde-comment, [class*="ezco-mde-comment-range"]', reason: 'commented text’s mark is content' },
     { match: '.ezco-mde-conflict, .ezco-mde-comment-orphan', reason: 'a conflict’s or an orphaned comment’s bar: a warning, as a callout’s' },
     { match: '.ezco-mde-presence-bar, .ezco-mde-presence, .cm-peer-caret', reason: 'another writer’s caret' },
-    { match: 'a, .ezco-mde-body u, .ezco-mde-body s, .ezco-mde-footnote-ref', reason: 'a link’s or the text’s own underline' },
+    { match: '.ezco-mde-body a, .ezco-mde-comment-text a, .ezco-mde-body u, .ezco-mde-body s, .ezco-mde-footnote-ref', reason: 'a link’s or the text’s own underline' },
     { match: 'input[type="checkbox"], .ezco-mde-body li[data-checked] > label, .ezco-mde-task-checkbox', reason: 'a checkbox’s box is the control' },
     // ---- Marks of state: what is chosen, shown, or where the pointer is.
     { match: '.ezco-mde-block-action-btn', reason: 'the block mark in the margin: the 2px bar says which block the menu is for' },
@@ -111,7 +112,9 @@ export function visibleLines(kept, root = document.body) {
     }
     const focus = document.activeElement
     const reasonFor = (el, kind, outline) => {
-        if (outline && focus && (el === focus || el.contains(focus) || focus.contains(el))) return 'focus ring'
+        // A ring on what holds the focus is its focus ring, however it is
+        // drawn (an outline, or an inset shadow as a list's rows have).
+        if (focus && focus !== document.body && (outline ? el === focus || el.contains(focus) || focus.contains(el) : kind === 'ring' && el === focus)) return 'focus ring'
         for (const entry of kept) {
             if (entry.kind && entry.kind !== kind) continue
             if (el.matches(entry.match)) return entry.reason

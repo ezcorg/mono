@@ -3602,3 +3602,8 @@ Store busy (`store-busy`), found while fixing:
   strip is as wide as its tabs in one, 43px wider in the other, on one
   tree and one design): the strip's measuring races the switch. Seen at
   1400px with three tabs, the first shown; never with the last shown.
+- `side-tabs.test.ts`'s "thirty tabs: the section is no taller than 40%
+  of the panel" fails when run alone (`-t`): 288px, which is 40% of the
+  viewport, not of the panel; `--ezco-mde-rail-height` has not been
+  measured yet when the case is the file's first. In the file's own
+  order it passes.
