@@ -27,7 +27,7 @@ import type { Scope } from '@joinezco/config'
 import { parseShareLink } from '@joinezco/vault'
 import { shareOf } from '../live/share'
 import { liveByDefault } from '../live/live'
-import { keyFor, keyLabel, keysPlugin } from '../keys'
+import { keyFor, keyLabel, keysPlugin, runKeys } from '../keys'
 import { vaultCommands, type VaultArchiveOptions } from '../vault-archive'
 
 /** Where the toolbar DOM should be placed. */
@@ -755,6 +755,22 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                     } satisfies ToolbarHost
                     const core = new ToolbarCore(host)
                     toolbarInputs.set(editor, core.input)
+                    // The palette's keys with the focus in the toolbar
+                    // itself: the note's keymap (above) hears a key only
+                    // in the note, so the commands' key pressed again
+                    // right after a command had run, the focus still in
+                    // the field, did nothing. Matched together, as there
+                    // (`Mod-p` alone would take ⇧⌘P).
+                    core.dom.addEventListener('keydown', (event) => {
+                        if (event.defaultPrevented) return
+                        const took = runKeys([
+                            [keyFor(editor, 'keys.commands'), () => open('>')],
+                            [keyFor(editor, 'keys.palette'), () => open('')],
+                        ], event)
+                        if (!took) return
+                        event.preventDefault()
+                        event.stopPropagation()
+                    })
                     cores.set(editor, core)
                     // Once the toolbar stands in its mount (below).
                     queueMicrotask(() => {

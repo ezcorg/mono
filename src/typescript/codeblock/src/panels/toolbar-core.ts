@@ -1518,6 +1518,11 @@ export class ToolbarCore {
             this.setResults([]);
             this.resetInputToCurrentFile();
             command.action();
+            // A command that leaves the focus in the field leaves the
+            // file's name in it again: selected, so what is typed next
+            // replaces it (unselected, the next word was appended to the
+            // name and offered as a file to create).
+            if (document.activeElement === this.input && !this.isAnyModeActive()) this.input.select();
         }
     }
 

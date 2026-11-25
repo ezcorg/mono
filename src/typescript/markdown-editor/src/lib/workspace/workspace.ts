@@ -988,7 +988,16 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         const pane = paneOf(event.target)
         // Matched together (`runKeys`): one at a time, `Mod-\\` took
         // Ctrl+Shift+\\ (a Shift-held key is tried without its Shift).
-        const took = runKeys(TAB_KEYS.map((path) => [keyOf(pane, path), () => actions[path](pane)]), event)
+        // And the palette's two, from wherever in the workspace the focus
+        // is but the note (whose own keymap has them) and the toolbar
+        // (which hears them itself): the side panel, a button of the bar,
+        // nothing. They opened only from the note.
+        const editor = pane.editor
+        const elsewhere = !(target instanceof Node && (editor.view.dom.contains(target) || !!(target as Element).closest?.('.cm-toolbar-panel')))
+        const took = runKeys([
+            ...TAB_KEYS.map((path): [string, () => boolean] => [keyOf(pane, path), () => actions[path](pane)]),
+            ...(elsewhere ? ([[keyFor(editor, 'keys.commands'), () => openToolbarField(editor, '>')], [keyFor(editor, 'keys.palette'), () => openToolbarField(editor, '')]] as [string, () => boolean][]) : []),
+        ], event)
         if (!took) return
         event.preventDefault()
         event.stopPropagation()

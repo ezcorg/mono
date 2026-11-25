@@ -156,6 +156,42 @@ describe('The Commands hold actions, the `/` menu the insertions', () => {
         await settingsOf(editor)!.config!.unset('files.autosave', 'device')
     })
 
+    // The final pass of mission 11: the commands' key pressed again right
+    // after a command had run did nothing. The field keeps the focus when
+    // a command leaves it there, the note's name back in it and
+    // unselected, and the key was the note's keymap's alone, so "lines"
+    // typed next gave "index.mdlines" and a "Create new file" row. Older
+    // than the mission (the same with the tabs in the bar and no pill).
+    it('opens the commands by its key every time: again right after a command has run, the focus still in the field', async () => {
+        const { editor, container } = await open()
+        const commandsKey = () => userEvent.keyboard(mod(reservingBrowser() ? '{Alt>}p{/Alt}' : '{Shift>}p{/Shift}'))
+        const auto = persistenceOf(editor)!.autoSave()
+        await focusNote(container)
+        await commandsKey()
+        await waitFor(() => input(container).placeholder === 'Commands' && labels(container).includes('Save'), 2000)
+        await userEvent.keyboard(auto ? 'stop saving' : 'save as')
+        await waitFor(() => labels(container)[0] === (auto ? 'Stop saving as you type' : 'Save as you type'), 2000)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => persistenceOf(editor)!.autoSave() === !auto, 2000)
+        // The command ran and left the focus in the field, which holds the
+        // note's name again: selected, so what is typed replaces it.
+        expect(document.activeElement).toBe(input(container))
+        expect(input(container).value).toBe('index.md')
+        expect([input(container).selectionStart, input(container).selectionEnd]).toEqual([0, 'index.md'.length])
+        // The key again, from the field: the commands, not the file's name.
+        await commandsKey()
+        await waitFor(() => input(container).placeholder === 'Commands' && labels(container).includes('Save'), 2000)
+        expect(input(container).value).toBe('')
+        await userEvent.keyboard(auto ? 'save as' : 'stop saving')
+        await waitFor(() => labels(container)[0] === (auto ? 'Save as you type' : 'Stop saving as you type'), 2000)
+        expect(labels(container).some((label) => label.startsWith('Create new file'))).toBe(false)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => persistenceOf(editor)!.autoSave() === auto, 2000)
+        // And the palette's own key from the field: the plain palette.
+        await userEvent.keyboard(mod('p'))
+        await isPlainPalette(container)
+    })
+
     it('offers the file commands and the settings among the Commands, and folding', async () => {
         const { editor, container } = await open()
         await focusNote(container)
