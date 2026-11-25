@@ -175,7 +175,7 @@ export const SCENES = [
             await page.evaluate(() => window.editor.commands.focus('start'))
             await page.keyboard.press(`${mod}+p`)
             await page.locator('.ezco-mde-pane-bar:not([hidden]) .cm-search-results .cm-search-result').first().waitFor({ timeout: 8000 })
-            await page.keyboard.press('ArrowDown')
+            await still(page, '.ezco-mde-pane-bar:not([hidden]) .cm-search-results')
             await settle(page, 300)
             const clip = () => boxAround(page, ['.ezco-mde-pane-bar:not([hidden]) .cm-search-results', '.ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input-container'], { l: 140, t: 12, r: 200, b: 40 })
             await shoot('', await clip())
@@ -235,7 +235,12 @@ export const SCENES = [
             await page.keyboard.press(`${mod}+k`)
             await page.locator('.ezco-mde-link-popover').waitFor({ timeout: 5000 })
             await still(page, '.ezco-mde-link-popover')
-            await settle(page, 500)
+            // The field holding the focus, its address selected: said
+            // outright, since the popover's own focus lands a frame or
+            // two after it is drawn.
+            await page.locator('.ezco-mde-link-popover-input').focus()
+            await page.keyboard.press(`${mod}+a`)
+            await settle(page, 400)
             await shoot('', await boxAround(page, ['.ezco-mde-link-popover'], { l: 160, t: 80, r: 160, b: 40 }))
         },
     },
@@ -338,9 +343,13 @@ export const SCENES = [
             await page.keyboard.press(`${mod}+Shift+p`)
             await page.locator('.ezco-mde-pane-bar:not([hidden]) .cm-search-results .cm-search-result').first().waitFor({ timeout: 8000 })
             await page.keyboard.type('Share this')
-            await settle(page, 400)
-            await page.keyboard.press('Enter')
+            const row = page.locator('.ezco-mde-pane-bar:not([hidden]) .cm-search-result', { hasText: 'Share this note' }).first()
+            await row.waitFor({ timeout: 8000 })
+            await still(page, '.ezco-mde-pane-bar:not([hidden]) .cm-search-results')
+            await row.click()
             await page.locator('.ezco-mde-share-dialog').waitFor({ timeout: 8000 })
+            await page.mouse.move(page.viewportSize().width - 3, page.viewportSize().height - 3)
+            await still(page, '.ezco-mde-share-dialog')
             await settle(page, 300)
             await shoot('', await boxAround(page, ['.ezco-mde-share-dialog'], { l: 60, t: 60, r: 60, b: 60 }))
         },
