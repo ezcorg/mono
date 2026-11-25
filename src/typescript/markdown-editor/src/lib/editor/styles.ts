@@ -84,20 +84,25 @@ const linesDesign: Record<string, string> = {
     '--ezco-mde-panel-height': 'auto',
     '--ezco-mde-panel-inset': '0px',
     // The side panel's selected rows. In `lines` each list fills its own
-    // current row with the accent. In `none` a panel has one solid row
-    // at most: the outline's current heading is the pale tint with a 2px
-    // bar, and so is the file tree's open file when the tabs' list (whose
-    // shown tab is then the solid one) is in the panel. One radius for
-    // all of them, the depth of a heading inside its row's box, the
-    // sections a row apart, and the keyboard's ring on the open file the
-    // accent's.
+    // current row with the accent. In `none` selection is drawn one way
+    // a kind (the lead's rule, the second reader's round): a tab is a
+    // lifted pill of the note's surface, in the side list as in the bar;
+    // a list's current item (the outline's heading, the open file) is
+    // the pale tint with a 2px bar; the solid accent is the keyboard's
+    // cursor in a menu and nothing else. One radius a kind, the depth of
+    // a heading inside its row's box, the sections a row apart, and the
+    // keyboard's ring on the open file the accent's.
     '--ezco-mde-outline-current-bg': 'var(--ezco-mde-accent)',
     '--ezco-mde-outline-current-fg': 'var(--ezco-mde-accent-fg)',
     '--ezco-mde-outline-current-mark': 'none',
     '--ezco-mde-outline-current-code': 'rgba(255, 255, 255, 0.22)',
-    '--ezco-mde-files-current-beside-tabs-bg': 'var(--ezco-mde-accent)',
-    '--ezco-mde-files-current-beside-tabs-fg': 'var(--ezco-mde-accent-fg)',
-    '--ezco-mde-files-current-beside-tabs-mark': 'none',
+    '--ezco-mde-files-current-bg': 'var(--ezco-mde-accent)',
+    '--ezco-mde-files-current-fg': 'var(--ezco-mde-accent-fg)',
+    '--ezco-mde-files-current-mark': 'none',
+    '--ezco-mde-side-tab-shown-bg': 'var(--ezco-mde-accent)',
+    '--ezco-mde-side-tab-shown-fg': 'var(--ezco-mde-accent-fg)',
+    '--ezco-mde-side-tab-shown-lift': 'none',
+    '--ezco-mde-side-tab-shown-radius': 'var(--ezco-mde-row-radius)',
     '--ezco-mde-files-current-ring': 'inset 0 0 0 1.5px var(--ezco-mde-accent-fg)',
     '--ezco-mde-outline-radius': '5px',
     '--ezco-mde-outline-step-outer': '0.75rem',
@@ -279,9 +284,13 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-outline-current-fg': 'var(--ezco-mde-fg)',
     '--ezco-mde-outline-current-mark': 'inset 2px 0 0 var(--ezco-mde-accent)',
     '--ezco-mde-outline-current-code': 'var(--ezco-mde-code-bg)',
-    '--ezco-mde-files-current-beside-tabs-bg': 'color-mix(in srgb, var(--ezco-mde-accent) 12%, transparent)',
-    '--ezco-mde-files-current-beside-tabs-fg': 'var(--ezco-mde-fg)',
-    '--ezco-mde-files-current-beside-tabs-mark': 'inset 2px 0 0 var(--ezco-mde-accent)',
+    '--ezco-mde-files-current-bg': 'color-mix(in srgb, var(--ezco-mde-accent) 12%, transparent)',
+    '--ezco-mde-files-current-fg': 'var(--ezco-mde-fg)',
+    '--ezco-mde-files-current-mark': 'inset 2px 0 0 var(--ezco-mde-accent)',
+    '--ezco-mde-side-tab-shown-bg': 'var(--ezco-mde-flat-tab)',
+    '--ezco-mde-side-tab-shown-fg': 'var(--ezco-mde-fg)',
+    '--ezco-mde-side-tab-shown-lift': '0 1px 2px rgba(0, 0, 0, 0.14), 0 0 1px rgba(0, 0, 0, 0.12)',
+    '--ezco-mde-side-tab-shown-radius': '6px',
     '--ezco-mde-files-current-ring': '0 0 0 1.5px var(--ezco-mde-flat-sunken), 0 0 0 3.5px var(--ezco-mde-accent)',
     '--ezco-mde-outline-radius': 'var(--ezco-mde-row-radius)',
     '--ezco-mde-outline-step-outer': '0rem',
@@ -7208,30 +7217,19 @@ export const styleModule: StyleModule = new StyleModule({
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
         'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-accent)',
     },
+    // The open file: the accent's solid fill; in `none` the pale tint
+    // with the 2px bar, as every list's current item is there (the solid
+    // accent is the keyboard's cursor in a menu, and nothing else).
     '.ezco-mde-files-item.is-current': {
-        color: 'var(--ezco-mde-accent-fg)',
-        background: 'var(--ezco-mde-accent)',
+        color: 'var(--ezco-mde-files-current-fg)',
+        background: 'var(--ezco-mde-files-current-bg)',
+        'box-shadow': 'var(--ezco-mde-files-current-mark)',
     },
     // The keyboard's ring on the open file: inside the fill in the fill's
     // own ink (a white line on blue: the loudest line of a dark panel,
     // and no line at all on a light one); in `none` the accent's, outside
     // the row with a gap, the same in both themes.
     '.ezco-mde-files-item.is-current:focus-visible': {
-        'box-shadow': 'var(--ezco-mde-files-current-ring)',
-    },
-    // Beside the tabs' list the shown tab is the panel's one solid row
-    // (`none`): the open file is then the pale tint with the bar, as the
-    // outline's current heading is. (In `lines` it stays the solid fill.)
-    '.ezco-mde-rail:has(> .ezco-mde-side-tabs) .ezco-mde-files-item.is-current': {
-        color: 'var(--ezco-mde-files-current-beside-tabs-fg)',
-        background: 'var(--ezco-mde-files-current-beside-tabs-bg)',
-        'box-shadow': 'var(--ezco-mde-files-current-beside-tabs-mark)',
-    },
-    // (Its icon and chevron in the row's ink, as the row's words are.)
-    '.ezco-mde-rail:has(> .ezco-mde-side-tabs) .ezco-mde-files-item.is-current > .ezco-mde-files-icon, .ezco-mde-rail:has(> .ezco-mde-side-tabs) .ezco-mde-files-item.is-current > .ezco-mde-files-disclosure': {
-        color: 'var(--ezco-mde-files-current-beside-tabs-fg)',
-    },
-    '.ezco-mde-rail:has(> .ezco-mde-side-tabs) .ezco-mde-files-item.is-current:focus-visible': {
         'box-shadow': 'var(--ezco-mde-files-current-ring)',
     },
     '.ezco-mde-files-item.is-confirming, .ezco-mde-files-item.is-confirming:hover': {
@@ -7267,7 +7265,7 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-files-icon-color, var(--ezco-mde-context-menu-item-color-muted))',
     },
     '.ezco-mde-files-item.is-current > .ezco-mde-files-icon, .ezco-mde-files-item.is-current > .ezco-mde-files-disclosure': {
-        color: 'var(--ezco-mde-accent-fg)',
+        color: 'var(--ezco-mde-files-current-fg)',
     },
     '.ezco-mde-files-name': {
         flex: '1 1 auto',
@@ -7498,9 +7496,14 @@ export const styleModule: StyleModule = new StyleModule({
     // with its name in the accent's own foreground. At the others' weight
     // (mission 11, A5: "Nothing else in the application has bold text
     // when selected"; mission 10's fix round had it at 600).
+    // (In `none` a tab is a lifted pill of the note's own surface, here
+    // as in the bar: its name in the ink, a soft shadow under it, the
+    // bar's tabs' corner. No second blue language beside the lists'.)
     '.ezco-mde-side-tabs-row[aria-selected="true"]': {
-        color: 'var(--ezco-mde-accent-fg)',
-        background: 'var(--ezco-mde-accent)',
+        color: 'var(--ezco-mde-side-tab-shown-fg)',
+        background: 'var(--ezco-mde-side-tab-shown-bg)',
+        'box-shadow': 'var(--ezco-mde-side-tab-shown-lift)',
+        'border-radius': 'var(--ezco-mde-side-tab-shown-radius)',
     },
     '.ezco-mde-side-tabs-row[aria-selected="true"]:focus-visible': {
         'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-accent), inset 0 0 0 3px var(--ezco-mde-accent-fg)',
@@ -7529,7 +7532,7 @@ export const styleModule: StyleModule = new StyleModule({
         height: '16px',
     },
     '.ezco-mde-side-tabs-row[aria-selected="true"] > .ezco-mde-side-tabs-icon': {
-        color: 'var(--ezco-mde-accent-fg)',
+        color: 'var(--ezco-mde-side-tab-shown-fg)',
     },
     '.ezco-mde-side-tabs-new > .ezco-mde-side-tabs-icon': {
         color: 'inherit',
@@ -7555,7 +7558,7 @@ export const styleModule: StyleModule = new StyleModule({
         display: 'none',
     },
     '.ezco-mde-side-tabs-row[aria-selected="true"] > .ezco-mde-side-tabs-folder': {
-        color: 'color-mix(in srgb, var(--ezco-mde-accent-fg) 72%, transparent)',
+        color: 'color-mix(in srgb, var(--ezco-mde-side-tab-shown-fg) 72%, transparent)',
     },
     // The slot at the row's end: the dot (unsaved edits) and the ×, one
     // in the other's place. The × shows on the row pointed at, focused or

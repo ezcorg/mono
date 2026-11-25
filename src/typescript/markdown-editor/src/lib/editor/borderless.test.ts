@@ -518,7 +518,7 @@ describe('The `none` design', () => {
     }
 
     for (const theme of themes) {
-        it(`has one solid row at most in the side panel, every selected row one box, the sections a row apart (${theme})`, async () => {
+        it(`draws selection one way a kind: a tab a lifted pill, a list’s current item the tint with the bar, the solid accent the keyboard’s cursor alone (${theme})`, async () => {
             const { element, workspace, editor } = await open()
             setTheme(theme)
             editor.commands.toggleFileTree()
@@ -527,7 +527,38 @@ describe('The `none` design', () => {
             const rgb = (c: Rgb) => `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`
             const accent = rgb(colour(token('accent')))
             const body = () => element.querySelector('.ezco-mde-pane-body:not([hidden])')!
-            /** The panel's selected rows: which is which, its ground, its box. */
+            /**
+             * The selected states, each with its kind (the lead's rule for
+             * `none`): a `tab` is a lifted pill of the note's surface, a
+             * list's `current` item the pale tint with the 2px bar, and the
+             * solid accent is the keyboard's `cursor` in a menu or a list.
+             * A state added later is added here with its kind.
+             */
+            const STATES: { what: string; kind: 'tab' | 'current' | 'cursor'; find: () => HTMLElement | null }[] = [
+                { what: 'the bar’s shown tab', kind: 'tab', find: () => element.querySelector('.ezco-mde-pane-head .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-strip > .cm-toolbar-input-container') },
+                { what: 'the side list’s shown tab', kind: 'tab', find: () => body().querySelector('.ezco-mde-side-tabs-row[aria-selected="true"]') },
+                { what: 'the outline’s current heading', kind: 'current', find: () => body().querySelector('.ezco-mde-sidebar-link.is-active') },
+                { what: 'the open file', kind: 'current', find: () => body().querySelector('.ezco-mde-files-item.is-current') },
+                { what: 'the settings page’s chosen section', kind: 'current', find: () => element.querySelector('.ezco-mde-settings-tab[aria-selected="true"]') },
+                { what: 'a menu’s row under the keyboard', kind: 'cursor', find: () => document.querySelector('.ezco-mde-context-menu-item:focus') },
+            ]
+            /** How a state is drawn now: its kind as the pixels say it. */
+            const drawn = (row: HTMLElement) => {
+                const style = getComputedStyle(row)
+                // (A ground on its way from one colour to another over the
+                // rows' 120ms is read as a space the test does not parse.)
+                let ground: Rgb
+                try {
+                    ground = parse(style.backgroundColor)
+                } catch {
+                    return 'changing'
+                }
+                if (style.backgroundColor === accent) return 'cursor'
+                if (ground.a > 0 && ground.a < 0.5 && style.boxShadow.includes('inset')) return 'current'
+                if (style.backgroundColor === rgb(colour(token('surface-tab-shown'))) && style.boxShadow !== 'none' && !style.boxShadow.includes('inset')) return 'tab'
+                return `other (${style.backgroundColor}; ${style.boxShadow})`
+            }
+            const kindsNow = () => Object.fromEntries(STATES.map((state) => [state.what, state.find()]).filter(([, row]) => !!row).map(([what, row]) => [what, drawn(row as HTMLElement)]))
             const selected = () =>
                 [...body().querySelectorAll<HTMLElement>('.ezco-mde-side-tabs-row[aria-selected="true"], .ezco-mde-sidebar-link.is-active, .ezco-mde-files-item.is-current')].map((row) => {
                     const style = getComputedStyle(row)
@@ -550,12 +581,10 @@ describe('The `none` design', () => {
             expect(lefts()[1] - lefts()[0]).toBe(12)
 
             await design(workspace, 'none')
-            // Without the tabs' list: the open file is the one solid row,
-            // the outline's heading the pale tint with its bar.
-            await waitFor(() => !selected()[0].solid, 3000)
+            // The tabs in the bar: its shown tab, and the two lists' items.
+            await waitFor(() => selected().length === 2 && !selected().some((row) => row.solid) && !Object.values(kindsNow()).includes('changing'), 5000)
+            expect(kindsNow()).toEqual({ 'the bar’s shown tab': 'tab', 'the outline’s current heading': 'current', 'the open file': 'current' })
             const alone = selected()
-            expect(alone.map((row) => [row.what, row.solid])).toEqual([['ezco-mde-sidebar-link', false], ['ezco-mde-files-item', true]])
-            expect(getComputedStyle(body().querySelector('.ezco-mde-sidebar-link.is-active')!).boxShadow).toContain('inset')
             // Every heading's row is the same box whatever its depth (the
             // depth is inside it), and one box with the file's row: the
             // same edges, the same radius.
@@ -566,11 +595,15 @@ describe('The `none` design', () => {
             // The outline and the files: more than a row (28px) apart.
             expect(gapOver('.ezco-mde-files-item', '.ezco-mde-sidebar-link')).toBeGreaterThanOrEqual(28)
 
-            // With the tabs' list: its shown tab is the one solid row.
+            // The tabs in the side panel: the shown tab is the same pill
+            // there, not a solid slab; the lists' items as they were.
             await workspace.settings.set('layout.tabs', 'side')
-            await waitFor(() => selected().length === 3 && !selected()[2].solid, 5000)
+            await waitFor(() => selected().length === 3 && kindsNow()['the side list’s shown tab'] === 'tab', 5000)
             await frames()
-            expect(selected().map((row) => [row.what, row.solid])).toEqual([['ezco-mde-side-tabs-row', true], ['ezco-mde-sidebar-link', false], ['ezco-mde-files-item', false]])
+            expect(kindsNow()).toMatchObject({ 'the side list’s shown tab': 'tab', 'the outline’s current heading': 'current', 'the open file': 'current' })
+            expect(selected().some((row) => row.solid)).toBe(false)
+            // One corner a kind: the side list's pill has the bar's tabs'.
+            expect(selected()[0].radius).toBe('6px')
             expect(gapOver('.ezco-mde-sidebar-link', '.ezco-mde-side-tabs-new')).toBeGreaterThanOrEqual(28)
             // The keyboard on the open file: the accent's ring, not the
             // fill's own ink.
@@ -583,6 +616,18 @@ describe('The `none` design', () => {
             const ring = getComputedStyle(file).boxShadow
             expect(ring).toContain(accent)
             expect(ring).not.toContain('rgb(255, 255, 255)')
+
+            // The solid accent: the keyboard's cursor in a menu.
+            await workspace.settings.set('layout.tabs', 'top')
+            await caretAt(workspace.focused().editor ?? editor, 'start')
+            await userEvent.keyboard(mod('/'))
+            await waitFor(() => !!document.querySelector('.ezco-mde-context-menu'), 3000)
+            await userEvent.keyboard('{ArrowDown}')
+            await waitFor(() => kindsNow()['a menu’s row under the keyboard'] === 'cursor', 3000)
+            await userEvent.keyboard('{Escape}')
+            // The settings page's chosen section: a list's current item.
+            workspace.openSettings('appearance')
+            await waitFor(() => kindsNow()['the settings page’s chosen section'] === 'current', 5000)
         })
     }
 
@@ -612,6 +657,12 @@ describe('The `none` design', () => {
     // dark), 4.0 between two things inside the chrome (a hovered row or a
     // field on its bar, card or menu; a tab pointed at).
     const FLOOR = { note: 6.0, within: 4.0 }
+    /** A block inside the note (a card, a code window, a frame): the
+     *  second reader found one grey for the chrome and the note's blocks
+     *  "half grey slab", so in light a block is a lighter tint of its own
+     *  (4.5 or more from the note, and 2 or more lighter than the
+     *  chrome); in dark it keeps the note's floor. */
+    const BLOCK = { light: 4.5, dark: 6.0 }
     for (const theme of themes) {
         it(`keeps what stands against the note ${FLOOR.note} L* from it and the chrome’s own steps ${FLOOR.within} apart, text on each legible (${theme})`, async () => {
             const { workspace } = await open()
@@ -649,8 +700,17 @@ describe('The `none` design', () => {
             }
             const steps = Object.fromEntries(Object.entries(pairs).map(([name, [a, b]]) => [name, Math.round(Math.abs(lightness(a) - lightness(b)) * 10) / 10]))
             // A pair with the note in it takes the note's floor.
-            const floorOf = (name: string) => (pairs[name].includes(ground) ? FLOOR.note : FLOOR.within)
+            const floorOf = (name: string) => (name === 'a card or code window on the note' ? BLOCK[theme] : name === 'the shown tab beside a tab pointed at' ? 2.0 : pairs[name].includes(ground) ? FLOOR.note : FLOOR.within)
             const close = Object.entries(steps).filter(([name, step]) => step < floorOf(name))
+            // The shown tab is the note's colour and the stronger of the
+            // two beside a tab pointed at (in dark by 2.3 L*, its shadow
+            // and its ink: a hover that can be seen on the dark bar and a
+            // tab that is the note's colour leave no more).
+            expect(Math.abs(lightness(colour(token('surface-tab-shown'))) - lightness(ground))).toBe(0)
+            expect(Math.abs(lightness(colour(token('surface-tab-shown'))) - lightness(sunken))).toBeGreaterThan(Math.abs(lightness(over(colour(token('surface-tab-hover')), sunken)) - lightness(sunken)))
+            // In light the chrome is the deepest tint: a block in the note
+            // is at least 2 L* lighter than it.
+            if (theme === 'light') expect(lightness(raised) - lightness(sunken)).toBeGreaterThanOrEqual(2)
             expect(close, JSON.stringify(steps, null, 1)).toEqual([])
 
             // Light: the overlay's shadow is there, and dark enough to be
