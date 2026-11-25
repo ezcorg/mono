@@ -74,6 +74,14 @@ const linesDesign: Record<string, string> = {
     // Surfaces: three steps beside the note's ground (`--ezco-mde-bg`).
     // Bars and side panels.
     '--ezco-mde-surface-sunken': 'var(--ezco-mde-bg)',
+    // The side panel with the tabs in the bar: part of the page (no
+    // ground of its own, beside the note's column, as tall as its
+    // rows); in `none` a column of the bars' surface docked at the
+    // pane's start edge (styles: "The side panel docked").
+    '--ezco-mde-surface-panel': 'transparent',
+    '--ezco-mde-panel-dock': '0px',
+    '--ezco-mde-panel-height': 'auto',
+    '--ezco-mde-panel-inset': '0px',
     // A tab at rest in a bar (the shown one is the note's ground): a
     // faint tint inside its hairline; in `none` the bar itself, a label
     // until pointed at.
@@ -127,10 +135,11 @@ const linesDesign: Record<string, string> = {
  *
  * The steps, as CIELAB lightness (docs/borderless.md has the table and
  * `borderless.test.ts` measures them in the browser): light ground 100,
- * sunken 96.5, raised 95.2; dark ground 11.3, sunken 6.4, raised 18.3,
- * overlay 22.7. The note is the brightest (light) or the calm middle
- * (dark) and the chrome recedes from it. Raised is the code tint the
- * palette already had, so cards, code and inline code are one tint.
+ * sunken 95.6, raised 95.1; dark ground 11.3, sunken 6.4, raised 20.4,
+ * overlay 26.3. The note is the brightest (light) or the calm middle
+ * (dark) and the chrome recedes from it. In light, raised is the code
+ * tint the palette already had, so cards, code and inline code are one
+ * tint.
  *
  * An overlay in light is the ground's own white, carried by its shadow
  * alone; in dark a black shadow on a dark page shows little, so the
@@ -151,11 +160,15 @@ const flatLight: Record<string, string> = {
 }
 const flatDark: Record<string, string> = {
     '--ezco-mde-flat-sunken': '#141415',
-    '--ezco-mde-flat-raised': 'var(--ezco-mde-code-bg)',
-    '--ezco-mde-flat-overlay': '#363638',
+    // (Not the code tint, `#2c2c2c`, as in light: at 6.7 L* over the
+    // ground a code window was "about one step from the ground and hard
+    // to see on an ordinary display" (the operator, m130). 9 L* now, and
+    // the overlay moved up to stay 5 over it.)
+    '--ezco-mde-flat-raised': '#313133',
+    '--ezco-mde-flat-overlay': '#3e3e41',
     // The shown tab in its bar: a step over the note's ground, which is
     // too near the bar's to be the strongest thing in it.
-    '--ezco-mde-flat-tab': 'var(--ezco-mde-code-bg)',
+    '--ezco-mde-flat-tab': 'var(--ezco-mde-flat-raised)',
     // (Fainter than a field's fill, which on this bar would come within
     // 2.4 L* of the shown tab.)
     '--ezco-mde-flat-tab-hover': 'rgba(255, 255, 255, 0.045)',
@@ -178,6 +191,10 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-line-row': 'transparent',
     // (`--ezco-mde-line-strong` is not here: it is the same line in both.)
     '--ezco-mde-surface-sunken': 'var(--ezco-mde-flat-sunken)',
+    '--ezco-mde-surface-panel': 'var(--ezco-mde-flat-sunken)',
+    '--ezco-mde-panel-dock': 'auto',
+    '--ezco-mde-panel-height': 'var(--ezco-mde-rail-height, 100vh)',
+    '--ezco-mde-panel-inset': '8px',
     '--ezco-mde-surface-tab': 'transparent',
     '--ezco-mde-surface-tab-shown': 'var(--ezco-mde-flat-tab)',
     '--ezco-mde-surface-tab-hover': 'var(--ezco-mde-flat-tab-hover)',
@@ -2544,6 +2561,28 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs .ezco-mde-content::after': {
         'margin-inline-start': 'auto',
+    },
+    // ── The side panel docked (`none`) ──
+    // In `lines` the side panel with the tabs in the bar is part of the
+    // page: the outline beside the note's column, on the note's ground,
+    // with no edge. Without lines nothing tells it from the note there,
+    // so in `none` it is always what it is with the tabs' list in it: a
+    // column of the bars' surface at the pane's start edge, the whole
+    // height of the pane, one shell with the bar. The same four things
+    // the list's rules above set, read from tokens so that this is no
+    // rule of `none`'s own: the two margins that put the panel at the
+    // edge and leave the note where it was (`--ezco-mde-panel-dock`: 0,
+    // or auto), the column's height and surface, and an inset at its end
+    // so a filled row does not touch the column's edge.
+    '.ezco-mde-content > .ezco-mde-gutter, .ezco-mde-content:not(:has(> .ezco-mde-gutter)) > .ezco-mde-body-host, .ezco-mde-content::after': {
+        'margin-inline-start': 'var(--ezco-mde-panel-dock)',
+    },
+    '.ezco-mde-content > .ezco-mde-rail': {
+        height: 'var(--ezco-mde-panel-height)',
+        background: 'var(--ezco-mde-surface-panel)',
+    },
+    '.ezco-mde-content > .ezco-mde-rail > .ezco-mde-sidebar, .ezco-mde-content > .ezco-mde-rail > .ezco-mde-files': {
+        'padding-inline-end': 'var(--ezco-mde-panel-inset)',
     },
     '.ezco-mde-workspace .ezco-mde-pane-body': {
         'container-type': 'inline-size',

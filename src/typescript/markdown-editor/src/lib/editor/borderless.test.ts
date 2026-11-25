@@ -272,6 +272,15 @@ describe('The `lines` design', () => {
             const { element, workspace } = await open()
             setTheme(theme)
             const was = then[theme]
+            // The side panel with the tabs in the bar: no ground of its
+            // own and as tall as its rows, beside the note's column (in
+            // this 1200px pane there is no spare room, so it touches the
+            // pane's edge in both designs; the capture's 1400px shows it
+            // 63px in).
+            const beside = element.querySelector<HTMLElement>('.ezco-mde-pane-body:not([hidden]) .ezco-mde-rail')!
+            await waitFor(() => beside.getBoundingClientRect().height > 0, 5000)
+            expect(parse(getComputedStyle(beside).backgroundColor).a).toBe(0)
+            expect(beside.getBoundingClientRect().height).toBeLessThan(300)
             workspace.open('map.md', { newTab: true })
             await waitFor(() => !!element.querySelector('.ezco-mde-pane-head .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-tab:not(.cm-toolbar-tab-add)'), 5000)
             const head = getComputedStyle(element.querySelector('.ezco-mde-pane-head')!)
@@ -283,6 +292,7 @@ describe('The `lines` design', () => {
             expect({ edge: shown.borderTopColor, ground: shown.backgroundColor, shadow: shown.boxShadow }).toEqual({ edge: was.hairline, ground: was.ground, shadow: 'none' })
             expect(other.borderTopColor).toBe(was.hairline)
             expect(parse(other.backgroundColor)).toEqual(tint)
+
             // The side list's column: its inner hairline in the soft ink,
             // on the note's ground.
             await workspace.settings.set('layout.tabs', 'side')
@@ -458,6 +468,9 @@ describe('The `none` design', () => {
             workspace.open('map.md', { newTab: true })
             await waitFor(() => !!element.querySelector('.ezco-mde-pane-head .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-tab:not(.cm-toolbar-tab-add)'), 5000)
             expect(groundOf('.ezco-mde-pane-head')).toBe(sunken)
+            // The side panel with the tabs in the bar: a column of the
+            // bar's surface (in `lines` it has no ground of its own).
+            expect(groundOf('.ezco-mde-pane-body:not([hidden]) .ezco-mde-rail')).toBe(sunken)
             // The shown tab is not the bar's colour, and a tab at rest is.
             const bar = element.querySelector('.ezco-mde-pane-head .ezco-mde-pane-bar:not([hidden])')!
             expect(groundOf('.cm-toolbar-input-container', bar)).toBe(rgb(colour(token('surface-tab-shown'))))
@@ -713,7 +726,24 @@ describe('The `none` design', () => {
         for (const name of ['the pane’s bar', 'the shown tab', 'the code window', 'the menu', 'a menu’s row', 'the side panel', 'side tabs: the panel’s column', 'side tabs: the search pill', 'a split: the second pane', 'a split: the handle', 'settings: a card', 'settings: the sidebar']) expect(lines[name], name).not.toBe('absent')
         await design(workspace, 'none')
         const none = { ...(await boxes()), ...(await states()) }
+        // One thing is moved on purpose (docs/borderless.md, "The side
+        // panel docked"): with the tabs in the bar the side panel is
+        // beside the note's column in `lines` and a column at the pane's
+        // edge in `none`, its rows 8px shorter at their end. The note's
+        // column, measured above, is not among what moves.
+        const moved = ['the side panel', 'an outline row']
+        for (const name of moved) {
+            expect(none[name], name).not.toBe(lines[name])
+            delete none[name]
+            delete lines[name]
+        }
         expect(none).toEqual(lines)
+        // Docked: at the pane's start edge, from under the bar to the
+        // pane's foot.
+        const pane = element.querySelector('.ezco-mde-pane')!.getBoundingClientRect()
+        const head = element.querySelector('.ezco-mde-pane-head')!.getBoundingClientRect()
+        const rail = element.querySelector('.ezco-mde-pane-body:not([hidden]) .ezco-mde-rail')!.getBoundingClientRect()
+        expect({ left: rail.left, top: rail.top, bottom: rail.bottom }).toEqual({ left: pane.left, top: head.bottom, bottom: pane.bottom })
     })
 })
 
