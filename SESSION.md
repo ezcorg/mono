@@ -3561,3 +3561,39 @@ Store busy (`store-busy`), found while fixing:
   reads a file whole, or the vault's first walk in parallel, would mend
   it.
 
+## Mission 11, B (found on the way)
+
+- `lines` draws its hairlines in two inks that differ by a shade in dark
+  (`--ezco-mde-context-menu-border`, `rgba(245,245,245,0.16)`;
+  `--ezco-mde-divider`, `rgba(255,255,255,0.14)`) with no pattern to
+  which component uses which: embeds, the composer's well and the side
+  panel's sections the soft one, everything else the other. B kept both
+  so `lines` would not change (`--ezco-mde-line-section`,
+  `--ezco-mde-line-frame`); one ink would drop two tokens.
+- A code window's list (codeblock's `.cm-search-separator`) draws its
+  rule in a third ink (`--cm-search-result-color` at 18%), and the list
+  of a pane's bar in the editor's hairline: the same list, two rules.
+- Keys typed in the frame or two after a reply's field is pressed are
+  lost: the field becomes an editor after the press, and "Thanks." came
+  out "ks." in a capture that typed at once. A person is slower than a
+  script, but not by much on a loaded machine.
+- A key pressed while the bar's list is still filling is lost too
+  (ArrowDown right after ⌘P chose the first row in one run, the second
+  in the next).
+- `data-tab-hidden` is on every fence of a group (`"true"` or `"false"`),
+  so `:not([data-tab-hidden])` matches none of them: a script or test
+  that means "the shown block" wants `:not([data-tab-hidden="true"])`.
+- The unread ring on a comment's avatar is knocked out in
+  `--ezco-mde-context-menu-bg` whatever the card it is on: on a panel
+  card (the note's ground) the 2px gap is the menus' surface, visible in
+  dark.
+- The emoji picker's grid is mostly empty boxes on this VM (no colour
+  emoji face installed): the shots of it show the picker's chrome, not
+  its emoji.
+- `console.log` from a browser test is not shown by the suite's
+  reporter: a value wanted while debugging has to be thrown.
+- The library has no print style sheet: a printed page is the window
+  as drawn, chrome and all, in either design.
+- `git checkout <commit> -- <paths>` stages what it checks out: a
+  script that swaps a base tree's sources in for a comparison needs an
+  index of its own (`GIT_INDEX_FILE`), or the next commit takes them.
