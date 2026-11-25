@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import { completeText } from "@joinezco/markdown-editor";
 import { createEditor } from "@joinezco/markdown-editor";
 import { connect } from "./wrpc";
-import { editorInference, requestInferenceGrant } from "./inference";
+import { openModel, requestInferenceGrant } from "./inference";
 import { WS } from "./test-ws";
 
 // Needs the daemon's loopback provider (`ICANHAZ_ECHO=1`, set by the harness):
@@ -21,7 +21,7 @@ describe("the editor's model is the daemon's inference capability", () => {
     it("streams an answer, asking for the grant once", async () => {
         const t = await connect({ ws: WS });
         let asked = 0;
-        const inference = editorInference(t, () => {
+        const inference = openModel(t, () => {
             asked++;
             return requestInferenceGrant(t, "answer a note's questions");
         });
@@ -35,7 +35,7 @@ describe("the editor's model is the daemon's inference capability", () => {
 
     it("rewrites a selection in the editor with the answer", async () => {
         const t = await connect({ ws: WS });
-        const inference = editorInference(t, () => requestInferenceGrant(t, "rewrite a sentence"));
+        const inference = openModel(t, () => requestInferenceGrant(t, "rewrite a sentence"));
         const el = document.createElement("div");
         document.body.append(el);
         const editor = createEditor({ element: el, content: "Keep. Rewrite me. Keep.", inference });

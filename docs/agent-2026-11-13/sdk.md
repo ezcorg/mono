@@ -231,6 +231,23 @@ The SDK, the editor, and for eznote its Rust side: each its part.
   streaming sessions (generated); a terminal and a completion that end
   when their call does; `filesystemAlive`; `lib.ts` exporting the
   transport, the typed broker request and the three functions.
+- **It is typed by the daemon alone** (host review 24, HF11). Its
+  library took two of the editor's types (`Inference` and its request
+  and events, `TerminalHandle`) and held `icanhazTerminal`, a factory
+  for the editor's `terminal` option. Now a model there is its own
+  `Model` (`openModel`), a terminal its own `TerminalSession`
+  (`openTerminal`), and the two adapters that say "this is the editor's
+  `Inference`, this its `TerminalHost`" are the SDK's
+  (`icanhaz-sdk/src/adapters.ts`: `editorInference`, `icanhazTerminal`),
+  a line each, where the compiler sees both sides. The wire code did not
+  move: it is the daemon's protocol and its browser tests run beside it.
+  The editor is a **dev** dependency of the web client now, for its own
+  demos (`editor-demo`, `mac-demo`, `rust-demo`, `terminal-demo.html`)
+  and the four browser tests that put a real editor on a real daemon
+  (`editor`, `editor-rust`, `inference-editor`, `links`): they stay, as
+  the daemon's own proof that an editor works on it, and the gate names
+  each. No other file under `src/apps/icanhaz/` may name the editor,
+  and the manifest may not list it under `dependencies`.
 - **icanhaz names no application.** Nothing in the source under
   `src/apps/icanhaz/` names eznote; the gate greps source files (prose
   and build files that name the sibling app whose build they share are
@@ -257,6 +274,12 @@ code itself would not be clean:
 A `browserHost()` of the SDK's own was written and cut (finding 13): it
 duplicated one call to `browserVfs` and pulled storage's workers into
 every importer.
+
+What **did** move into the SDK (HF11) is the other half of point 3: the
+daemon-side implementations as the editor's interfaces. `editorInference`
+and `icanhazTerminal` were in `@joinezco/icanhaz-web`, typed by the
+editor; they are `icanhaz-sdk/src/adapters.ts` now, and the web client
+is typed by the daemon alone (above, "Where it lives").
 
 ## Which function maps to which capability
 
@@ -833,9 +856,9 @@ daemon under a browser.
   the page's, and Tauri's fs scope stays with a window on the daemon.
 - **HF10**: the page route pins no daemon identity: with the demo's
   choice remembered, it talks to whatever holds the port.
-- **HF11**: `icanhaz/web` still holds the editor-typed adapters
-  (`editorInference`, `icanhazTerminal`) and depends on the editor; the
-  gate's grep holds `eznote` and the SDK's name, not `markdown-editor`.
+- **HF11**: done (see "Where it lives"). The web client's demos and
+  four of its browser tests still build an editor; they are named in
+  the gate.
 - **N4**: done with HF7 (a stream is its window's). **N7, N8, N10**:
   left as they are, a line each in `SESSION.md`.
 - The pictures: eznote's and the tray's were taken again after this

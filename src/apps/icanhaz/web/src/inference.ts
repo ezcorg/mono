@@ -1,14 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A model for the editor: the daemon's `inference` capability as the
-//! editor's `Inference` (`@joinezco/markdown-editor`'s interface). The editor asks;
-//! nothing it does knows it is icanhaz behind the answer.
+//! A model over the daemon's `inference` capability, as a stream of
+//! events a page can show: what the capability gives, in this client's own
+//! types. (Whoever has a consumer with an interface of its own adapts to it
+//! on its side; nothing here is typed by a consumer.)
 //!
 //! The grant is asked for the first time a model is wanted (the consent card
 //! appears then, not when the page opens), the session is opened once, and
 //! each completion streams `[kind u8][len u32 BE][payload]` frames: text
 //! deltas (0), then a usage record (1). An abort closes the call.
 
-import type { CompletionEvent, CompletionRequest, Inference } from "@joinezco/markdown-editor";
+/** One turn of the conversation sent to the model. */
+export interface ModelMessage {
+    role: "user" | "assistant";
+    content: string;
+}
+
+/** What a completion is asked: the capability's request, less its tools. */
+export interface ModelRequest {
+    messages: ModelMessage[];
+    system?: string;
+    /** Which model; the session's (the grant's first) when absent. */
+    model?: string;
+    maxTokens?: number;
+}
+
+/** What a completion streams: text as it comes, then what it cost. */
+export type ModelEvent = { type: "text"; text: string } | { type: "usage"; inputTokens: number; outputTokens: number };
+
+/** A session with a model: each `complete` streams one answer, ends when
+ *  the answer does, and stops early when `signal` aborts. */
+export interface Model {
+    complete(request: ModelRequest, options?: { signal?: AbortSignal }): AsyncGenerator<ModelEvent>;
+}
+
 import { Failed, Refused, type Transport } from "./wrpc";
 import { requestScoped } from "./generated/broker";
 import { open, sessionComplete, sessionModels } from "./generated/inference";
@@ -20,14 +44,14 @@ export async function requestInferenceGrant(transport: Transport, reason: string
     return res.val.token;
 }
 
-export interface EditorInferenceOptions {
+export interface ModelOptions {
     /** The model to ask; the grant's first otherwise. */
     model?: string;
 }
 
-/** The capability as the editor's `Inference`. `grant` is called once, the
- *  first time the editor asks. */
-export function editorInference(transport: Transport, grant: () => Promise<string>, options: EditorInferenceOptions = {}): Inference {
+/** The capability as a [`Model`]. `grant` is called once, the first time
+ *  an answer is asked for. */
+export function openModel(transport: Transport, grant: () => Promise<string>, options: ModelOptions = {}): Model {
     let session: Promise<{ handle: Uint8Array; model: string }> | null = null;
     const opened = () =>
         (session ??= (async () => {
@@ -47,7 +71,7 @@ export function editorInference(transport: Transport, grant: () => Promise<strin
         }));
 
     return {
-        async *complete(request: CompletionRequest, { signal } = {}): AsyncGenerator<CompletionEvent> {
+        async *complete(request: ModelRequest, { signal } = {}): AsyncGenerator<ModelEvent> {
             const { handle, model } = await opened();
             if (signal?.aborted) return;
             const call = await sessionComplete(transport, handle, {
@@ -58,12 +82,12 @@ export function editorInference(transport: Transport, grant: () => Promise<strin
                 temperature: undefined,
                 system: request.system,
             });
-            const queue: CompletionEvent[] = [];
+            const queue: ModelEvent[] = [];
             let pending = new Uint8Array(0);
             let done = false;
             let failure: Error | null = null;
             let wake: (() => void) | null = null;
-            const push = (event: CompletionEvent) => {
+            const push = (event: ModelEvent) => {
                 queue.push(event);
                 wake?.();
             };

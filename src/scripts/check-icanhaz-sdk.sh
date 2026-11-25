@@ -35,18 +35,45 @@ if [ -n "$named" ]; then
   echo "$named" >&2
   exit 1
 fi
-# The editor is named under icanhaz only where it was before this check:
-# the web client is the editor's browser client and still holds the
-# adapters typed by it (moving them into the SDK is the clean end, not
-# done). No other file may come to name it.
-editor_known='^src/apps/icanhaz/(capabilities/annotate/eval/collect\.js|web/(package\.json|terminal-demo\.html|vite\.config\.ts|vitest\.config\.ts|src/(editor-demo|mac-demo|rust-demo|inference|terminal|terminal-host|vfs)\.ts|src/[a-z-]+\.browser\.test\.ts))$'
+# Nor the editor (host review 24, HF11): the web client is the daemon's
+# browser client, typed by the daemon's capabilities alone; what adapts it
+# to the editor's interfaces is the SDK's (`icanhaz-sdk/src/adapters.ts`).
+# What still names the editor is the web client's own demos and browser
+# tests, which put a real editor on a real daemon, and what serves them.
+# Each is named here; no other file may come to name it.
+editor_known=(
+  # Demos: an editor on the daemon's files, terminal and model.
+  src/apps/icanhaz/web/src/editor-demo.ts
+  src/apps/icanhaz/web/src/mac-demo.ts
+  src/apps/icanhaz/web/src/rust-demo.ts
+  src/apps/icanhaz/web/terminal-demo.html
+  # Browser tests that drive an editor against a real daemon.
+  src/apps/icanhaz/web/src/editor.browser.test.ts
+  src/apps/icanhaz/web/src/editor-rust.browser.test.ts
+  src/apps/icanhaz/web/src/inference-editor.browser.test.ts
+  src/apps/icanhaz/web/src/links.browser.test.ts
+  # What builds and serves those: a dev dependency, and the configs'
+  # notes on the editor's workers and fixtures.
+  src/apps/icanhaz/web/package.json
+  src/apps/icanhaz/web/vite.config.ts
+  src/apps/icanhaz/web/vitest.config.ts
+  # The annotate eval borrows the editor's Playwright by path.
+  src/apps/icanhaz/capabilities/annotate/eval/collect.js
+)
 editor_new=$(grep -rIlE --include='*.rs' --include='*.ts' --include='*.tsx' --include='*.js' --include='*.mjs' \
   --include='*.wit' --include='*.html' --include='*.json' --include='Cargo.toml' \
   --exclude-dir=node_modules --exclude-dir=target --exclude-dir=dist \
-  'markdown-editor' src/apps/icanhaz | grep -vE "$editor_known" || true)
+  'markdown-editor' src/apps/icanhaz | grep -vxFf <(printf '%s\n' "${editor_known[@]}") || true)
 if [ -n "$editor_new" ]; then
-  echo "check-icanhaz-sdk: a file under icanhaz newly names the editor:" >&2
+  echo "check-icanhaz-sdk: a file under icanhaz names the editor and is not a named demo or browser test:" >&2
   echo "$editor_new" >&2
+  exit 1
+fi
+# The web client's library does not depend on the editor: its demos and
+# tests do (a dev dependency).
+if node -e 'process.exit("@joinezco/markdown-editor" in (require(process.argv[1]).dependencies ?? {}) ? 0 : 1)' \
+  "$PWD/src/apps/icanhaz/web/package.json"; then
+  echo "check-icanhaz-sdk: the daemon's web client depends on the editor (only its demos and tests may)" >&2
   exit 1
 fi
 # No manifest under icanhaz depends on anything outside it but the shared

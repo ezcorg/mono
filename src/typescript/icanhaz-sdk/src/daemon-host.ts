@@ -13,7 +13,8 @@
  */
 import type { EditorHost, HostAction, HostState, Inference, TerminalHandle, TerminalHost } from '@joinezco/markdown-editor'
 import type { VfsInterface } from '@joinezco/storage'
-import { editorInference, Failed, filesystemAlive, openTerminal, workspaceRoot, wrpcFilesystem, type Transport } from '@joinezco/icanhaz-web'
+import { Failed, filesystemAlive, openTerminal, workspaceRoot, wrpcFilesystem, type Transport } from '@joinezco/icanhaz-web'
+import { editorInference } from './adapters'
 import { asHostError, HostError, type DaemonLink, type GrantKind } from './link'
 
 /** What the daemon does for a grant, as this module needs it: the seam

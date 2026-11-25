@@ -8,6 +8,7 @@
  * one `EditorHost` that comes back (`createEditor({ host })`). The editor
  * takes its files, terminals and model from it and refuses a mix.
  */
+export { editorInference, icanhazTerminal } from './adapters'
 export { chooseHost, type ChooseOptions, type Chosen, type Why } from './choose'
 export { isHostChoice, memoryChoice, storedChoice, type ChoiceStore, type HostChoice } from './choice'
 export { daemonHost, overTransport, type DaemonFunctions, type DaemonHostOptions } from './daemon-host'

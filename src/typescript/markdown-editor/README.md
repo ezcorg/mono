@@ -593,9 +593,9 @@ interface TerminalHandle {
 }
 ```
 
-eznote opens a PTY on its Tauri side (its `terminal` plugin), icanhaz-web
-a session on the daemon's consent-gated terminal capability
-(`icanhazTerminal`). Each block opens its own session and closes it when
+eznote opens a PTY on its Tauri side (its `terminal` plugin), a page on
+icanhaz a session on the daemon's consent-gated terminal capability
+(`@joinezco/icanhaz-sdk`'s `icanhazTerminal`). Each block opens its own session and closes it when
 it goes: the session does not outlive the block. A refusal (`open`
 rejects) is shown in the block. An editor that only shows (`editable:
 false`, an embedded note, a comment) never opens one. `mountTerminal`
@@ -655,7 +655,7 @@ and its gaps: [docs/terminal-history.md](docs/terminal-history.md)).
 ## Models
 
 Given `inference` (the editor's `Inference` interface, a streamed
-completion; icanhaz-web's `editorInference` makes the daemon's capability
+completion; `@joinezco/icanhaz-sdk`'s `editorInference` makes the daemon's capability
 one), the selection and slash menus offer Rewrite, Summarize, Continue
 writing and Ask…: the answer streams into a panel under the text and goes
 in only when accepted.

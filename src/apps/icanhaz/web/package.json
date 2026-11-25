@@ -4,11 +4,10 @@
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
-  "description": "Browser NoCap client + terminal — connects markdown-editor to icanhazd over a (Tailscale-fronted) WebSocket.",
+  "description": "Browser NoCap client + terminal — connects a page to icanhazd over a (Tailscale-fronted) WebSocket.",
   "main": "src/lib.ts",
   "exports": {
-    ".": "./src/lib.ts",
-    "./terminal-host": "./src/terminal-host.ts"
+    ".": "./src/lib.ts"
   },
   "scripts": {
     "dev": "vite",
@@ -18,7 +17,6 @@
   },
   "dependencies": {
     "@joinezco/codeblock": "workspace:*",
-    "@joinezco/markdown-editor": "workspace:*",
     "@joinezco/storage": "workspace:*",
     "@joinezco/vault": "workspace:*"
   },
@@ -26,6 +24,7 @@
     "@tiptap/core": "^3.0.0"
   },
   "devDependencies": {
+    "@joinezco/markdown-editor": "workspace:*",
     "@tiptap/core": "^3.31.3",
     "@vitest/browser-playwright": "^4.1.11",
     "playwright": "^1.63.0",

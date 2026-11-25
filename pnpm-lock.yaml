@@ -234,9 +234,6 @@ importers:
       '@joinezco/codeblock':
         specifier: workspace:*
         version: link:../../../typescript/codeblock
-      '@joinezco/markdown-editor':
-        specifier: workspace:*
-        version: link:../../../typescript/markdown-editor
       '@joinezco/storage':
         specifier: workspace:*
         version: link:../../../typescript/storage
@@ -244,6 +241,9 @@ importers:
         specifier: workspace:*
         version: link:../../../typescript/vault
     devDependencies:
+      '@joinezco/markdown-editor':
+        specifier: workspace:*
+        version: link:../../../typescript/markdown-editor
       '@tiptap/core':
         specifier: ^3.31.3
         version: 3.31.3(@tiptap/pm@3.31.3)

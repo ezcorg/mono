@@ -10,18 +10,27 @@ import type { Transport } from "./wrpc";
 import { Refused, requestTerminalGrant } from "./wrpc";
 import { open, terminalAttach } from "./generated/terminal";
 import { drop } from "./generated/resources";
-import type { TerminalHandle } from "@joinezco/markdown-editor";
 
-/** A live terminal session: the editor's interface (its `terminal`
- *  option's handle), which the block draws with xterm.js. Resizes go to the
- *  daemon as a control frame `[cols u16 BE][rows u16 BE]`. */
-export type { TerminalHandle };
+/** A live terminal session, for whatever draws it (xterm.js, say).
+ *  Resizes go to the daemon as a control frame `[cols u16 BE][rows u16 BE]`. */
+export interface TerminalSession {
+    /** The shell's output, as bytes (UTF-8, escape sequences and all). */
+    onOutput(cb: (bytes: Uint8Array) => void): void;
+    /** Keystrokes and pastes. */
+    write(data: string): void;
+    /** The terminal's new size, in cells. */
+    resize(cols: number, rows: number): void;
+    /** The shell exited with `code`. */
+    onExit(cb: (code: number) => void): void;
+    /** End the session and release it on the daemon. */
+    close(): void;
+}
 
 /** Open an interactive terminal (your login shell) over a [`Transport`]. */
 export async function openTerminal(
     transport: Transport,
     opts: { cols: number; rows: number; reason?: string; grant?: string },
-): Promise<TerminalHandle> {
+): Promise<TerminalSession> {
     // Consent gate: acquire a terminal grant from the broker first (unless the
     // caller already holds one). `open` refuses a token that is not a live
     // terminal grant.
