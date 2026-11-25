@@ -63,6 +63,9 @@ export interface DaemonHostOptions {
     rootMemory?: { get(): string | null; set(root: string | null): void }
     /** The words on each consent card. */
     reasons?: Partial<Record<GrantKind, string>>
+    /** The window only shows its notes: the files are asked to read and
+     *  follow, not to write. */
+    readOnly?: boolean
     /** Terminal blocks on this host. Off: none are asked for. */
     terminals?: boolean
     /** How long each of its grants lasts, for the cards' words: "until
@@ -83,7 +86,7 @@ const ORDINARY = /\b(no-entry|exist|is-directory|not-directory|not-empty|name-to
 export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, options: DaemonHostOptions = {}): Promise<EditorHost> {
     const lasting = options.lasting ? ` (${options.lasting})` : ''
     const reasons: Record<GrantKind, string> = {
-        files: `open and save your notes${lasting}`,
+        files: options.readOnly ? `open your notes, to read them${lasting}` : `open and save your notes${lasting}`,
         look: 'see where this icanhaz keeps its files, to know whether your notes folder is among them (read-only, given back at once)',
         terminal: `a terminal block in a note${lasting}`,
         model: `writing help in a note: rewrite, summarize, continue, ask${lasting}`,
@@ -98,7 +101,7 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
     const grant = (kind: GrantKind, path?: string): Promise<string> => {
         let asked = held.get(kind)
         if (!asked) {
-            asked = link.grant(kind, reasons[kind], path === undefined ? undefined : { path })
+            asked = link.grant(kind, reasons[kind], path === undefined ? undefined : { path, ...(options.readOnly ? { readOnly: true } : {}) })
             held.set(kind, asked)
             // A refusal is not kept: the next ask asks the person again.
             asked.catch(() => held.get(kind) === asked && held.delete(kind))

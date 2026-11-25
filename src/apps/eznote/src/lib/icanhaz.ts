@@ -77,7 +77,8 @@ export function tauriDaemon(): DaemonLink {
             return relayTransport(pipe)
         },
         grant: (kind, reason, options) =>
-            invoke<string>('plugin:icanhaz|grant', { kind, reason, path: options?.path ?? null }).catch((error) => Promise.reject(failed(error))),
+            // (A window that only reads asks for the files to read and follow.)
+            invoke<string>('plugin:icanhaz|grant', { kind: kind === 'files' && options?.readOnly ? 'files-read' : kind, reason, path: options?.path ?? null }).catch((error) => Promise.reject(failed(error))),
         release: (token) => invoke<void>('plugin:icanhaz|release', { token }).catch(() => {}),
         within: (root, folder) => invoke<string | null>('plugin:icanhaz|within_root', { root, folder }),
     }

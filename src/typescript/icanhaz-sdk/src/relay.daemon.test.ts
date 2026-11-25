@@ -60,7 +60,7 @@ async function setup(consent: 'auto' | 'deny', served: boolean) {
 }
 
 /** Choose as eznote does: `auto` unless told, the notes' folder given. */
-function choose(link: Relay, notes: string, own = platform(), choice: ChoiceStore = memoryChoice('auto'), over: { terminals?: boolean } = {}): Promise<Chosen> {
+function choose(link: Relay, notes: string, own = platform(), choice: ChoiceStore = memoryChoice('auto'), over: { terminals?: boolean; readOnly?: boolean } = {}): Promise<Chosen> {
     return chooseHost({
         platform: own.host,
         daemon: link.link,
@@ -69,7 +69,7 @@ function choose(link: Relay, notes: string, own = platform(), choice: ChoiceStor
         folder: notes,
         platformName: 'this computer',
         restart: () => {},
-        daemonOptions: { terminals: over.terminals ?? true, lasting: 'until you revoke it' },
+        daemonOptions: { terminals: over.terminals ?? true, readOnly: over.readOnly, lasting: 'until you revoke it' },
     })
 }
 
@@ -146,6 +146,17 @@ describe('eznote under `auto`, on its own path', () => {
         expect(eznote.asked).toEqual(['look'])
         expect(own.used.made).toBe(1)
         expect(holds(d.icanhaz('grants', 'list'), 'filesystem')).toBe(0)
+    })
+
+    it('a window that only reads asks for no more than reading', async () => {
+        const { notes, eznote } = await setup('auto', true)
+        const chosen = await choose(eznote, notes, platform(), memoryChoice('auto'), { terminals: false, readOnly: true })
+        const host = chosen.host!
+        expect(await host.fs.readFile('/trip.md')).toBe('# Trip\n')
+        // What was granted does not write: the daemon refuses, whatever
+        // the window tries.
+        await expect(host.fs.writeFile('/trip.md', 'changed\n')).rejects.toThrow()
+        expect(readFileSync(join(notes, 'trip.md'), 'utf8')).toBe('# Trip\n')
     })
 
     it('eznote’s glance at where the files are is read-only', async () => {

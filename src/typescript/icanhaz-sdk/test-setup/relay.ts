@@ -114,7 +114,7 @@ export function startRelay(home: string, keys: string): Relay {
             },
             grant(kind, reason, options) {
                 asked.push(kind)
-                return request<string>('grant', { kind, reason, ...(options?.path === undefined ? {} : { path: options.path }) })
+                return request<string>('grant', { kind: kind === 'files' && options?.readOnly ? 'files-read' : kind, reason, ...(options?.path === undefined ? {} : { path: options.path }) })
             },
             release: (token) => request<void>('release', { token }).catch(() => {}),
             within: (root, folder) => request<string | null>('within', { root, folder }),

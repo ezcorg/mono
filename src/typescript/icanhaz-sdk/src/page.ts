@@ -85,10 +85,10 @@ export function pageLink(options: PageLinkOptions = {}): DaemonLink {
     const label = options.label ?? 'icanhaz on this computer'
     let transport: Transport | null = null
 
-    const want = (kind: GrantKind, path: string): CapabilityKind => {
+    const want = (kind: GrantKind, path: string, readOnly = false): CapabilityKind => {
         // What the editor uses of the files: it reads, writes, makes,
         // deletes and renames, and follows outside changes.
-        if (kind === 'files') return { tag: 'filesystem', val: { roots: [{ path, rights: { read: true, write: true, create: true, delete: true, watch: true } }] } }
+        if (kind === 'files') return { tag: 'filesystem', val: { roots: [{ path, rights: readOnly ? { read: true, watch: true } : { read: true, write: true, create: true, delete: true, watch: true } }] } }
         if (kind === 'look') return { tag: 'filesystem', val: { roots: [{ path: '/', rights: { read: true } }] } }
         // A page's terminal is a jailed shell, never the host's own.
         if (kind === 'terminal') return { tag: 'terminal', val: { shell: undefined, jailed: true } }
@@ -140,7 +140,7 @@ export function pageLink(options: PageLinkOptions = {}): DaemonLink {
             transport = await connect({ ws, prefer: 'websocket' })
             return transport
         },
-        async grant(kind, reason, { path = '/' } = {}) {
+        async grant(kind, reason, { path = '/', readOnly = false } = {}) {
             if (!transport) throw new HostError('away', 'not connected to icanhaz')
             // The model's grant carries a budget the consent card shows:
             // an approved address is not a blank cheque on the daemon's key.
@@ -149,7 +149,7 @@ export function pageLink(options: PageLinkOptions = {}): DaemonLink {
             try {
                 // No pairing presented, and the one a reply may carry is
                 // dropped: see the head of this file.
-                reply = await brokerRequestScoped(transport, want(kind, path), { when: 'true', allow }, reason, undefined)
+                reply = await brokerRequestScoped(transport, want(kind, path, readOnly), { when: 'true', allow }, reason, undefined)
             } catch (error) {
                 throw asHostError(error, WHAT[kind], origin)
             }

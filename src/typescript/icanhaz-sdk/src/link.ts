@@ -60,8 +60,8 @@ export interface DaemonLink {
     connect(): Promise<Transport>
     /** A grant of `kind`: the one already held, else asked of the person.
      *  Throws a `HostError`. `path` (files): the directory under the
-     *  daemon's root. */
-    grant(kind: GrantKind, reason: string, options?: { path?: string }): Promise<string>
+     *  daemon's root; `readOnly` (files): to read and follow them only. */
+    grant(kind: GrantKind, reason: string, options?: { path?: string; readOnly?: boolean }): Promise<string>
     /** Give a grant back (the glance at the root). */
     release?(token: string): Promise<void>
     /** Where `folder`, a directory of this machine, is under `root`, the

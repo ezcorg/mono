@@ -267,7 +267,7 @@ function App() {
       // editor's own question, with the note's text for the clipboard).
       restart: () => void leaveSafely(everyEditor(), { proceed: () => location.reload(), verb: "Start again without them" }),
       waiting: say,
-      daemonOptions: { terminals: writable, lasting: "until you revoke it" },
+      daemonOptions: { terminals: writable, readOnly: !writable, lasting: "until you revoke it" },
     });
     // For a report, and for the tests: which host, and why.
     (window as unknown as { __EZNOTE_HOST__?: unknown }).__EZNOTE_HOST__ = { on: chosen.on, why: chosen.why, detail: chosen.detail, probeMs: chosen.probeMs };

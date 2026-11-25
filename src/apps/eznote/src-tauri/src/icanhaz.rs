@@ -536,8 +536,9 @@ impl Link {
     }
 
     /// The grant of `kind` eznote holds for the editor, else one asked of
-    /// the person at the tray. `path` (files): the directory under the
-    /// daemon's root. `look` is never taken from what is held: it is a
+    /// the person at the tray (`files`, `files-read` for a window that
+    /// only reads, `terminal`, `model`, `look`). `path` (files): the
+    /// directory under the daemon's root. `look` is never taken from what is held: it is a
     /// read-only glance the caller gives back.
     pub async fn grant(
         &self,
@@ -573,6 +574,15 @@ impl Link {
                         | FsRights::CREATE
                         | FsRights::DELETE
                         | FsRights::WATCH,
+                }],
+            }),
+            // A window that only shows its notes (`--read-only`): to read
+            // them and follow outside changes, no more. (A writable
+            // window's grant over the folder, when one is held, serves.)
+            "files-read" => CapabilityKind::Filesystem(FsRequest {
+                roots: vec![PathGrant {
+                    path: path.to_string(),
+                    rights: FsRights::READ | FsRights::WATCH,
                 }],
             }),
             "look" => CapabilityKind::Filesystem(FsRequest {
@@ -678,7 +688,7 @@ impl Link {
 
 fn what(kind: &str) -> &'static str {
     match kind {
-        "files" => "the files",
+        "files" | "files-read" => "the files",
         "look" => "a look at its files",
         "terminal" => "a terminal",
         _ => "a model",
