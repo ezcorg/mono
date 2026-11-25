@@ -3487,3 +3487,60 @@ Store busy (`store-busy`), found while fixing:
   sidebar, each with its hairline.
 - `A.mjs`'s menu clips run past the window's bottom edge where a menu
   opens low in the note (the page's grey shows under it).
+
+## Mission 11, D (found on the way)
+
+- **A daemon fault, not fixed in D** (the design's attack, 3d):
+  `applications.register` from an anonymous caller on loopback TCP goes
+  straight to the tray's prompt; only an iroh peer is gated
+  (`src/apps/icanhaz/broker/src/applications.rs`, `register`, the gate
+  on `cx.peer()` at about line 2079). Another local account can so
+  register an application's name first, with a fingerprint nobody can
+  check; the real application is then `not-authorized`.
+- **A daemon and web-client fault, not fixed in D** (3b): a pairing
+  secret is kept per origin, not per daemon
+  (`src/apps/icanhaz/web/src/wrpc.ts`, `PAIR_KEY`, about lines 511-513)
+  and presented to whatever answers on the port (`requestGrant`, about
+  591-596); replayed with a forged `Origin` it skips consent
+  (`src/apps/icanhaz/broker/src/broker.rs`, `consent_and_issue`, about
+  4425-4448). The SDK's page route stores and presents none.
+- On loopback any program can claim any `Origin` (the header is refused
+  only from another machine: `src/apps/icanhaz/host/src/serve.rs`, about
+  1094-1123): an approved host is whatever claims its name.
+- `icanhazd` with `ICANHAZ_DATA_DIR` keeps its host list in memory
+  (`Hosts::shared()`, `host/src/bin/icanhazd.rs` about line 133) and
+  ignores `ICANHAZ_HOSTS`: such a daemon holds no origin to a list.
+- The files' rights are coarse at the daemon: any of write, create,
+  delete is read-write (`host/src/workspace.rs`, about 62-66), `watch`
+  does not look at the watch right (`host/src/watch.rs`), and only a
+  request's first root is used.
+- A daemon tells where its files are only through a files' grant
+  (`workspace.root-path`): an application that must know the root
+  before it asks for a folder under it pays a prompt for a read-only
+  glance. The install record beside the socket could say it.
+- A `terminal` session cannot be given a working directory, and a
+  session whose grant is revoked ends as a shell's exit does (the
+  output stream ends): the client cannot say "revoked" in the block.
+- `not-authorized` means four things at the broker (an origin not on
+  the host list, a name held by another key, an unknown token, a
+  consent set to approve one application only); a client tells them
+  apart only by where it stood when it asked.
+- `@joinezco/icanhaz-web`'s `build` script ran `vite build` with no
+  `index.html` and could not pass; nothing ran it until eznote depended
+  on the package (turbo's `eznote^...`). It is `tsc` now.
+- `@joinezco/icanhaz-web`'s `editorInference` dropped the stream's
+  kind-2 (error) frame, so a failed completion read as an empty answer,
+  and no streaming session heard its call close: a terminal or a
+  completion waited for ever on a daemon that had gone (fixed in D).
+- `wit-gen.mjs` regenerates anonymous codec ids when the WIT has grown
+  since a binding was generated: a regenerated file's diff is mostly
+  renumbering.
+- The client crate's session refusals carry no type for "the human
+  refused" against "not-authorized" (`session.rs`, `denied_text`): an
+  application tells them apart by the sentence.
+- A stale `icanhazd.sock` (and store) from 2026-11-14 is in `/root/.icanhaz`
+  on this VM: a program that probes the user's daemon finds a socket
+  nobody serves.
+- Under Xvfb, with the selection menu's prose panel open, a terminal
+  block under it is drawn blank until the panel goes.
+

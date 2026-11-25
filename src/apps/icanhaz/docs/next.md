@@ -156,6 +156,25 @@ repository root), not here.
   it (an error it can read, so it can stop rewriting early) is a change to
   the plugin WIT.
 
+- **A files' grant over a directory the requester names.** A
+  `filesystem` request names a path under the daemon's root and nothing
+  outside it. An application whose files are a folder of the user's own
+  (a notes app) can use the daemon for them only when the daemon is
+  rooted at or above that folder, and learns the root by asking a
+  read-only grant first. A request naming an absolute directory, shown
+  at consent ("read and write ~/Documents/notes"), would make that one
+  prompt and no configuration. It changes what the jail is, so it is a
+  design of its own. Short of it: the root in the install record beside
+  the socket, for programs of the daemon's own user.
+- **A working directory for a terminal.** `terminal-request` has a
+  shell and `jailed`; the session starts in the daemon user's home. A
+  `cwd` in the request, shown at consent and held under the root, lets
+  an editor open a terminal where the note is. A client must not type a
+  `cd` for the person instead.
+- **Why a session ended.** A terminal session whose grant was revoked
+  ends as a shell's exit does; a reason on the stream's end (or the
+  kind-2 frame `inference` has) would let a client say "revoked".
+
 ## Small and known
 
 - witmproxy recovery (mission 7, fix round C), left open for time: the

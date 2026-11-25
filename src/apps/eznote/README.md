@@ -184,7 +184,56 @@ hand-off (`D1-*-after.png`). `--read-only` turns off what writes
 | The reader's style sheet (`editor.css`, the setting "The note › Css") | yes | a setting; nothing for the host to do |
 | Math, footnotes, callouts, images (pasted into `attachments/`), front matter and ids, emoji, slash commands, the selection, block and link menus, path completion, typing replacements, folding, the conflict notice | yes | the library's defaults; math, footnote and callout checked |
 | Sharing and live mode ("Share this note…", "Edit live") | no | needs a transport to the peers, which the app has none of: the demo's are its dev server's WebSocket relay and iroh-web over the internet's relays (`?iroh`), neither wired into the Tauri shell (an iroh endpoint on the Rust side is the way; not built) |
-| Prose actions (rewrite, summarize, continue) | no | needs a model (`inference`): icanhaz's inference capability or a provider's API; the Tauri shell has no such host (and no key store for one) |
+| Prose actions (rewrite, summarize, continue, ask) | on icanhaz | a model is the host's: offered when the window is on an icanhaz daemon ("The host", below), asked for at its tray the first time one runs; on this computer directly there is none |
+
+## The host
+
+A window's notes, its terminals and its model all come from **one
+host**, chosen when the window opens (`@joinezco/icanhaz-sdk`; the
+design is `docs/agent-2026-11-13/sdk.md`):
+
+- **This computer directly**, as eznote always was: the folder through
+  Tauri, the login shell in eznote's own PTY, no model.
+- **icanhaz on this computer**, when its daemon (the tray, or
+  `icanhazd`) runs **and serves the notes' folder**: its root is that
+  folder or one above it (`ICANHAZ_ROOT=~/Documents` for eznote's
+  default `~/Documents/eznote`). The notes are then the same files; the
+  terminals are the daemon's shells (starting in its home folder) and
+  the prose actions use its model. A daemon rooted elsewhere (a tray
+  started with no root serves a demo tree under the temp directory) is
+  passed over, and the host's line says so.
+
+eznote looks for the daemon by itself at each start (the choice
+`Automatic`). The first time it meets one, the tray asks three times:
+to register the application `eznote` (the waiting window shows the key
+fingerprint the tray should show), for a read-only glance at where the
+daemon keeps its files, and for the notes' folder; then once for a
+terminal and once for the model, each the first time one is used. They
+last until revoked, and are listed, narrowed and revoked in the tray
+under `eznote`, `editor` (or `icanhaz grants list`).
+
+What the tray refuses is not worked around. Refused at start, the
+window has no host: it says who refused and offers "Ask again" and "Use
+this computer directly"; it shows the same after a restart, until one is
+pressed. A grant revoked or a daemon gone while the window is open stops
+that function and says so; the window stays so until "Choose the host
+again" (which reloads it, and offers a note's unsaved text to the
+clipboard first). Nothing is taken from the other host meanwhile.
+
+Which host a window is on is the last line but one of its menu ("Host:
+icanhaz on this computer"), with the ways to change it under it, and a
+row under Settings, Advanced. A window on a folder named on the command
+line (another than eznote's own notes) is on this computer directly.
+
+The Rust side is the `icanhaz` plugin (`src-tauri/src/icanhaz.rs`): an
+application on the daemon's own Unix socket under a key kept in the
+app's data directory (`icanhaz/application.key`), carrying byte streams
+for the page and only for the interfaces a host is made of. Linux and
+macOS; on Windows the host is this computer.
+
+```sh
+src/scripts/check-icanhaz-sdk.sh   # the SDK, eznote's link and the editor's rule, against a real icanhazd
+```
 
 ## The command line
 

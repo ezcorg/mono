@@ -511,6 +511,51 @@ Heading 1 to Heading 6.
 The outline lights the section being read as the note scrolls, and scrolls
 itself to keep that entry in view when it is longer than its column.
 
+## One host
+
+A note's files, its terminal blocks' shells and the prose actions' model
+can be given one by one (`fs`, `terminal`, `inference`, below), or
+together, as **one host**:
+
+```ts
+import type { EditorHost } from '@joinezco/markdown-editor'
+
+const host: EditorHost = {
+    label: 'This computer',      // the host's name on its line
+    detail: 'Notes in ~/notes',  // more, for the settings page
+    fs,                          // the files (necessary)
+    terminal,                    // absent where the host runs no shell
+    inference,                   // absent where the host has no model
+    state: () => ({ status: 'ready' }), // or 'away', 'refused', with a detail
+    subscribe: (listener) => stop,
+    actions: () => [{ label: 'Choose the host again', run() {} }],
+}
+createEditor({ element, host })
+```
+
+Given a host, the editor takes the three from it and **refuses a mix**:
+`fs.fs`, `terminal`, `inference` or `toolbar.fs` given beside it from
+somewhere else throws when the editor is made (a terminal on one machine
+beside files on another makes no sense). It says which host it is on at
+the foot of the app's menu ("Host: icanhaz on this computer", with the
+host's own actions under it) and in a row under Settings, Advanced
+(what the host gives, what it lacks, what is wrong with it). A shell
+that keeps a vault over the host's files gives the editor the vault's
+view with `overHost(host, (fs) => vaultOver(fs).fs)`; what a vault
+supplies (`files`, `versions`, `search`, `links`) the editor cannot
+check, and is the host's when the vault was opened over the host's
+files.
+
+The editor does not choose a host and knows nothing of what one is made
+of. `@joinezco/icanhaz-sdk`'s `chooseHost` does, once at start: an
+icanhaz daemon when one is there (and, for a shell with a folder of its
+own, serves that folder), else the platform's own, never parts of both
+(`docs/agent-2026-11-13/sdk.md`). The demo's default is this browser;
+`?host=icanhaz` asks whether to show the files of the icanhaz on this
+computer instead (its tray must have this page's address approved under
+Hosts: that approves whatever is served at the address, so remove it
+after), and the host's line in the menu goes back.
+
 ## Terminal
 
 A ```` ```terminal ```` fence is a terminal, its shell the host's. The
