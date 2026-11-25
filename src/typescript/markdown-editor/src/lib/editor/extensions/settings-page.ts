@@ -38,6 +38,7 @@ import type { Scope } from '@joinezco/config'
 import { KEY_DEFAULTS, keyFor, keyLabel, keysPlugin, type KeyPath } from '../keys'
 import { settingsOf, type SettingPath, type SettingsStorage } from '../settings'
 import { persistenceOf } from './filesystem'
+import { hostOf } from '../host'
 import { titleToolbarField } from './toolbar'
 import { THEME_CHOICES } from '../ui/app-menu'
 import { MENU_ICONS } from '../ui/icons'
@@ -925,6 +926,32 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
             repairWhy.textContent = trouble?.message.replace(/; Repair it with the palette.*$/, '.') ?? ''
         })
         out.push(card([plainRow('Apply changes to', 'For changes made on this page.', wrap), file, repair], 'Where settings are kept'))
+        // Which host the editor is on (`host.ts`): whose files these are,
+        // where a terminal runs and which model answers, in one row, with
+        // what the host offers to do about itself. Not a setting: the
+        // choice is the shell's (it decides where the settings' own file
+        // is), so the row holds buttons, not a control.
+        const host = hostOf(editor)
+        if (host) {
+            const row = plainRow(host.label, null)
+            row.classList.add('ezco-mde-settings-host')
+            const text = row.querySelector('.ezco-mde-settings-row-text')!
+            const end = row.querySelector('.ezco-mde-settings-control')!
+            const words = el('div', 'ezco-mde-settings-hint')
+            text.appendChild(words)
+            syncs.push(() => {
+                const state = host.state?.() ?? { status: 'ready' as const }
+                const functions = ['files', ...(host.terminal ? ['terminals'] : []), ...(host.inference ? ['writing help'] : [])]
+                const lacking = [...(host.terminal ? [] : ['terminals']), ...(host.inference ? [] : ['writing help'])]
+                words.textContent =
+                    (state.status === 'ready' ? '' : `${state.detail ?? (state.status === 'away' ? 'Not answering' : 'Refused')}. `) +
+                    `${host.detail ? `${host.detail}. ` : ''}Gives the ${functions.join(', ').replace(/, ([^,]*)$/, ' and $1')}` +
+                    (lacking.length ? `; no ${lacking.join(' and no ')} on this host.` : '.')
+                row.classList.toggle('ezco-mde-settings-row--trouble', state.status !== 'ready')
+                end.replaceChildren(...(host.actions?.() ?? []).map((action) => button(action.label, action.run)))
+            })
+            out.push(card([row], 'Host'))
+        }
         if (offered('storage.backend')) {
             const note = settings.hostNotes['storage.backend']
             out.push(
@@ -981,6 +1008,8 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         for (const each of syncs) each()
     }
     const unsubscribe = settings.subscribe(sync)
+    // The host's row follows the host (a grant revoked, a daemon gone).
+    const unhost = hostOf(editor)?.subscribe?.(sync)
 
     return {
         element,
@@ -991,6 +1020,7 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         destroy() {
             resizes?.disconnect()
             unsubscribe()
+            unhost?.()
             element.remove()
         },
     }

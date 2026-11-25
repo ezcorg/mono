@@ -59,6 +59,7 @@ import { revealFragment } from './extensions/fragment';
 import { fileOperations, normalizePath, type FileOperations, type FileSearch, type VfsInterface } from '@joinezco/storage';
 import { Vault, type CommentIndex, type LinkIndex, type LinkResolution, type LinkResolver, type Reactions } from '@joinezco/vault';
 import type { Inference } from './inference';
+import { HostExtension, takenFromHost, type EditorHost } from './host';
 import { defaultSlashCommands } from './commands';
 import { ShareFeature, type ShareHostOptions } from './live/share';
 import { Live, shortKey, type LiveHostOptions } from './live/live';
@@ -117,6 +118,16 @@ export { minimalSetup } from './minimal';
 export type MarkdownSetupOptions = {
     /** Extra extensions appended after the defaults. */
     extensions?: AnyExtension[];
+    /**
+     * The one host of this editor: where its files live and where its
+     * terminals and its model run (`host.ts`). Given, the editor takes
+     * `fs.fs`, `terminal` and `inference` from it, and any of those given
+     * beside it from somewhere else throws (one host for everything:
+     * a terminal on one machine beside files on another makes no sense).
+     * The app's menu and the settings page say which host it is. Without
+     * it the three options work one by one, as before.
+     */
+    host?: EditorHost;
     /** Virtual-filesystem integration (file open/save, autosave). */
     fs?: FileSystemOptions;
     /** File-search toolbar. Pass options to configure, or `false` to omit it. */
@@ -439,6 +450,8 @@ function keepingOpenNote(files: FileOperations | undefined, open: () => FileSyst
  * `MarkdownBlockPaste` must precede `Markdown`); preserve it when customizing.
  */
 export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[] {
+    // The host's functions in their places, or a throw for a mix.
+    options = takenFromHost(options);
     // A device's key, given for sharing, is who comments are written as
     // when the host names nobody.
     if (options.share?.device && options.comments !== false && !options.comments?.author) {
@@ -514,6 +527,7 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
     return [
         ...(given.owned ? [ownedVault(given.owned)] : []),
         ProseAI.configure({ inference: options.inference }),
+        ...(options.host ? [HostExtension.configure({ host: options.host })] : []),
         ...(options.conflictNotice === false ? [] : [ConflictNotice]),
         FileSystem.configure({
             ...options.fs,
@@ -741,6 +755,8 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
  * @returns An instance of Tiptap Editor.
  */
 export function createEditor(options: MarkdownEditorOptions = {}): MarkdownEditor {
+    // Before anything is built: a mix of hosts makes no editor at all.
+    options = takenFromHost(options)
     const userEl = options.element as HTMLElement | undefined
 
     // `.ezco-mde` is a PARENT wrapper that owns the editor's default layout: a
@@ -928,6 +944,7 @@ export type { LinksPanelOptions } from './extensions/links-panel';
 export type { WikilinkOptions, WikilinkStorage } from './extensions/wikilink';
 export { findFragment, revealFragment } from './extensions/fragment';
 export { ExtendedCodeblock, codeblockRegistry } from './extensions/codeblock';
+export { hostOf, hostLine, overHost, takenFromHost, type EditorHost, type HostAction, type HostState } from './host';
 export { mountTerminal, isTerminal, TERMINAL_LANGUAGE, TERMINAL_ROWS, type TerminalHandle, type TerminalHost, type MountedTerminal } from './extensions/terminal';
 // A terminal's stored history (docs/terminal-history.md): for a host that
 // wants every record written before it lets its page go, or draws a

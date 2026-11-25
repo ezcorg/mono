@@ -20,6 +20,9 @@
  *   nothing on screen says it exists.
  * - **Keyboard shortcuts** and **Settings…**: the settings page (at its
  *   Shortcuts section, or where it was left).
+ * - which host the editor is on, when it was given one (`host.ts`: the
+ *   files, the terminals and the model all come from it), with what the
+ *   host offers to do about it ("Ask again", "Choose the host again");
  * - a quiet last line: which build this is.
  *
  * Left out on purpose: a new note or tab (the "+" is beside it), splits,
@@ -38,6 +41,7 @@ import { styleModule } from '../styles'
 import { keyFor, keyLabel, type KeyPath } from '../keys'
 import { settingsOf, type SettingsStorage } from '../settings'
 import { railFor, sidePanelShown } from '../extensions/rail'
+import { hostLine, hostOf } from '../host'
 import { openToolbarField } from '../extensions/toolbar'
 import type { Workspace } from '../../workspace/workspace'
 import { ContextMenu, type ContextMenuEntry } from './context-menu'
@@ -207,9 +211,28 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
             if (rows.length) rows.push({ type: 'separator' })
             rows.push(...ways)
         }
+        // ---- Which host this is (the editor was given one): whose files
+        // these are and where a terminal runs is not to be guessed. What
+        // the host offers to do about itself stands under its line.
+        const host = hostOf(current)
+        if (host) {
+            if (rows.length) rows.push({ type: 'separator' })
+            rows.push({ type: 'note', text: hostLine(host) })
+            for (const action of host.actions?.() ?? []) {
+                rows.push({
+                    label: action.label,
+                    onSelect: () => {
+                        close()
+                        action.run()
+                    },
+                })
+            }
+        }
         // ---- Which build this is: the first question of a report.
         if (options.about) {
-            if (rows.length) rows.push({ type: 'separator' })
+            // Under the host's line when it stands alone: two quiet lines
+            // read as one foot.
+            if (rows.length && !(host && !host.actions?.().length)) rows.push({ type: 'separator' })
             rows.push({ type: 'note', text: options.about })
         }
         return rows
