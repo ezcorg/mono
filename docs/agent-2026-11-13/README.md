@@ -64,12 +64,18 @@ none of questions 34 to 38 (the readings stand), and asked for four
 things: seven fixes to mission 10's chrome and menus (A), a borderless
 design behind a setting (B), a terminal whose history survives (C), and
 an `icanhaz-sdk` through which the editor uses icanhaz when it is there
-(D). Start at
+(D, corrected by him within minutes of the start: in the editor, the
+demo from the browser too, one host for everything). A fifth item came
+out of D's design review: two faults in the daemon's loopback listener,
+which the operator asked to be fixed (E). All five are built, each
+with its fresh readers or critics and the host's reviews answered
+finding by finding. Start at
 ["Mission 11"](#mission-11-2026-11-25-the-maintainer-ran-mission-10):
 what changed, the commits, how to try each, the answers to his
 questions, every reading and decision, C's gaps and gotchas, what the
-fresh readers and critics found, then "Unfinished" and questions 39
-onwards. The pictures: `/work/handoff/shots-11/index.html`.
+fresh readers, the critics and the host's reviews 23 to 25 found and
+where each finding went, the last gates and the final pass, then
+"Unfinished" and questions 39 to 47. The pictures: `/work/handoff/shots-11/index.html`.
 
 ## State
 
@@ -774,6 +780,61 @@ writing; joining at each write would copy each session into the
 other's); no test runs two live peers. **The default is still on** after
 these fixes (the host's verdict was "not yet"; its findings 2 and 3
 are fixed): question 42 puts it to him.
+
+### Mission 11: the shots, the last gates
+
+**Every "after" is from one tip.** `docs/agent-2026-11-13/shots-11/retake-all.sh`
+deletes the afters, runs each item's capture script against one served
+demo, takes eznote's rows from its browser harness and the real window
+from a release build, and rebuilds the sheet. It was rehearsed into a
+scratch directory (693 pictures, no step failing) and then run on the
+final code (`2faa003f`: every later commit is the record's, a capture
+script's, or a known-failure test's; 20:57Z to 21:22Z on 25 November):
+the demo's and the harness's afters for A, B, C and D, and the real
+eznote window for A (`client` and `plain` under Xvfb with openbox,
+`bare` under headless sway) and C (Xvfb), from
+`/work/mono/target/release/eznote` built at that tip by
+`check-release.sh --only eznote --no-bundle`. One step failed in that
+run (C's real-window script gave up waiting for the app's second start
+under a load of 30) and was rerun alone, passing. D's real-window
+pictures (eznote on a real `icanhazd`, the real tray's prompts, the
+demo's page beside the tray) were retaken by D's builder with the same
+tip's binaries on a display of its own. E's two pictures of the tray's
+"remember" box are from E's branch as it landed (the tray is unchanged
+since; D's retaken prompts show the same greyed box). **The sheet**:
+`/work/handoff/shots-11/index.html`, 783 pictures in eleven sections
+(A1 to A7, B as `lines` beside borderless, C, D, E); the befores are
+the tree before the mission (`c66b820c`). A first attempt at the
+retake hung: a gate ran `pnpm install` under the dev server and a
+scene's page reloaded under it (SESSION.md).
+
+**What "the real window" means in these pictures**: software
+rendering in a VM; no Hyprland (headless sway stands in for a tiling
+compositor, and no input reaches the app there: states come from the
+vault's settings files); no GPU; `system` not shot; B's borderless
+design in the browser demo and eznote's browser harness only.
+
+**The last gates on the merged tree**, run by the lead under systemd
+in `/work/mono` after the last landing of code (`78551840`'s code;
+20:17Z to 20:48Z), as root:
+
+| gate | result |
+|---|---|
+| `src/scripts/check-icanhaz.sh` | exit 0; `ROOT_TESTS: 7 ran as another account, 0 skipped for want of root` |
+| `src/scripts/check-icanhaz-sdk.sh` | exit 0 (after D's second round: 47 over fakes, 23 against a real `icanhazd`, 30 Rust, 15 in the editor) |
+| `src/scripts/check-tray.sh` | exit 0 |
+| `src/scripts/check-release.sh --only eznote --no-bundle --allow-dirty` | exit 0 (`--allow-dirty` only for the untracked `AGENTS.md` at `/work/mono`'s root) |
+| markdown-editor `pnpm typecheck`; the nine suites the mission's items share (`borderless`, `host`, `host-lost`, `selected-weight`, `centre-line`, `side-tabs`, `terminal-history`, `settings-page`, `app-menu`) | clean; all pass (19:53Z, before E's last landing, which touches none of them) |
+| eznote `tsc --noEmit`, `pnpm test:all` | clean; 7 unit and 37 browser passed (2 skipped: the shot-taking cases) |
+
+`check-witmproxy.sh` was run by E's builder on its branch (574, 581
+with `remote`, 12) and not again on the merged tree by the lead; the
+whole Chromium suite and the four-program release gate are the final
+pass's (below). The whole scenario suite (831 Chromium scenarios) was
+not run on the final tip: the groups each item touched were, by its
+builder (the rows above say which).
+
+<!-- m11-final-pass -->
 
 ## Mission 10 (2026-11-24): the maintainer looked at the editor
 
