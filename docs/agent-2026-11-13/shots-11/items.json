@@ -4,49 +4,91 @@
     "short": "button",
     "title": "The side panel's button does not move",
     "words": "“The “Show side panel” icon should not shift when it is enabled or disabled (it currently moves to the side slightly when the panel appears and “Show tabs in side panel” is enabled, compared to when the panel is disabled).”",
-    "subjects": {}
+    "subjects": {
+      "button": "The button's place, state by state (the demo)",
+      "eznote": "The real eznote window (<code>client</code>, <code>plain</code> under Xvfb with openbox; <code>bare</code> under headless sway)"
+    },
+    "built": "<b>Built.</b> What moved it: 4px of start margin that mission 10 applied only while the panel was drawn with the tabs in it. The 4px are the bar's in every state now; a test measures the button's box across the panel's and the tabs' states, a narrow pane, a split, the single editor and every decoration mode."
   },
   {
     "id": "A2",
     "short": "no tab in the bar",
     "title": "No tab in the bar when the tabs are in the side panel",
     "words": "“Enabling the side panel (and vertical tabs) still leaves a tab for the currently open item (despite it already existing in the side panel).”",
-    "subjects": {}
+    "subjects": {
+      "window": "The whole window",
+      "bar": "The bar",
+      "alt": "The alternative, shot and not built: an empty bar",
+      "eznote": "The real eznote window (<code>client</code>, <code>plain</code> under Xvfb with openbox; <code>bare</code> under headless sway)"
+    },
+    "built": "<b>Built.</b> What it was: the shown tab's field left in the bar as a muted title. With the tabs in the side panel the bar now holds the side panel's button, the chevron, and between them a quiet search pill (the toolbar's own field at rest: a magnifier, “Search files and commands”, the key; never the note's name). Pressed or reached by its key it is the field as it was. With the tabs in the bar nothing changed.",
+    "notes": {
+      "alt": "Not built: nothing between the button and the chevron. Question 39 asks which he wants."
+    }
   },
   {
     "id": "A3",
     "short": "heading levels",
     "title": "Every heading level that makes sense",
     "words": "“With a document with one H1, there only seems to be the option to turn the heading into an H2 in the context menu (why wouldn't other heading levels be applicable)?”",
-    "subjects": {}
+    "subjects": {
+      "selection": "The selection menu's fold",
+      "block": "The block's (gutter) menu",
+      "slash": "The slash menu"
+    },
+    "built": "<b>Built.</b> Why there was only “Heading 2”: no rule says a note has one H1; the fold listed levels 1 and 2 only and hid the level the block already was. Every menu that makes a heading now offers levels 1 to 6, the block's own checked, and “Text” to turn a heading back, each with its key."
   },
   {
     "id": "A4",
     "short": "folds",
     "title": "“Nested list to …” folded, and anything like it",
     "words": "“‘Nested list to &lt;x&gt;’ (and anything similar) should have the same treatment as the heading conversion.”",
-    "subjects": {}
+    "subjects": {
+      "palette": "The palette (where he still saw them flat)",
+      "block": "The block's menu",
+      "selection": "The selection menu"
+    },
+    "built": "<b>Built.</b> The palette's five “Nested list to …” commands are one, “Turn nested list into…”, whose kinds open with the list's own marked. Folded too: the block menu's list kinds and callout kinds. Left flat: table rows and columns, the marks, Indent and Outdent, the panel toggles (separate acts, not one choice among kinds)."
   },
   {
     "id": "A5",
     "short": "no bold",
     "title": "A selected thing is never bold",
     "words": "“Nothing else in the application has bold text (or shouldn't) when selected, so why do the vertical tabs?”",
-    "subjects": {}
+    "subjects": {
+      "side": "The side list's shown tab",
+      "settings": "The settings page's chosen section",
+      "outline": "The outline (an H2 and an H3 current beside the H1)",
+      "strip": "The top strip",
+      "field": "The field's list",
+      "app": "The app's menu",
+      "selection": "The selection menu"
+    },
+    "built": "<b>Built.</b> Two states were bold when chosen, both mission 10's: the side list's shown tab and the settings page's chosen section. Neither is now; a test compares every chosen state's weight with its rest form. The outline's H1 entries were bold at rest and current alike (the level's weight): they are plain now too (question 45)."
   },
   {
     "id": "A6",
     "short": "centred",
     "title": "The top row's controls are vertically centred",
     "words": "“The eznote panel (and potentially markdown-editor?) has more padding above the interactive elements than below (they should appear vertically centered).”",
-    "subjects": {}
+    "subjects": {
+      "row": "The top row (the demo)",
+      "side": "The side panel's rows",
+      "eznote": "The real eznote window (<code>client</code>, <code>plain</code> under Xvfb with openbox; <code>bare</code> under headless sway)"
+    },
+    "built": "<b>Built.</b> Before, every control of the row stood 2 to 3px under its middle (the tabs on the floor, the menu 10px over and 4 under). Now each is a box on the row's centre line: the tabs 26px with 4px over and under, the pill, the buttons, the menu, the window controls. The sweep also centred the side panel's names, the outline's rows and the settings cards' controls."
   },
   {
     "id": "A7",
     "short": "settings surfaces",
     "title": "The settings page's stray row and its surfaces",
     "words": "“The “Settings” page side panel seems to have an inexplicable row of padding. It also doesn't entirely make sense for the panel and the page to have their own background color that is distinct from the editor's and any other side panels.”",
-    "subjects": {}
+    "subjects": {
+      "settings": "The settings page",
+      "note": "A note, for comparison",
+      "eznote": "The real eznote window (<code>client</code>, <code>plain</code> under Xvfb with openbox; <code>bare</code> under headless sway)"
+    },
+    "built": "<b>Built.</b> The stray row was 32px of top padding on the sidebar. The page now stands on the note's own ground and its sidebar is a side panel like the others (their surface, hairline, width, rows); the cards carry a faint tint so they still read as cards. The coloured icon tiles stay."
   },
   {
     "id": "B",
@@ -57,20 +99,53 @@
       "borderless"
     ],
     "words": "“Build and test a “borderless” design (which can be toggled using a config setting) to prefer design patterns which use background colors and space/layout as separation, using actual visible borders very rarely.”",
-    "subjects": {}
+    "subjects": {
+      "window": "The whole window",
+      "bar": "The title row and tab bar",
+      "tabs": "Tabs in the side panel",
+      "side": "The side panel with outline and files",
+      "split": "A split",
+      "single": "The single editor",
+      "drawer": "The narrow drawer",
+      "settings": "The settings page",
+      "menu": "Menus and submenus",
+      "palette": "The palette and the field's list",
+      "popover": "Popovers (links, slash, mentions, emoji)",
+      "comment": "Comment composers and threads",
+      "comments": "The comments panel",
+      "doodle": "The doodle",
+      "code": "Code windows",
+      "table": "Tables",
+      "embed": "Embeds and preview cards",
+      "player": "Players",
+      "share": "The share dialog",
+      "history": "The history panel",
+      "eznote": "eznote's title rows (its browser harness)"
+    },
+    "built": "<b>Built.</b> <code>appearance.borders</code>: <code>lines</code> (the look as it was, the default) or <code>none</code>. One attribute at the root changes custom properties only; components read tokens for lines, surfaces and elevation. In <code>none</code>: the bar and side panel are one receding tint, the note the calm sheet, cards, fields and code soft fills, menus carried by shadow in light and a lighter surface in dark; a line is kept only for the writer's content (tables, typed rules, callouts), a control itself, a mark of state and the focus ring."
   },
   {
     "id": "C",
     "short": "terminal history",
     "title": "The terminal's history survives",
     "words": "“The terminal history should be stored (in some form) either within the Markdown document itself or as a special file that is linked to within the editor (such that the session and history, as much as reasonably possible, can be repopulated when the editor is reopened). Note any gaps or gotchas in this implementation.”",
-    "subjects": {}
+    "subjects": {
+      "terminal": "The demo (its labelled stand-in shell)",
+      "eznote": "The real eznote window under Xvfb (light)"
+    },
+    "built": "<b>Built.</b> A terminal's screen and scrollback are kept in a hidden file the fence names (<code>.terminal/&lt;id&gt;.log</code>), never in the note. Reopened, the record is drawn faded and ended by a dated rule; no shell starts until a key is typed; the new shell starts where the last one was (eznote, Linux). “Clear history” in the block's menu; <code>terminal.history</code> and “Delete all terminal history” on the settings page."
   },
   {
     "id": "D",
     "short": "icanhaz-sdk",
     "title": "icanhaz-sdk: the editor uses icanhaz when it is there",
     "words": "“Incorporate an <code>icanhaz-sdk</code> (or something similar) which attempts to use <code>icanhaz</code> for editor functionality, and if no such connection is available, falls back to the currently existing platform specific implementations (what <code>markdown-editor</code> and <code>eznote</code> currently use).”",
-    "subjects": {}
+    "subjects": {
+      "tray": "The real tray: the prompts, the grants, the hosts",
+      "both": "eznote and the tray together",
+      "eznote": "eznote (waiting, on icanhaz, refused, revoked; the host line)",
+      "demo": "The demo from the browser"
+    },
+    "built": "<b>Built.</b> The editor takes one host for its files, terminals and model, and refuses a mix. eznote looks for the tray at each start: the tray asks to register it while the window waits; with consent the prose actions work in eznote for the first time, terminals and files go through the daemon. The demo connects on <code>?host=icanhaz</code> and a press. Without a daemon everything is as before; a refusal never falls back by itself."
   }
 ]
