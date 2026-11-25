@@ -1273,16 +1273,17 @@ What is in it, and why:
 |---|---|---|
 | **Theme** (light, dark, auto) | a segmented control in the row: ←/→ or a press, applied at once, the menu staying open | it is what the button replaced |
 | **Hide side panel** / **Show side panel** (⌥⌘B) | `toggleSidePanel` on the focused pane's shown editor; its words follow `sidePanelShown`; no row in an editor without side panels | the panel must be findable when it is hidden |
+| **Show tabs in side panel** / **Show tabs in top bar** | `layout.tabs` (`setTabsPlacement`); only in a workspace | the setting where it is looked for, beside the panel's own row |
 | **Command palette…** (⇧⌘P) | the toolbar's field at its commands | the palette is the way to everything else and nothing on screen says it exists |
 | **Keyboard shortcuts** | the settings page at its Shortcuts section | the keys are settings nobody could discover |
 | **Settings…** (⌘,) | the settings page | asked for |
 | *eznote 0.1.0* | a quiet line, not an item | which build is the first question of a report |
 
 Left out on purpose: a new note or tab (the "+"), splits, the comments
-panel, export and import (the palette's), help links, updates. (The row
-"Show tabs in side panel" belongs under the side panel's, once the tabs
-can stand there.) Each key shown is the key in effect (`keyFor`). The
-button opens by a press, Enter, Space or ↓ with the first row chosen;
+panel, export and import (the palette's), help links, updates. Each key
+shown is the key in effect (`keyFor`). The
+button opens by a press (nothing chosen, no ring) or by Enter, Space
+or ↓ (the keyboard on the first row: the chosen theme's segment);
 Escape gives the focus back to it.
 
 **The theme is a setting**, `appearance.theme` (`auto`, `light`, `dark`),

@@ -204,7 +204,7 @@ function problems(app: HTMLElement, where: string): string[] {
 
 describe("eznote's title row", () => {
   for (const mac of [false, true]) {
-    it(`is the top panes' heads, the toggle at the end${mac ? ", the lights' room at the start (macOS)" : ""}: 900, 700 and 480`, async () => {
+    it(`is the top panes' heads, the menu's button at the end${mac ? ", the lights' room at the start (macOS)" : ""}: 900, 700 and 480`, async () => {
       const found: string[] = [];
       for (const set of [EIGHT, [LONG], ["a.md", "b.md"]]) {
         const { app } = await windowWith(900, [set], mac);

@@ -137,8 +137,11 @@ The same files, three editors of them:
   what it leaves to the file. It writes the scope picked under Advanced
   (the device by default, as the chrome's own choices do).
 - **The toolbar's settings mode** (`settings/` in the field): every
-  setting of the schema as a row, by its schema name, with the scope to
-  write first and the file to open last. Unchanged.
+  setting of the schema as a row, named by its group's title and its own
+  name in words ("Layout › Tabs: Top", "Keys › Side panel: Mod-Alt-b"),
+  not by its path: `settings/tabs` finds it, `settings/layout.tabs`
+  does not. The scope to write is the first row and the file to open
+  the second. Unchanged.
 - **The file as code**: with completion, checking and hover from the
   schema. "Open settings file" on the page opens it (in a tab of its own
   in a workspace).
