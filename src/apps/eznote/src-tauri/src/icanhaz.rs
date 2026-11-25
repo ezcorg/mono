@@ -138,11 +138,19 @@ pub struct Probe {
 const KEY_FILE: &str = "application.key";
 const PIN_FILE: &str = "daemon.pin";
 
-/// Create `path` with `contents`, `0600` from its first byte, never over
-/// an existing file (two windows starting together keep the first).
+/// Create `path` with `contents`, to its owner alone, never over an
+/// existing file (two windows starting together keep the first) and never
+/// seen half written: the bytes go to a file of another name beside it,
+/// which is then linked into place. A reader finds no file or the whole
+/// one, where creating then writing left a moment with an empty key.
 fn write_new_secret(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
     use anyhow::Context as _;
     use std::io::Write as _;
+    let mut nonce = [0u8; 8];
+    getrandom::getrandom(&mut nonce)
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .context("name the temporary file")?;
+    let beside = path.with_extension(format!("{}.tmp", hex::encode(nonce)));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -150,14 +158,20 @@ fn write_new_secret(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    let mut file = options
-        .open(path)
-        .with_context(|| format!("create {}", path.display()))?;
-    file.write_all(contents)
-        .with_context(|| format!("write {}", path.display()))?;
-    file.sync_all()
-        .with_context(|| format!("sync {}", path.display()))?;
-    Ok(())
+    let written = (|| -> anyhow::Result<()> {
+        let mut file = options
+            .open(&beside)
+            .with_context(|| format!("create {}", beside.display()))?;
+        file.write_all(contents)
+            .with_context(|| format!("write {}", beside.display()))?;
+        file.sync_all()
+            .with_context(|| format!("sync {}", beside.display()))?;
+        // A link fails when `path` is there already: the first is kept.
+        std::fs::hard_link(&beside, path)
+            .with_context(|| format!("put {} in place", path.display()))
+    })();
+    let _ = std::fs::remove_file(&beside);
+    written
 }
 
 /// eznote's Ed25519 key in `dir`, made on first use (`0600`, the directory
@@ -285,12 +299,18 @@ impl Link {
     /// user's alone, has its identity file beside it, and accepts within
     /// [`ANSWER_DEADLINE`] from a process of this uid. Nothing is sent.
     pub async fn probe(&self) -> Probe {
-        let fingerprint = self.fingerprint();
+        // eznote's key is made (and its fingerprint said) only once a
+        // daemon is found to show it to: a machine with no icanhaz gets
+        // nothing of it.
         let found = |there: bool, untrusted: bool, why: String| Probe {
+            fingerprint: if there {
+                self.fingerprint()
+            } else {
+                String::new()
+            },
             there,
             why,
             untrusted,
-            fingerprint: fingerprint.clone(),
         };
         #[cfg(not(unix))]
         {

@@ -2876,6 +2876,7 @@ dependencies = [
  "dirs 6.0.0",
  "encoding_rs",
  "ezcap",
+ "getrandom 0.2.16",
  "gtk",
  "hex",
  "icanhaz-client",

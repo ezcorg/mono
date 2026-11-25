@@ -49,6 +49,7 @@ icanhaz-client = { version = "0.0.0", path = "../../icanhaz/client" }
 ezcap = { version = "0.1.0", path = "../../../rust/ezcap", default-features = false }
 hex = "0.4"
 bytes = "1"
+getrandom = "0.2"
 
 # Desktop-only: global shortcuts, and the terminal's PTY (src/terminal.rs),
 # are not available on mobile targets.

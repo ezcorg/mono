@@ -132,6 +132,35 @@ async fn no_daemon_is_absent_at_once_and_nothing_is_asked() {
     );
     assert!(!probe.there && !probe.untrusted, "{probe:?}");
     assert!(probe.why.contains("no icanhaz socket"), "{probe:?}");
+    // On a machine with no icanhaz nothing of it is made: no key, no
+    // directory for one.
+    assert!(
+        !home.path().join("keys").exists(),
+        "a key was made with no daemon to show it to"
+    );
+    assert_eq!(probe.fingerprint, "");
+}
+
+#[test]
+fn a_key_is_never_seen_half_written() {
+    let dir = temp();
+    let path = dir.path().join("secret");
+    write_new_secret(&path, b"first").expect("written");
+    // The file appears whole and to its owner alone, nothing is left
+    // beside it, and a second writer keeps the first.
+    assert_eq!(std::fs::read(&path).expect("read"), b"first");
+    assert_eq!(
+        std::fs::metadata(&path).expect("stat").permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(write_new_secret(&path, b"second").is_err());
+    assert_eq!(std::fs::read(&path).expect("read"), b"first");
+    let beside: Vec<_> = std::fs::read_dir(dir.path())
+        .expect("list")
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(beside, vec![std::ffi::OsString::from("secret")]);
 }
 
 #[tokio::test]
