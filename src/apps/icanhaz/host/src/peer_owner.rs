@@ -61,11 +61,13 @@ pub enum Protocol {
 
 /// Who owns the socket a loopback `peer` reached our `local` address from.
 ///
-/// Read from `/proc` at accept, twice (see [`verdict`]). It is a few
-/// hundred bytes a socket on the machine, read once a connection.
+/// Read from `/proc`, twice (see [`verdict`]). It is a few hundred bytes a
+/// socket on the machine, read for each connection: it blocks, and costs
+/// what the machine's socket count costs (a third of a second with 60,000
+/// sockets held by anyone), so a listener asks from the connection's own
+/// task on a blocking thread, never from its accept loop.
 // TODO: `sock_diag` (netlink) answers the same by exact lookup, without
-// reading every socket's row; worth it if a machine with very many sockets
-// makes this slow.
+// reading every socket's row.
 #[cfg(target_os = "linux")]
 pub fn peer_owner(protocol: Protocol, peer: SocketAddr, local: SocketAddr) -> PeerOwner {
     let Ok(own) = icanhaz_client::own_uid() else {
@@ -80,21 +82,67 @@ pub fn peer_owner(protocol: Protocol, peer: SocketAddr, local: SocketAddr) -> Pe
     if overflow.is_none_or(|overflow| overflow == own) {
         return PeerOwner::NotThisUser;
     }
-    let read = || {
-        let (v4, v6) = match protocol {
-            Protocol::Tcp => ("/proc/net/tcp", "/proc/net/tcp6"),
-            Protocol::Udp => ("/proc/net/udp", "/proc/net/udp6"),
-        };
-        // The IPv4 table must be readable; a machine without IPv6 has no
-        // second one.
-        let v4 = std::fs::read_to_string(v4).ok()?;
-        let v6 = std::fs::read_to_string(v6).unwrap_or_default();
-        Some(sockets_of(protocol, peer, local, &v4, &v6))
+    let (v4, v6) = match protocol {
+        Protocol::Tcp => ("/proc/net/tcp", "/proc/net/tcp6"),
+        Protocol::Udp => ("/proc/net/udp", "/proc/net/udp6"),
     };
-    match (read(), read()) {
-        (Some(first), Some(second)) => verdict(own, &first, &second),
-        _ => PeerOwner::NotThisUser,
+    judge(protocol, peer, local, own, || {
+        tables(std::path::Path::new(v4), std::path::Path::new(v6))
+    })
+}
+
+/// A protocol's two tables as they read now, IPv4 then IPv6; `None` when
+/// they cannot be read. Only a table that is *not there* reads as empty (a
+/// machine without IPv6 has no second one). Unreadable for any other
+/// reason, the sockets in it are not known: for UDP that could be another
+/// account's dual-stack socket on the peer's port number.
+#[cfg(any(target_os = "linux", test))]
+fn tables(v4: &std::path::Path, v6: &std::path::Path) -> Option<(String, String)> {
+    let v4 = std::fs::read_to_string(v4).ok()?;
+    let v6 = match std::fs::read_to_string(v6) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return None,
+    };
+    Some((v4, v6))
+}
+
+/// How many times a peer with no row at all is looked for.
+#[cfg(any(target_os = "linux", test))]
+const LOOKS: usize = 3;
+
+/// The lookup, over whatever reads the tables (`read`: `/proc`, or a test's
+/// tables that change between readings): two readings, one after the
+/// other, judged by [`verdict`].
+///
+/// The tables are not snapshots: the kernel walks them a buffer at a time,
+/// and a row can be passed over when other sockets come and go meanwhile.
+/// So a peer with *no row at all* is looked for again, [`LOOKS`] times in
+/// all, before it is given up as gone. That helps nobody else: a row that
+/// is there is judged as it reads, and another account's never reads as
+/// this user's.
+#[cfg(any(target_os = "linux", test))]
+fn judge(
+    protocol: Protocol,
+    peer: SocketAddr,
+    local: SocketAddr,
+    own: u32,
+    mut read: impl FnMut() -> Option<(String, String)>,
+) -> PeerOwner {
+    let mut reading = || read().map(|(v4, v6)| sockets_of(protocol, peer, local, &v4, &v6));
+    for _ in 0..LOOKS {
+        let Some(first) = reading() else {
+            return PeerOwner::NotThisUser;
+        };
+        if first.is_empty() {
+            continue;
+        }
+        return match reading() {
+            Some(second) => verdict(own, &first, &second),
+            None => PeerOwner::NotThisUser,
+        };
     }
+    PeerOwner::NotThisUser
 }
 
 /// No record to read here: see [`PeerOwner::Unattributable`].
@@ -358,6 +406,85 @@ mod tests {
         )]);
         let found = sockets_of(Protocol::Tcp, peer, local, "", &v6);
         assert_eq!(verdict(1000, &found, &found), PeerOwner::ThisUser);
+    }
+
+    /// A live socket of root's is root's: a daemon that is not root does
+    /// not take it for its own (and an orphan reads the same `uid 0`).
+    #[test]
+    fn a_root_owned_row_is_not_another_users() {
+        let (peer, local) = (addr("127.0.0.1:40000"), addr("127.0.0.1:7777"));
+        let roots = sockets_of(
+            Protocol::Tcp,
+            peer,
+            local,
+            &table(&[(peer, local, "01", 0, 12)]),
+            "",
+        );
+        assert_eq!(verdict(1000, &roots, &roots), PeerOwner::NotThisUser);
+        assert_eq!(verdict(0, &roots, &roots), PeerOwner::ThisUser);
+    }
+
+    /// [`judge`] reads twice, and the second reading is its own: a socket
+    /// that lost its owner between the two is not this user's. (With one
+    /// reading used twice this would say "this user".)
+    #[test]
+    fn the_two_readings_are_two() {
+        let (peer, local) = (addr("127.0.0.1:40000"), addr("127.0.0.1:7777"));
+        let live = table(&[(peer, local, "01", 1000, 12)]);
+        let orphan = table(&[(peer, local, "05", 0, 0)]);
+        let empty = table(&[]);
+        // What `judge` says of a table that reads as each of `readings` in
+        // turn (then as the last for ever), and how many times it read.
+        let judged = |readings: &[Option<&String>]| {
+            let mut read = 0;
+            let verdict = judge(Protocol::Tcp, peer, local, 1000, || {
+                let now = readings[read.min(readings.len() - 1)];
+                read += 1;
+                now.map(|v4| (v4.clone(), String::new()))
+            });
+            (verdict, read)
+        };
+        assert_eq!(judged(&[Some(&live)]), (PeerOwner::ThisUser, 2));
+        assert_eq!(
+            judged(&[Some(&live), Some(&orphan)]),
+            (PeerOwner::NotThisUser, 2),
+            "the socket lost its owner between the readings"
+        );
+        assert_eq!(
+            judged(&[Some(&live), Some(&empty)]),
+            (PeerOwner::NotThisUser, 2)
+        );
+        assert_eq!(
+            judged(&[Some(&live), None]),
+            (PeerOwner::NotThisUser, 2),
+            "the second reading failed"
+        );
+        assert_eq!(judged(&[None]), (PeerOwner::NotThisUser, 1));
+        // A row passed over once is looked for again, and judged by two
+        // readings of its own; a peer that is gone is given up.
+        assert_eq!(
+            judged(&[Some(&empty), Some(&live)]),
+            (PeerOwner::ThisUser, 3)
+        );
+        assert_eq!(judged(&[Some(&empty)]), (PeerOwner::NotThisUser, LOOKS));
+        // Looking again places nobody else: an orphan is judged as it reads.
+        assert_eq!(judged(&[Some(&orphan)]), (PeerOwner::NotThisUser, 2));
+    }
+
+    /// Only a table that is not there reads as empty.
+    #[test]
+    fn a_table_that_cannot_be_read_is_not_an_empty_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let v4 = dir.path().join("tcp");
+        std::fs::write(&v4, "header\n").expect("write");
+        assert_eq!(
+            tables(&v4, &dir.path().join("tcp6")),
+            Some(("header\n".to_string(), String::new())),
+            "no IPv6 on this machine"
+        );
+        // There, and unreadable (a directory stands in for any other error).
+        assert_eq!(tables(&v4, dir.path()), None);
+        assert_eq!(tables(&dir.path().join("none"), &v4), None);
     }
 
     /// What was seen on this kernel after the peer closed: `uid 0, inode
