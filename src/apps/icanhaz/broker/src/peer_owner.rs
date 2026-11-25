@@ -217,6 +217,9 @@ fn sockets_of(
         })
         .collect();
     found.sort();
+    // One socket is one row, but a table walked while it changes can show a
+    // row twice as well as not at all: the same inode is the same socket.
+    found.dedup();
     found
 }
 
@@ -395,6 +398,21 @@ mod tests {
             }]
         );
         assert_eq!(verdict(1001, &found, &found), PeerOwner::ThisUser);
+        assert_eq!(verdict(1000, &found, &found), PeerOwner::NotThisUser);
+    }
+
+    /// A table walked while sockets come and go can show a row twice: that
+    /// is still one socket, and this user's peer is not refused for it.
+    #[test]
+    fn a_row_read_twice_is_one_socket() {
+        let (peer, local) = (addr("127.0.0.1:40000"), addr("127.0.0.1:7777"));
+        let twice = table(&[(peer, local, "01", 1000, 12), (peer, local, "01", 1000, 12)]);
+        let found = sockets_of(Protocol::Tcp, peer, local, &twice, "");
+        assert_eq!(found.len(), 1);
+        assert_eq!(verdict(1000, &found, &found), PeerOwner::ThisUser);
+        // Two sockets are two, whatever else they share.
+        let two = table(&[(peer, local, "01", 1000, 12), (peer, local, "01", 1000, 13)]);
+        let found = sockets_of(Protocol::Tcp, peer, local, &two, "");
         assert_eq!(verdict(1000, &found, &found), PeerOwner::NotThisUser);
     }
 
