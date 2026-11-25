@@ -3687,6 +3687,13 @@ Store busy (`store-busy`), found while fixing:
   global setup ran `icanhaz capability publish` over `ws://`, which
   access round 3 made the operator's (fixed: over the publisher's
   socket). No gate runs that suite, so nothing noticed.
+- With the setup fixed, `components.browser.test.ts` fails on a daemon
+  built without item E as well ("lists the shipped passthrough":
+  `expected undefined to be defined`): a page is shown shared
+  components only, and the test still expects the shipped passthrough
+  and the old refusal text ("local hosts"). `watch.browser.test.ts`
+  passes and leaves an unhandled "transport closed" rejection from its
+  own `close()`.
 - The same setup runs `cargo build --bin icanhazd --bin icanhaz` from
   the repository root, which on this machine resolves one crate's
   features and rebuilds cel-cpp. Run here with a `cargo` shim that
