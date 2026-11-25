@@ -343,6 +343,13 @@ cargo test -p icanhaz-host -p icanhaz-broker -p icanhaz-client   # each capabili
 cd src/apps/icanhaz/web && pnpm test:browser      # browser: starts its own daemon on free ports
 ```
 
+The gate's tests of another account on the loopback ports act as that
+account, which needs root. Run as anyone else they are skipped, the last
+line says how many (`ROOT_TESTS: 0 ran as another account, 7 skipped for
+want of root`), and **the gate fails**, so that a green run is never one
+that did not try them. `ICANHAZ_ALLOW_ROOT_SKIP=1` lets the skips through
+(CI sets it: its jobs are not root).
+
 The browser suite builds `icanhazd`, launches it with auto consent, a
 throwaway jail and the echo model, and exercises every capability end to end
 from a real page. Fixture components under `host/fixtures/` are committed;
@@ -394,6 +401,10 @@ What this does not cover, plainly:
 
 **Pages and remembered approvals.** A browser sets `Origin` and page
 script cannot change it; pages are approved by origin under Hosts. An
+origin on a loopback port (`http://localhost:5173`) is whoever listens on
+that port: its approvals are remembered, and ridden, only while every
+listener there is this user's (Linux); otherwise the page is asked each
+time. An
 approval a person chooses to remember is kept for a **key** the page
 holds for this daemon, never a secret string: the page signs this
 daemon's identity, its origin and the time, and the daemon takes that

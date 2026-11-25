@@ -205,6 +205,24 @@ repository root), not here.
   use). Plain `ws://` is not an authenticated channel: a process of this
   user's that holds the port while the daemon answers elsewhere can
   carry a page's session across and read its tokens.
+- **A page checks the daemon it talks to (host review 25, finding 2).**
+  `@joinezco/icanhaz-web` takes `identity()` from whatever answers on
+  the port: a squatter there while the tray is down is a new daemon to
+  it. The SDK's page route has a check that needs no new wire function
+  (`icanhaz-sdk/src/pin.ts`: the first identity is remembered, and the
+  daemon certifies the grant just given over a fresh nonce). It belongs
+  in the web client, where every page gets it, the SDK supplying only
+  where the pin is kept.
+- **The owner lookup by exact lookup (`sock_diag`).** Each lookup reads
+  every row of the socket table (a third of a second with 60,000
+  sockets); they are bounded to eight at once and off the accept loop.
+- **The root-only tests in CI.** They are skipped there
+  (`ICANHAZ_ALLOW_ROOT_SKIP=1`): `sudo`, or a user namespace with a
+  mapped range, would run them.
+- **A loopback origin's prompts.** Another account that holds an
+  approved `http://localhost:<port>` can still raise prompts under that
+  name (nothing is remembered for it). Refusing such a page outright
+  would also refuse a development server published from a container.
 - **WebTransport for Firefox on Linux.** The daemon places a UDP peer
   only by a socket connected to it; Firefox's QUIC socket is bound and
   not connected, so its pages are refused WebTransport and use the

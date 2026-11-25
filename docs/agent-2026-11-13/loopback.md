@@ -395,6 +395,94 @@ explained. A table walked while sockets come and go can show a row
 twice as well as not at all, and since fix 1 two rows read as two
 sockets, which is a refusal: the same inode is now counted once.
 
+**The host's review** (review 25, ten findings: "both fixes stop at the
+socket"). What each came to; ROUND25 says which tests failed first.
+
+1. *A loopback origin belongs to whoever holds its port.*
+   `http://localhost:5173` is not a name anyone owns: when the
+   development server stops, another account can bind the port and
+   serve its own script into the user's open tab, and that script is
+   the origin, with the page's key. The socket to the daemon is the
+   browser's, so `admit` cannot see it. The pairing's door can:
+   `Pairings::proved` now takes who holds the origin's port
+   (`peer_owner::port_holder`: every listener on it at a loopback or
+   wildcard address, read as the peer's owner is), asked at each
+   request, since the holder changes while a page's socket lives. For
+   an origin whose host is `localhost`, under `.localhost`, in
+   `127.0.0.0/8` or `[::1]`, a proof is taken only while **every
+   listener on that port is this user's**. With another account's
+   listener there, or none, no proof is taken and nothing is
+   remembered: the page is asked at the tray for each grant, and its
+   prompt does not offer "remember". Why the door and not `admit`: a
+   page whose server stopped is still the page that was loaded, and
+   should go on working by being asked; and a development server
+   published from a container is root's listener, which would
+   otherwise shut such pages out entirely. *What remains:* the prompt
+   still carries the origin's name whoever serves it, so another
+   account on the port can raise prompts under an approved name; a
+   script that other account served goes on running in the tab after
+   this user's server is back on the port, and its proofs count again
+   then; and where the kernel keeps no record (macOS, Windows) nothing
+   changes.
+2. *The page never authenticates the daemon.* True of
+   `@joinezco/icanhaz-web` as it stands: it takes `identity()` from
+   whatever answers and makes a key for it. My argument above against a
+   signed challenge ("whoever can relay a challenge…") does not hold on
+   Linux after (a): another account's socket to the real daemon is a
+   stranger's, so it cannot relay, and a check of the daemon's key
+   closes the squatter case there. Such a check exists without a new
+   function on the wire, in the SDK's page route (item D,
+   `icanhaz-sdk/src/pin.ts`: the page remembers the first identity it
+   met and has the daemon certify the grant it was just given with a
+   fresh nonce, checked against that key). **Not moved into the web
+   client in this round**: a page built on `icanhaz-web` alone has no
+   check. `next.md` has it by name.
+3. *Connections and the lookup's cost.* A connection must finish its
+   WebSocket handshake in ten seconds; a listener serves at most 1,024
+   at once; at most eight owner lookups run at a time (the rest wait in
+   their own tasks, not in the runtime's blocking pool); a stranger's
+   socket has eight streams, not 64, until it proves a key; a row the
+   table shows twice is one socket. Not done: the exact lookup through
+   `sock_diag` (each lookup still reads every row: 4 ms idle, a third
+   of a second with 60,000 sockets), and a cap per peer address (on
+   loopback every peer has the same one).
+4. *WebTransport refused after the session was accepted.* It decides on
+   the request now and answers a refusal with a 403, so the page's
+   `ready` rejects and `connect()` falls back to the WebSocket; the web
+   client also makes its first call before it hands a WebTransport
+   session out, and falls back if that fails. And only a socket that
+   could send as the peer counts on its port number (one at the peer's
+   own address, or at every address): another account binding the
+   number at another loopback address no longer has this user's page
+   refused.
+5. *The root-only tests.* The gate **fails** when one was skipped,
+   unless `ICANHAZ_ALLOW_ROOT_SKIP=1` (CI sets it and says why). Each
+   checks this user's side first, root or not; a stranger's refusal
+   must be the reset at the socket, and a page's the socket closed with
+   nothing served; the WebTransport test is recorded under its own
+   name. And a test that needs no root shows the accept asks and goes
+   by the answer (`the_accept_goes_by_the_owner_of_the_peers_socket`,
+   over a stand-in for the kernel's answer). Not done: running the root
+   tests in a user namespace in CI.
+6. *One origin filled the table of used proofs.* Each origin has a
+   share (64 of the 4,096).
+7. *The consent page.* A request must name the page by its own address
+   (`Host`), a decision must carry the page's own `Origin`, and the
+   head and body read are bounded. Not done: its owner check is the
+   same lookup but not literally `serve::admit` (that lives in the host
+   crate, above the broker's).
+8. *A proof dated ahead.* Taken from thirty seconds old to two seconds
+   ahead.
+9. *A stranger's `hello`* is answered alike for every name; `prove`
+   then fails for an unknown one as for a wrong key. The daemon's
+   identity is in the answer, as it is in `identity.pub`: no secret.
+10. *What the migration left.* The legacy file is removed whenever it
+    is a JSON object (an older shape too); the store row's delete is
+    tried three times and the daemon does not start over it. Not done:
+    a daemon with a data directory still does not touch the user's
+    legacy file (by design), and a page's old IndexedDB secret goes
+    when it next asks.
+
 **Not seen, not done.**
 
 - A browser over WebTransport was driven by hand only (Chromium 153
