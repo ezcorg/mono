@@ -3316,7 +3316,7 @@ Store busy (`store-busy`), found while fixing:
   name on the accent stays 3.4:1 in light and 2.9:1 in dark.
 - With the tabs in the panel the bar's title stands on the note's text
   column; beside a file shown as code there is no such column and the
-  title stands where the panel ends, so it steps sideways between a
-  note's tab and a code file's.
+  title stands where the panel ends, so it must step sideways between a
+  note's tab and a code file's (by the rule; not shot or measured).
 - Headless Chromium draws no scroll thumb (overlay scrollbars): the
   list's thumb on hover is in the styles and in no shot.
