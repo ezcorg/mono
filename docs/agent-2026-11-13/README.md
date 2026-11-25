@@ -973,7 +973,11 @@ systemd in `/work/mono`, 22:44Z on): `check-icanhaz-sdk.sh`; the
 editor's typecheck and the five suites the late fixes share (`host`,
 `host-lost`, `terminal-history`, `palette`, `borderless`); eznote's
 `tsc` and `test:all`; `check-release.sh --only eznote --no-bundle
---allow-dirty`. Their results are the last lines of this section.
+--allow-dirty`. **All pass**: the SDK's gate exit 0 (49 over fakes,
+24 against a real `icanhazd`, 31 Rust, 15 in the editor); typecheck
+clean; the five suites 113 passed; eznote `tsc` clean and 7 + 37
+passed (2 skipped); the release gate exit 0 at 22:51Z ("all built,
+every bundle there; the tree is clean").
 The three gates of the clean clone ran on `2faa003f`; between that and
 the final code are the fixes of the pass's own finds (the demo's page,
 the toolbar's and the workspace's keys, eznote's remembered root, a
