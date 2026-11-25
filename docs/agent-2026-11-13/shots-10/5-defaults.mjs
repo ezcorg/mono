@@ -60,8 +60,15 @@ async function open(theme, query, { width = 1400, height = 900 } = {}) {
   page.on('pageerror', (e) => console.error('page error:', e.message))
   await page.goto(`${base}${query}`, { waitUntil: 'domcontentloaded' })
   await page.waitForFunction(() => !!window.editor && document.querySelector('.ezco-mde-body') && window.editor.getText().length > 0, null, { timeout: 60000 })
-  await page.getByRole('radio', { name: theme === 'dark' ? 'Dark' : 'Light' }).first().click()
-  await page.waitForFunction((t) => document.documentElement.getAttribute('data-theme') === t, theme)
+  // The theme. On the tree the befores were taken from, the title bar's
+  // three-part switch is pressed. Since item 1 there is no switch: the
+  // theme is a setting whose default, auto, follows the system, which
+  // here is this context's colour scheme: nothing to press.
+  const toggle = page.getByRole('radio', { name: theme === 'dark' ? 'Dark' : 'Light' }).first()
+  if ((await page.locator('.theme-toggle').count()) > 0) {
+    await toggle.click()
+    await page.waitForFunction((t) => document.documentElement.getAttribute('data-theme') === t, theme)
+  }
   await page.evaluate(() => document.fonts.ready)
   await idle(page)
   return { context, page }
