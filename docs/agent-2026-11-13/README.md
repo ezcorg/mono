@@ -58,6 +58,19 @@ finding went, the host's review, then "Unfinished" and questions 34
 to 38. The pictures, before and after side by side:
 `/work/handoff/shots-10/index.html`.
 
+**Mission 11 (2026-11-25): the maintainer ran mission 10.** He ran the
+rebuilt eznote on his desktop (Ubuntu, Hyprland) and the demo, corrected
+none of questions 34 to 38 (the readings stand), and asked for four
+things: seven fixes to mission 10's chrome and menus (A), a borderless
+design behind a setting (B), a terminal whose history survives (C), and
+an `icanhaz-sdk` through which the editor uses icanhaz when it is there
+(D). Start at
+["Mission 11"](#mission-11-2026-11-25-the-maintainer-ran-mission-10):
+what changed, the commits, how to try each, the answers to his
+questions, every reading and decision, C's gaps and gotchas, what the
+fresh readers and critics found, then "Unfinished" and questions 39
+onwards. The pictures: `/work/handoff/shots-11/index.html`.
+
 ## State
 
 | stream | state | note |
@@ -68,6 +81,20 @@ to 38. The pictures, before and after side by side:
 | `annotate`: a labelling capability icanhaz provides | landed, daemon side and through witmproxy | [annotate.md](annotate.md) |
 | `youtube`: the plugin | landed: the plugin, its critique's fixes, the last host review's (m73), the live run in Chromium on the real site with the real model, in the default mode | [youtube.md](youtube.md) |
 | `provided`: capabilities an application registers | landed: the daemon and client side (reviewed), witmproxy's two interfaces, the second client, the critique's fixes, the last host review's (m73) | [provided.md](provided.md) |
+
+## Mission 11 (2026-11-25): the maintainer ran mission 10
+
+He ran the rebuilt eznote on his desktop (Ubuntu, Hyprland) and the
+demo. Questions 34 to 38 were not corrected: those readings stand. What
+he asked for is below, mostly in his own words, in four items. Builders
+are Claude Fable 5.2, one a worktree, each from a brief the lead wrote
+(`/work/wt/briefs/m11-{a,b,c,d}.md`; D's was corrected by the maintainer
+through the operator within minutes of the start, message m123, kept
+whole in `m11-d-m123.md`). Each visual item is seen first as a picture:
+**`/work/handoff/shots-11/index.html`**. Rows are added as items land.
+
+| # | what | commit | how to try it | state |
+|---|---|---|---|---|
 
 ## Mission 10 (2026-11-24): the maintainer looked at the editor
 
