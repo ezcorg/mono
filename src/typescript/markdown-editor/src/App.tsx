@@ -747,7 +747,16 @@ function App() {
             restoring = progress;
             sayProgress(progress);
           });
-          return platformHost({ label: 'This browser', detail: 'Notes in this browser’s storage', fs: made.vault.fs });
+          return platformHost({
+            label: 'This browser',
+            detail: 'Notes in this browser’s storage',
+            fs: made.vault.fs,
+            // This browser's terminals: the demo's stand-in shell
+            // (demo/shell.ts: a few built-in commands, in the page), so a
+            // terminal's history can be tried here. The host's, like its
+            // files: on a daemon the terminals are the daemon's or none.
+            terminal: NO_SHELL ? undefined : standInShell(made.vault.fs),
+          });
         },
         daemon: pageLink({ ws }),
         // A guest's page (a share link opened) is this browser's: its
@@ -902,11 +911,6 @@ function App() {
         history: { versions: vault.versions, ...(TIMING === 'fast' ? { gap: 0 } : {}) },
         // Unnamed fences get a stand-in file in the demo's own vault.
         codeblock: { standIns: true },
-        // Terminal blocks open the demo's stand-in shell (demo/shell.ts: a
-        // few built-in commands, in the page), so a terminal's history can
-        // be tried here; `?noshell` leaves them with no shell, as an
-        // editor no host is linked to.
-        ...(NO_SHELL ? {} : { terminal: standInShell(vault.fs) }),
         // Threads in the note, and in other notes of the vault, in the margin.
         comments: { author: SHARING?.join ? 'guest' : 'theo', index: vault.comments, reactions: vault.reactions },
         // The reader's settings, as files in the demo's vault (`.settings/theo/`),
