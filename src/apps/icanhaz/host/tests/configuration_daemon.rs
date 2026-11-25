@@ -1626,7 +1626,11 @@ async fn webtransport_serves_this_users_socket_and_not_another_accounts() {
 
     // This user's sockets: served, with an origin and without.
     assert_eq!(ask(port, hash.clone(), Some(ORIGIN)).await, Ok(0), "a page");
-    assert_eq!(ask(port, hash.clone(), None).await, Ok(0), "a local program");
+    assert_eq!(
+        ask(port, hash.clone(), None).await,
+        Ok(0),
+        "a local program"
+    );
 
     // Another account's.
     let theirs = hash.clone();

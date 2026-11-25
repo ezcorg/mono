@@ -3809,10 +3809,13 @@ impl Pairings {
             want: want.to_json(),
             scope: scope.clone(),
         };
-        let pairing = self.by_key.entry(key.to_string()).or_insert_with(|| Pairing {
-            origin: origin.to_string(),
-            approved: Vec::new(),
-        });
+        let pairing = self
+            .by_key
+            .entry(key.to_string())
+            .or_insert_with(|| Pairing {
+                origin: origin.to_string(),
+                approved: Vec::new(),
+            });
         if pairing.origin != origin {
             return false;
         }
@@ -5387,7 +5390,12 @@ mod tests {
         // Approve once to pair the page's key for `terminal`; a marker comes back.
         let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
         let paired = approver
-            .request(origin.clone(), terminal_want(), "first".to_string(), page.proof())
+            .request(
+                origin.clone(),
+                terminal_want(),
+                "first".to_string(),
+                page.proof(),
+            )
             .await
             .unwrap()
             .expect("granted")
@@ -5496,7 +5504,12 @@ mod tests {
 
         // Paired for `process(sh)`.
         let paired = approver
-            .request(origin.clone(), process_want("sh"), "lsp".to_string(), page.proof())
+            .request(
+                origin.clone(),
+                process_want("sh"),
+                "lsp".to_string(),
+                page.proof(),
+            )
             .await
             .unwrap()
             .expect("granted")
@@ -6066,10 +6079,12 @@ mod tests {
             .unwrap()
             .remember(&secret, origin, &fs, &unrestricted));
         // Another approval on the same pairing survives the revocation below.
-        assert!(pairings
-            .lock()
-            .unwrap()
-            .remember(&secret, origin, &terminal_want(), &unrestricted));
+        assert!(pairings.lock().unwrap().remember(
+            &secret,
+            origin,
+            &terminal_want(),
+            &unrestricted
+        ));
 
         let principal = Principal {
             kind: PrincipalKind::WebOrigin,

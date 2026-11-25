@@ -272,7 +272,12 @@ mod tests {
 
     #[test]
     fn an_address_reads_as_the_kernel_prints_it() {
-        for text in ["127.0.0.1:7777", "10.1.2.3:443", "[::1]:7777", "[fe80::1]:9"] {
+        for text in [
+            "127.0.0.1:7777",
+            "10.1.2.3:443",
+            "[::1]:7777",
+            "[fe80::1]:9",
+        ] {
             let a = addr(text);
             assert_eq!(address(&spelled(a), a.is_ipv6()), Some(a), "{text}");
         }
@@ -386,8 +391,8 @@ mod tests {
     #[test]
     fn a_socket_this_process_made_is_this_users() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-        let client = std::net::TcpStream::connect(listener.local_addr().expect("addr"))
-            .expect("connect");
+        let client =
+            std::net::TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
         let (accepted, peer) = listener.accept().expect("accept");
         let local = accepted.local_addr().expect("local");
         assert_eq!(

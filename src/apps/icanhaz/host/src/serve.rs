@@ -1920,7 +1920,11 @@ mod admit_tests {
         let app = if origin { None } else { call.session.clone() };
         let cx = ReqCtx {
             conn: Some(1),
-            ..caller_context(locality, origin.then(|| "https://notes.example".into()), app)
+            ..caller_context(
+                locality,
+                origin.then(|| "https://notes.example".into()),
+                app,
+            )
         };
         let handshake = call.instance.starts_with("icanhaz:nocap/applications@")
             && matches!(call.func.as_str(), "hello" | "prove");

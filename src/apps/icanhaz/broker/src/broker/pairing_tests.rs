@@ -202,7 +202,10 @@ async fn a_proof_counts_once_here_from_its_origin_while_fresh() {
     assert_eq!(first.pairing.as_deref(), Some(PAIRED));
 
     // The page again, nobody at the tray: its proof stands in for consent.
-    assert!(ask(NOTES, notes.proof()).await, "a fresh proof of the paired key");
+    assert!(
+        ask(NOTES, notes.proof()).await,
+        "a fresh proof of the paired key"
+    );
     // Not quite now, but within the window, either way.
     let now = std::time::SystemTime::now();
     assert!(ask(NOTES, Some(notes.proof_at(now - Duration::from_secs(20)))).await);
@@ -214,23 +217,38 @@ async fn a_proof_counts_once_here_from_its_origin_while_fresh() {
     assert!(!ask(NOTES, heard.clone()).await, "a proof was taken twice");
     // Nothing presented, the marker a reply carried, a bearer string, noise.
     assert!(!ask(NOTES, None).await);
-    assert!(!ask(NOTES, Some(PAIRED.to_string())).await, "the marker paired");
+    assert!(
+        !ask(NOTES, Some(PAIRED.to_string())).await,
+        "the marker paired"
+    );
     assert!(!ask(NOTES, Some(notes.key())).await, "a public key paired");
     assert!(!ask(NOTES, Some("8e1ef7b1-b4d9-480f-9e48-5705d6e55da9".into())).await);
     assert!(!ask(NOTES, Some("v1....".into())).await);
     // Too old, and from too far ahead.
     for off in [Duration::from_secs(40), Duration::from_secs(3600)] {
-        assert!(!ask(NOTES, Some(notes.proof_at(now - off))).await, "{off:?} old");
-        assert!(!ask(NOTES, Some(notes.proof_at(now + off))).await, "{off:?} ahead");
+        assert!(
+            !ask(NOTES, Some(notes.proof_at(now - off))).await,
+            "{off:?} old"
+        );
+        assert!(
+            !ask(NOTES, Some(notes.proof_at(now + off))).await,
+            "{off:?} ahead"
+        );
     }
     // From another origin's socket: the proof names the page's origin.
-    assert!(!ask(EVIL, notes.proof()).await, "another origin used the proof");
+    assert!(
+        !ask(EVIL, notes.proof()).await,
+        "another origin used the proof"
+    );
     // The same key signing for the other origin: remembered for NOTES only.
     let moved = Page {
         origin: EVIL.to_string(),
         ..notes.clone()
     };
-    assert!(!ask(EVIL, moved.proof()).await, "a key paired at one origin");
+    assert!(
+        !ask(EVIL, moved.proof()).await,
+        "a key paired at one origin"
+    );
     // Another key at the page's origin: nothing was remembered for it.
     assert!(!ask(NOTES, Page::new(&store, NOTES).proof()).await);
     // Made for another daemon (what a squatter with its own identity is
@@ -239,7 +257,10 @@ async fn a_proof_counts_once_here_from_its_origin_while_fresh() {
         daemon: GrantStore::shared().lock().expect("store").identity(),
         ..notes.clone()
     };
-    assert!(!ask(NOTES, elsewhere.proof()).await, "a proof for another daemon");
+    assert!(
+        !ask(NOTES, elsewhere.proof()).await,
+        "a proof for another daemon"
+    );
     // A good proof with its time moved: the signature covers the time.
     let good = notes.proof().expect("a proof");
     let mut fields: Vec<&str> = good.split('.').collect();
@@ -248,7 +269,12 @@ async fn a_proof_counts_once_here_from_its_origin_while_fresh() {
     assert!(!ask(NOTES, Some(fields.join("."))).await, "a proof altered");
     // Another capability: the key holds an approval for the terminal only.
     let other = unattended
-        .request(page(NOTES), jailed(true), "other".to_string(), notes.proof())
+        .request(
+            page(NOTES),
+            jailed(true),
+            "other".to_string(),
+            notes.proof(),
+        )
         .await
         .expect("wrpc ok");
     assert!(other.is_err(), "a pairing covers what was approved");
@@ -518,11 +544,8 @@ fn agrees(steps: Vec<Step>) -> bool {
                 world.used.insert(text.clone());
                 how.key
             });
-        let rides = good.is_some_and(|key| {
-            world
-                .remembered
-                .contains(&(key, step.origin, step.jailed))
-        });
+        let rides =
+            good.is_some_and(|key| world.remembered.contains(&(key, step.origin, step.jailed)));
         let granted = rides || step.yes;
         // Remembered at a yes, for a proved key that is not another
         // origin's already.
