@@ -199,7 +199,8 @@ describe('The settings page, as a tab', () => {
         expect(page.querySelector('[role="tablist"]')!.getAttribute('aria-orientation')).toBe('vertical')
         expect(tabsOf(page).filter((tab) => tab.tabIndex === 0).length).toBe(1)
         // At rest: the chosen section's row is filled (the menus' whole
-        // hover fill), its label at 600, its icon in the accent; no ring.
+        // hover fill), its label at the others' weight (mission 11, A5:
+        // nothing chosen is bold), its icon in the accent; no ring.
         const first = tabsOf(page)[0]
         expect(document.activeElement).toBe(page)
         expect(ringOn(first)).toBe(false)
@@ -208,7 +209,7 @@ describe('The settings page, as a tab', () => {
         page.appendChild(probe)
         expect(getComputedStyle(first).backgroundColor).toBe(getComputedStyle(probe).backgroundColor)
         probe.remove()
-        expect(getComputedStyle(first).fontWeight).toBe('600')
+        expect(getComputedStyle(first).fontWeight).toBe('400')
         expect(getComputedStyle(tabsOf(page)[1]).fontWeight).toBe('400')
         // Pressed with the pointer: chosen, still no ring.
         await userEvent.click(tabsOf(page)[2])
@@ -785,8 +786,8 @@ describe('The settings page’s layout', () => {
         expect(box(sidebar).right - 2).toBeCloseTo(firstCard.right, 0)
         expect(box(tabsOf(page)[0].querySelector('.ezco-mde-settings-tab-icon')!).width).toBe(16)
         expect(page.querySelector<HTMLElement>('.ezco-mde-settings-title')!.getClientRects().length).toBe(0)
-        // Choosing another section moves no pill: each keeps the room its
-        // bold label takes.
+        // Choosing another section moves no pill: the chosen one's label
+        // is the weight of the others.
         const lefts = () => tabsOf(page).map((tab) => Math.round(box(tab).left * 10) / 10 + sidebar.scrollLeft)
         const asChosen = lefts()
         await userEvent.click(tabsOf(page)[2])

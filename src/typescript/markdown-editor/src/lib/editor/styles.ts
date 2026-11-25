@@ -2855,11 +2855,12 @@ export const styleModule: StyleModule = new StyleModule({
         background: 'color-mix(in srgb, var(--ezco-mde-context-menu-item-bg-hover) 55%, transparent)',
     },
     // The chosen section says so without the keyboard: the menus' whole
-    // hover fill and its label at 600. (The ring under it is the
-    // keyboard's alone; the colour is the tiles', every row's.)
+    // hover fill. Never a heavier label (mission 11, A5: nothing chosen
+    // is bold; it was 600, and the pills' labels each kept the room of
+    // their bold form so the row would not shift). (The ring under it is
+    // the keyboard's alone; the colour is the tiles', every row's.)
     '.ezco-mde-settings-tab[aria-selected="true"]': {
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
-        'font-weight': 600,
     },
     '.ezco-mde-settings-tab:focus-visible': {
         outline: '2px solid var(--ezco-mde-accent)',
@@ -6825,11 +6826,12 @@ export const styleModule: StyleModule = new StyleModule({
         'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-accent)',
     },
     // The shown tab: the panel's one strong mark, the accent's solid fill
-    // with its name in the accent's own foreground, a weight up.
+    // with its name in the accent's own foreground. At the others' weight
+    // (mission 11, A5: "Nothing else in the application has bold text
+    // when selected"; mission 10's fix round had it at 600).
     '.ezco-mde-side-tabs-row[aria-selected="true"]': {
         color: 'var(--ezco-mde-accent-fg)',
         background: 'var(--ezco-mde-accent)',
-        'font-weight': 600,
     },
     '.ezco-mde-side-tabs-row[aria-selected="true"]:focus-visible': {
         'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-accent), inset 0 0 0 3px var(--ezco-mde-accent-fg)',

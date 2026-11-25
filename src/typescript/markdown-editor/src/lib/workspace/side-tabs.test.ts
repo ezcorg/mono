@@ -1011,7 +1011,8 @@ describe('Tabs in the side panel: the fix round', () => {
                 const shown = rows(pane)[2]
                 expect(getComputedStyle(shown).backgroundColor).toBe(accent)
                 expect(getComputedStyle(shown).color).toBe(token(pane.element, 'var(--ezco-mde-accent-fg)'))
-                expect(getComputedStyle(shown).fontWeight).toBe('600')
+                // (At the others' weight: mission 11, A5.)
+                expect(getComputedStyle(shown).fontWeight).toBe(getComputedStyle(rows(pane).find((row) => row !== shown)!).fontWeight)
                 // The outline's current heading under it: a faint tint and
                 // a bar at its start, its words in the ink; not the fill.
                 await waitFor(() => !!current() && current()!.getAnimations().length === 0 && rgba(getComputedStyle(current()!).backgroundColor)[3] < 0.2, 3000)

@@ -570,7 +570,6 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         tab.setAttribute('aria-controls', pane.id)
         const icon = el('span', 'ezco-mde-settings-tab-icon')
         icon.innerHTML = section.icon
-        // (A box of its own: `reserve` below keeps its bold width.)
         tab.append(icon, el('span', 'ezco-mde-settings-tab-label', section.title))
         tab.addEventListener('click', () => show(section.id))
         sidebar.appendChild(tab)
@@ -610,23 +609,8 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
     sidebar.addEventListener('scroll', more, { passive: true })
     // The page's width changes (a pane resized, a side panel shown): the
     // pills may fit now, or no longer.
-    // ---- Each label keeps the room its bold form takes, so choosing a
-    // section moves no other in the row of pills. Measured (the chosen
-    // label is 600): not by a hidden bold copy in the label, which a
-    // reader of the page's names would be given twice.
-    const reserve = () => {
-        for (const tab of tabs) {
-            const label = tab.lastElementChild as HTMLElement
-            label.style.minWidth = ''
-            label.style.fontWeight = '600'
-            const bold = label.getBoundingClientRect().width
-            label.style.fontWeight = ''
-            if (bold > 0) label.style.minWidth = `${Math.ceil(bold * 10) / 10}px`
-        }
-    }
     const resizes = typeof ResizeObserver === 'function'
         ? new ResizeObserver(() => {
-              reserve()
               more()
               level()
           })
@@ -985,7 +969,6 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         column.replaceChildren(head, ...body)
         sync()
         level()
-        reserve()
         // The shown section's pill in view (the narrow layout scrolls them).
         const shown = tabs.find((tab) => tab.dataset.section === section.id)
         if (shown) reveal(shown)

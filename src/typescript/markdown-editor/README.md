@@ -978,7 +978,9 @@ workspace.
   in an ellipsis, the whole path in the row's tooltip; an empty tab reads
   "Untitled". "New tab" is the last row, pinned under the list.
 - **One strong mark.** The shown tab is the accent's solid fill, its
-  name in the accent's foreground, a weight up. Under the list the
+  name in the accent's foreground, at the others' weight (nothing chosen,
+  shown or current is bold anywhere in the chrome: its fill or colour
+  says so; `selected-weight.test.ts` holds the table). Under the list the
   outline's current heading is the quiet one: a faint tint of the accent
   with a 2px bar at its start, its words in the ink (with the tabs in
   the bar it keeps its solid fill). The file tree's open file is not

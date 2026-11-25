@@ -165,6 +165,12 @@ demo. So, for any change that shows:
   (`.ezco-mde-pane.is-side-tabs`) and the wish one for the workspace.
   `tabsPlacement(editor)` is what a control says, `setTabsPlacement` what
   it runs (`ui/tabs-placement.ts`; `null`/false outside a workspace).
+- A selected thing is never bold (m11 A5): what is shown, chosen,
+  current, active or checked says so by its fill or colour, never by a
+  heavier face (the side list's shown tab and the settings page's chosen
+  section were 600). A new state of that kind gets a row in the table of
+  `src/lib/editor/selected-weight.test.ts`, which also sweeps the style
+  sheet for a weight under a selector that names a state.
 - No panel draws a heading (m8 C4: "Remove the title elements from every
   panel"): the outline, the file tree, the backlinks, the history and the
   comments are named by `aria-label` only, and a panel's controls are its
