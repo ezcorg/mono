@@ -41,7 +41,7 @@ import { styleModule } from '../styles'
 import { keyFor, keyLabel, type KeyPath } from '../keys'
 import { settingsOf, type SettingsStorage } from '../settings'
 import { railFor, sidePanelShown } from '../extensions/rail'
-import { hostLine, hostOf, hostWord } from '../host'
+import { HOST_STATE_EVENT, hostLine, hostOf, hostWord } from '../host'
 import { openToolbarField } from '../extensions/toolbar'
 import type { Workspace } from '../../workspace/workspace'
 import { ContextMenu, type ContextMenuEntry } from './context-menu'
@@ -101,6 +101,18 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
     button.setAttribute('aria-label', 'Menu')
     button.title = 'Menu'
     button.innerHTML = MENU_ICONS.chevronDown
+
+    // A host that is not ready is marked on the button itself: its line is
+    // in the menu, and a menu is opened only by someone who suspects
+    // something. Fed by the host's own state (host.ts tells when it changes).
+    const markHost = () => {
+        const status = hostOf(editor())?.state?.().status ?? 'ready'
+        button.classList.toggle('is-host-trouble', status !== 'ready')
+        const name = status === 'ready' ? 'Menu' : `Menu (the host ${status === 'away' ? 'is not answering' : 'refused'})`
+        button.setAttribute('aria-label', name)
+        button.title = name
+    }
+    if (typeof document !== 'undefined') document.addEventListener(HOST_STATE_EVENT, markHost)
 
     let popup: Popover | null = null
     let menu: ContextMenu | null = null
@@ -341,6 +353,7 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
         open: () => open(true),
         close: () => close('leave'),
         destroy() {
+            document.removeEventListener(HOST_STATE_EVENT, markHost)
             unregister()
             popup?.destroy()
             popup = null

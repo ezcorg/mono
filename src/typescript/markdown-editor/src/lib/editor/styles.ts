@@ -3010,6 +3010,21 @@ export const styleModule: StyleModule = new StyleModule({
         outline: 'none',
         transition: 'background-color 120ms ease, color 120ms ease',
     },
+    // The host is not ready (host.ts): a dot at the button's corner, in
+    // the danger colour, there without the menu being opened.
+    '.ezco-mde-app-menu-button.is-host-trouble': {
+        position: 'relative',
+    },
+    '.ezco-mde-app-menu-button.is-host-trouble::after': {
+        content: '""',
+        position: 'absolute',
+        top: '2px',
+        'inset-inline-end': '2px',
+        width: '7px',
+        height: '7px',
+        'border-radius': '50%',
+        background: 'var(--ezco-mde-danger)',
+    },
     '.ezco-mde-app-menu-button > svg': {
         display: 'block',
     },

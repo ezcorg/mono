@@ -11,6 +11,7 @@ import { memoryVfs } from '@joinezco/storage'
 import { createEditor, type MarkdownEditor } from './index'
 import { createWorkspace, type Workspace } from '../workspace'
 import { persistenceOf } from './extensions/filesystem'
+import { createAppMenu } from './ui/app-menu'
 import type { EditorHost, HostState } from './host'
 
 /** A host whose files take saves until it goes (`go`), as a daemon's do:
@@ -107,6 +108,28 @@ describe('A save the host did not take', () => {
             expect(persistenceOf(editor)!.unsaved()).toBe(true)
         })
     }
+
+    it('marks the menu’s button while the host is not ready, with nothing pressed', async () => {
+        const { host, go } = hostThatGoes()
+        editor = createEditor({ element: mount(), host, fs: { filepath: '/note.md', autoSave: true } })
+        const menu = createAppMenu({ editor: () => editor })
+        document.body.appendChild(menu.element)
+        try {
+            await expect.poll(() => editor!.getText()).toContain('First line.')
+            expect(menu.element.classList.contains('is-host-trouble')).toBe(false)
+            // The host goes: the button says so by itself (a mark, and
+            // its name for a screen reader), before any menu is opened.
+            go({ status: 'away', detail: 'icanhaz is not answering (the daemon stopped)' })
+            await expect.poll(() => menu.element.classList.contains('is-host-trouble')).toBe(true)
+            expect(menu.element.getAttribute('aria-label')).toBe('Menu (the host is not answering)')
+            expect(getComputedStyle(menu.element, '::after').content).not.toBe('none')
+            go({ status: 'ready' })
+            await expect.poll(() => menu.element.classList.contains('is-host-trouble')).toBe(false)
+            expect(menu.element.getAttribute('aria-label')).toBe('Menu')
+        } finally {
+            menu.destroy()
+        }
+    })
 
     it('shows the tab unsaved, and a tab with such words is not closed without a question', async () => {
         const { host, go } = hostThatGoes()

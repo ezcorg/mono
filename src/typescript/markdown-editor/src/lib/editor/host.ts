@@ -147,6 +147,10 @@ export function lostWords(editor: Editor | null | undefined): boolean {
 /** The note's text, as it would have been saved. */
 const textOf = (editor: Editor): string => (editor.storage as unknown as { markdown?: { getMarkdown(): string } }).markdown?.getMarkdown() ?? editor.getText()
 
+/** Sent on the document when an editor's host changes its status: for
+ *  chrome outside the editor that shows it unasked. */
+export const HOST_STATE_EVENT = 'ezco-mde-host-state'
+
 interface HostNotice {
     /** A save of the note failed with `error`. */
     saveFailed(error: unknown): void
@@ -271,9 +275,16 @@ export const HostExtension = Extension.create<{ host: EditorHost | null }, { hos
             b.addEventListener('click', press)
             return b
         }
+        let said: string | null = null
         const draw = () => {
             if (editor.isDestroyed) return
             const state = host.state?.() ?? { status: 'ready' as const }
+            // Told to whatever else shows the host without being asked
+            // (the app menu's button): when its status changes.
+            if (said !== state.status) {
+                said = state.status
+                document.dispatchEvent(new CustomEvent(HOST_STATE_EVENT))
+            }
             const unsaved = !!persisted(editor)?.unsaved?.()
             if (!unsaved) failure = null
             const gone = state.status !== 'ready'
