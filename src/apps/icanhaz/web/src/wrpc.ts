@@ -588,14 +588,31 @@ function b64url(bytes: Uint8Array): string {
     return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** This page's key for the daemon `identity`: the stored one, or a new one. */
+/**
+ * This page's key for the daemon `identity`: the stored one, or a new one.
+ *
+ * Made once. Two first requests at once (two sockets as a page loads, two tabs)
+ * each find nothing stored and each make a key; whichever is written first is
+ * the origin's key and the other is dropped, decided inside one read-write
+ * transaction (which the browser runs one at a time per store, across tabs).
+ * Otherwise the second write would win, and an approval remembered for the
+ * first key would be for a key nobody holds.
+ */
 async function pairingKey(db: IDBDatabase, identity: string): Promise<CryptoKeyPair> {
-    const stored = await idbGet<CryptoKeyPair>(db, `key:${identity}`);
+    const slot = `key:${identity}`;
+    const stored = await idbGet<CryptoKeyPair>(db, slot);
     if (stored) return stored;
     // Not extractable: script can sign with it and cannot read it out.
     const made = (await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"])) as CryptoKeyPair;
-    await idbWrite(db, (store) => store.put(made, `key:${identity}`));
-    return made;
+    let kept = made;
+    await idbWrite(db, (store) => {
+        const there = store.get(slot);
+        there.onsuccess = () => {
+            if (there.result) kept = there.result as CryptoKeyPair;
+            else store.put(made, slot);
+        };
+    });
+    return kept;
 }
 
 /**
@@ -608,6 +625,11 @@ async function pairingKey(db: IDBDatabase, identity: string): Promise<CryptoKeyP
  *     v1.<public key>.<ms since the epoch>.<nonce>.<signature>
  */
 export async function pairingProof(t: Transport): Promise<string | undefined> {
+    // Only a page's own socket carries an `Origin`, and the daemon reads a
+    // proof nowhere else: a transport that carries wRPC for a native side (a
+    // relay to the daemon's Unix socket) is spared the `identity()` call and
+    // the stored key.
+    if (!(t instanceof WebSocketTransport || t instanceof WebTransportTransport)) return undefined;
     if (typeof indexedDB === "undefined" || typeof crypto === "undefined" || !crypto.subtle) return undefined;
     const origin = (globalThis as { location?: { origin?: string } }).location?.origin;
     if (!origin) return undefined;

@@ -77,6 +77,39 @@ describe("icanhaz browser consumer", () => {
         t2.close();
     });
 
+    it("two first requests at once present one key", async () => {
+        // A page that opens two sockets as it loads asks twice before any key
+        // is stored. Each made its own and the second overwrote the first, so
+        // an approval remembered for the first was for a key nobody held.
+        await clearPairing();
+        const [t1, t2] = await Promise.all([connect({ ws: WS }), connect({ ws: WS })]);
+        const proofs = await Promise.all([pairingProof(t1), pairingProof(t2), pairingProof(t1)]);
+        const keys = proofs.map((p) => p?.split(".")[1]);
+        expect(keys[0]).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(new Set(keys).size, keys.join(" ")).toBe(1);
+        expect(await getPairing()).toBe(keys[0]);
+        t1.close();
+        t2.close();
+    });
+
+    it("a transport that is not a page's socket is given no proof", async () => {
+        // Something that carries wRPC for a native side (no `Origin` on it): the
+        // daemon reads no proof there, so none is made and no key is stored.
+        await clearPairing();
+        const t = await connect({ ws: WS });
+        const calls: string[] = [];
+        const carried: typeof t = {
+            kind: t.kind,
+            exchange: (frame: Uint8Array) => { calls.push("exchange"); return t.exchange(frame); },
+            openDuplex: () => t.openDuplex(),
+            close: () => t.close(),
+        };
+        expect(await pairingProof(carried)).toBeUndefined();
+        expect(calls, "no identity() call was made").toEqual([]);
+        expect(await getPairing()).toBeUndefined();
+        t.close();
+    });
+
     it("GENERATED broker bindings round-trip against the daemon", async () => {
         const t = await connect({ ws: WS });
         // Generated encode: capability-kind variant + nested terminal-request + option.
