@@ -35,6 +35,20 @@ if [ -n "$named" ]; then
   echo "$named" >&2
   exit 1
 fi
+# The editor is named under icanhaz only where it was before this check:
+# the web client is the editor's browser client and still holds the
+# adapters typed by it (moving them into the SDK is the clean end, not
+# done). No other file may come to name it.
+editor_known='^src/apps/icanhaz/(capabilities/annotate/eval/collect\.js|web/(package\.json|terminal-demo\.html|vite\.config\.ts|vitest\.config\.ts|src/(editor-demo|mac-demo|rust-demo|inference|terminal|terminal-host|vfs)\.ts|src/[a-z-]+\.browser\.test\.ts))$'
+editor_new=$(grep -rIlE --include='*.rs' --include='*.ts' --include='*.tsx' --include='*.js' --include='*.mjs' \
+  --include='*.wit' --include='*.html' --include='*.json' --include='Cargo.toml' \
+  --exclude-dir=node_modules --exclude-dir=target --exclude-dir=dist \
+  'markdown-editor' src/apps/icanhaz | grep -vE "$editor_known" || true)
+if [ -n "$editor_new" ]; then
+  echo "check-icanhaz-sdk: a file under icanhaz newly names the editor:" >&2
+  echo "$editor_new" >&2
+  exit 1
+fi
 # No manifest under icanhaz depends on anything outside it but the shared
 # libraries: never on an application's crate or package.
 if grep -rInE --include='Cargo.toml' --include='package.json' --exclude-dir=node_modules --exclude-dir=target \
