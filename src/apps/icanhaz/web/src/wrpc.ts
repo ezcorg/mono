@@ -272,6 +272,11 @@ interface MuxStream {
     onError(e: Error): void; // the socket failed/closed
 }
 
+/** How long a WebSocket may take to open before its calls fail as
+ *  unreachable. Loopback and a tailnet answer in milliseconds; a person is
+ *  never waited for here (consent is asked on an open socket). */
+export const OPEN_DEADLINE_MS = 5000;
+
 export class WebSocketTransport implements Transport {
     readonly kind = "websocket";
     private readonly url: string;
@@ -290,22 +295,51 @@ export class WebSocketTransport implements Transport {
         if (this.sock && this.sock.readyState === WebSocket.OPEN) return Promise.resolve(this.sock);
         if (this.shut) return Promise.reject(new Unreachable("transport closed"));
         if (this.opening) return this.opening;
-        this.opening = new Promise<WebSocket>((resolve, reject) => {
+        // Each attempt settles itself, once, and touches the transport's
+        // state only while it is still the attempt in hand. A failed
+        // attempt's `close` arrives after its `error`, in a task of its
+        // own: by then a later call may have started the next attempt,
+        // and clearing *that* one's place left it never rejected (every
+        // call after a daemon died under one hung for ever in a browser).
+        const opening = new Promise<WebSocket>((resolve, reject) => {
             const ws = new WebSocket(this.url);
             ws.binaryType = "arraybuffer";
-            ws.addEventListener("open", () => { this.sock = ws; this.opening = null; resolve(ws); }, { once: true });
-            ws.addEventListener("error", () => {
-                if (this.opening) { this.opening = null; reject(new Unreachable("WebSocket error")); }
-                this.failAll(new Unreachable("WebSocket error"));
-            });
-            ws.addEventListener("close", () => {
-                if (this.sock === ws) this.sock = null;
-                this.opening = null;
-                this.failAll(new Unreachable("WebSocket closed"));
-            });
+            let pending = true;
+            const settle = (): boolean => {
+                if (!pending) return false;
+                pending = false;
+                clearTimeout(unanswered);
+                if (this.opening === opening) this.opening = null;
+                return true;
+            };
+            // The upgrade is bounded: a port can accept and never answer
+            // (a listener nobody serves), and without a bound every call
+            // would wait on it, neither failing nor done.
+            const unanswered = setTimeout(() => {
+                if (!settle()) return;
+                reject(new Unreachable(`nothing answered the WebSocket upgrade in ${OPEN_DEADLINE_MS / 1000} s`));
+                try { ws.close(); } catch { /* never opened */ }
+            }, OPEN_DEADLINE_MS);
+            // The socket that carried calls is gone: they fail. (Not for
+            // an attempt that never opened: it carried none, and the
+            // calls in the table are then another socket's.)
+            const gone = (why: string) => {
+                if (settle()) reject(new Unreachable(why));
+                if (this.sock !== ws) return;
+                this.sock = null;
+                this.failAll(new Unreachable(why));
+            };
+            ws.addEventListener("open", () => {
+                if (!settle()) return;
+                this.sock = ws;
+                resolve(ws);
+            }, { once: true });
+            ws.addEventListener("error", () => gone("WebSocket error"));
+            ws.addEventListener("close", () => gone("WebSocket closed"));
             ws.addEventListener("message", (e) => this.dispatch(e.data));
         });
-        return this.opening;
+        this.opening = opening;
+        return opening;
     }
 
     private failAll(err: Error): void {
