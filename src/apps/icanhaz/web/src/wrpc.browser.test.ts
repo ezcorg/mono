@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect } from "vitest";
-import { connect, requestTerminalGrant, requestFilesystemGrant, brokerGranted, getPairing, clearPairing } from "./wrpc";
+import { connect, requestTerminalGrant, requestFilesystemGrant, brokerGranted, getPairing, clearPairing, pairingProof } from "./wrpc";
 import { openTerminal } from "./terminal";
 import * as gen from "./generated/broker";
 import * as term from "./generated/terminal";
@@ -45,21 +45,36 @@ describe("icanhaz browser consumer", () => {
         expect(out).toContain("browser-wrpc-works");
     }, 20000);
 
-    it("pairs the origin: stores a secret and reuses it on reconnect", async () => {
+    it("pairs the origin: keeps a key for the daemon, and the daemon takes its proof", async () => {
         await clearPairing();
+        expect(await getPairing()).toBeUndefined();
         const t1 = await connect({ ws: WS });
         await requestTerminalGrant(t1, "first");
         t1.close();
-        const s1 = await getPairing();
-        expect(s1, "a pairing secret should be stored after first approval").toBeTruthy();
+        const k1 = await getPairing();
+        expect(k1, "a key for this daemon should be kept after the first request").toMatch(/^[A-Za-z0-9_-]{43}$/);
 
-        // Reconnect + request again: the stored secret is presented; the daemon
-        // recognizes it (origin-bound) and returns no NEW secret — so the stored
-        // value is unchanged, proving the durable pairing was reused.
+        // Reconnect + request again: the same key signs a fresh proof, so what
+        // the page holds is unchanged (and nothing the daemon said was stored).
         const t2 = await connect({ ws: WS });
         await requestTerminalGrant(t2, "second");
+        expect(await getPairing()).toBe(k1);
+
+        // The daemon really reads this page's signature: an approval asked with
+        // a proof comes back marked as remembered for the key ("paired"), which
+        // it is only when the proof verified (the test daemon approves and
+        // remembers everything; a capability not asked for above, so the
+        // approval is new). The same proof said a second time is not taken:
+        // the request is approved again, and remembered for nobody.
+        const want: gen.CapabilityKind = { tag: "terminal", val: { shell: undefined, jailed: true } };
+        const proof = await pairingProof(t2);
+        expect(proof, "this browser makes a proof").toMatch(/^v1\./);
+        const first = await gen.request(t2, want, "a proof", proof);
+        expect(first.tag === "ok" && first.val.pairing, `reply: ${JSON.stringify(first)}`).toBe("paired");
+        const other: gen.CapabilityKind = { tag: "process", val: { image: "sh", args: [], guestChoosesArgv: false } };
+        const again = await gen.request(t2, other, "the same proof again", proof);
+        expect(again.tag === "ok" && again.val.pairing, `reply: ${JSON.stringify(again)}`).toBeUndefined();
         t2.close();
-        expect(await getPairing()).toBe(s1);
     });
 
     it("GENERATED broker bindings round-trip against the daemon", async () => {

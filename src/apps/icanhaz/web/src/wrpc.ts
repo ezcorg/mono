@@ -527,16 +527,32 @@ function encodeOption(s: string | undefined): number[] {
     return s === undefined ? [0] : [1, ...encodeString(s)];
 }
 
-// ---- pairing: durable, origin-partitioned consent --------------------------
+// ---- pairing: a key for one daemon, never a secret --------------------------
 //
-// On first approval the daemon returns a `pairing` secret; we stash it in
-// IndexedDB — which the browser partitions by origin, so only this origin's JS
-// can read it. Presenting it on later requests skips the consent prompt. With no
-// IndexedDB (a Node client) the helpers no-op, so a non-browser never pairs.
+// An approval the person chose to remember is kept, at the daemon, for a KEY
+// this page holds. The key is made here per daemon identity, non-extractable,
+// and stored in IndexedDB — which the browser partitions by origin, so only this
+// origin's JS can use it (and not even it can read it out). Each request then
+// carries a fresh proof: a signature over the daemon's identity, this origin, the
+// time and some random bytes. The daemon takes it once, within thirty seconds.
+//
+// It used to be a secret string the daemon returned and this client sent back in
+// its first request to WHATEVER answered on the port; anything that heard it
+// could say it again (`docs/agent-2026-11-13/loopback.md`, fault (b)). Now what
+// is sent is useless to a listener: at another daemon it names the wrong
+// identity, and here it works once, briefly, from this origin only.
+//
+// With no IndexedDB or no Ed25519 in WebCrypto (a Node client, an old browser)
+// the helpers no-op, nothing is presented, and every grant is asked at the tray.
 
 const PAIR_DB = "icanhaz";
 const PAIR_STORE = "pairings";
-const PAIR_KEY = "secret";
+/** Where the secret of the old scheme was kept: deleted on sight. */
+const PAIR_LEGACY = "secret";
+/** The identity of the daemon the last proof was made for. */
+const PAIR_LAST = "last";
+/** The domain the daemon checks the signature under (`PAIRING_DOMAIN`). */
+const PAIR_DOMAIN = TE.encode("icanhaz-pairing-proof-v1");
 
 function idbOpen(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
@@ -547,47 +563,108 @@ function idbOpen(): Promise<IDBDatabase> {
     });
 }
 
-/** The stored pairing secret for this origin, or undefined (incl. non-browser). */
+function idbGet<T>(db: IDBDatabase, key: string): Promise<T | undefined> {
+    return new Promise((resolve) => {
+        const r = db.transaction(PAIR_STORE).objectStore(PAIR_STORE).get(key);
+        r.onsuccess = () => resolve((r.result as T | undefined) ?? undefined);
+        r.onerror = () => resolve(undefined);
+    });
+}
+
+function idbWrite(db: IDBDatabase, write: (store: IDBObjectStore) => void): Promise<void> {
+    return new Promise((resolve) => {
+        const tx = db.transaction(PAIR_STORE, "readwrite");
+        write(tx.objectStore(PAIR_STORE));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+    });
+}
+
+/** base64url without padding: how the daemon writes keys, and reads a proof. */
+function b64url(bytes: Uint8Array): string {
+    let s = "";
+    for (const b of bytes) s += String.fromCharCode(b);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** This page's key for the daemon `identity`: the stored one, or a new one. */
+async function pairingKey(db: IDBDatabase, identity: string): Promise<CryptoKeyPair> {
+    const stored = await idbGet<CryptoKeyPair>(db, `key:${identity}`);
+    if (stored) return stored;
+    // Not extractable: script can sign with it and cannot read it out.
+    const made = (await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"])) as CryptoKeyPair;
+    await idbWrite(db, (store) => store.put(made, `key:${identity}`));
+    return made;
+}
+
+/**
+ * The proof to present in `request`'s `pairing` field, or undefined when this
+ * client keeps no key (see above). Made for the daemon that answers
+ * `broker.identity()` on THIS transport, with the key kept for that identity
+ * alone: a daemon this page has not met gets a key of its own, so nothing made
+ * with one daemon is ever shown to another.
+ *
+ *     v1.<public key>.<ms since the epoch>.<nonce>.<signature>
+ */
+export async function pairingProof(t: Transport): Promise<string | undefined> {
+    if (typeof indexedDB === "undefined" || typeof crypto === "undefined" || !crypto.subtle) return undefined;
+    const origin = (globalThis as { location?: { origin?: string } }).location?.origin;
+    if (!origin) return undefined;
+    try {
+        const identity = readString(resultValue(await invoke(t, BROKER_INSTANCE, "identity", [])), 0)[0];
+        // An Ed25519 key as the daemon writes one, or nothing is made for it.
+        if (!/^[A-Za-z0-9_-]{43}$/.test(identity)) return undefined;
+        const db = await idbOpen();
+        const pair = await pairingKey(db, identity);
+        await idbWrite(db, (store) => {
+            store.delete(PAIR_LEGACY);
+            store.put(identity, PAIR_LAST);
+        });
+        const at = Date.now();
+        const nonce = crypto.getRandomValues(new Uint8Array(16));
+        // Four fields of fixed width after the domain (as `pairing_proof` in the
+        // daemon): the identity's text, SHA-256 of the origin, the time as eight
+        // big-endian bytes, the nonce.
+        const time = new Uint8Array(8);
+        new DataView(time.buffer).setBigUint64(0, BigInt(at));
+        const hashed = new Uint8Array(await crypto.subtle.digest("SHA-256", TE.encode(origin)));
+        const message = new Uint8Array([...PAIR_DOMAIN, ...TE.encode(identity), ...hashed, ...time, ...nonce]);
+        const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", pair.privateKey, message));
+        const key = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+        return `v1.${b64url(key)}.${at}.${b64url(nonce)}.${b64url(signature)}`;
+    } catch {
+        // No Ed25519 here, storage refused, the daemon gone: present nothing.
+        return undefined;
+    }
+}
+
+/**
+ * The public key this origin presents to the daemon it last asked, or undefined
+ * (no request yet, or a client that keeps no key). Not a secret: it is what the
+ * daemon records, and saying it proves nothing.
+ */
 export async function getPairing(): Promise<string | undefined> {
     if (typeof indexedDB === "undefined") return undefined;
     try {
         const db = await idbOpen();
-        return await new Promise((resolve) => {
-            const r = db.transaction(PAIR_STORE).objectStore(PAIR_STORE).get(PAIR_KEY);
-            r.onsuccess = () => resolve((r.result as string | undefined) ?? undefined);
-            r.onerror = () => resolve(undefined);
-        });
+        const identity = await idbGet<string>(db, PAIR_LAST);
+        const pair = identity ? await idbGet<CryptoKeyPair>(db, `key:${identity}`) : undefined;
+        return pair ? b64url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))) : undefined;
     } catch {
         return undefined;
     }
 }
 
-async function setPairing(secret: string): Promise<void> {
-    if (typeof indexedDB === "undefined") return;
-    try {
-        const db = await idbOpen();
-        await new Promise<void>((resolve) => {
-            const tx = db.transaction(PAIR_STORE, "readwrite");
-            tx.objectStore(PAIR_STORE).put(secret, PAIR_KEY);
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
-        });
-    } catch {
-        /* best-effort */
-    }
-}
-
-/** Forget the pairing secret for this origin (testing / "unpair this site"). */
+/**
+ * Forget every pairing key of this origin (testing / "unpair this site"): the
+ * daemon then has approvals remembered for keys nobody holds, and asks again.
+ */
 export async function clearPairing(): Promise<void> {
     if (typeof indexedDB === "undefined") return;
     try {
         const db = await idbOpen();
-        await new Promise<void>((resolve) => {
-            const tx = db.transaction(PAIR_STORE, "readwrite");
-            tx.objectStore(PAIR_STORE).delete(PAIR_KEY);
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
-        });
+        await idbWrite(db, (store) => store.clear());
     } catch {
         /* ignore */
     }
@@ -613,12 +690,11 @@ function decodeGrantRecord(resp: Uint8Array): Result<GrantReply> {
     return { err: names[disc] ?? `denied(${disc})` };
 }
 
-/** Request a grant, presenting any stored pairing secret + storing a new one. */
+/** Request a grant, presenting this page's pairing proof (nothing is stored from the reply). */
 async function requestGrant(t: Transport, want: number[], reason: string, label: string): Promise<string> {
-    const params = [...want, ...encodeString(reason), ...encodeOption(await getPairing())];
+    const params = [...want, ...encodeString(reason), ...encodeOption(await pairingProof(t))];
     const r = decodeGrantRecord(await invoke(t, BROKER_INSTANCE, "request", params));
     if ("err" in r) throw new Error(`${label} grant denied: ${r.err}`);
-    if (r.ok.pairing) await setPairing(r.ok.pairing);
     return r.ok.token;
 }
 
