@@ -40,7 +40,8 @@ export DISPLAY=$display
 # A scratch home: the notes, eznote's own data, the daemon's
 # ==============================================================================
 
-scratch=$(mktemp -d)
+# (Under /tmp by a short name: its paths are in the pictures.)
+scratch=$(mktemp -d /tmp/d-shots.XXXXXX)
 home=$scratch/home
 notes=$home/Documents/eznote
 daemon_home=$scratch/daemon

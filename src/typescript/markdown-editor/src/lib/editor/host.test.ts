@@ -145,6 +145,12 @@ describe('One host for everything', () => {
         await expect.poll(() => row()?.querySelector('.ezco-mde-settings-label')?.textContent).toBe('icanhaz on this computer')
         expect(row()!.textContent).toContain('Notes in /srv/notes. Gives the files and terminals; no writing help on this host.')
         expect(row()!.querySelector('button')!.textContent).toBe('Choose the host again')
+        // The words have the row's width; the buttons stand under them.
+        const words = row()!.querySelector('.ezco-mde-settings-row-text')!.getBoundingClientRect()
+        const buttons = row()!.querySelector('.ezco-mde-settings-control')!.getBoundingClientRect()
+        expect(buttons.top).toBeGreaterThanOrEqual(words.bottom)
+        expect(words.width).toBeGreaterThan(row()!.getBoundingClientRect().width * 0.8)
+        expect(Math.abs(buttons.left - words.left)).toBeLessThan(1)
 
         state = { status: 'away', detail: 'icanhaz is not answering' }
         for (const listener of listeners) listener()

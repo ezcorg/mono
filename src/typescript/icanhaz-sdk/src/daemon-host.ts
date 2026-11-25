@@ -119,7 +119,8 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
             const look = await grant('look')
             forget('look')
             try {
-                root = await functions.root(look)
+                // As a person writes a folder: no slash at its end.
+                root = (await functions.root(look)).replace(/(.)\/+$/, '$1')
             } catch (error) {
                 throw asHostError(error, 'a look at its files', link.asker)
             } finally {

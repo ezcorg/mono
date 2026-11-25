@@ -36,7 +36,8 @@ fi
 mkdir -p "$out"
 export DISPLAY=$display
 
-scratch=$(mktemp -d)
+# (Under /tmp by a short name: its paths are in the pictures.)
+scratch=$(mktemp -d /tmp/d-shots.XXXXXX)
 home=$scratch/home
 notes=$home/Documents/eznote
 data=$scratch/tray

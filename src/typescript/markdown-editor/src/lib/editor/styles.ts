@@ -2960,6 +2960,25 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '12px 16px',
     },
     '.ezco-mde-settings-row[hidden]': { display: 'none' },
+    // The host's row (`host.ts`) holds sentences (where the notes are, what
+    // happened) and up to three buttons: side by side, the buttons took
+    // the row and the sentences wrapped in a sliver. The words have the
+    // row's width and the buttons stand under them, at the words' edge.
+    '.ezco-mde-settings-row.ezco-mde-settings-host': {
+        'flex-direction': 'column',
+        'align-items': 'stretch',
+        gap: '10px',
+    },
+    '.ezco-mde-settings-host .ezco-mde-settings-row-text': {
+        flex: '0 0 auto',
+        'overflow-wrap': 'anywhere',
+    },
+    '.ezco-mde-settings-host .ezco-mde-settings-control': {
+        'max-width': 'none',
+        'justify-content': 'flex-start',
+        'flex-wrap': 'wrap',
+    },
+    '.ezco-mde-settings-host .ezco-mde-settings-control:empty': { display: 'none' },
     // A row with a line of its own under its two sides (the font's field).
     '.ezco-mde-settings-row--under': {
         'flex-wrap': 'wrap',
