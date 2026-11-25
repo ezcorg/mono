@@ -445,8 +445,23 @@ streams and the handshake's deadline.
    `icanhaz-sdk/src/pin.ts`: the page remembers the first identity it
    met and has the daemon certify the grant it was just given with a
    fresh nonce, checked against that key). **Not moved into the web
-   client in this round**: a page built on `icanhaz-web` alone has no
-   check. `next.md` has it by name.
+   client, and not built another way: unfinished.** A page built on
+   `icanhaz-web` alone has no check. Why the SDK's check does not move
+   as it is: it certifies a grant, so it comes after the first request
+   (the squatter sees one request's words); `certify` refuses a clause
+   on a kind with no admission environment (a terminal), so it serves
+   pages whose first grant is files and not every page; and each check
+   leaves a certified, persisted grant behind. What every page needs is
+   one small answer from the daemon before anything else is said:
+   `broker.attest(nonce) -> { identity, signature }`, the signature
+   under a domain of its own (`icanhaz-daemon-attest-v1`, apart from
+   the application handshake's) over the page's nonce and the origin
+   the daemon sees; the page remembers the first identity it met at
+   that address and refuses another, with both named. That is a new
+   function in `icanhaz:nocap/broker`, vendored into every guest
+   (`build-wasm.sh`): by the operator's rule it is designed here and
+   not landed. No failing test of it is written either. `next.md` has
+   it by name.
 3. *Connections and the lookup's cost.* A connection must finish its
    WebSocket handshake in ten seconds; a listener serves at most 1,024
    at once; at most eight owner lookups run at a time (the rest wait in

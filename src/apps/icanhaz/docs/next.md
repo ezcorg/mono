@@ -210,9 +210,14 @@ repository root), not here.
   the port: a squatter there while the tray is down is a new daemon to
   it. The SDK's page route has a check that needs no new wire function
   (`icanhaz-sdk/src/pin.ts`: the first identity is remembered, and the
-  daemon certifies the grant just given over a fresh nonce). It belongs
-  in the web client, where every page gets it, the SDK supplying only
-  where the pin is kept.
+  daemon certifies the grant just given over a fresh nonce), but it
+  comes after the first request, works only for a kind with an
+  admission environment, and leaves a persisted grant each time. Every
+  page needs `broker.attest(nonce)` (a signature under its own domain
+  over the nonce and the origin, checked against the identity first met
+  at that address, before anything else is sent): a function added to
+  the broker's WIT, which every guest vendors. Designed in
+  `loopback.md`, not built; the SDK's pin then moves onto it.
 - **The owner lookup by exact lookup (`sock_diag`).** Each lookup reads
   every row of the socket table (a third of a second with 60,000
   sockets); they are bounded to eight at once and off the accept loop.
