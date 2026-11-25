@@ -66,7 +66,9 @@ loopback TCP peer. Run as root, a client under uid 65534
   `127.0.0.2:<the daemon's own port number>`, sends, closes; what is
   left on that number is the daemon's listener, this user's.) So a UDP
   peer is this user's only by **its own row connected to the daemon**,
-  alone on its port number.
+  with no other socket that could send from its address (one bound
+  there, or to every address, on its port number; after the host's
+  review, a socket on that number at *another* address is nobody).
 - What a real browser's QUIC socket looks like: Chromium 153 holding a
   WebTransport session to the daemon has one row,
   `127.0.0.1:33416 -> 127.0.0.1:47778`, state `01`, this user's: a

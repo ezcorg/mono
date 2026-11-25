@@ -52,10 +52,13 @@ pub enum Protocol {
     /// such socket, on its own port number at another loopback address;
     /// mission 11, E fix 1). The peer is this user's only by **its own row
     /// connected to the daemon**: local address the peer's, remote address
-    /// ours, and nothing else on that port number. A browser's QUIC socket
-    /// is such a row (Chromium 153: `127.0.0.1:<port> -> 127.0.0.1:7778`,
-    /// state `01`); a client whose socket is bound and not connected is
-    /// not placed, and a page then uses the WebSocket.
+    /// ours, and no other socket that could send from its address (one
+    /// bound there, or to every address, on its port number). A browser's
+    /// QUIC socket is such a row (Chromium 153:
+    /// `127.0.0.1:<port> -> 127.0.0.1:7778`, state `01`); a client whose
+    /// socket is bound and not connected (Firefox 155) is not placed: its
+    /// session is refused before it opens, and a page then uses the
+    /// WebSocket.
     Udp,
 }
 
@@ -306,10 +309,9 @@ struct Socket {
 
 /// The peer's sockets among the rows of the two tables (`v4` then `v6`),
 /// sorted: for TCP the row of the connection `peer` → `local`; for UDP
-/// every socket bound to `peer`'s port number, on any address (wider than
-/// the kernel's own matching, on purpose: anything else on that number is
-/// a reason to refuse, wherever it is bound and whoever owns it), each
-/// marked for whether it is the peer's own, connected to `local`.
+/// every socket that could send from `peer`'s address (bound to it, or to
+/// every address, on its port number; whoever owns it), each marked for
+/// whether it is the peer's own, connected to `local`.
 #[cfg(any(target_os = "linux", test))]
 fn sockets_of(
     protocol: Protocol,
@@ -378,9 +380,9 @@ fn sockets_of(
 /// could take a just-closed socket of another account for its own.
 ///
 /// **Exactly one socket.** The peer is one socket: its end of the TCP
-/// connection, or for UDP the one socket on its port number, which must be
-/// its own and connected to us (`live`). Anything beside it there, and the
-/// peer is not placed.
+/// connection, or for UDP the one socket that can send from its address,
+/// which must be its own and connected to us (`live`). Anything beside it
+/// there, and the peer is not placed.
 #[cfg(any(target_os = "linux", test))]
 fn verdict(own: u32, first: &[Socket], second: &[Socket]) -> PeerOwner {
     let held = |sockets: &[Socket]| sockets.iter().all(|s| s.inode != 0 && s.live);
