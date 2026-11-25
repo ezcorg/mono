@@ -45,7 +45,7 @@ fn main() {
             .plugin(
                 "terminal",
                 tauri_build::InlinedPlugin::new()
-                    .commands(&["open", "write", "resize", "close"])
+                    .commands(&["open", "write", "resize", "close", "cwd"])
                     .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
             )
             .app_manifest(tauri_build::AppManifest::new().commands(&[

@@ -8,11 +8,17 @@
 //! build.rs declares them) and the capability file names what the window may
 //! do instead of every app command being callable by default.
 //!
-//! - `open(cols, rows, cwd?, output, exit) -> id` spawns the shell. `output`
-//!   is a `tauri::ipc::Channel` the PTY's bytes are sent through as raw
-//!   (binary) messages; `exit` hears the shell's exit code, once.
+//! - `open(cols, rows, cwd?, host_cwd?, output, exit) -> id` spawns the
+//!   shell. `output` is a `tauri::ipc::Channel` the PTY's bytes are sent
+//!   through as raw (binary) messages; `exit` hears the shell's exit code,
+//!   once.
 //! - `write(id, data)` types into it, `resize(id, cols, rows)` reshapes the
 //!   tty (the kernel then sends the shell `SIGWINCH`), `close(id)` kills it.
+//! - `cwd(id) -> path?` says where the shell is now, for the editor's
+//!   terminal history (`docs/terminal-history.md` in the markdown editor):
+//!   the editor keeps it with what the terminal showed, and hands it back
+//!   as `host_cwd` when the note is reopened, so the new shell starts where
+//!   the last one was.
 //!
 //! Channels, not events: a channel belongs to the one `open` call that made
 //! it, so a session's bytes reach only the block that asked for them (an
@@ -30,7 +36,11 @@
 //! Security posture: the shell runs as the app's own user with the app's own
 //! environment (plus `TERM`, less a dev server's `npm_*` and the like),
 //! never as anyone else; the program is always the user's login shell (the
-//! passwd entry, see `login_shell`), never one the page names. What the page can choose is the size and the directory. Only
+//! passwd entry, see `login_shell`), never one the page names. What the page
+//! can choose is the size and the directory (`cwd`, or `host_cwd`, which the
+//! page read from a file of the vault: no more trusted, and no more
+//! powerful, than `cwd`). What it can learn is where its own shells are
+//! (`cwd`), which it could have asked the shell itself. Only
 //! windows granted `terminal:default` in `capabilities/default.json` (the
 //! main window, on the app's own origin) can call it. A shell can do anything
 //! the user can, so nothing further is gated here: the gate is that only the
@@ -59,6 +69,9 @@ struct Session {
     writer: Mutex<Box<dyn Write + Send>>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    /// The shell's process id, where the platform gave one: how `cwd`
+    /// finds the shell's working directory.
+    pid: Option<u32>,
 }
 
 impl Drop for Session {
@@ -186,6 +199,38 @@ fn login_shell() -> Option<String> {
     })
 }
 
+/// Where a new shell starts: the directory the last session of this
+/// terminal was in (`restored`, from the editor's record of it), else the
+/// note's folder (`cwd`), each only if it is a directory now. Neither: the
+/// shell starts where portable-pty puts it (home).
+///
+/// `restored` first, since that is the point of restoring; it falls back
+/// rather than failing because a record can outlive its directory (a
+/// checkout deleted, a volume not mounted).
+fn start_dir(restored: Option<PathBuf>, cwd: Option<PathBuf>) -> Option<PathBuf> {
+    restored
+        .filter(|dir| dir.is_dir())
+        .or_else(|| cwd.filter(|dir| dir.is_dir()))
+}
+
+/// The working directory of process `pid`, if the platform can say.
+///
+/// Linux: the `/proc/<pid>/cwd` link. It is the shell's own directory, not
+/// that of a program running in it (a `cd` inside a subshell or an editor
+/// is not the shell's).
+#[cfg(target_os = "linux")]
+fn cwd_of(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+/// TODO: macOS (`proc_pidinfo` with `PROC_PIDVNODEPATHINFO`) and Windows
+/// (reading the process's PEB, or a shell integration sequence, OSC 7).
+/// Until then a restored terminal starts in the note's folder there.
+#[cfg(not(target_os = "linux"))]
+fn cwd_of(_pid: u32) -> Option<PathBuf> {
+    None
+}
+
 /// Variables a development server sets for its own children, which a
 /// shell started from the app would otherwise inherit (a released app has
 /// none of them).
@@ -208,6 +253,7 @@ async fn open<R: Runtime>(
     cols: u16,
     rows: u16,
     cwd: Option<PathBuf>,
+    host_cwd: Option<PathBuf>,
     output: Channel<InvokeResponseBody>,
     exit: Channel<u32>,
 ) -> Result<u32, String> {
@@ -231,7 +277,7 @@ async fn open<R: Runtime>(
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "eznote");
     // A directory that is not one is left out: the shell starts at home.
-    if let Some(dir) = cwd.filter(|dir| dir.is_dir()) {
+    if let Some(dir) = start_dir(host_cwd, cwd) {
         cmd.cwd(dir);
     }
 
@@ -243,6 +289,7 @@ async fn open<R: Runtime>(
     // once the shell and whatever it started have exited.
     drop(pair.slave);
     let killer = child.clone_killer();
+    let pid = child.process_id();
     let mut reader = pair
         .master
         .try_clone_reader()
@@ -258,6 +305,7 @@ async fn open<R: Runtime>(
             writer: Mutex::new(writer),
             master: Mutex::new(pair.master),
             killer: Mutex::new(killer),
+            pid,
         },
     )?;
 
@@ -342,6 +390,21 @@ async fn close(sessions: State<'_, Sessions>, id: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// Where the shell of terminal `id` is now: `None` when the platform cannot
+/// say (see `cwd_of`), the path is not UTF-8, or the shell has gone.
+#[tauri::command]
+async fn cwd(sessions: State<'_, Sessions>, id: u32) -> Result<Option<String>, String> {
+    // A terminal already closed is no error: the editor asks as it writes
+    // its record, and the shell may have just exited.
+    let Ok(session) = sessions.get(id) else {
+        return Ok(None);
+    };
+    Ok(session
+        .pid
+        .and_then(cwd_of)
+        .and_then(|dir| dir.into_os_string().into_string().ok()))
+}
+
 // ==============================================================================
 // The plugin
 // ==============================================================================
@@ -350,7 +413,7 @@ async fn close(sessions: State<'_, Sessions>, id: u32) -> Result<(), String> {
 /// page or its window goes, and every session when the app exits.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("terminal")
-        .invoke_handler(tauri::generate_handler![open, write, resize, close])
+        .invoke_handler(tauri::generate_handler![open, write, resize, close, cwd])
         .setup(|app, _api| {
             app.manage(Sessions::default());
             Ok(())
@@ -424,6 +487,111 @@ mod tests {
         table.clear();
         assert_eq!(ended.load(Ordering::SeqCst), 3);
         assert!(table.get(c).is_err());
+    }
+
+    /// A fresh directory under the system's temporary one, removed on drop.
+    struct Scratch(PathBuf);
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "eznote-terminal-{name}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("the temporary directory is writable");
+            // Canonical: /proc reports the real path (macOS's /tmp is a link).
+            Self(dir.canonicalize().expect("the directory was just made"))
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_restored_shell_starts_where_the_last_one_was_if_that_is_still_a_directory() {
+        let scratch = Scratch::new("start");
+        let restored = scratch.0.join("api");
+        let note = scratch.0.join("notes");
+        std::fs::create_dir_all(&restored).expect("the scratch directory is writable");
+        std::fs::create_dir_all(&note).expect("the scratch directory is writable");
+
+        // The restored directory wins over the note's folder.
+        assert_eq!(
+            start_dir(Some(restored.clone()), Some(note.clone())),
+            Some(restored.clone())
+        );
+        // Gone since (a checkout deleted): the note's folder.
+        std::fs::remove_dir(&restored).expect("the directory is empty");
+        assert_eq!(
+            start_dir(Some(restored.clone()), Some(note.clone())),
+            Some(note.clone())
+        );
+        // A file where the directory was is no directory either.
+        std::fs::write(&restored, b"not a directory").expect("the scratch directory is writable");
+        assert_eq!(
+            start_dir(Some(restored.clone()), Some(note.clone())),
+            Some(note.clone())
+        );
+        // No record: the note's folder, as before; neither: the shell's own choice.
+        assert_eq!(start_dir(None, Some(note.clone())), Some(note));
+        assert_eq!(start_dir(Some(restored), None), None);
+        assert_eq!(start_dir(None, None), None);
+    }
+
+    /// The whole path the editor relies on, with a real PTY: a shell told to
+    /// start in a directory is found there, and found again after a `cd`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_working_directory_of_a_running_shell_is_read_and_follows_cd() {
+        let scratch = Scratch::new("cwd");
+        let inner = scratch.0.join("deeper");
+        std::fs::create_dir_all(&inner).expect("the scratch directory is writable");
+
+        let pair = native_pty_system()
+            .openpty(size(80, 24))
+            .expect("a pty can be opened in the test environment");
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.cwd(&scratch.0);
+        let mut child = pair
+            .slave
+            .spawn_command(cmd)
+            .expect("/bin/sh exists and starts");
+        drop(pair.slave);
+        let pid = child.process_id().expect("a spawned child has a pid");
+        let mut writer = pair.master.take_writer().expect("the master has a writer");
+
+        // No fixed sleep: the directory is asked for until it is the one
+        // expected, under a generous deadline (a busy machine starts slowly).
+        let until = |want: &PathBuf| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            loop {
+                let now = cwd_of(pid);
+                if now.as_ref() == Some(want) {
+                    return now;
+                }
+                if std::time::Instant::now() > deadline {
+                    return now;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        assert_eq!(until(&scratch.0), Some(scratch.0.clone()));
+        writer
+            .write_all(b"cd deeper\n")
+            .expect("the shell reads its tty");
+        assert_eq!(until(&inner), Some(inner.clone()));
+
+        child.kill().expect("the shell is still running");
+        let _ = child.wait();
+        // A process that has gone has no directory: asked, not assumed.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while cwd_of(pid).is_some() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(cwd_of(pid), None);
     }
 
     #[test]

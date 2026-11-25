@@ -20,15 +20,16 @@
 #
 # What it does not show: the record's file. It prints the vault's
 # `.terminal/` listing and the note's fence line after each step instead.
-# Each check reads `condition && … || …`: an if-then-else.
-# shellcheck disable=SC2015
+# SC2016: the note's fence is backticks in single quotes, on purpose.
+# SC2012: `ls` of a folder of our own making, to print it.
+# shellcheck disable=SC2016,SC2012
 
 set -euo pipefail
 
 bin=""
 suffix="after"
 out=""
-theme="dark"
+theme="light"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --suffix) suffix="$2"; shift 2 ;;
@@ -59,8 +60,9 @@ export HOME="$root/home"
 mkdir -p "$HOME/Documents" "$HOME/notes/.vault" "$HOME/notes/.settings" "$HOME/notes/api"
 printf '# Release checklist\n\nRun the checks from the repository before tagging.\n\n```terminal\n```\n\nThen write the notes for the release.\n' >"$HOME/notes/release.md"
 printf 'v0.4.1\n' >"$HOME/notes/api/VERSION"
-# The theme, as the app's settings file holds it.
-printf '{ "appearance": { "theme": "%s" } }\n' "$theme" >"$HOME/notes/.settings/editor.json"
+# The theme, as the vault's settings file holds it (a vault of one's own:
+# the global scope sits right under .settings/).
+printf 'appearance:\n  theme: %s\n' "$theme" >"$HOME/notes/.settings/global.yaml"
 # A plain shell with a short prompt: the shots are of the terminal, not of
 # this machine's login shell's dressing.
 printf 'PS1="\\w \\$ "\n' >"$HOME/.bashrc"
@@ -102,15 +104,18 @@ start() {
   # The note read, the block drawn, the fonts in.
   sleep 8
 }
-# Quit as a person does: close the window, and wait for the app to go.
+# Quit: the window closed as a person closes it (the app is resident: its
+# first window hides, and the page hears that it is hidden), then the
+# process ended, as logging out or the tray's Quit ends it.
 quit() {
   xdotool windowclose "$window"
+  sleep 2
+  kill "$app_pid" 2>/dev/null || true
   local _
-  for _ in $(seq 40); do
+  for _ in $(seq 20); do
     kill -0 "$app_pid" 2>/dev/null || break
     sleep 0.5
   done
-  kill "$app_pid" 2>/dev/null || true
   app_pid=""
 }
 shoot() {

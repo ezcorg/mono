@@ -10,6 +10,13 @@
  * could run in either order, and keys typed fast would arrive shuffled.
  * What is typed while a write is in flight is sent with the next one.
  *
+ * For the editor's terminal history (the markdown editor's
+ * `docs/terminal-history.md`): a handle says where its shell is (`cwd`,
+ * the Tauri side reading it from the process; nothing on a platform that
+ * cannot say), and a terminal restored from its record is opened where the
+ * last session was (`hostCwd`, a path of this machine, used only if it is
+ * still a directory; else the note's folder as ever).
+ *
  * Every session this page opened is closed when the page goes
  * (`pagehide`: a reload, the dev server's full reload). The Tauri side
  * also kills a webview's sessions as it starts loading a page, which is
@@ -41,7 +48,7 @@ if (typeof window !== 'undefined') {
  *  is the shell's working directory. */
 export function tauriTerminal(notesDir: string): TerminalHost {
     return {
-        async open({ cols, rows, cwd }) {
+        async open({ cols, rows, cwd, hostCwd }) {
             let onOutput: ((bytes: Uint8Array) => void) | null = null
             let onExit: ((code: number) => void) | null = null
             const early: Uint8Array[] = []
@@ -65,6 +72,9 @@ export function tauriTerminal(notesDir: string): TerminalHost {
                 cols,
                 rows,
                 cwd: relative ? `${notesDir}/${relative}` : notesDir,
+                // Where this terminal's last session was, from its record:
+                // an absolute path already, never joined to the vault's.
+                ...(hostCwd ? { hostCwd } : {}),
                 output,
                 exit,
             })
@@ -110,6 +120,12 @@ export function tauriTerminal(notesDir: string): TerminalHost {
                 close() {
                     opened.delete(id)
                     void invoke('plugin:terminal|close', { id }).catch(() => {})
+                },
+                // Where the shell is now; nothing once it has exited, or
+                // where the platform cannot say.
+                async cwd() {
+                    if (exitCode !== null) return null
+                    return invoke<string | null>('plugin:terminal|cwd', { id }).catch(() => null)
                 },
             }
             return handle
