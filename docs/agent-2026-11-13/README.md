@@ -96,8 +96,118 @@ whole in `m11-d-m123.md`). Each visual item is seen first as a picture:
 | # | what | commit | how to try it | state |
 |---|---|---|---|---|
 | C | **The terminal's history survives.** A terminal block's screen and scrollback are kept in **a hidden file the fence names**, ```` ```terminal .terminal/k3x9qa7b.log ```` (the info string's second word, as a doodle names its SVG): a one-line JSON header (format version, when saved, columns and rows, the working directory, whether it was cut, whether a full-screen program was open, the note that wrote it, the body's length) and then the serialised normal buffer (`@xterm/addon-serialize`: text, colours, row by row). Nothing a terminal prints is ever in the note. On reopening, the block draws the record **faded, ended by a dim rule** (`── restored from 25 Nov, 06:12 · press a key to start a new session ──`), at its recorded size reflowed to the block's width; **no shell starts until a key is typed** in it, and the new shell starts in the last working directory where the host can say it (eznote on Linux). **Clear history** is in the block's menu and the terminal's field. The setting **`terminal.history`** (on by default; on the settings page under Notes, with a line that says output, secrets included, is written to a file in the vault) turns the storing off. Built for eznote's PTY host and the demo, which gets **a labelled stand-in shell** (`help`, `echo`, `ls`, `cd`, `pwd`, `colours`, `seq`, `clear`, `exit`; `?noshell` turns it off) since it had no shell at all; an editor with no shell shows a stored record read-only. | `eccaacbc` (the design note, first), `9920bd7e` (storing, restoring, the setting, clearing), `1736d282`, `57666b29`, `044f6167` (tests), `54c9755e` (eznote), `5f91084c`, `378b2c48` (the demo's shell), `5cd74a75`, `1abe6e33` (fixes), `c249cfef`, `52a284a2` (docs), `ab78b1e7` | the demo (`pnpm dev` in `src/typescript/markdown-editor`): a note with a ```` ```terminal ```` fence (the slash command "Terminal"), type `ls`, `colours`, `seq 1500`, reload the page, press a key in the terminal; `?noshell` shows the record read-only; the block's menu, "Clear history". eznote: `dev docs/agent-2026-11-13/shots-11/C-eznote.sh target/release/eznote --suffix after --out <dir>` (it runs commands, closes the window, ends the process, starts again: the new shell's `pwd` is the old directory). `vitest run src/lib/editor/extensions/terminal-history.test.ts src/demo/shell.test.ts`; `cargo test terminal` in `src/apps/eznote/src-tauri`; the shots: `node docs/agent-2026-11-13/shots-11/C-terminal.mjs --base … --suffix after --out <dir>`; the design of record: `src/typescript/markdown-editor/docs/terminal-history.md` | landed; Fable-built; 16 + 3 browser tests and 4 Rust (2 new); **no test was written before its code**: each is held by a mutation instead (20 in the editor, 1 in Rust, all caught; three tests that first passed on broken code were strengthened); `typecheck` clean; eznote `tsc` clean, `test:all` 3 + 27; whole Chromium run 6 failed of 1,669 (the two `codeblock-shadow`, three one-offs that pass alone, one flake in its own test, fixed after). A fresh code critique follows (below, when it lands) |
+| D | **`icanhaz-sdk`: the editor on one host, icanhaz when it is there** (as he corrected it through the operator, m123: in the editor, the demo from the browser too, one host for everything). **The editor** (`@joinezco/markdown-editor`) gets the interface and the rule: an `EditorHost` gives the files, the terminals and the model together (`host` on `createEditor`); `fs`, `terminal` or `inference` given beside it throws; the menu's foot and the settings page say which host the window is on. **`@joinezco/icanhaz-sdk`** (new, `src/typescript/icanhaz-sdk`) holds the one place that decides, `chooseHost` (one host or none, never parts; the outcome as data: `chosen`, `no-daemon`, `refused`, `lacking`, `unavailable`), and the implementations: a daemon as a host (over `@joinezco/icanhaz-web`, the daemon's browser client, which is imported, not copied), the page's route, a relay transport, and `platformHost`, which wraps what a shell already has. **eznote** is one host of it: its Rust side is an *application* named `eznote` on the daemon's `0600` socket (a key made on first use, the daemon's identity pinned), relaying seven capability interfaces to its page; at each start it looks for the daemon (`auto`): the tray asks to register it while the window waits showing the same key fingerprint and "Use this computer directly"; with consent **the prose actions work in eznote for the first time** (through `inference`), terminals run on the daemon's `terminal` capability, and the notes are read and written through `filesystem`. **In `auto` a local daemon is chosen only if its root contains the notes' own folder**, so the notes are the same directory on either host; a daemon rooted elsewhere (a default tray serves a demo tree under the temp directory) is passed over and the host line says why. **The demo** connects when told: `?host=icanhaz` and a press; the page says which address to approve under Hosts in the tray; then its files are the daemon's. **Without a daemon everything is as before** (the probe is one `stat`: 1 to 15 ms). **Refused** is never the platform's host by itself: the window has no host and shows who refused, "Ask again" and "Use this computer directly"; **revoked or the daemon killed mid-session**: the function stops and says so, nothing steps in. icanhaz's source names no application (the gate greps). | `881ac357` (the design note, alone), `7f643df6` (after its attack, each of 20 findings answered); the editor `d08fa4d3`, `afb0e3d5`, `0117d1fc`; the web client `de9fd8f4`; the SDK `9eba4e9e`, `b0eaf30c`, `9d1c4faf`; eznote `b4a6881c`, `c0d40bec`, `285652f5`, `49478df2`; the demo `deec5a77`, `0003b362`, `7353e4bd`, `459609c0`; docs `019ab7d7`, `33e9b2f0`, `d239942b` | `CHROMIUM_BIN=/work/bin/pw-chromium src/scripts/check-icanhaz-sdk.sh` (the SDK over fakes, then against a real `icanhazd` in a temporary home with the echo model; eznote's link from Rust; the editor's refusal of a mix; the grep). By hand: `pnpm --dir src/apps/eznote build && cargo build -p eznote --features tauri/custom-protocol`, the same for `icanhaz-app` in `src/apps/icanhaz/app`; start the tray with `ICANHAZ_ROOT=<the folder above the notes>`, then `eznote --verbose` (it prints the host line and what the start cost). The demo: `pnpm dev`, then `/?host=icanhaz&ws=ws://127.0.0.1:<the tray's port>` and the press. The capture scripts: `docs/agent-2026-11-13/shots-11/D-eznote.sh`, `D-tray.sh`, `D-demo.mjs`, `D-demo-tray.mjs`. The design of record: [sdk.md](sdk.md) | landed; Fable-built from a design a fresh Fable agent attacked first; 23 tests over fakes, 9 against a real `icanhazd` (no daemon three ways, consent given, a terminal's history through the host's files, denied, a page not known, revoked, killed), 10 Rust, 9 in the editor (6 of 7 written first failed first; the SDK's and Rust's were written with or after the code); 13 mutations, all caught; `check-icanhaz.sh` passed; eznote `test:all` 3 + 33. **No live model call was made.** A fresh code critique and the fifth builder's daemon fixes (E) follow |
 
 <!-- m11-after-table -->
+
+### D: his question, the design, its attack, and what is not built
+
+**"Why did neither prompt for access?"** Neither program ever connected
+to a daemon: eznote's files were Tauri's, its terminals its own PTY, and
+it gave the editor no model, so the prose actions were not offered; the
+editor's demo kept its vault in the browser with no terminal and no
+model. And a page that *does* connect raises no prompt at a tray the
+first time: the tray's host list is strict, so a request from an origin
+the user has not approved is refused unanswered and only listed under
+Hosts for review, a step nothing told the user about. The route itself
+never went: `src/apps/icanhaz/web/editor-demo.html` (September) is the
+editor in a browser on a daemon's files and its suite still runs
+against a real `icanhazd`; what was missing is that the editor's own
+demo and eznote never used it.
+
+**His corrections (m123) and where each went.** (1) *For the editor,
+not only eznote*: the interface and the rule are the editor's
+(`EditorHost`, the `host` option); the chooser and the implementations
+are in a package beside it, `@joinezco/icanhaz-sdk`, because the
+editor's own rule is "the editor does not know icanhaz" and the
+daemon's client would otherwise ship to every embedder; eznote owns
+only its Tauri glue. (2) *The demo connects to a local tray from the
+browser*: built, on the daemon's loopback WebSocket listener, with the
+missing sentence on the page. (3) *The SDK takes in the browser
+implementations*: **by composition, not by moving code**:
+`platformHost` wraps what a shell already has (the browser's store for
+a page; Tauri's files and PTY for eznote). The store itself stays in
+`@joinezco/storage`: it is a storage backend with users that are not
+editors (the vault's tests, the shared worker, the archive import), and
+storage depending on an SDK that depends on the editor would be a
+cycle. (4) *One host, no mixing*: the SDK returns one host or none; the
+editor refuses a mix at creation; a refusal or a loss never moves to
+another host by itself.
+
+**Which function maps to which capability.**
+
+| function | capability | state |
+|---|---|---|
+| files, watching, the root's path | `filesystem`, `watch`, `workspace` | built |
+| terminals | **`terminal`, not `process`** (the brief named `process`: it runs one pinned program with piped stdio and no tty, built for language servers; a shell under it would be "run anything" under a narrower name; `terminal` is a shell in a real PTY and the web client already drove it) | built |
+| the prose actions | `inference` | built (the echo model in tests; no live call yet) |
+| language servers | `process` | design only |
+| link previews, opening a URL | none: the window's own | unchanged |
+
+**The attack on the design** (a fresh Fable agent that read the daemon
+code the design stands on; 20 findings, 3 blockers;
+`/work/wt/briefs/m11-d-attack-findings.md`, the lead's decision on each
+in `m11-d-fix1.md`, the builder's answer to each in `sdk.md`,
+"Critique"). The three blockers and what was decided:
+
+1. *With a default tray, eznote's vault would have become a demo tree
+   in the temp directory* (the design asked for the daemon's root; a
+   tray started without a root serves `/tmp/icanhaz-demo-root`). And 2.
+   *`auto` would have changed host between starts without a word.*
+   **Decided together: in `auto` the notes are the same folder on
+   either host, or the daemon is not chosen.** The daemon's own tree as
+   the vault happens only by explicit choice. The host last used is
+   recorded, and a start that lands on the platform because icanhaz was
+   not found says so on the host line.
+3. *The security statement said "nothing" where that was true of the
+   Unix socket only*: on the loopback TCP listener any local account
+   could send an approved page's `Origin`, a pairing secret could be
+   taken by a process squatting the port and replayed, and an
+   application name could be registered ungated. **In the SDK**: the
+   page route stores and presents no pairing, takes `ws=` for loopback
+   only, asks no terminal unless turned on (and a jailed one then),
+   asks the model with a 200,000-token budget; eznote's waiting screen
+   shows its key's fingerprint and tells "the name is held by another
+   key" from "refused". **In the daemon**: reported to the operator at
+   once, who asked for both faults to be fixed this mission by a fifth
+   builder (item E below).
+
+Also taken from the attack: no `cd` typed into the shell (a folder's
+name from a shared vault would have been a command); `overHost` builds
+a view from the host's own files; typed refusals in the web client and
+one table from each observable to an outcome; the consent asks for what
+the editor uses; no transparent reconnect (a window whose host went
+away stays without until "Choose the host again").
+
+**What a start costs, measured** (this VM, debug builds): the probe
+with no daemon 1 to 15 ms; **a vault through the daemon opens five to
+nine times slower than through Tauri** (300 notes in 1.8 to 2.9 s
+against 0.26 to 0.42 s; 2,000 in 10.5 to 13.5 s against 2.1 to 2.6 s):
+each read is three calls through Tauri's IPC and the socket, one after
+another. Not mended (a whole-file read at the daemon, or the first read
+in parallel).
+
+**What the first meeting costs in prompts**: three at the tray when the
+daemon serves the notes (the registration, a read-only glance at its
+root, the notes' folder), then one for a terminal when a block is drawn
+and one for the model at the first prose action; two when it is passed
+over.
+
+**Not built, said plainly**: the remote case (a local editor on a
+remote daemon: designed in `sdk.md`, iroh behind the same relay, not
+built; nothing connects off this machine); language servers through
+`process`; Windows (no Unix socket: the platform's host); a working
+directory for a terminal on icanhaz (it starts in the daemon's home;
+`next.md`); a files' grant over a directory the application names
+(`next.md`: it would spare the "rooted elsewhere" case). **Known
+faults left**: the demo on a daemon runs without sharing (with sharing
+on and the daemon killed, a typed sentence was reported saved: the
+share's path does not surface a failed write; SESSION.md); a session
+ended by a revocation reads as a shell's exit in its block; a
+read-only eznote window still asks for write rights; `unsavedGuard`'s
+dialog is wired and was never driven; narrowing a grant in the tray was
+not shot; eznote was not shot at 700px and its dark shots are the menu
+and settings only.
 
 ### C: the design, the decisions, and the gaps and gotchas
 
