@@ -325,6 +325,8 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
     // A newer record that is not this view's was found on disk: this view
     // writes no more (`write`).
     let unrecorded = false
+    // The note `foreign` was last worked out for (undefined: never).
+    let judged: string | undefined
     // The view is gone.
     let released = false
     // This view has written a record under its fence's link.
@@ -382,8 +384,22 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
         // nothing would ever release it), or told it may not write.
         if (released || unrecorded) return false
         const fs = options.fs()
+        if (!fs) return false
+        // Whose record the fence names is asked before the first write,
+        // and again whenever the note is another than it was asked for:
+        // not only when the record was read. A copy opened with the
+        // setting off read nothing, and a note saved under another name
+        // goes on in the same view; both name the first note's record,
+        // and neither may write it. Found another's, the fence is given a
+        // record of its own (`link`).
+        const note = options.note()
+        const named = linked()
+        if (named && judged !== note) {
+            foreign = await anothersRecord(fs, named, await readRecord(fs, named), note)
+            judged = note
+        }
         const path = link()
-        if (!fs || !path) return false
+        if (!path) return false
         if (!claim(path, who)) return false
         // Compare and swap, on the header's `saved`. This view's buffer is
         // the record as it last read or wrote it, plus its own session. A
@@ -425,7 +441,8 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             const record = await readRecord(fs, path)
             if (!record) return null
             known = record.saved
-            foreign = await anothersRecord(fs, path, record, options.note())
+            judged = options.note()
+            foreign = await anothersRecord(fs, path, record, judged)
             // A copy owns nothing of the original's: it will write its own.
             return { record, owner: foreign || !writer ? true : claim(path, who) }
         },
@@ -480,6 +497,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             // is asked again before the first write.
             known = null
             foreign = false
+            judged = undefined
             release(who)
             watch()
         },

@@ -6,6 +6,7 @@ import { shareClosure } from '@joinezco/vault'
 import type { TerminalHandle, TerminalHost, TerminalState } from './terminal'
 import { clearTerminalHistory, TERMINAL_ROWS } from './terminal'
 import { SECTIONS } from './settings-page'
+import { noteMoving } from './codeblock'
 import { terminalHistory, listHistories, removeAllHistories, CUT_MARK, encodeRecord, HISTORY_DIR, HISTORY_MAX_BYTES, HISTORY_SCROLLBACK, historyPathsIn, isHistoryPath, parseRecord } from './terminal-history'
 import { getMarkdownContent, menuItem, trackEditors, waitFor } from '../../../test/utils'
 import { settingsOf, type MarkdownEditor } from '..'
@@ -1114,6 +1115,54 @@ describe('Terminal history, after the critique', () => {
         await a.persistence.loadFile('other.md')
         await waitFor(() => sessions[0].closed, 5000)
         await settingsOf(a.editor)?.config?.unset('terminal.history', 'device').catch(() => {})
+    })
+
+    it('does not write a copy\'s session over the original\'s record when the setting is turned on after the copy was opened', async () => {
+        const { files, path } = stored('the original\'s output\r\n$ ')
+        const original = files[path]
+        const plain = await openVault({ ...files, 'copy.md': files['note.md'], 'plain.md': 'A note.' }, { path: 'plain.md', autoSave: true })
+        await settingsOf(plain.editor)!.ready
+        await settingsOf(plain.editor)!.set('terminal.history', false)
+        plain.editor.destroy()
+        // The copy opened with the setting off: nothing is read, a shell at once.
+        const { host, sessions } = scriptedHost()
+        const a = await open({}, host, { vault: plain.vault, path: 'copy.md' })
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        // Turned on; the copy's shell prints.
+        await settingsOf(a.editor)!.set('terminal.history', true)
+        sessions[0].print('the copy\'s output\r\n$ ')
+        await waitFor(() => !!linkOf(getMarkdownContent(a.editor)) && linkOf(getMarkdownContent(a.editor)) !== path, 8000)
+        const own = linkOf(getMarkdownContent(a.editor))!
+        await waitFor(async () => (await a.fs.exists(own)) && parseRecord(await a.fs.readFile(own))!.body.includes('the copy'), 8000)
+        expect(await a.fs.readFile(path)).toBe(original)
+        await settingsOf(a.editor)?.config?.unset('terminal.history', 'device').catch(() => {})
+    })
+
+    it('gives a note saved under another name a record of its own, and leaves the first note\'s to it', async () => {
+        const first = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, first.host)
+        const path = await ran(a, first.sessions, 'before the save as\r\n$ ')
+        const original = await a.fs.readFile(path)
+        // "Save as": the note's Markdown written to another name, the first kept, the new one opened in this editor.
+        noteMoving(a.editor, 'release.md', 'release copy.md')
+        await a.fs.writeFile('release copy.md', await a.fs.readFile('release.md'))
+        await a.persistence.loadFile('release copy.md')
+        await waitFor(() => a.persistence.options.filepath === 'release copy.md', 5000)
+        // The shell goes on (the same note, to the reader), and what it prints from here is the new note's.
+        expect(first.sessions[0].closed).toBe(false)
+        first.sessions[0].print('after the save as\r\n$ ')
+        await waitFor(() => !!linkOf(getMarkdownContent(a.editor)) && linkOf(getMarkdownContent(a.editor)) !== path, 8000)
+        const own = linkOf(getMarkdownContent(a.editor))!
+        await waitFor(async () => (await a.fs.exists(own)) && parseRecord(await a.fs.readFile(own))!.body.includes('after the save as'), 8000)
+        expect(parseRecord(await a.fs.readFile(own))!.note).toBe('release copy.md')
+        expect(await a.fs.readFile(path)).toBe(original)
+        // Deleting the new note (saved with its link) takes its own record, not the first note's.
+        await waitFor(async () => linkOf(await a.fs.readFile('release copy.md')) === own, 5000)
+        const files = a.editor.extensionManager.extensions.find((e) => e.name === 'ezcodeBlock')!.options.files as FileOperations
+        await a.persistence.close({ discard: true })
+        await files.remove('release copy.md')
+        await waitFor(async () => !(await a.fs.exists(own)), 5000)
+        expect(await a.fs.readFile(path)).toBe(original)
     })
 
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {
