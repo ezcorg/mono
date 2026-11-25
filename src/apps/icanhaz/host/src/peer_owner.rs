@@ -45,10 +45,17 @@ pub enum Protocol {
     /// A connected socket: exactly one row has the peer's address as its
     /// local one and ours as its remote one.
     Tcp,
-    /// A QUIC client's socket is usually not connected, so its row has no
-    /// remote address to match: the lookup is by the peer's port, and
-    /// *every* socket bound to that port must be this user's (two accounts
-    /// can share a UDP port with `SO_REUSEADDR`).
+    /// A datagram's sender need not have a socket any more when the table
+    /// is read, so a row merely *bound* to the peer's port says nothing:
+    /// another account can send from a port number and leave it, and what
+    /// remains there may be this user's (the daemon's own listener is one
+    /// such socket, on its own port number at another loopback address;
+    /// mission 11, E fix 1). The peer is this user's only by **its own row
+    /// connected to the daemon**: local address the peer's, remote address
+    /// ours, and nothing else on that port number. A browser's QUIC socket
+    /// is such a row (Chromium 153: `127.0.0.1:<port> -> 127.0.0.1:7778`,
+    /// state `01`); a client whose socket is bound and not connected is
+    /// not placed, and a page then uses the WebSocket.
     Udp,
 }
 
@@ -104,16 +111,19 @@ struct Socket {
     uid: u32,
     /// Its inode; 0 once no process holds it.
     inode: u64,
-    /// For TCP, whether the connection is established (state `01`); a
-    /// UDP socket is live while it is listed.
+    /// Whether it is the peer's end of a connection to us: for TCP always
+    /// the right pair of addresses (only that row is taken), so whether it
+    /// is established (state `01`); for UDP whether this socket on the
+    /// peer's port number is the peer's own and connected to the daemon.
     live: bool,
 }
 
 /// The peer's sockets among the rows of the two tables (`v4` then `v6`),
 /// sorted: for TCP the row of the connection `peer` → `local`; for UDP
-/// every socket bound to `peer`'s port, on any address (stricter than the
-/// kernel's own matching, on purpose: a socket of another account on that
-/// port number is a reason to refuse, wherever it is bound).
+/// every socket bound to `peer`'s port number, on any address (wider than
+/// the kernel's own matching, on purpose: anything else on that number is
+/// a reason to refuse, wherever it is bound and whoever owns it), each
+/// marked for whether it is the peer's own, connected to `local`.
 #[cfg(any(target_os = "linux", test))]
 fn sockets_of(
     protocol: Protocol,
@@ -124,6 +134,15 @@ fn sockets_of(
 ) -> Vec<Socket> {
     let canonical = |addr: SocketAddr| SocketAddr::new(addr.ip().to_canonical(), addr.port());
     let (peer, local) = (canonical(peer), canonical(local));
+    // Where a row connected to the daemon points: the daemon's address, or,
+    // for a daemon bound to every address, its port at a loopback one.
+    let to_us = |remote: SocketAddr| {
+        if local.ip().is_unspecified() {
+            remote.port() == local.port() && remote.ip().is_loopback()
+        } else {
+            remote == local
+        }
+    };
     let mut found: Vec<Socket> = rows(v4, false)
         .chain(rows(v6, true))
         .filter(|row| match protocol {
@@ -136,9 +155,10 @@ fn sockets_of(
             live: match protocol {
                 // TCP_ESTABLISHED.
                 Protocol::Tcp => row.state == 1,
-                // A bound UDP socket has no connection to be in (its state
-                // reads 07 unconnected, 01 connected): held is enough.
-                Protocol::Udp => true,
+                // A UDP socket's state reads 07 bound, 01 connected.
+                Protocol::Udp => {
+                    row.state == 1 && canonical(row.local) == peer && to_us(canonical(row.remote))
+                }
             },
         })
         .collect();
@@ -157,6 +177,11 @@ fn sockets_of(
 /// had its owner all through the first, so the first reading's uid was the
 /// owner's and not an orphan's zero. Without this a daemon running as root
 /// could take a just-closed socket of another account for its own.
+///
+/// **Exactly one socket.** The peer is one socket: its end of the TCP
+/// connection, or for UDP the one socket on its port number, which must be
+/// its own and connected to us (`live`). Anything beside it there, and the
+/// peer is not placed.
 #[cfg(any(target_os = "linux", test))]
 fn verdict(own: u32, first: &[Socket], second: &[Socket]) -> PeerOwner {
     let held = |sockets: &[Socket]| sockets.iter().all(|s| s.inode != 0 && s.live);
@@ -164,7 +189,7 @@ fn verdict(own: u32, first: &[Socket], second: &[Socket]) -> PeerOwner {
         .iter()
         .map(|s| s.inode)
         .eq(second.iter().map(|s| s.inode));
-    if first.is_empty() || !same || !held(first) || !held(second) {
+    if first.len() != 1 || !same || !held(first) || !held(second) {
         return PeerOwner::NotThisUser;
     }
     if first.iter().all(|s| s.uid == own) {
@@ -375,22 +400,112 @@ mod tests {
         assert_eq!(verdict(0, &[], &[]), PeerOwner::NotThisUser, "no row");
     }
 
-    /// UDP: every socket on the peer's port, in both tables.
+    /// UDP: this user's only by the peer's own row, connected to the
+    /// daemon, with nothing else on that port number. What is refused here
+    /// is each way another account could otherwise be taken for this user.
     #[test]
-    fn a_udp_port_shared_with_another_account_is_not_this_users() {
-        let (peer, local) = (addr("127.0.0.1:50000"), addr("127.0.0.1:7778"));
+    fn a_udp_peer_is_this_users_only_by_its_row_connected_to_the_daemon() {
+        const ME: u32 = 1000;
+        const OTHER: u32 = 1001;
+        let daemon = addr("127.0.0.1:7778");
         let none = addr("0.0.0.0:0");
-        let mine = table(&[
-            (addr("0.0.0.0:50000"), none, "07", 1000, 21),
-            (addr("127.0.0.1:50001"), none, "07", 1001, 22),
-        ]);
-        let found = sockets_of(Protocol::Udp, peer, local, &mine, "");
-        assert_eq!(found.len(), 1);
-        assert_eq!(verdict(1000, &found, &found), PeerOwner::ThisUser);
-        let shared = table(&[(addr("[::]:50000"), addr("[::]:0"), "07", 1001, 23)]);
-        let found = sockets_of(Protocol::Udp, peer, local, &mine, &shared);
-        assert_eq!(found.len(), 2);
-        assert_eq!(verdict(1000, &found, &found), PeerOwner::NotThisUser);
+        // The daemon's own listener: this user's socket on port 7778.
+        let listener = (daemon, none, "07", ME, 20);
+        let judged = |peer: SocketAddr, at: SocketAddr, v4: &[_], v6: &[_]| {
+            let found = sockets_of(Protocol::Udp, peer, at, &table(v4), &table(v6));
+            verdict(ME, &found, &found)
+        };
+
+        // A browser's QUIC socket as Chromium makes it: connected to us.
+        let peer = addr("127.0.0.1:50000");
+        let browser = (peer, daemon, "01", ME, 21);
+        assert_eq!(
+            judged(peer, daemon, &[listener, browser], &[]),
+            PeerOwner::ThisUser
+        );
+
+        // The vacated port (the critique's walk): another account sent
+        // from another loopback address on the daemon's own port number and
+        // closed its socket. All that is left on that number is the
+        // daemon's listener, which is this user's and is not the peer.
+        let squatter = addr("127.0.0.2:7778");
+        assert_eq!(
+            judged(squatter, daemon, &[listener], &[]),
+            PeerOwner::NotThisUser,
+            "a vacated port: the daemon's own socket vouched for the peer"
+        );
+        // And while it is still bound.
+        assert_eq!(
+            judged(
+                squatter,
+                daemon,
+                &[listener, (squatter, none, "07", OTHER, 22)],
+                &[]
+            ),
+            PeerOwner::NotThisUser
+        );
+        // This user's own socket, bound and not connected (what the
+        // `wtransport` client makes): its row could as well be someone
+        // else's who was there a moment ago, so it is not placed.
+        assert_eq!(
+            judged(peer, daemon, &[listener, (peer, none, "07", ME, 21)], &[]),
+            PeerOwner::NotThisUser,
+            "an unconnected socket was placed"
+        );
+        // Connected, but to something else; and another account's.
+        assert_eq!(
+            judged(
+                peer,
+                daemon,
+                &[(peer, addr("127.0.0.1:9999"), "01", ME, 21)],
+                &[]
+            ),
+            PeerOwner::NotThisUser
+        );
+        assert_eq!(
+            judged(peer, daemon, &[(peer, daemon, "01", OTHER, 21)], &[]),
+            PeerOwner::NotThisUser
+        );
+        // Connected to us, with anything else on that port number, on any
+        // address, in either table, whoever owns it (two accounts can share
+        // a UDP port with `SO_REUSEADDR`, which checks no uid).
+        for (other, uid) in [("[::]:50000", OTHER), ("[::]:50000", ME)] {
+            assert_eq!(
+                judged(
+                    peer,
+                    daemon,
+                    &[browser],
+                    &[(addr(other), addr("[::]:0"), "07", uid, 23)]
+                ),
+                PeerOwner::NotThisUser,
+                "shared with uid {uid}"
+            );
+        }
+        assert_eq!(
+            judged(
+                peer,
+                daemon,
+                &[browser, (addr("127.0.0.3:50000"), none, "07", OTHER, 24)],
+                &[]
+            ),
+            PeerOwner::NotThisUser
+        );
+        // A daemon bound to every address is reached on its port at a
+        // loopback address.
+        let everywhere = addr("0.0.0.0:7778");
+        assert_eq!(
+            judged(peer, everywhere, &[browser], &[]),
+            PeerOwner::ThisUser
+        );
+        assert_eq!(
+            judged(
+                peer,
+                everywhere,
+                &[(peer, addr("127.0.0.1:7779"), "01", ME, 21)],
+                &[]
+            ),
+            PeerOwner::NotThisUser
+        );
     }
 
     /// Against the real tables: a socket this process made is this user's,
@@ -429,6 +544,13 @@ mod tests {
             udp.local_addr().expect("addr"),
             server.local_addr().expect("addr"),
         );
+        // Bound and not connected: not placed. Connected to the server: ours.
+        assert_eq!(
+            peer_owner(Protocol::Udp, peer, local),
+            PeerOwner::NotThisUser,
+            "an unconnected socket was placed"
+        );
+        udp.connect(local).expect("connect");
         assert_eq!(peer_owner(Protocol::Udp, peer, local), PeerOwner::ThisUser);
         drop(udp);
         assert_eq!(

@@ -1571,17 +1571,29 @@ async fn an_origin_claimed_by_another_account_is_refused() {
 async fn webtransport_serves_this_users_socket_and_not_another_accounts() {
     const ORIGIN: &str = "https://notes.example.com";
     /// Open a session (as a page at `origin`, or with none) and ask what
-    /// the caller holds: the count, or why there was no answer.
+    /// the caller holds: the count, or why there was no answer. `connected`:
+    /// from a UDP socket connected to the daemon, as a browser's QUIC
+    /// socket is (seen in `/proc/net/udp` for Chromium 153); else from the
+    /// client's own socket, bound and not connected.
     async fn ask(
         port: u16,
         hash: wtransport::tls::Sha256Digest,
         origin: Option<&str>,
+        connected: bool,
     ) -> Result<usize, String> {
         let wait = Duration::from_secs(30);
-        let config = wtransport::ClientConfig::builder()
-            .with_bind_default()
-            .with_server_certificate_hashes([hash])
-            .build();
+        let config = wtransport::ClientConfig::builder();
+        let config = if connected {
+            let socket = std::net::UdpSocket::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+            socket
+                .connect(("127.0.0.1", port))
+                .map_err(|e| e.to_string())?;
+            socket.set_nonblocking(true).map_err(|e| e.to_string())?;
+            config.with_bind_socket(socket)
+        } else {
+            config.with_bind_default()
+        };
+        let config = config.with_server_certificate_hashes([hash]).build();
         let endpoint = wtransport::Endpoint::client(config).map_err(|e| format!("{e:#}"))?;
         let mut options =
             wtransport::endpoint::ConnectOptions::builder(format!("https://127.0.0.1:{port}"));
@@ -1628,24 +1640,38 @@ async fn webtransport_serves_this_users_socket_and_not_another_accounts() {
     )
     .await;
 
-    // This user's sockets: served, with an origin and without.
-    assert_eq!(ask(port, hash.clone(), Some(ORIGIN)).await, Ok(0), "a page");
+    // This user's socket, connected to the daemon: served, with an origin
+    // and without.
     assert_eq!(
-        ask(port, hash.clone(), None).await,
+        ask(port, hash.clone(), Some(ORIGIN), true).await,
+        Ok(0),
+        "a page"
+    );
+    assert_eq!(
+        ask(port, hash.clone(), None, true).await,
         Ok(0),
         "a local program"
     );
+    // This user's socket, bound and not connected: a row like that cannot
+    // be told from a port another account just left (mission 11, E fix 1),
+    // so it is a stranger here. A page then falls back to the WebSocket.
+    let loose = ask(port, hash.clone(), Some(ORIGIN), false).await;
+    assert!(
+        loose.is_err(),
+        "an unconnected socket was given standing: {loose:?}"
+    );
 
-    // Another account's.
+    // Another account's, connected or not.
     let theirs = hash.clone();
     let tried = as_another_account(move || async move {
         (
-            ask(port, theirs.clone(), Some(ORIGIN)).await,
-            ask(port, theirs, None).await,
+            ask(port, theirs.clone(), Some(ORIGIN), true).await,
+            ask(port, theirs.clone(), None, true).await,
+            ask(port, theirs, Some(ORIGIN), false).await,
         )
     })
     .await;
-    let Some((as_page, bare)) = tried else {
+    let Some((as_page, bare, loose)) = tried else {
         eprintln!("not root: another account's side of the port is not tried");
         daemon.child.kill().await.expect("stop icanhazd");
         return;
@@ -1655,5 +1681,44 @@ async fn webtransport_serves_this_users_socket_and_not_another_accounts() {
         "another account was served as the page: {as_page:?}"
     );
     assert!(bare.is_err(), "another account was served: {bare:?}");
+    assert!(loose.is_err(), "another account was served: {loose:?}");
     daemon.child.kill().await.expect("stop icanhazd");
+}
+
+/// The critique's walk against the lookup itself, with the kernel's real
+/// table: another account binds another loopback address on the daemon's
+/// own UDP port number, sends its datagram and closes its socket. What is
+/// left on that port number is the daemon's own socket. The peer is not
+/// this user's while the other socket is there, and not after it is gone.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_udp_port_another_account_just_left_is_not_this_users() {
+    use icanhaz_host::peer_owner::{peer_owner, PeerOwner, Protocol};
+    let daemon = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+    let local = daemon.local_addr().expect("addr");
+    let peer = std::net::SocketAddr::from(([127, 0, 0, 2], local.port()));
+    let tried = as_another_account(move || async move {
+        let theirs = std::net::UdpSocket::bind(peer).expect("bind the same port number");
+        theirs.send_to(b"CONNECT", local).expect("send");
+        let while_bound = peer_owner(Protocol::Udp, peer, local);
+        drop(theirs);
+        while_bound
+    })
+    .await;
+    let Some(while_bound) = tried else {
+        eprintln!("not root: another account's side of the port is not tried");
+        return;
+    };
+    let mut datagram = [0u8; 16];
+    daemon
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .expect("timeout");
+    let (_, from) = daemon.recv_from(&mut datagram).expect("the datagram");
+    assert_eq!(from, peer, "the daemon heard the other account from there");
+    assert_eq!(while_bound, PeerOwner::NotThisUser);
+    assert_eq!(
+        peer_owner(Protocol::Udp, peer, local),
+        PeerOwner::NotThisUser,
+        "a vacated port: the daemon's own socket vouched for the peer"
+    );
 }
