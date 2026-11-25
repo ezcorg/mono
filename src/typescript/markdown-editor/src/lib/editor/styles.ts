@@ -156,6 +156,8 @@ const linesDesign: Record<string, string> = {
     // ground inside a hairline; in `none` the frame's own tint, since the
     // tint is then the frame.
     '--ezco-mde-surface-sheet': 'var(--ezco-mde-bg)',
+    '--ezco-mde-doodle-mat': '0px',
+    '--ezco-mde-doodle-sheet-radius': '0px',
     // Elevation: what lifts an overlay, and a card, off what is under it.
     '--ezco-mde-elevation-overlay': 'var(--ezco-mde-chrome-shadow)',
     '--ezco-mde-elevation-card': 'var(--ezco-mde-bubble-shadow)',
@@ -195,8 +197,13 @@ const flatLight: Record<string, string> = {
     // (Both 6.3 L* under the note's white: 4.4 and 4.9 read as timid on
     // a washed panel, the first reader's word. One tint for the chrome
     // and for a card, which never meet.)
-    '--ezco-mde-flat-sunken': '#ececef',
-    '--ezco-mde-flat-raised': '#ececee',
+    '--ezco-mde-flat-sunken': '#e9e9ed',
+    '--ezco-mde-flat-raised': '#f1f1f3',
+    // The doodle's sheet: paper, the note's own white, on a 6px mat of
+    // the block's tint (dark: the block itself, with no mat).
+    '--ezco-mde-flat-sheet': '#ffffff',
+    '--ezco-mde-flat-mat': '6px',
+    '--ezco-mde-flat-sheet-radius': '5px',
     '--ezco-mde-flat-overlay': '#ffffff',
     // The shown tab in its bar: the note's own white. One pointed at:
     // the field's fill.
@@ -217,6 +224,9 @@ const flatDark: Record<string, string> = {
     // to see on an ordinary display" (the operator, m130). 9 L* now, and
     // the overlay moved up to stay 5 over it.)
     '--ezco-mde-flat-raised': '#313133',
+    '--ezco-mde-flat-sheet': 'var(--ezco-mde-flat-raised)',
+    '--ezco-mde-flat-mat': '0px',
+    '--ezco-mde-flat-sheet-radius': '0px',
     '--ezco-mde-flat-overlay': '#3e3e41',
     // The shown tab in its bar: a step over the note's ground, which is
     // too near the bar's to be the strongest thing in it.
@@ -287,7 +297,9 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-surface-field': 'var(--ezco-mde-flat-fill)',
     '--ezco-mde-surface-field-clear': 'var(--ezco-mde-flat-fill)',
     '--ezco-mde-surface-inset': 'var(--ezco-mde-flat-raised)',
-    '--ezco-mde-surface-sheet': 'var(--ezco-mde-flat-raised)',
+    '--ezco-mde-surface-sheet': 'var(--ezco-mde-flat-sheet)',
+    '--ezco-mde-doodle-mat': 'var(--ezco-mde-flat-mat)',
+    '--ezco-mde-doodle-sheet-radius': 'var(--ezco-mde-flat-sheet-radius)',
     // The four a code window and a tab strip read, set here only (in
     // `lines` they are invalid on purpose, and codeblock's own theme
     // stands): a code window is a raised card whatever its code theme's
@@ -1800,10 +1812,15 @@ export const styleModule: StyleModule = new StyleModule({
     // sheet's middle so the margins match at any width.
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-sheet': {
         display: 'block',
-        width: '100%',
+        // (The mat: room round the sheet inside its frame, 0 in `lines`.)
+        width: 'calc(100% - 2 * var(--ezco-mde-doodle-mat))',
+        margin: 'var(--ezco-mde-doodle-mat)',
         height: 'auto',
         'aspect-ratio': '2 / 1',
         'background-color': 'var(--ezco-mde-surface-sheet)',
+        // (`none`, light: paper on a mat of the block's tint, its corners
+        // a little round inside the frame's.)
+        'border-radius': 'var(--ezco-mde-doodle-sheet-radius)',
         'background-image': 'radial-gradient(circle, color-mix(in srgb, var(--ezco-mde-fg) 20%, transparent) 1px, transparent 1.5px)',
         'background-size': '24px 24px',
         'background-position': 'center',
