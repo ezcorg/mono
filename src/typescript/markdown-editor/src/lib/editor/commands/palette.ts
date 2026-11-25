@@ -4,8 +4,14 @@ import type { SlashCommand } from '../extensions/slash-commands'
 import { persistenceOf } from '../extensions/filesystem'
 import { settingsOf } from '../settings'
 import { setTabsPlacement, tabsPlacement } from '../ui/tabs-placement'
+import { settingsPageOf } from '../extensions/settings-page'
 import { foldsOf } from '../extensions/folding'
 import { LIST_KIND_NAMES, nestedListKinds } from '../extensions/block-actions'
+
+/** Where a command writes a setting: the host's one settings where the
+ *  editor is in a workspace (so every tab's editor hears the choice at
+ *  once), as the settings page does, else the editor's own. */
+const writerOf = (editor: Editor) => settingsPageOf(editor)?.host?.settings?.() ?? settingsOf(editor)
 
 // ==============================================================================
 // The palette's editor actions
@@ -162,6 +168,24 @@ export function paletteCommands(): SlashCommand[] {
             kind: 'action',
             when: (editor) => tabsPlacement(editor as Editor) === 'side',
             command: ({ editor }) => void setTabsPlacement(editor as Editor, 'top'),
+        },
+        // The chrome's design (`appearance.borders`, m11 B): the one of the
+        // two that would change something. Written through the host's
+        // settings where there is one (a workspace's face over its
+        // editors), so every tab's editor hears it at once.
+        {
+            title: 'Use borderless design',
+            description: 'Tell the window’s parts apart by tints and space, with no lines round them (appearance.borders)',
+            kind: 'action',
+            when: (editor) => settingsOf(editor as Editor)?.get('appearance.borders') === 'lines',
+            command: ({ editor }) => void writerOf(editor as Editor)?.set('appearance.borders', 'none'),
+        },
+        {
+            title: 'Use lines design',
+            description: 'Draw hairlines round the window’s bars, panels, cards, menus and fields again (appearance.borders)',
+            kind: 'action',
+            when: (editor) => settingsOf(editor as Editor)?.get('appearance.borders') === 'none',
+            command: ({ editor }) => void writerOf(editor as Editor)?.set('appearance.borders', 'lines'),
         },
         panel('Toggle links panel', 'Show or hide the note’s links and backlinks (⇧⌘L)', 'toggleLinksPanel'),
         panel('Toggle comments panel', 'Show or hide the comments beside the note (⇧⌘M)', 'toggleCommentsPanel'),

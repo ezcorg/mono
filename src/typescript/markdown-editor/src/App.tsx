@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createEditor, MarkdownEditor, showVaultProgress, type MarkdownEditorOptions } from './lib/editor';
 import { createWorkspace, type Workspace } from './lib/workspace';
 import { createAppMenu } from './lib/editor/ui/app-menu';
+import { applyBorders, followBorders, storedBorders } from './lib/editor/ui/borders';
 import packageInfo from '../package.json';
 import { backendPreference, browserVfs, isBackendChoice, resolveBackend, setBackendPreference, vaultFileCount, type BackendChoice } from '@joinezco/storage/browser';
 import { applyBatch, deferredVfs, memoryNetwork, memoryVfs, type RestoreProgress, type Transport } from '@joinezco/storage';
@@ -469,6 +470,12 @@ const SEEDS_KEY = 'ezco-demo-seeds';
 /** The page's copy of where the workspace's tabs are (`layout.tabs`), for
  *  the first frame of the next load. */
 const TABS_PLACE_KEY = 'ezco-demo-tabs';
+/** The page's copy of the chrome's design (`appearance.borders`), as the
+ *  tabs' place has one: the settings are read after the first frame, and
+ *  a borderless window must not open with lines and lose them. Applied
+ *  here, as the module loads, before anything is drawn. */
+const BORDERS_KEY = 'ezco-demo-borders';
+applyBorders(storedBorders(BORDERS_KEY));
 /** Set by Clear vault, taken away by Import vault: while set, the demo puts
  *  neither its snapshot nor its seed files into the vault as it opens, so a
  *  cleared vault (or the other store, switched to) stays empty for an
@@ -995,6 +1002,13 @@ function App() {
       };
       themeFrom?.subscribe(readTheme);
       readTheme();
+      // The chrome's design (`appearance.borders`) is the host's to apply
+      // too: the root's `data-borders`, kept on the setting from here on,
+      // with this page's copy for the next load's first paint (below).
+      if (themeFrom) {
+        const settingsNow = () => workspaceRef.current?.settings.current() ?? settingsOf(ed!);
+        followBorders(themeFrom, { key: BORDERS_KEY, loaded: () => !!settingsNow()?.config });
+      }
       if (restoring) sayProgress(restoring);
       else if (restoreFailed) sayProgress(restoreFailed);
       // The vault indexes in the background; what lands then (the comments

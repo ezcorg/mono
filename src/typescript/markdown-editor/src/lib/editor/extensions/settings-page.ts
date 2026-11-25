@@ -41,6 +41,7 @@ import { persistenceOf } from './filesystem'
 import { hostOf } from '../host'
 import { titleToolbarField } from './toolbar'
 import { THEME_CHOICES } from '../ui/app-menu'
+import { BORDERS_CHOICES } from '../ui/borders'
 import { MENU_ICONS } from '../ui/icons'
 import { dismissPopoversWithin } from '../ui/popover'
 import { segmented, type Segmented } from '../ui/segmented'
@@ -102,7 +103,13 @@ export const SECTIONS: readonly SectionSpec[] = [
         title: 'Appearance',
         icon: MENU_ICONS.auto,
         cards: [
-            { rows: [{ path: 'appearance.theme', label: 'Theme', hint: 'Auto follows the system.', control: { kind: 'segmented', options: THEME_CHOICES } }] },
+            {
+                rows: [
+                    { path: 'appearance.theme', label: 'Theme', hint: 'Auto follows the system.', control: { kind: 'segmented', options: THEME_CHOICES } },
+                    // (m11 B: the two designs, docs/borderless.md.)
+                    { path: 'appearance.borders', label: 'Borders', hint: 'Lines between the window’s parts, or tints and space alone.', control: { kind: 'segmented', options: BORDERS_CHOICES } },
+                ],
+            },
             {
                 caption: 'The note',
                 rows: [

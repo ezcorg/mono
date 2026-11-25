@@ -35,6 +35,9 @@ export const EditorSettingsSchema = z.object({
     appearance: z
         .object({
             theme: z.enum(['auto', 'light', 'dark']).default('auto').describe('The colours the app is drawn in: light, dark, or auto (whatever the system is set to).'),
+            // The chrome's design (mission 11; ui/borders.ts, docs/borderless.md).
+            // The host's to apply too: `data-borders` beside `data-theme`.
+            borders: z.enum(['lines', 'none']).default('lines').describe('How the window’s parts are told apart: lines (hairlines round bars, panels, cards, menus and fields) or none, the borderless design (tints, space and shadow, with a line only where nothing else will do).'),
         })
         .meta({ title: 'Appearance' }),
     // What stands around the note (mission 10, items 3 and 4). Read by
@@ -221,6 +224,7 @@ export interface SettingsOptions {
 /** A dotted path into the settings (`comments.openOnClick`). */
 export type SettingPath =
     | 'appearance.theme'
+    | 'appearance.borders'
     | 'layout.sidePanel'
     | 'layout.tabs'
     | 'editor.font'
