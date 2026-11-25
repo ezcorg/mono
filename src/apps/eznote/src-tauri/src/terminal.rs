@@ -70,8 +70,11 @@ struct Session {
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     /// The shell's process id, where the platform gave one: how `cwd`
-    /// finds the shell's working directory.
-    pid: Option<u32>,
+    /// finds the shell's working directory. Taken out the moment the shell
+    /// is reaped: the session stays in the table a little longer (its last
+    /// output is let through), and the number is then free for the kernel
+    /// to give another process, whose directory is not this shell's.
+    pid: Mutex<Option<u32>>,
 }
 
 impl Drop for Session {
@@ -112,22 +115,50 @@ impl<S> Table<S> {
         Ok(id)
     }
 
-    fn get(&self, id: u32) -> Result<Arc<S>, String> {
+    /// Session `id`, for the webview that opened it. Another webview's id
+    /// is answered as one that does not exist: ids count up from 0, and
+    /// every window of the app may call the plugin, so a window of one
+    /// vault could otherwise type into, close, or ask the directory of a
+    /// shell another vault's window opened.
+    fn get(&self, webview: &str, id: u32) -> Result<Arc<S>, String> {
         self.open
             .lock()
             .map_err(|_| {
                 "while attempting to find the terminal: its table is poisoned".to_string()
             })?
             .get(&id)
+            .filter(|(label, _)| label == webview)
             .map(|(_, session)| Arc::clone(session))
             .ok_or_else(|| format!("no terminal {id} (it has exited or was closed)"))
     }
 
-    /// Ends one session. One already gone is no error.
-    fn remove(&self, id: u32) {
+    /// Ends session `id` if `webview` opened it. One already gone, or
+    /// another webview's, is no error and ends nothing.
+    fn remove(&self, webview: &str, id: u32) {
         // Dropped (and its shell killed) outside the lock.
-        let removed = self.open.lock().ok().and_then(|mut open| open.remove(&id));
+        let removed = self.open.lock().ok().and_then(|mut open| {
+            let ours = open.get(&id).is_some_and(|(label, _)| label == webview);
+            ours.then(|| open.remove(&id)).flatten()
+        });
         drop(removed);
+    }
+
+    /// Ends session `id` whoever opened it: the app's own doing (the shell
+    /// exited), never a page's.
+    fn end(&self, id: u32) -> Option<Arc<S>> {
+        self.open
+            .lock()
+            .ok()
+            .and_then(|mut open| open.remove(&id))
+            .map(|(_, session)| session)
+    }
+
+    /// Session `id` whoever opened it, for the app's own use.
+    fn find(&self, id: u32) -> Option<Arc<S>> {
+        self.open
+            .lock()
+            .ok()
+            .and_then(|open| open.get(&id).map(|(_, session)| Arc::clone(session)))
     }
 
     /// Ends every session `webview` opened; how many there were.
@@ -305,7 +336,7 @@ async fn open<R: Runtime>(
             writer: Mutex::new(writer),
             master: Mutex::new(pair.master),
             killer: Mutex::new(killer),
-            pid,
+            pid: Mutex::new(pid),
         },
     )?;
 
@@ -339,17 +370,28 @@ async fn open<R: Runtime>(
     // background can hold the tty open for as long as it runs.
     std::thread::spawn(move || {
         let code = child.wait().map(|status| status.exit_code()).unwrap_or(1);
+        // Reaped: its pid may be another process's from here on.
+        if let Some(session) = app.state::<Sessions>().find(id) {
+            if let Ok(mut pid) = session.pid.lock() {
+                *pid = None;
+            }
+        }
         let _ = reader_finished.recv_timeout(Duration::from_millis(500));
         let _ = exit.send(code);
-        app.state::<Sessions>().remove(id);
+        drop(app.state::<Sessions>().end(id));
     });
 
     Ok(id)
 }
 
 #[tauri::command]
-async fn write(sessions: State<'_, Sessions>, id: u32, data: String) -> Result<(), String> {
-    let session = sessions.get(id)?;
+async fn write<R: Runtime>(
+    webview: Webview<R>,
+    sessions: State<'_, Sessions>,
+    id: u32,
+    data: String,
+) -> Result<(), String> {
+    let session = sessions.get(webview.label(), id)?;
     // A blocking write, off the async runtime: a paste into a program that
     // is not reading fills the pty's buffer and waits for it.
     tauri::async_runtime::spawn_blocking(move || {
@@ -366,13 +408,14 @@ async fn write(sessions: State<'_, Sessions>, id: u32, data: String) -> Result<(
 }
 
 #[tauri::command]
-async fn resize(
+async fn resize<R: Runtime>(
+    webview: Webview<R>,
     sessions: State<'_, Sessions>,
     id: u32,
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    let session = sessions.get(id)?;
+    let session = sessions.get(webview.label(), id)?;
     let master = session
         .master
         .lock()
@@ -383,24 +426,34 @@ async fn resize(
 }
 
 #[tauri::command]
-async fn close(sessions: State<'_, Sessions>, id: u32) -> Result<(), String> {
+async fn close<R: Runtime>(
+    webview: Webview<R>,
+    sessions: State<'_, Sessions>,
+    id: u32,
+) -> Result<(), String> {
     // Closing one already gone is no error: the block and the shell may
     // both be ending at once.
-    sessions.remove(id);
+    sessions.remove(webview.label(), id);
     Ok(())
 }
 
 /// Where the shell of terminal `id` is now: `None` when the platform cannot
 /// say (see `cwd_of`), the path is not UTF-8, or the shell has gone.
 #[tauri::command]
-async fn cwd(sessions: State<'_, Sessions>, id: u32) -> Result<Option<String>, String> {
+async fn cwd<R: Runtime>(
+    webview: Webview<R>,
+    sessions: State<'_, Sessions>,
+    id: u32,
+) -> Result<Option<String>, String> {
     // A terminal already closed is no error: the editor asks as it writes
-    // its record, and the shell may have just exited.
-    let Ok(session) = sessions.get(id) else {
+    // its record, and the shell may have just exited. Nor is another
+    // webview's: it is answered as one that is not there.
+    let Ok(session) = sessions.get(webview.label(), id) else {
         return Ok(None);
     };
-    Ok(session
-        .pid
+    // No pid: the platform gave none, or the shell has been reaped.
+    let pid = session.pid.lock().ok().and_then(|pid| *pid);
+    Ok(pid
         .and_then(cwd_of)
         .and_then(|dir| dir.into_os_string().into_string().ok()))
 }
@@ -465,28 +518,63 @@ mod tests {
             .insert("other", Counted(ended.clone()))
             .expect("fresh table");
         assert_ne!(a, b);
-        assert!(table.get(a).is_ok());
+        assert!(table.get("main", a).is_ok());
 
         // Closed by id: that one ended, a second close is no error.
-        table.remove(a);
-        table.remove(a);
+        table.remove("main", a);
+        table.remove("main", a);
         assert_eq!(ended.load(Ordering::SeqCst), 1);
-        assert!(table.get(a).is_err());
+        assert!(table.get("main", a).is_err());
 
         // A session held by a command in flight ends when that lets go.
-        let held = table.get(b).expect("b is open");
+        let held = table.get("main", b).expect("b is open");
         // A page reload in "main": its sessions go, "other"'s stay.
         assert_eq!(table.remove_webview("main"), 1);
         assert_eq!(ended.load(Ordering::SeqCst), 1);
         drop(held);
         assert_eq!(ended.load(Ordering::SeqCst), 2);
-        assert!(table.get(c).is_ok());
+        assert!(table.get("other", c).is_ok());
         assert_eq!(table.remove_webview("main"), 0);
 
         // The app exits: everything ends.
         table.clear();
         assert_eq!(ended.load(Ordering::SeqCst), 3);
-        assert!(table.get(c).is_err());
+        assert!(table.get("other", c).is_err());
+    }
+
+    #[test]
+    fn a_session_answers_only_the_webview_that_opened_it() {
+        let ended = Arc::new(AtomicUsize::new(0));
+        let table: Table<Counted> = Table::default();
+        let first = table
+            .insert("main", Counted(ended.clone()))
+            .expect("fresh table");
+        // Another vault's window, guessing the id (they count up from 0).
+        assert!(table.get("main-2", first).is_err());
+        let said = table.get("main-2", first).err().expect("refused above");
+        // Answered as an id that does not exist: no word that it is another's.
+        assert_eq!(
+            said,
+            table
+                .get("main-2", first + 100)
+                .err()
+                .expect("no such id")
+                .replace(&(first + 100).to_string(), &first.to_string())
+        );
+        // Its close ends nothing.
+        table.remove("main-2", first);
+        assert_eq!(ended.load(Ordering::SeqCst), 0);
+        assert!(table.get("main", first).is_ok());
+        // The opener's does; and the app's own end (the shell exited) asks no one.
+        table.remove("main", first);
+        assert_eq!(ended.load(Ordering::SeqCst), 1);
+        let second = table
+            .insert("main", Counted(ended.clone()))
+            .expect("the table still takes sessions");
+        assert!(table.find(second).is_some());
+        drop(table.end(second));
+        assert_eq!(ended.load(Ordering::SeqCst), 2);
+        assert!(table.find(second).is_none());
     }
 
     /// A fresh directory under the system's temporary one, removed on drop.
