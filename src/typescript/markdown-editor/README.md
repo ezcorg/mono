@@ -1312,7 +1312,8 @@ default (`setHostDefault`); the demo keeps nothing of its own.
 
 **The settings page** is the settings as a person changes them, laid out
 as a macOS settings window: a sidebar of sections (a tinted column the
-height of the page at its left edge, 220px) and a pane whose cards stand
+height of the page at its left edge, 220px, each section's icon white in
+a coloured tile) and a pane whose cards stand
 in one centred column of at most 640px, each row a label in plain words,
 one quiet line and a control (a switch, a segmented control, a pop-up, a
 slider between two words, a field). Under 720px the sections are a row

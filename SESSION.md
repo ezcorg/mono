@@ -3320,3 +3320,32 @@ Store busy (`store-busy`), found while fixing:
   note's tab and a code file's (by the rule; not shot or measured).
 - Headless Chromium draws no scroll thumb (overlay scrollbars): the
   list's thumb on hover is in the styles and in no shot.
+
+## Mission 10, item 1's polish (found on the way)
+
+- The writers' hues `--ezco-mde-author-3…5` are mixed with the ink, so
+  in dark they are pale: no ground for a white glyph (under 3:1). And
+  `--ezco-mde-author-0` is the accent itself. The settings sidebar's
+  tiles use the accent, hue 0 darkened, hue 1, the suggestions' green,
+  the comments' amber, and two mixes of the accent (with the green, with
+  the danger red) instead of hues 2 to 5.
+- A label's bold width kept by a hidden bold copy in generated content
+  (`::after { content: attr(data-label) }`, no height, hidden) made
+  every test's press on a settings section time out (the browser
+  provider's locator for the button no longer found it actionable), and
+  a reader of names may be given the copy too. The width is measured in
+  script instead (`reserve`, settings-page.ts).
+- A platform `<select>` is as wide as its longest choice. With the
+  scopes' meanings in the choices, "Apply changes to" was 350px wide at
+  rest. They are spelled out only while the pop-up has the focus, its
+  width held; the open list itself is the browser's and is in no shot,
+  so how it draws the longer words was not seen.
+- Under 720px the settings page has no title, and the pills' row is as
+  wide as the cards' column (644px with the scroller's 2px each side).
+  A single editor's Done button keeps the head's row there.
+- The app menu finds the window's title row by the pane head its button
+  stands in (`.ezco-mde-pane-head` of its workspace containing the
+  button's box). A host that puts the button over a row that is not a
+  pane's head gets the old place: 6px under the button.
+- The app menu's button at rest is 85% of the row tint and at hover
+  100%: the hover is a small step now.
