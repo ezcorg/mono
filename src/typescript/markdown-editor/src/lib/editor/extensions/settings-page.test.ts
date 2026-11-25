@@ -205,9 +205,12 @@ describe('The settings page, as a tab', () => {
         expect(document.activeElement).toBe(page)
         expect(ringOn(first)).toBe(false)
         const probe = document.createElement('i')
-        probe.style.background = 'var(--ezco-mde-context-menu-item-bg-hover)'
+        probe.style.cssText = 'background: color-mix(in srgb, var(--ezco-mde-accent) 12%, transparent); color: var(--ezco-mde-accent)'
         page.appendChild(probe)
         expect(getComputedStyle(first).backgroundColor).toBe(getComputedStyle(probe).backgroundColor)
+        // And the selected row's bar at its start, in the accent.
+        expect(getComputedStyle(first).boxShadow).toBe(`${getComputedStyle(probe).color} 2px 0px 0px 0px inset`)
+        expect(getComputedStyle(tabsOf(page)[1]).boxShadow).toBe('none')
         probe.remove()
         expect(getComputedStyle(first).fontWeight).toBe('400')
         expect(getComputedStyle(tabsOf(page)[1]).fontWeight).toBe('400')
@@ -245,7 +248,7 @@ describe('The settings page, as a tab', () => {
         expect(getComputedStyle(shown).backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
     })
 
-    it('draws each section’s icon white in a coloured 20px tile, legible in light and dark; the chosen row stays the neutral fill', async () => {
+    it('draws each section’s icon white in a coloured 20px tile, legible in light and dark; the chosen row is the side panels’ selected row', async () => {
         const { workspace, element, button } = await open()
         const page = await settingsAt(button, element)
         const tiles = () => tabsOf(page).map((tab) => tab.querySelector<HTMLElement>('.ezco-mde-settings-tab-icon')!)
@@ -281,10 +284,12 @@ describe('The settings page, as a tab', () => {
             // the neutral grey) share one.
             expect(new Set(fills).size).toBe(fills.length - 1)
             expect(fills.at(-1)).toBe(fills.at(-2))
-            // The chosen row: the menus' neutral fill, as before; its tile
-            // is as the others' (no accent of its own).
+            // The chosen row: the side panels' selected-row style (A fix 4:
+            // a pale tint of the accent, as the outline's current heading
+            // under a tab list; the menus' neutral fill read as a hover);
+            // its tile is as the others' (no accent of its own).
             const probe = document.createElement('i')
-            probe.style.background = 'var(--ezco-mde-context-menu-item-bg-hover)'
+            probe.style.cssText = 'background: color-mix(in srgb, var(--ezco-mde-accent) 12%, transparent); color: var(--ezco-mde-accent)'
             page.appendChild(probe)
             expect(getComputedStyle(chosenTab(page)).backgroundColor).toBe(getComputedStyle(probe).backgroundColor)
             probe.remove()

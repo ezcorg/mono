@@ -3171,8 +3171,12 @@ export const styleModule: StyleModule = new StyleModule({
     // is bold; it was 600, and the pills' labels each kept the room of
     // their bold form so the row would not shift). (The ring under it is
     // the keyboard's alone; the colour is the tiles', every row's.)
+    // (A fix 4: with the weight gone the menus' 6% fill read as a hover.
+    // It is the side panels' selected row now: the outline's current
+    // heading under a tab list, a pale tint of the accent with its bar.)
     '.ezco-mde-settings-tab[aria-selected="true"]': {
-        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
+        background: 'color-mix(in srgb, var(--ezco-mde-accent) 12%, transparent)',
+        'box-shadow': 'inset 2px 0 0 var(--ezco-mde-accent)',
     },
     '.ezco-mde-settings-tab:focus-visible': {
         outline: '2px solid var(--ezco-mde-accent)',
@@ -3595,6 +3599,11 @@ export const styleModule: StyleModule = new StyleModule({
             flex: 'none',
             'border-radius': '14px',
             padding: '0 12px 0 8px',
+        },
+        // (A pill has no straight start for the selected row's bar: the
+        // tint alone, round.)
+        '.ezco-mde-settings-tab[aria-selected="true"]': {
+            'box-shadow': 'none',
         },
         '.ezco-mde-settings-tab-icon': {
             width: '16px',
