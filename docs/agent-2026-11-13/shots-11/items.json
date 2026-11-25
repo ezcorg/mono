@@ -1,0 +1,76 @@
+[
+  {
+    "id": "A1",
+    "short": "button",
+    "title": "The side panel's button does not move",
+    "words": "“The “Show side panel” icon should not shift when it is enabled or disabled (it currently moves to the side slightly when the panel appears and “Show tabs in side panel” is enabled, compared to when the panel is disabled).”",
+    "subjects": {}
+  },
+  {
+    "id": "A2",
+    "short": "no tab in the bar",
+    "title": "No tab in the bar when the tabs are in the side panel",
+    "words": "“Enabling the side panel (and vertical tabs) still leaves a tab for the currently open item (despite it already existing in the side panel).”",
+    "subjects": {}
+  },
+  {
+    "id": "A3",
+    "short": "heading levels",
+    "title": "Every heading level that makes sense",
+    "words": "“With a document with one H1, there only seems to be the option to turn the heading into an H2 in the context menu (why wouldn't other heading levels be applicable)?”",
+    "subjects": {}
+  },
+  {
+    "id": "A4",
+    "short": "folds",
+    "title": "“Nested list to …” folded, and anything like it",
+    "words": "“‘Nested list to &lt;x&gt;’ (and anything similar) should have the same treatment as the heading conversion.”",
+    "subjects": {}
+  },
+  {
+    "id": "A5",
+    "short": "no bold",
+    "title": "A selected thing is never bold",
+    "words": "“Nothing else in the application has bold text (or shouldn't) when selected, so why do the vertical tabs?”",
+    "subjects": {}
+  },
+  {
+    "id": "A6",
+    "short": "centred",
+    "title": "The top row's controls are vertically centred",
+    "words": "“The eznote panel (and potentially markdown-editor?) has more padding above the interactive elements than below (they should appear vertically centered).”",
+    "subjects": {}
+  },
+  {
+    "id": "A7",
+    "short": "settings surfaces",
+    "title": "The settings page's stray row and its surfaces",
+    "words": "“The “Settings” page side panel seems to have an inexplicable row of padding. It also doesn't entirely make sense for the panel and the page to have their own background color that is distinct from the editor's and any other side panels.”",
+    "subjects": {}
+  },
+  {
+    "id": "B",
+    "short": "borderless",
+    "title": "A borderless design, behind a setting",
+    "sides": [
+      "lines",
+      "borderless"
+    ],
+    "words": "“Build and test a “borderless” design (which can be toggled using a config setting) to prefer design patterns which use background colors and space/layout as separation, using actual visible borders very rarely.”",
+    "subjects": {}
+  },
+  {
+    "id": "C",
+    "short": "terminal history",
+    "title": "The terminal's history survives",
+    "words": "“The terminal history should be stored (in some form) either within the Markdown document itself or as a special file that is linked to within the editor (such that the session and history, as much as reasonably possible, can be repopulated when the editor is reopened). Note any gaps or gotchas in this implementation.”",
+    "subjects": {}
+  },
+  {
+    "id": "D",
+    "short": "icanhaz-sdk",
+    "title": "icanhaz-sdk: the editor uses icanhaz when it is there",
+    "words": "“Incorporate an <code>icanhaz-sdk</code> (or something similar) which attempts to use <code>icanhaz</code> for editor functionality, and if no such connection is available, falls back to the currently existing platform specific implementations (what <code>markdown-editor</code> and <code>eznote</code> currently use).”",
+    "subjects": {}
+  }
+]
