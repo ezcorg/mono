@@ -367,8 +367,10 @@ account on the machine, so the daemon asks the kernel who owns the
 socket at the other end of each loopback TCP connection and WebTransport
 session (Linux: `/proc/net/tcp`, `/proc/net/udp`). Only a socket this
 user's process made is local; over WebTransport, only a UDP socket
-connected to the daemon, as a browser's is (a client that binds without
-connecting is not placed, and a page then uses the WebSocket). The page
+connected to the daemon, as Chromium's is. A client that binds without
+connecting is not placed, and its page then uses the WebSocket:
+Firefox's QUIC socket is one (seen with 155), so on Linux a page in
+Firefox gets no WebTransport from the daemon. The page
 of `ICANHAZ_CONSENT=surface` asks the same before it answers. Another
 account's socket is a stranger's: with an
 `Origin` it is closed unanswered (a page's name said by another account
@@ -398,7 +400,8 @@ daemon's identity, its origin and the time, and the daemon takes that
 signature once, within thirty seconds. Something else listening on the
 port learns nothing it can use later or elsewhere. A secret an older
 daemon stored is dropped at start; a page that still sends one is asked
-at the tray like any other. (`docs/agent-2026-11-13/loopback.md` has
+at the tray like any other, and its prompt does not offer "remember"
+(there is no key to remember it for). (`docs/agent-2026-11-13/loopback.md` has
 both designs and what remains.)
 
 The `icanhaz` command line talks to the socket by default (it finds it in

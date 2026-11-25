@@ -48,6 +48,15 @@ pub struct PendingRequest {
     /// The requested scope (`ezco:ezcap` CEL). A surface shows it as sentences
     /// ([`crate::broker::ScopeText`]) and may append clauses in its approval.
     pub scope: ezcap::Scope,
+    /// Whether choosing "remember" would do anything for this request
+    /// (mission 11, E fix 5). An approval is remembered for the key a page
+    /// proved with its request ([`crate::broker::Pairings::proved`]), so it
+    /// is `true` for a page that proved one, and for a foreign want, whose
+    /// asker is told the choice and keeps it itself. It is `false` for a
+    /// page that proved no key (an older web client, a browser without
+    /// Ed25519) and for anyone who is not a page: there a surface must not
+    /// offer "remember", and the broker drops the choice if one is made.
+    pub rememberable: bool,
 }
 
 /// The human's approval, carrying an optional **attenuated** grant. `grant: None`
@@ -362,11 +371,12 @@ fn pending_json(pending: &PendingConsent) -> String {
             s.push(',');
         }
         s.push_str(&format!(
-            "{{\"id\":{},\"requester\":{},\"summary\":{},\"reason\":{}}}",
+            "{{\"id\":{},\"requester\":{},\"summary\":{},\"reason\":{},\"rememberable\":{}}}",
             json_str(&it.id),
             json_str(&it.requester),
             json_str(&it.summary),
             json_str(&it.reason),
+            it.rememberable,
         ));
     }
     s.push(']');
@@ -456,11 +466,23 @@ async function refresh(){
     }
     const once = document.createElement("button"); once.className="yes"; once.textContent="Approve once";
     once.onclick = () => decide(it.id, true, false, ttl.value);
-    const rem = document.createElement("button"); rem.className="yes"; rem.textContent="Approve & remember";
-    rem.onclick = () => decide(it.id, true, true, ttl.value);
     const no = document.createElement("button"); no.className="no"; no.textContent="Deny";
     no.onclick = () => decide(it.id, false, false, 0);
-    div.append(ttl, once, rem, no); list.append(div);
+    div.append(ttl, once);
+    // "Remember" is offered only where it would be kept: for the key a page
+    // proved with its request. Elsewhere the page says so instead.
+    if (it.rememberable){
+      const rem = document.createElement("button"); rem.className="yes"; rem.textContent="Approve & remember";
+      rem.onclick = () => decide(it.id, true, true, ttl.value);
+      div.append(rem);
+    }
+    div.append(no);
+    if (!it.rememberable){
+      const why = document.createElement("div"); why.className="reason";
+      why.textContent="Cannot be remembered: only a page that proves its pairing key can be.";
+      div.append(why);
+    }
+    list.append(div);
   }
 }
 setInterval(refresh, 1000); refresh();
@@ -527,11 +549,16 @@ mod tests {
                 },
             )),
             scope: ezcap::Scope::unrestricted(),
+            rememberable: true,
         });
 
-        // It shows up on the surface.
+        // It shows up on the surface, with whether "remember" is on offer.
         let listing = http_get(addr, "/pending").await;
         assert!(listing.contains("req-1"), "missing id:\n{listing}");
+        assert!(
+            listing.contains(r#""rememberable":true"#),
+            "the page is not told whether to offer \"remember\":\n{listing}"
+        );
         assert!(listing.contains("https://notes.example.com"));
         assert!(
             listing.contains(r#"open a \"shell\""#),

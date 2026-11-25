@@ -234,7 +234,10 @@ impl Consent {
     /// (`applications.request-for`), `None` for any other caller: what
     /// `auto-for:<owner>` trusts, never the requester's name. `operator`:
     /// the request came on the operator's connection
-    /// ([`crate::AsOrigin::is_operator`]).
+    /// ([`crate::AsOrigin::is_operator`]). `rememberable`: whether choosing
+    /// "remember" would be kept for this request
+    /// ([`crate::approve::PendingRequest::rememberable`]); a surface is told,
+    /// and a choice made where it would not be kept is dropped.
     pub async fn decide(
         &self,
         want: &Want,
@@ -243,6 +246,7 @@ impl Consent {
         requester: &str,
         asker: Option<&str>,
         operator: bool,
+        rememberable: bool,
     ) -> Decision {
         match self {
             Consent::AutoApprove => Decision::Approve {
@@ -277,7 +281,7 @@ impl Consent {
             }
             Consent::CliPrompt(lock) => cli_decide(lock, want, scope, reason, requester).await,
             Consent::Surface(pending) => {
-                surface_decide(pending, want, scope, reason, requester).await
+                surface_decide(pending, want, scope, reason, requester, rememberable).await
             }
         }
     }
@@ -370,6 +374,7 @@ async fn surface_decide(
     scope: &EzScope,
     reason: &str,
     requester: &str,
+    rememberable: bool,
 ) -> Decision {
     let id = mint_token();
     let req = crate::approve::PendingRequest {
@@ -379,6 +384,7 @@ async fn surface_decide(
         reason: reason.to_string(),
         want: want.clone(),
         scope: scope.clone(),
+        rememberable,
     };
     pending.alert(&req);
     let rx = pending.park(req);
@@ -397,7 +403,10 @@ async fn surface_decide(
                 narrowing: approval.narrowing,
                 via: approval.via,
                 ttl: Duration::from_secs(approval.ttl_secs),
-                remember: approval.remember,
+                // Decided here, not by what the surface sends back: a
+                // surface that offered "remember" where nothing would be
+                // kept (or a decision posted by hand) remembers nothing.
+                remember: approval.remember && rememberable,
             }
         }
         // Timed out, denied, or the surface dropped the sender ⇒ fail closed.
@@ -4693,6 +4702,10 @@ impl BrokerProvider {
                 &requester,
                 application.as_ref().map(|a| a.app.as_str()),
                 operator && application.is_none(),
+                // "Remember" keeps an approval for the page key this
+                // request proved (below): with none there is nothing to
+                // keep it for, and the prompt must not offer it.
+                paired.is_some(),
             )
             .await
         {
@@ -4805,7 +4818,9 @@ impl BrokerProvider {
                     reason,
                     requester,
                     None,
-                    false
+                    false,
+                    // A registration is not remembered: it is kept.
+                    false,
                 )
                 .await,
             Decision::Approve { .. }
@@ -4967,7 +4982,8 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         };
         match self
             .consent
-            .decide(&want, &scope, &reason, &requester, None, false)
+            // The asker is told the choice and keeps it itself.
+            .decide(&want, &scope, &reason, &requester, None, false, true)
             .await
         {
             Decision::Deny(denied) => {
@@ -6472,7 +6488,15 @@ mod tests {
             async move {
                 matches!(
                     consent
-                        .decide(&want, &EzScope::unrestricted(), "r", "q", None, false)
+                        .decide(
+                            &want,
+                            &EzScope::unrestricted(),
+                            "r",
+                            "q",
+                            None,
+                            false,
+                            false
+                        )
                         .await,
                     Decision::Approve { .. }
                 )

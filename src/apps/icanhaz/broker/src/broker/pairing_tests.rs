@@ -334,6 +334,132 @@ async fn a_proof_counts_once_here_from_its_origin_while_fresh() {
         .all(|(origin, _)| origin == NOTES));
 }
 
+/// E fix 5: a prompt offers "remember" only where it would be kept. The
+/// pending request says so (`rememberable`), decided where the request is:
+/// a page that proved its key, yes; a page that proved none, and anyone
+/// who is not a page, no. And the choice is dropped if a surface makes it
+/// anyway.
+#[tokio::test]
+async fn remember_is_offered_only_to_a_page_that_proved_its_key() {
+    let store = GrantStore::shared();
+    let pairings = Pairings::shared();
+    let surface = crate::approve::PendingConsent::with_notifier(|_| {});
+    let broker = BrokerProvider::new(
+        store.clone(),
+        Consent::Surface(surface.clone()),
+        pairings.clone(),
+    );
+    let notes = Page::new(&store, NOTES);
+    // Ask as `cx` presenting `pairing`; the person approves and ticks
+    // "remember" whatever the prompt offered. What the pending request
+    // said of remembering, and what the reply says was remembered.
+    let ask_within =
+        |cx: crate::ReqCtx, want: CapabilityKind, allow: &'static str, pairing: Option<String>| {
+            let (broker, surface) = (&broker, &surface);
+            async move {
+                let scope = ScopeWire {
+                    when: "true".to_string(),
+                    allow: allow.to_string(),
+                };
+                let request = broker.request_scoped(cx, want, scope, "why".to_string(), pairing);
+                let person = async {
+                    let parked = tokio::time::timeout(Duration::from_secs(30), async {
+                        loop {
+                            if let Some(parked) = surface.list().pop() {
+                                break parked;
+                            }
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .expect("the request reaches the surface");
+                    assert!(surface.resolve(
+                        &parked.id,
+                        Some(crate::approve::Approval {
+                            grant: None,
+                            narrowing: None,
+                            via: Vec::new(),
+                            remember: true,
+                            ttl_secs: 600,
+                        }),
+                    ));
+                    parked.rememberable
+                };
+                let (reply, offered) = tokio::join!(request, person);
+                (offered, reply.expect("wrpc ok").expect("approved"))
+            }
+        };
+    let ask = |cx: crate::ReqCtx, want: CapabilityKind, pairing: Option<String>| {
+        let ask_within = &ask_within;
+        async move {
+            let (offered, grant) = ask_within(cx, want, "true", pairing).await;
+            (offered, grant.pairing)
+        }
+    };
+
+    // A page that proved its key: offered, and kept.
+    assert_eq!(
+        ask(page(NOTES), terminal(), notes.proof()).await,
+        (true, Some(PAIRED.to_string()))
+    );
+    // A page that proved none (an older web client): not offered, and a
+    // "remember" sent anyway is remembered for nobody.
+    assert_eq!(
+        ask(page(EVIL), terminal(), None).await,
+        (false, None),
+        "a prompt offered to remember what nothing would keep"
+    );
+    // A bearer secret, a proof for another origin: no key was proved.
+    assert_eq!(
+        ask(page(EVIL), terminal(), Some(HEARD.to_string())).await,
+        (false, None)
+    );
+    assert_eq!(
+        ask(page(EVIL), terminal(), notes.proof()).await,
+        (false, None)
+    );
+    // Not a page (a local program, the operator): nothing to remember by.
+    assert_eq!(
+        ask(crate::ReqCtx::default(), terminal(), notes.proof()).await,
+        (false, None)
+    );
+    assert_eq!(
+        ask(crate::ReqCtx::operator(), jailed(true), None).await,
+        (false, None)
+    );
+    assert!(pairings
+        .lock()
+        .expect("pairings")
+        .list()
+        .iter()
+        .all(|(origin, _)| origin == NOTES));
+
+    // "Remembered for nobody" covers the approval's budget too. A
+    // remembered approval's re-requests continue one budget; a "remember"
+    // sent for a request that proved no key ties nothing to its origin, so
+    // a second approval of the same capability starts its own count.
+    let inference = || CapabilityKind::Inference(InferenceRequest { models: vec![] });
+    let budget = "state.tokens < 100";
+    let (_, first) = ask_within(page(EVIL), inference(), budget, None).await;
+    store
+        .lock()
+        .expect("store")
+        .charge(&first.token, "tokens", 60);
+    let (_, second) = ask_within(page(EVIL), inference(), budget, None).await;
+    store
+        .lock()
+        .expect("store")
+        .charge(&second.token, "tokens", 50);
+    assert!(
+        store
+            .lock()
+            .expect("store")
+            .admit(&second.token, AdmitCall::new("complete"))
+            .is_ok(),
+        "an approval that was not remembered carried its count to the next (60 + 50 over 100)"
+    );
+}
+
 /// The clock proofs are held to never goes back: a proof used, then the
 /// machine's clock set back, is still used and still judged against the
 /// latest time this daemon saw.

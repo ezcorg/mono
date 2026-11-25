@@ -205,12 +205,11 @@ repository root), not here.
   use). Plain `ws://` is not an authenticated channel: a process of this
   user's that holds the port while the daemon answers elsewhere can
   carry a page's session across and read its tokens.
-- **"Remember" for a page that proves no key.** The tray's prompt and
-  the `surface` page offer it for every page; it takes effect only when
-  the request carried a proof (the web client of mission 11 on). For an
-  older client it does nothing and the prompt does not say so. The
-  pending request would carry "a key was proved" (`Consent::decide`,
-  `approve::PendingRequest`, the tray's `PendingDto`, `App.tsx`).
+- **WebTransport for Firefox on Linux.** The daemon places a UDP peer
+  only by a socket connected to it; Firefox's QUIC socket is bound and
+  not connected, so its pages are refused WebTransport and use the
+  WebSocket. Placing an unconnected socket needs something the socket
+  table does not say (who sent a datagram that is already delivered).
 - **A share of the used-proofs table for each origin.** The daemon
   holds at most 4,096 used pairing proofs for a minute each, by any key
   that verifies. One approved origin can fill it with throwaway keys,

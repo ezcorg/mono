@@ -73,8 +73,19 @@ loopback TCP peer. Run as root, a client under uid 65534
   connected socket (`tmp/wt/` in the builder's worktree: a page served
   from loopback, the table sampled meanwhile). Against the fixed daemon
   its session opens and stays open. The `wtransport` crate's client
-  binds and does not connect: such a client is a stranger now. Firefox
-  was not looked at.
+  binds and does not connect: such a client is a stranger now.
+- **Firefox's is not connected.** The same probe with the VM's Firefox
+  (155.0, Playwright's build): its QUIC socket is one row,
+  `0.0.0.0:40754 -> 0.0.0.0:0`, state `07`: bound, not connected. The
+  session gets as far as the CONNECT (the pinned certificate is
+  accepted) and the daemon refuses it ("WebTransport refused: an origin
+  claimed … by another account is not identity", peer
+  `127.0.0.1:40754`); the page sees "WebTransport connection rejected".
+  So on Linux a page in Firefox gets no WebTransport from this daemon
+  and uses the WebSocket, which `connect()` falls back to by itself
+  unless a caller forces WebTransport. That is the price of fix 1 for
+  Firefox; an unconnected row cannot be told from a port another
+  account just left.
 - The tables are not snapshots: the kernel walks them a buffer at a
   time, and I take it a row can be passed over while other sockets come
   and go (not shown; one test run read as if it had). That fails closed
@@ -242,8 +253,9 @@ lists and forgets pairings in-process (by origin, as before).
 client's (`wrpc.ts`: a key per daemon identity, a proof a request, the
 old secret deleted on sight). A page served by an older copy of the web
 client presents the old secret or nothing: its approval is **not
-remembered**, whatever the person chose at the prompt, and every grant
-is asked at the tray.
+remembered**, and every grant is asked at the tray. The prompt does not
+offer it either (E fix 5, below): "remember" is on offer only for a
+request that proved a key.
 
 **One entry.** `Pairings::proved` is the only place a string offered
 as a pairing becomes "this request is from the key that was paired":
@@ -347,6 +359,7 @@ blocker: over WebTransport the lookup "by port" could be vacated, so
 | 1. a UDP port another account just left read as this user's | a UDP peer is placed only by its own row connected to the daemon, alone on its port number | "a vacated port: the daemon's own socket vouched for the peer" (unit, and the critique's walk against the real table); "an unconnected socket was given standing: Ok(0)" (daemon) |
 | 2. the `surface` consent page answered any account | its accept asks `peer_owner` | "another account was sent the nonce that gates a decision" |
 | 3. the lookup ran on the accept loop | each connection's own task, on a blocking thread | no test (it would have to time the kernel's tables) |
+| 5. the prompt offered "remember" where nothing would be kept | the pending request says whether it would be (`rememberable`: a page that proved its key; a foreign want, whose asker keeps the choice); the tray's box is off with the reason beside it, the `surface` page has no "Approve & remember", and the broker drops a "remember" sent anyway | written with the fix; the mutation "always on offer" fails `remember_is_offered_only_to_a_page_that_proved_its_key` |
 | 6. the root-only tests passed silently without root | each records `ran` or `skipped`; the gate ends with `ROOT_TESTS: n ran …, m skipped …` | (the gate's line) |
 | 7. the second reading was held by no test | `judge` takes its reader; a test hands it tables that change | (new cases; the mutation below) |
 | 7. an unreadable `tcp6`/`udp6` read as "no IPv6" | only "not found" does | (new case; the mutation below) |
@@ -364,11 +377,28 @@ Mutations of the round's fixes (`tmp/mutate2.sh`):
 | a table that cannot be read is an empty one | `a_table_that_cannot_be_read_is_not_an_empty_one` |
 | the consent page answers whoever connects | daemon: `the_consent_page_answers_this_user_only` |
 | (web) the client as it was | the two new browser tests |
+| "remember" is always on offer | `remember_is_offered_only_to_a_page_that_proved_its_key` |
+| a "remember" sent where it is not on offer is kept | none at first (nothing is paired without a key anyway); the test now also asks for the approval's budget, which the choice ties to the origin, and catches it |
+| (tray) the box is never off and the choice always sent | `App.test.tsx`: "is off, with the reason, …" |
+
+Fix 5 as pictures (the real tray under Xvfb, asked by
+`host/examples/page_prompt.rs`; `shots-11/E-remember.sh`):
+`E5-remember-key-after.png` (a page that proved its key: the box on
+offer), `E5-remember-nokey-after.png` (one that proved none: the box
+off, "not on offer: only a page that proves its pairing key is
+remembered"), and the two `-before` from a tray built before the fix
+(the box on offer in both).
+
+One run of the daemon suite refused this user's own socket once (a
+plain local call: "the stream was reset") and never again. Not
+explained. A table walked while sockets come and go can show a row
+twice as well as not at all, and since fix 1 two rows read as two
+sockets, which is a refusal: the same inode is now counted once.
 
 **Not seen, not done.**
 
-- A browser over WebTransport was driven by hand only (Chromium 153,
-  the probe above), not in a test; Firefox not at all.
+- A browser over WebTransport was driven by hand only (Chromium 153
+  and Firefox, the probes above), not in a test.
 - No test shows an accept not waiting on another connection's lookup:
   the lookup reads the kernel's real tables and the listener takes no
   seam for it, so the test would have to time it.
@@ -377,11 +407,6 @@ Mutations of the round's fixes (`tmp/mutate2.sh`):
 - A real second account's *process* was used only through `setpriv` and
   the command line; the forged origin and `register` were tried from a
   thread with another fsuid, which the kernel records the same way.
-- The tray's prompt, and the `surface` page's "Approve & remember",
-  still offer to remember a request that proved no key (`next.md`).
-  Hiding it means carrying "a key was proved" through `Consent::decide`,
-  the pending request, the tray's own copy of it and its page: four
-  places and a tray build that no gate here makes. Left.
 - `latest_ms` never goes back: a clock stepped forward and then
   corrected leaves every proof "outside its window" until time catches
   up or the daemon restarts. It fails closed (pages are asked).

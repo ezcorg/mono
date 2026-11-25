@@ -15,7 +15,7 @@ type Capability =
   | { kind: "foreign"; path: string; summary: string }
   | { kind: "component"; provides: string; provider: string | null; delegated: string[]; source: string | null };
 type ScopeText = { when: string[]; allow: string[] };
-type Pending = {
+export type Pending = {
   id: string;
   requester: string;
   summary: string;
@@ -24,6 +24,9 @@ type Pending = {
   scope: { when: string; allow: string };
   text: ScopeText;
   offers: ComponentInfo[];
+  /** Whether "remember" would be kept for this request: only for a page that
+   *  proved its pairing key (`PendingRequest::rememberable` in the broker). */
+  rememberable: boolean;
 };
 // Mirror the Rust command DTOs.
 /** A live grant (`consent::GrantDto`). */
@@ -1329,7 +1332,7 @@ function ApplicationRow(props: { app: ApplicationView; onChanged: () => void }) 
   );
 }
 
-function RequestCard(props: { req: Pending; onResolved: () => void }) {
+export function RequestCard(props: { req: Pending; onResolved: () => void }) {
   // An editable copy of the requested capability — the human narrows this in place.
   const [cap, setCap] = createSignal<Capability>(structuredClone(props.req.capability));
   const [ttl, setTtl] = createSignal(defaultTtl());
@@ -1390,7 +1393,8 @@ function RequestCard(props: { req: Pending; onResolved: () => void }) {
         grant: allow ? cap() : null,
         narrowing: allow && extra().trim() ? { allow: extra() } : null,
         via: allow ? via() : null,
-        remember: remember(),
+        // Never sent where it would not be kept (the broker drops it too).
+        remember: props.req.rememberable && remember(),
         ttlSecs: ttl(),
       });
       const arrived = fetched();
@@ -1466,10 +1470,22 @@ function RequestCard(props: { req: Pending; onResolved: () => void }) {
             <For each={TTLS}>{([label, secs]) => <option value={secs} selected={secs === 3600}>{label}</option>}</For>
           </select>
         </label>
-        <label class="rem">
-          <input type="checkbox" checked={remember()} onChange={(e) => setRemember(e.currentTarget.checked)} /> remember
-          this site
+        {/* Offered only where it would be kept: an approval is remembered
+            for the key a page proved with its request. Without one the box
+            is there, off, with the reason beside it, so the prompt does not
+            offer what would do nothing. */}
+        <label class="rem" classList={{ off: !props.req.rememberable }}>
+          <input
+            type="checkbox"
+            disabled={!props.req.rememberable}
+            checked={props.req.rememberable && remember()}
+            onChange={(e) => setRemember(e.currentTarget.checked)}
+          />{" "}
+          remember this site
         </label>
+        <Show when={!props.req.rememberable}>
+          <span class="dim small norem">// not on offer: only a page that proves its pairing key is remembered</span>
+        </Show>
       </div>
       <div class="actions">
         <button class="approve" disabled={busy() || !!extraError()} onClick={() => decide(true)}>
@@ -1645,6 +1661,7 @@ h1 { font-size: .95rem; margin: 0 0 .8rem; font-weight: 700; }
 .controls { display: flex; gap: 1.1rem; align-items: center; margin: .75rem 0 .6rem; flex-wrap: wrap; font-size: .9em; }
 select { font: inherit; padding: .2rem .3rem; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: inherit; }
 .rem { display: inline-flex; align-items: center; gap: .3rem; }
+.rem.off { opacity: .5; cursor: default; }
 .actions { display: flex; gap: .5rem; }
 button { font: inherit; padding: .35rem 1rem; border-radius: 6px; border: 1px solid var(--border); cursor: pointer; background: var(--panel); color: inherit; }
 button:disabled { opacity: .5; cursor: default; }

@@ -11,7 +11,7 @@ import { createSignal } from "solid-js";
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
-import { ConfigurationPanel, type ConfigurationView } from "./App";
+import { ConfigurationPanel, RequestCard, type ConfigurationView, type Pending } from "./App";
 
 /** Thirteen models: past twelve, the list has a filter. The last is
  * deprecated, as `claude-sonnet-4-5-20250929` is in Anthropic's real list
@@ -232,5 +232,57 @@ describe("an inference backend's form", () => {
     button("add backend").click();
     await settle();
     expect(root.querySelector<HTMLInputElement>("#cfg-inference-max_output")!.value).toBe("16384");
+  });
+});
+
+// The consent prompt's "remember" (mission 11, E fix 5): an approval is
+// remembered for the key a page proved with its request, so the box is on
+// offer only then. For any other request it is there, off, with the reason,
+// and nothing is sent.
+describe("the request card's remember box", () => {
+  const request = (rememberable: boolean): Pending => ({
+    id: "req-1",
+    requester: "https://notes.example.com",
+    summary: "terminal (your login shell)",
+    reason: "open a shell",
+    capability: { kind: "terminal", shell: null, jailed: false } as Pending["capability"],
+    scope: { when: "true", allow: "true" },
+    text: { when: [], allow: [] },
+    offers: [],
+    rememberable,
+  });
+  let card: HTMLElement;
+  let drop: () => void;
+  const show = (rememberable: boolean) => {
+    card = document.createElement("div");
+    document.body.appendChild(card);
+    drop = render(() => <RequestCard req={request(rememberable)} onResolved={() => {}} />, card);
+  };
+  afterEach(() => {
+    drop();
+    card.remove();
+  });
+  const box = () => card.querySelector<HTMLInputElement>("label.rem input[type=checkbox]")!;
+  const approve = async () => {
+    [...card.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Approve")!.click();
+    await settle();
+    return invoke.mock.calls.find(([cmd]) => cmd === "decide")![1] as { allow: boolean; remember: boolean };
+  };
+
+  it("is offered to a page that proved its key, and sent when ticked", async () => {
+    show(true);
+    expect(box().disabled).toBe(false);
+    expect(card.textContent).not.toContain("not on offer");
+    box().click();
+    expect(await approve()).toMatchObject({ allow: true, remember: true });
+  });
+
+  it("is off, with the reason, for a request that proved none, and nothing is sent", async () => {
+    show(false);
+    expect(box().disabled).toBe(true);
+    expect(box().checked).toBe(false);
+    expect(card.textContent).toContain("not on offer: only a page that proves its pairing key is remembered");
+    box().click();
+    expect(await approve()).toMatchObject({ allow: true, remember: false });
   });
 });

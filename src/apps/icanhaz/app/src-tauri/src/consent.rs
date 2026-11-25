@@ -310,6 +310,10 @@ pub struct PendingDto {
     /// Store components that could provide this grant (their exports match
     /// an interface the kind is used through); the human may pick some.
     pub offers: Vec<icanhaz_host::components::ComponentInfo>,
+    /// Whether "remember" would be kept for this request
+    /// (`PendingRequest::rememberable`): the window offers the box only
+    /// then, and says why not otherwise.
+    pub rememberable: bool,
 }
 
 /// The requests currently awaiting a decision (the window polls this). Also refreshes
@@ -352,6 +356,7 @@ pub async fn list_pending(
                 allow: r.scope.allow,
             },
             offers,
+            rememberable: r.rememberable,
         });
     }
     set_tray_badge(&app, out.len());
