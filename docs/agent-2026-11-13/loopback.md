@@ -98,9 +98,11 @@ process of the same uid is inside the boundary").
 any origin and is that page. It can also read the daemon's store.
 (2) **Where the kernel keeps no record the daemon can read** (macOS,
 Windows) the listener is as it was: another account that says an
-approved origin is that page (a prompt under the page's name; after
-(b), nothing without one), and one with no origin is "a local program"
-and reaches the tray with `register`. A page's identity on a shared
+approved origin is that page: a prompt under the page's name, and,
+after (b), a remembered approval only with a proof the page made in the
+last thirty seconds, which that account gets by holding the port while
+the page asks. One with no origin is "a local program" and reaches the
+tray with `register`. A page's identity on a shared
 machine cannot be proved by the daemon alone there. CI runs these
 crates on macOS over loopback TCP, so refusing every unplaced peer
 there would stop its tests and the Mac's pages; the per-user secret
@@ -306,3 +308,5 @@ against a real `icanhazd`, where the other account is tried.
   key (`next.md`).
 - The signed challenge, and binding a proof to the want: designed
   above, not built.
+- A daemon restarted inside a proof's thirty seconds has forgotten
+  which proofs it took (the table is in memory).
