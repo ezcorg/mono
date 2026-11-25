@@ -790,6 +790,8 @@ daemon under a browser.
   (`editorInference`, `icanhazTerminal`) and depends on the editor; the
   gate's grep holds `eznote` and the SDK's name, not `markdown-editor`.
 - **N4, N7, N8, N10**: left as they are, a line each in `SESSION.md`.
-- The pictures in the hand-off were taken before this round: the line
-  over the note, the button's dot and the question before closing are
-  not in them.
+- The pictures: eznote's and the tray's were taken again after this
+  round (the line over the note and the button's dot are in
+  `D-eznote-daemon-gone-…` and `D-eznote-files-revoked-…`); the demo's
+  (`D-demo-…`) are from before it, and the question before a tab is
+  closed is in no picture.
