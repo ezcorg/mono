@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createSignal, onCleanup, onMount } from "solid-js";
-import { createWorkspace, overHost, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
+import { applyBorders, createWorkspace, followBorders, overHost, storedBorders, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
 import { chooseHost, hostScreen, platformHost, storedChoice, unsavedGuard } from "@joinezco/icanhaz-sdk";
 import { followSettingsTheme, storedTheme, type ThemeFollower } from "./lib/theme";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -76,6 +76,16 @@ function isDark(mode: ThemeMode): boolean {
   return mode === "dark";
 }
 
+/** The copy of the chrome's design (`appearance.borders`: lines, or the
+ *  borderless design), as the theme has one (lib/theme.ts): what the
+ *  window was last painted in, for the next launch's first paint. The
+ *  vault's settings are read some hundreds of milliseconds after the
+ *  first frame; without the copy a borderless window would open with
+ *  lines and lose them. Applied here, as the module loads, before
+ *  anything is drawn. */
+const BORDERS_KEY = "eznote-borders";
+applyBorders(storedBorders(BORDERS_KEY));
+
 function App() {
   let app!: HTMLDivElement;
   let workspaceHost!: HTMLDivElement;
@@ -109,6 +119,7 @@ function App() {
   // (lib/theme.ts, which also says what that copy is not: a default).
   let themeMode: ThemeMode = storedTheme();
   let theme: ThemeFollower | null = null;
+  let stopBorders: (() => void) | null = null;
 
   /** Apply `mode`: a `data-theme` on the root element (the
    *  markdown-editor's CSS variables key off it; `auto` removes it so the
@@ -370,6 +381,11 @@ function App() {
     // page, the file edited by hand or by a sync; a new tab's editor),
     // and this install's stored theme goes into them once (lib/theme.ts).
     theme = followSettingsTheme(workspace, { apply: applyTheme, writable });
+    // The chrome's design follows them too (the settings page, the
+    // palette, the file): `data-borders` on the root, beside the theme's
+    // attribute, and the copy above kept as the settings' mirror.
+    const panes = workspace;
+    stopBorders = followBorders(panes.settings, { key: BORDERS_KEY, loaded: () => !!panes.settings.current()?.config });
     for (const note of [...launch.more, ...opened]) openNote(note);
     // Expose for manual debugging / inspection.
     (window as unknown as { editor?: MarkdownEditor }).editor = editor;
@@ -397,6 +413,7 @@ function App() {
 
   onCleanup(() => {
     theme?.stop();
+    stopBorders?.();
     stopHandles?.();
     stopEdge?.();
     for (const stop of unlistenWindow.splice(0)) stop();
