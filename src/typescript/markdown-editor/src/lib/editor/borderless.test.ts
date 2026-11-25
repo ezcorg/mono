@@ -1,0 +1,643 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { afterEach, describe, expect, it } from 'vitest'
+import { userEvent } from '@vitest/browser/context'
+import { memoryVfs } from '@joinezco/storage'
+import { Vault } from '@joinezco/vault'
+import { createWorkspace, type Workspace } from '../workspace'
+import { settingsOf } from './settings'
+import { bordersOf, followBorders, storedBorders } from './ui/borders'
+import { BORDERS_ATTRIBUTE } from './styles'
+import { frames, menuItem, mod, trackEditors, waitFor } from '../../test/utils'
+import { KEPT, visibleLines } from '../../../scripts/visible-lines.mjs'
+
+/**
+ * The two designs of the chrome (`appearance.borders`, mission 11 B;
+ * docs/borderless.md): `lines`, today's, and `none`, borderless. What is
+ * held here, in the browser, in both themes:
+ *
+ * - the switch declares custom properties and nothing else;
+ * - `lines` is what it was before the tokens (computed colours);
+ * - `none` draws no line outside the kept list (`visible-lines.mjs`), so
+ *   a component added later with a border of its own fails here;
+ * - adjacent surfaces are far enough apart, and text on them legible;
+ * - a control holding the keyboard's focus still wears a ring in `none`;
+ * - the setting: the page's row writes it, the root follows, and a host's
+ *   copy paints the first frame;
+ * - nothing moves between the designs.
+ */
+
+// ==============================================================================
+// A workspace with one of everything
+// ==============================================================================
+
+const NOTE = [
+    '# Orchard notes',
+    '',
+    'Twelve trees stand between the gate and the hawthorn hedge, and the [nursery](https://hedgerow.example/orders) wants an answer.',
+    '',
+    '> [!note] Before the first frost',
+    '> Wrap the two youngest trunks.',
+    '',
+    '| Tree | Variety |',
+    '| --- | --- |',
+    '| A1 | Bramley |',
+    '',
+    '```ts',
+    'export const trees = 12',
+    '```',
+    '```sh',
+    'pnpm tally',
+    '```',
+    '',
+    '- [ ] The long-handled loppers',
+    '',
+    '---',
+    '',
+    'Is it worth grafting a second variety onto the Bramley?',
+    '',
+].join('\n')
+const FILES = {
+    'orchard.md': NOTE,
+    'map.md': '# Map\n\nFrom the gate.\n',
+    'comments/orchard/marek 2026-11-20 09.15.md': '![[orchard#:~:text=hawthorn%20hedge]]\n\nI can take these out on Saturday.\n',
+}
+
+interface Made {
+    workspace: Workspace
+    element: HTMLElement
+    vault: Vault
+    stop: () => void
+}
+let made: Made[] = []
+trackEditors()
+afterEach(() => {
+    for (const { workspace, element, vault, stop } of made.splice(0)) {
+        stop()
+        workspace.destroy()
+        element.remove()
+        vault.close()
+    }
+    for (const probe of document.querySelectorAll('[data-borderless-probe]')) probe.remove()
+    document.documentElement.removeAttribute('data-theme')
+    document.documentElement.removeAttribute(BORDERS_ATTRIBUTE)
+    localStorage.removeItem(COPY)
+})
+
+/** The host's copy of the design, as eznote and the demo keep one. */
+const COPY = 'test-borders'
+
+/** A workspace on `FILES`, with a host stood in for: the theme and the
+ *  design applied to the root from the settings, as a host does. */
+async function open(width = 1200) {
+    const vault = await Vault.open(memoryVfs(FILES), { watch: false })
+    const element = document.createElement('div')
+    Object.assign(element.style, { width: `${width}px`, height: '720px' })
+    document.body.append(element)
+    const workspace = createWorkspace({
+        element,
+        open: 'orchard.md',
+        editor: () => ({ fs: { fs: vault.fs, autoSave: true }, toolbar: { fs: vault.fs }, search: vault.search, files: vault.files, comments: { author: 'theo', index: vault.comments, reactions: vault.reactions } }),
+    })
+    const editor = workspace.focused().editor
+    await waitFor(() => editor.getText().includes('Twelve trees'), 8000)
+    await settingsOf(editor)!.ready
+    const stop = followBorders(workspace.settings, { key: COPY, loaded: () => !!workspace.settings.current()?.config })
+    made.push({ workspace, element, vault, stop })
+    return { workspace, element, vault, editor }
+}
+
+/** The caret in the note, and the note holding the focus (Tiptap's
+ *  `focus()` lands a frame later: a key pressed at once goes nowhere). */
+async function caretAt(editor: Awaited<ReturnType<typeof open>>['editor'], where: 'start' | 'end') {
+    editor.commands.focus(where)
+    await waitFor(() => editor.view.hasFocus(), 3000)
+    await frames()
+}
+
+/** The design chosen as a reader chooses it: the setting written, the
+ *  host (here `followBorders`) painting the root. Setting the attribute
+ *  by hand would last until the settings next say anything. */
+async function design(workspace: Workspace, choice: 'lines' | 'none') {
+    await workspace.settings.set('appearance.borders', choice)
+    await waitFor(() => bordersOf() === choice, 3000)
+    await frames()
+}
+
+const root = document.documentElement
+const themes = ['light', 'dark'] as const
+const setTheme = (theme: 'light' | 'dark') => root.setAttribute('data-theme', theme)
+
+// ==============================================================================
+// Colour: what a token computes to, how light it is, how far from another
+// ==============================================================================
+
+interface Rgb { r: number; g: number; b: number; a: number }
+function parse(value: string): Rgb {
+    const srgb = /color\(srgb ([^)]+)\)/.exec(value)
+    if (srgb) {
+        const [r, g, b, a = 1] = srgb[1].split(/[\s/]+/).filter(Boolean).map(Number)
+        return { r: r * 255, g: g * 255, b: b * 255, a }
+    }
+    const [r, g, b, a = 1] = /rgba?\(([^)]+)\)/.exec(value)![1].split(/[\s,/]+/).filter(Boolean).map(Number)
+    return { r, g, b, a }
+}
+const over = (top: Rgb, under: Rgb): Rgb => ({ r: top.r * top.a + under.r * (1 - top.a), g: top.g * top.a + under.g * (1 - top.a), b: top.b * top.a + under.b * (1 - top.a), a: 1 })
+/** A CSS colour (a `var()` too) as the root computes it. */
+function colour(css: string, property: 'background-color' | 'color' = 'background-color'): Rgb {
+    const probe = document.createElement('div')
+    probe.setAttribute('data-borderless-probe', '')
+    probe.style.setProperty(property, css)
+    document.body.append(probe)
+    const value = getComputedStyle(probe).getPropertyValue(property)
+    probe.remove()
+    return parse(value)
+}
+const linear = (channel: number) => {
+    const c = channel / 255
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+}
+/** Relative luminance (WCAG), and CIELAB lightness from it. */
+const luminance = (c: Rgb) => 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+const lightness = (c: Rgb) => {
+    const y = luminance(c)
+    return y <= 216 / 24389 ? (24389 / 27) * y : 116 * Math.cbrt(y) - 16
+}
+const ratio = (a: Rgb, b: Rgb) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+    return (hi + 0.05) / (lo + 0.05)
+}
+const token = (name: string) => `var(--ezco-mde-${name})`
+
+// ==============================================================================
+// The switch
+// ==============================================================================
+
+describe('The borderless design’s switch', () => {
+    it('declares custom properties and nothing else, in every sheet of the page (the editor’s, codeblock’s)', async () => {
+        await open()
+        // Every style rule of the page, the nested ones (a media query's) too.
+        const rules: CSSStyleRule[] = []
+        const walk = (list: CSSRuleList) => {
+            for (const rule of list) {
+                if (rule instanceof CSSStyleRule) rules.push(rule)
+                if ('cssRules' in rule && (rule as CSSGroupingRule).cssRules?.length) walk((rule as CSSGroupingRule).cssRules)
+            }
+        }
+        for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) {
+            try {
+                walk(sheet.cssRules)
+            } catch {
+                // A sheet of another origin holds nothing of ours.
+            }
+        }
+        const switched = rules.filter((rule) => rule.selectorText.includes(BORDERS_ATTRIBUTE))
+        // (The switch is there: a test of nothing would pass too.)
+        expect(switched.length).toBeGreaterThan(0)
+        const offenders = switched.flatMap((rule) => [...rule.style].filter((property) => !property.startsWith('--')).map((property) => `${rule.selectorText} { ${property} }`))
+        expect(offenders).toEqual([])
+        // And the design is tokens, not a handful: the switch moves the
+        // lines, the surfaces and the elevation.
+        const declared = new Set(switched.flatMap((rule) => [...rule.style]))
+        for (const name of ['--ezco-mde-line', '--ezco-mde-line-card', '--ezco-mde-line-overlay', '--ezco-mde-line-field', '--ezco-mde-line-row', '--ezco-mde-surface-sunken', '--ezco-mde-surface-raised', '--ezco-mde-surface-overlay', '--ezco-mde-elevation-overlay']) {
+            expect(declared.has(name), name).toBe(true)
+        }
+        // The one line both designs keep is not the switch's to change.
+        expect(declared.has('--ezco-mde-line-strong')).toBe(false)
+    })
+})
+
+// ==============================================================================
+// `lines` is what it was
+// ==============================================================================
+
+/** Elements built by class alone, read for their edge and their ground. */
+function specimen(html: string, selector: string): CSSStyleDeclaration {
+    const holder = document.createElement('div')
+    holder.setAttribute('data-borderless-probe', '')
+    holder.innerHTML = html
+    document.body.append(holder)
+    return getComputedStyle(holder.querySelector(selector)!)
+}
+
+describe('The `lines` design', () => {
+    // The two hairline inks and the two grounds as they stood at c66b820c,
+    // before the tokens: what each specimen drew then.
+    const then = {
+        light: { hairline: 'rgba(0, 0, 0, 0.12)', soft: 'rgba(0, 0, 0, 0.12)', surface: 'rgb(255, 255, 255)', ground: 'rgb(255, 255, 255)' },
+        dark: { hairline: 'rgba(245, 245, 245, 0.16)', soft: 'rgba(255, 255, 255, 0.14)', surface: 'rgb(37, 37, 37)', ground: 'rgb(30, 30, 30)' },
+    }
+    const SPECIMENS: { name: string; html: string; selector: string; edge: 'hairline' | 'soft'; side?: string; fill?: 'surface' | 'ground' | 'clear' }[] = [
+        { name: 'a menu', html: '<div class="ezco-mde-context-menu"></div>', selector: '.ezco-mde-context-menu', edge: 'hairline', fill: 'surface' },
+        { name: 'a menu’s separator', html: '<div class="ezco-mde-context-menu"><div class="ezco-mde-context-menu-separator"></div></div>', selector: '.ezco-mde-context-menu-separator', edge: 'hairline', side: 'background-color' },
+        { name: 'the slash menu', html: '<div class="ezco-mde-slash-menu"></div>', selector: '.ezco-mde-slash-menu', edge: 'hairline', fill: 'surface' },
+        { name: 'the emoji picker', html: '<div class="ezco-mde-emoji-menu"></div>', selector: '.ezco-mde-emoji-menu', edge: 'hairline', fill: 'surface' },
+        { name: 'the emoji picker’s field', html: '<div class="ezco-mde-emoji-menu"><input class="ezco-mde-emoji-search"></div>', selector: '.ezco-mde-emoji-search', edge: 'hairline' },
+        { name: 'the link popover', html: '<div class="ezco-mde-link-popover"></div>', selector: '.ezco-mde-link-popover', edge: 'hairline', fill: 'surface' },
+        { name: 'a link’s card', html: '<div class="ezco-mde-link-card"></div>', selector: '.ezco-mde-link-card', edge: 'hairline', fill: 'surface' },
+        { name: 'a comment’s bubble', html: '<div class="ezco-mde-comment-bubble"></div>', selector: '.ezco-mde-comment-bubble', edge: 'hairline', fill: 'surface' },
+        { name: 'a reply’s field', html: '<div class="ezco-mde-comment-reply"><button class="ezco-mde-comment-reply-field"></button></div>', selector: '.ezco-mde-comment-reply-field', edge: 'hairline', fill: 'surface' },
+        { name: 'a reaction’s chip', html: '<button class="ezco-mde-comment-reaction"></button>', selector: '.ezco-mde-comment-reaction', edge: 'hairline', fill: 'surface' },
+        { name: 'a history entry', html: '<div class="ezco-mde-history-bubble"></div>', selector: '.ezco-mde-history-bubble', edge: 'hairline', fill: 'surface' },
+        { name: 'an embedded note', html: '<div class="ezco-mde-embed--note"></div>', selector: '.ezco-mde-embed--note', edge: 'soft' },
+        { name: 'a player’s card', html: '<div class="ezco-mde-player-card"></div>', selector: '.ezco-mde-player-card', edge: 'soft' },
+        { name: 'a composer’s well', html: '<div class="ezco-mde-comment-input"></div>', selector: '.ezco-mde-comment-input', edge: 'soft', fill: 'ground' },
+        { name: 'the backlinks’ rule', html: '<div class="ezco-mde-links"></div>', selector: '.ezco-mde-links', edge: 'soft', side: 'border-top-color' },
+        { name: 'the share dialog’s field', html: '<input class="ezco-mde-share-link">', selector: '.ezco-mde-share-link', edge: 'hairline' },
+    ]
+    for (const theme of themes) {
+        it(`draws the edges and grounds it drew before the tokens (${theme})`, async () => {
+            await open()
+            setTheme(theme)
+            expect(bordersOf()).toBe('lines')
+            const drawn: Record<string, string> = {}
+            const expected: Record<string, string> = {}
+            for (const each of SPECIMENS) {
+                const style = specimen(each.html, each.selector)
+                drawn[each.name] = style.getPropertyValue(each.side ?? 'border-top-color') + (each.fill ? ` on ${style.backgroundColor}` : '')
+                expected[each.name] = then[theme][each.edge] + (each.fill ? ` on ${each.fill === 'clear' ? 'rgba(0, 0, 0, 0)' : then[theme][each.fill]}` : '')
+            }
+            expect(drawn).toEqual(expected)
+        })
+    }
+
+    it('keeps a code window on its code theme’s own ground, its edge the hairline', async () => {
+        const { element } = await open()
+        const scroller = element.querySelector<HTMLElement>('.cm-editor[data-fence] .cm-scroller')!
+        const window = scroller.closest<HTMLElement>('.cm-editor')!
+        // The theme's own, whichever it is: the parts follow the window.
+        expect(getComputedStyle(scroller).backgroundColor).toBe(parseToRgb(getComputedStyle(window).getPropertyValue('--cm-background')))
+        expect(getComputedStyle(scroller).borderTopColor).toBe('rgba(0, 0, 0, 0.12)')
+    })
+})
+
+/** `#rrggbb` (a theme's own spelling) as the computed `rgb(…)`. */
+function parseToRgb(value: string): string {
+    const c = colour(value.trim())
+    return `rgb(${c.r}, ${c.g}, ${c.b})`
+}
+
+// ==============================================================================
+// `none`: no line outside the kept list
+// ==============================================================================
+
+// TODO(m11 B, stage 3): the pane's bar, its tabs and its list are mapped
+// onto the tokens once builder A's changes to them have landed; until
+// then they draw their hairlines in both designs and are left out here.
+const AWAITING = [...KEPT, { match: '.ezco-mde-pane-head, .ezco-mde-pane-head *', reason: 'awaiting stage 3' }]
+
+/** The lines drawn now that the kept list does not name. */
+const strays = () => visibleLines(AWAITING).filter((line) => !line.kept).map((line) => `${line.component} (${line.kind}) at ${line.where}`)
+
+/** The main scenes, each opened as a person would. `leave` puts the
+ *  page back for the next. */
+const SCENES: { name: string; enter: (made: Awaited<ReturnType<typeof open>>) => Promise<void>; leave?: () => Promise<void> }[] = [
+    { name: 'the note at rest', enter: async () => {} },
+    {
+        name: 'a code window holding the caret',
+        enter: async ({ element }) => {
+            await userEvent.click(element.querySelector<HTMLElement>('.cm-editor[data-fence] .cm-line')!)
+            await frames()
+        },
+    },
+    {
+        name: 'the block menu',
+        enter: async ({ editor }) => {
+            await caretAt(editor, 'start')
+            await userEvent.keyboard(mod('/'))
+            await waitFor(() => !!document.querySelector('.ezco-mde-context-menu'), 3000)
+        },
+        leave: async () => {
+            await userEvent.keyboard('{Escape}')
+            await waitFor(() => !document.querySelector('.ezco-mde-context-menu'), 3000)
+        },
+    },
+    {
+        name: 'the slash menu',
+        enter: async ({ editor }) => {
+            await caretAt(editor, 'end')
+            await userEvent.keyboard('{Enter}/')
+            await waitFor(() => !!document.querySelector('.ezco-mde-slash-menu'), 3000)
+        },
+        leave: async () => {
+            await userEvent.keyboard('{Escape}{Backspace}')
+            await waitFor(() => !document.querySelector('.ezco-mde-slash-menu'), 3000)
+        },
+    },
+    {
+        name: 'the bar’s list',
+        enter: async ({ editor, element }) => {
+            await caretAt(editor, 'start')
+            await userEvent.keyboard(mod('p'))
+            await waitFor(() => !!element.querySelector('.ezco-mde-pane-bar:not([hidden]) .cm-search-results .cm-search-result'), 5000)
+        },
+        leave: async () => {
+            await userEvent.keyboard('{Escape}')
+        },
+    },
+    {
+        name: 'the comments panel',
+        enter: async ({ editor, element }) => {
+            await waitFor(() => !!element.querySelector('.ezco-mde-comment-tag'), 8000)
+            editor.commands.toggleCommentsPanel()
+            await waitFor(() => !!element.querySelector('.ezco-mde-comment-card'), 5000)
+        },
+        leave: async () => {},
+    },
+]
+
+describe('The `none` design', () => {
+    for (const theme of themes) {
+        it(`draws no line outside the kept list, in the main scenes (${theme})`, async () => {
+            const made = await open()
+            setTheme(theme)
+            // The detector sees lines at all: in `lines` the code window's
+            // hairline, for one, is a stray.
+            await frames()
+            const before = strays()
+            expect(before.some((line) => line.startsWith('.cm-scroller (border)')), before.join('\n')).toBe(true)
+            await design(made.workspace, 'none')
+            const found: Record<string, string[]> = {}
+            for (const scene of SCENES) {
+                await scene.enter(made)
+                await frames()
+                const lines = strays()
+                if (lines.length) found[scene.name] = lines
+                await scene.leave?.()
+            }
+            expect(found).toEqual({})
+        })
+    }
+
+    it('catches a component that hard-codes a border', async () => {
+        const { element, workspace } = await open()
+        await design(workspace, 'none')
+        expect(strays()).toEqual([])
+        // What a component written without the tokens would do.
+        const added = document.createElement('div')
+        added.className = 'ezco-mde-added-later'
+        Object.assign(added.style, { width: '80px', height: '24px', border: '1px solid rgba(127, 127, 127, 0.5)' })
+        element.querySelector('.ezco-mde-pane-body:not([hidden]) .ezco-mde-content')!.append(added)
+        expect(strays()).toEqual([expect.stringContaining('.ezco-mde-added-later (border)')])
+        // And the same component on a token is quiet.
+        added.style.border = `1px solid ${token('line-card')}`
+        expect(strays()).toEqual([])
+    })
+
+    // --------------------------------------------------------------------------
+    // The steps: adjacent surfaces are told apart, and text stays legible
+    // --------------------------------------------------------------------------
+
+    // The floors (docs/borderless.md, "The steps"): CIELAB lightness between
+    // two surfaces that meet, 3.0 in light and 4.0 in dark (dark steps are
+    // crushed on ordinary panels).
+    const FLOOR = { light: 3.0, dark: 4.0 }
+    for (const theme of themes) {
+        it(`keeps the surfaces that meet at least ${FLOOR[theme]} L* apart, and text on each legible (${theme})`, async () => {
+            const { workspace } = await open()
+            setTheme(theme)
+            await design(workspace, 'none')
+            const ground = colour(token('bg'))
+            const sunken = colour(token('surface-sunken'))
+            const raised = colour(token('surface-raised'))
+            const overlay = colour(token('surface-overlay'))
+            const field = (under: Rgb) => over(colour(token('surface-field')), under)
+            const hover = (under: Rgb) => over(colour(token('context-menu-item-bg-hover')), under)
+            const accent = colour(token('accent'))
+            /** The pairs that meet in the app, by name. */
+            const pairs: Record<string, [Rgb, Rgb]> = {
+                'a bar or side panel against the note': [sunken, ground],
+                'a card or code window on the note': [raised, ground],
+                'a field on the note': [field(ground), ground],
+                'a field in a bar': [field(sunken), sunken],
+                'a field in a card': [field(raised), raised],
+                'a field in a menu': [field(overlay), overlay],
+                'the shown tab (the note’s ground) in its bar': [ground, sunken],
+                'a hovered row in a side panel': [hover(sunken), sunken],
+                'a hovered row in a menu': [hover(overlay), overlay],
+            }
+            // An overlay is told from what is under it by its surface in
+            // dark; in light it is the ground's own white and its shadow
+            // carries it (measured below).
+            if (theme === 'dark') {
+                pairs['a menu over the note'] = [overlay, ground]
+                pairs['a menu over a card or code'] = [overlay, raised]
+                pairs['a menu over a bar'] = [overlay, sunken]
+            }
+            const steps = Object.fromEntries(Object.entries(pairs).map(([name, [a, b]]) => [name, Math.round(Math.abs(lightness(a) - lightness(b)) * 10) / 10]))
+            const close = Object.entries(steps).filter(([, step]) => step < FLOOR[theme])
+            expect(close, JSON.stringify(steps, null, 1)).toEqual([])
+
+            // Light: the overlay's shadow is there, and dark enough to be
+            // an edge on white (its layers' alphas, summed).
+            const shadow = getComputedStyle(root).getPropertyValue('--ezco-mde-elevation-overlay')
+            const resolved = specimen('<div class="ezco-mde-context-menu"></div>', '.ezco-mde-context-menu').boxShadow
+            expect(resolved).not.toBe('none')
+            const alphas = [...resolved.matchAll(/rgba?\([^)]*\)/g)].map((m) => parse(m[0]).a)
+            expect(alphas.reduce((sum, a) => sum + a, 0), shadow).toBeGreaterThanOrEqual(theme === 'light' ? 0.3 : 0.5)
+
+            // Text: the ink on every surface at 4.5:1, muted ink at 3:1.
+            const ink = colour(token('fg'), 'color')
+            const menuInk = colour(token('context-menu-color'), 'color')
+            const muted = colour(token('context-menu-item-color-muted'), 'color')
+            const surfaces: Record<string, Rgb> = { ground, sunken, raised, overlay, 'a field in a bar': field(sunken), 'a field in a card': field(raised), 'a hovered row in a bar': hover(sunken) }
+            const legible = Object.fromEntries(
+                Object.entries(surfaces).map(([name, surface]) => [name, { ink: Math.round(ratio(over(ink, surface), surface) * 10) / 10, menu: Math.round(ratio(over(menuInk, surface), surface) * 10) / 10, muted: Math.round(ratio(over(muted, surface), surface) * 10) / 10 }]),
+            )
+            for (const [name, each] of Object.entries(legible)) {
+                expect(each.ink, `${name}: ${JSON.stringify(legible)}`).toBeGreaterThanOrEqual(4.5)
+                expect(each.menu, name).toBeGreaterThanOrEqual(4.5)
+                expect(each.muted, `${name} muted`).toBeGreaterThanOrEqual(3)
+            }
+
+            // A selected row (the accent's fill) is told from a hovered
+            // row and from the panel it is in, by more than a step.
+            expect(Math.abs(lightness(accent) - lightness(hover(sunken)))).toBeGreaterThan(10)
+            expect(Math.abs(lightness(accent) - lightness(sunken))).toBeGreaterThan(10)
+            expect(Math.abs(lightness(hover(sunken)) - lightness(sunken))).toBeGreaterThanOrEqual(FLOOR[theme])
+        })
+    }
+
+    // --------------------------------------------------------------------------
+    // The ring stays
+    // --------------------------------------------------------------------------
+
+    it('still rings a control that holds the keyboard’s focus: a menu’s row, the fields, a code window’s tab', async () => {
+        const { editor, element, workspace } = await open()
+        await design(workspace, 'none')
+        /** What marks the focused element: a ring of its own, or the
+         *  filled row a list uses for its focus. */
+        const marked = () => {
+            const el = document.activeElement as HTMLElement
+            const style = getComputedStyle(el)
+            const ring = visibleLines(KEPT, el.parentElement ?? el).some((line) => line.kind === 'ring' || line.kind === 'border')
+            const fill = parse(style.backgroundColor).a > 0
+            return { ring, fill, what: `${el.tagName.toLowerCase()}.${el.className}` }
+        }
+        // A field whose border was its only edge: the link popover's.
+        await caretAt(editor, 'start')
+        const link = element.querySelector<HTMLElement>('.ezco-mde-body a[href]')!
+        await userEvent.click(link)
+        await userEvent.keyboard(mod('k'))
+        await waitFor(() => !!document.activeElement?.matches('.ezco-mde-link-popover-input'), 3000)
+        expect(marked()).toMatchObject({ ring: true })
+        // Tab: its buttons wear the ring in turn.
+        await userEvent.keyboard('{Tab}')
+        expect(document.activeElement?.closest('.ezco-mde-link-popover')).not.toBeNull()
+        expect(marked()).toMatchObject({ ring: true })
+        await userEvent.keyboard('{Escape}')
+
+        // A menu's row: the focus is the row's fill (as in `lines`).
+        await caretAt(editor, 'start')
+        await userEvent.keyboard(mod('/'))
+        await waitFor(() => !!document.querySelector('.ezco-mde-context-menu'), 3000)
+        await userEvent.keyboard('{ArrowDown}')
+        expect(document.activeElement?.matches('.ezco-mde-context-menu-item')).toBe(true)
+        expect(marked()).toMatchObject({ fill: true })
+        await userEvent.keyboard('{Escape}')
+
+        // The emoji picker's search field.
+        await caretAt(editor, 'end')
+        await userEvent.keyboard('{Enter}:app')
+        await waitFor(() => !!document.querySelector('.ezco-mde-emoji-menu'), 10_000)
+        const search = document.querySelector<HTMLElement>('.ezco-mde-emoji-search')
+        if (search) {
+            search.focus()
+            await frames()
+            expect(marked()).toMatchObject({ ring: true })
+        }
+        await userEvent.keyboard('{Escape}')
+    })
+
+    // --------------------------------------------------------------------------
+    // Nothing moves
+    // --------------------------------------------------------------------------
+
+    it('moves nothing: the bar, a tab, the code window, a table, a menu and its rows are the same boxes in both designs', async () => {
+        const { editor, element, workspace } = await open()
+        const boxes = async () => {
+            await caretAt(editor, 'start')
+            await userEvent.keyboard(mod('/'))
+            await waitFor(() => !!document.querySelector('.ezco-mde-context-menu'), 3000)
+            await frames()
+            const measured: Record<string, string> = {}
+            const take = (name: string, el: Element | null | undefined) => {
+                if (!el) return void (measured[name] = 'absent')
+                const r = el.getBoundingClientRect()
+                measured[name] = `${r.left},${r.top} ${r.width}x${r.height}`
+            }
+            take('the pane’s bar', element.querySelector('.ezco-mde-pane-head'))
+            take('the shown tab', element.querySelector('.ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input-container'))
+            take('the note’s column', element.querySelector('.ezco-mde-pane-body:not([hidden]) .ezco-mde-body'))
+            take('the code window', element.querySelector('.cm-editor[data-fence]:not([data-tab-hidden="true"])'))
+            take('the code', element.querySelector('.cm-editor[data-fence]:not([data-tab-hidden="true"]) .cm-content'))
+            take('a code tab', element.querySelector('.cm-editor[data-fence] .cm-toolbar-tab'))
+            take('the table', element.querySelector('.ezco-mde-body table'))
+            take('the callout', element.querySelector('.ezco-mde-callout'))
+            take('the menu', document.querySelector('.ezco-mde-context-menu'))
+            take('a menu’s row', document.querySelector('.ezco-mde-context-menu-item'))
+            take('a menu’s second row', document.querySelectorAll('.ezco-mde-context-menu-item')[1])
+            take('a menu’s separator', document.querySelector('.ezco-mde-context-menu-separator'))
+            take('the side panel', element.querySelector('.ezco-mde-pane-body:not([hidden]) .ezco-mde-rail'))
+            await userEvent.keyboard('{Escape}')
+            await waitFor(() => !document.querySelector('.ezco-mde-context-menu'), 3000)
+            return measured
+        }
+        const lines = await boxes()
+        // (Measured, not vacuous: the boxes that matter are there.)
+        for (const name of ['the pane’s bar', 'the shown tab', 'the code window', 'the menu', 'a menu’s row']) expect(lines[name], name).not.toBe('absent')
+        await design(workspace, 'none')
+        const none = await boxes()
+        expect(none).toEqual(lines)
+    })
+})
+
+// ==============================================================================
+// The setting
+// ==============================================================================
+
+describe('The setting `appearance.borders`', () => {
+    const pageOf = (element: HTMLElement) => element.querySelector<HTMLElement>('.ezco-mde-pane-body:not([hidden]) .ezco-mde-settings-page')
+    const segment = (page: HTMLElement, label: string) => [...page.querySelectorAll<HTMLElement>('.ezco-mde-settings-row[data-path="appearance.borders"] [role="radio"]')].find((s) => s.textContent === label)!
+
+    it('is `lines` by default; the settings page’s row writes it, the root follows, and the page says which is chosen', async () => {
+        const { workspace, element } = await open()
+        expect(workspace.settings.get('appearance.borders')).toBe('lines')
+        expect(root.hasAttribute(BORDERS_ATTRIBUTE)).toBe(false)
+        workspace.openSettings('appearance')
+        await waitFor(() => !!pageOf(element), 3000)
+        const page = pageOf(element)!
+        const row = page.querySelector<HTMLElement>('.ezco-mde-settings-row[data-path="appearance.borders"]')!
+        // In plain words: the label, the two choices, one quiet line.
+        expect(row.textContent).toContain('Borders')
+        expect([...row.querySelectorAll('[role="radio"]')].map((s) => s.textContent)).toEqual(['Lines', 'Borderless'])
+        expect(segment(page, 'Lines').getAttribute('aria-checked')).toBe('true')
+
+        await userEvent.click(segment(page, 'Borderless'))
+        await waitFor(() => root.getAttribute(BORDERS_ATTRIBUTE) === 'none', 3000)
+        expect(workspace.settings.get('appearance.borders')).toBe('none')
+        await waitFor(() => segment(pageOf(element)!, 'Borderless').getAttribute('aria-checked') === 'true', 3000)
+        // The host's copy is the settings' mirror.
+        await waitFor(() => localStorage.getItem(COPY) === 'none', 3000)
+
+        await userEvent.click(segment(pageOf(element)!, 'Lines'))
+        await waitFor(() => !root.hasAttribute(BORDERS_ATTRIBUTE), 3000)
+        expect(workspace.settings.get('appearance.borders')).toBe('lines')
+        await waitFor(() => localStorage.getItem(COPY) === 'lines', 3000)
+    })
+
+    it('is in the palette: the one command of the two that would change something', async () => {
+        const { workspace, element, editor } = await open()
+        const run = async (title: string) => {
+            await caretAt(editor, 'start')
+            await userEvent.keyboard(mod('{Shift>}p{/Shift}'))
+            const field = () => element.querySelector<HTMLInputElement>('.ezco-mde-pane-bar:not([hidden]) .cm-toolbar-input')!
+            await waitFor(() => document.activeElement === field(), 3000)
+            await userEvent.keyboard('design')
+            const labels = () => [...element.querySelectorAll('.ezco-mde-pane-bar:not([hidden]) .cm-search-result-label')].map((l) => l.textContent)
+            await waitFor(() => labels().some((label) => label?.includes('design')), 5000)
+            const offered = labels().filter((label) => /design/.test(label ?? ''))
+            const row = [...element.querySelectorAll<HTMLElement>('.ezco-mde-pane-bar:not([hidden]) .cm-search-result')].find((r) => r.querySelector('.cm-search-result-label')?.textContent === title)
+            if (row) await userEvent.click(row)
+            return offered
+        }
+        expect(await run('Use borderless design')).toEqual(['Use borderless design'])
+        await waitFor(() => root.getAttribute(BORDERS_ATTRIBUTE) === 'none', 3000)
+        expect(workspace.settings.get('appearance.borders')).toBe('none')
+        expect(await run('Use lines design')).toEqual(['Use lines design'])
+        await waitFor(() => !root.hasAttribute(BORDERS_ATTRIBUTE), 3000)
+    })
+
+    it('a host’s copy paints the first frame: before the settings are read the root is as it was left, and the default does not repaint it', async () => {
+        // The copy from the last launch, and settings that have not been
+        // read yet: they answer the schema's default.
+        localStorage.setItem(COPY, 'none')
+        expect(storedBorders(COPY)).toBe('none')
+        let loaded = false
+        let value: 'lines' | 'none' = 'lines'
+        const listeners = new Set<() => void>()
+        const settings = { get: () => value, subscribe: (listener: () => void) => (listeners.add(listener), () => listeners.delete(listener)) }
+        const stop = followBorders(settings, { key: COPY, loaded: () => loaded })
+        // At once, with nothing read: the copy's design, and the copy kept.
+        expect(root.getAttribute(BORDERS_ATTRIBUTE)).toBe('none')
+        listeners.forEach((listener) => listener())
+        expect(root.getAttribute(BORDERS_ATTRIBUTE)).toBe('none')
+        expect(localStorage.getItem(COPY)).toBe('none')
+        // The settings read: they hold `none` too, and say so.
+        loaded = true
+        value = 'none'
+        listeners.forEach((listener) => listener())
+        expect(root.getAttribute(BORDERS_ATTRIBUTE)).toBe('none')
+        // Changed elsewhere (the file, a sync): the root and the copy follow.
+        value = 'lines'
+        listeners.forEach((listener) => listener())
+        expect(root.hasAttribute(BORDERS_ATTRIBUTE)).toBe(false)
+        expect(localStorage.getItem(COPY)).toBe('lines')
+        stop()
+        expect(listeners.size).toBe(0)
+        // No copy at all (a first launch): the default, `lines`.
+        localStorage.removeItem(COPY)
+        expect(storedBorders(COPY)).toBe('lines')
+    })
+})
+
+void menuItem
