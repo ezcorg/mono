@@ -85,12 +85,24 @@ start_tray() {
     [ -S "$data/icanhazd.sock" ] && break
     sleep 0.2
   done
-  sleep 4
-  local window
-  for window in $(xdotool search --name '^icanhaz$'); do
-    if xdotool getwindowgeometry "$window" | grep -q 'Geometry: 520x640'; then xdotool windowmove "$window" "$TRAY_X" 0; fi
+  # Its window, once there is one (on a busy machine not within any fixed
+  # wait), moved beside eznote's place.
+  local window moved=''
+  for _ in $(seq 80); do
+    for window in $(xdotool search --name '^icanhaz$' 2> /dev/null); do
+      if xdotool getwindowgeometry "$window" | grep -q 'Geometry: 520x640'; then
+        xdotool windowmove "$window" "$TRAY_X" 0
+        moved=1
+      fi
+    done
+    [ -n "$moved" ] && break
+    sleep 0.5
   done
-  sleep 1
+  if [ -z "$moved" ]; then
+    echo "D-tray.sh: the tray opened no window" >&2
+    exit 1
+  fi
+  sleep 4
 }
 stop_tray() {
   [ -n "$tray_pid" ] || return 0
@@ -153,8 +165,17 @@ approve_at() {
 }
 # approve [wait]: press it. deny [wait]: the button at its right.
 decide() {
-  local at x y
-  at=$(approve_at)
+  local at x y scrolled=''
+  at=$(approve_at || true)
+  if [ -z "$at" ]; then
+    # A card can be taller than the tray's window, its buttons below the
+    # fold (the look's card is, since the line under "remember this site"
+    # was added): the tray is scrolled to its foot and looked at again.
+    xdotool mousemove $((TRAY_X + 260)) 320 click --repeat 15 --delay 30 5
+    sleep 0.8
+    scrolled=1
+    at=$(approve_at || true)
+  fi
   if [ -z "$at" ]; then
     echo "D-tray.sh: the tray shows no question to answer" >&2
     exit 1
@@ -162,6 +183,11 @@ decide() {
   x=${at% *}
   y=${at#* }
   click $((TRAY_X + x + $1)) "$y" "${2:-2.5}"
+  # Back to its head, where the next card and the tabs are.
+  if [ -n "$scrolled" ]; then
+    xdotool mousemove $((TRAY_X + 260)) 320 click --repeat 15 --delay 30 4
+    sleep 0.5
+  fi
 }
 approve() { decide 0 "${1:-2.5}"; }
 deny() { decide 87 "${1:-2.5}"; }
