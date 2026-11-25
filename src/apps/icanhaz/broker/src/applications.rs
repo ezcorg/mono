@@ -1892,10 +1892,20 @@ impl<C: AsOrigin + Send + Sync + 'static>
         // way as a name nobody registered (host review of the iroh stream,
         // item 6: answering a registered name for anyone told the network
         // which applications this daemon knows).
+        //
+        // A stranger on a socket (another machine, another account: host
+        // review 25, finding 9) is answered alike for *every* name, known
+        // or not: it could tell a registered name by the signed reply. The
+        // answer names nobody (the signature is over what the stranger
+        // sent and the daemon's own nonce; the daemon's identity is no
+        // secret), and `prove` then fails for an unknown name exactly as
+        // for a wrong key. This user's own programs are still told a name
+        // is not known: that is how one learns it must register.
         let known = match (self.registry().by_name.get(&name), cx.peer()) {
             (Some(r), Some(peer)) => r.key == *peer && r.remote,
             (Some(_), None) => true,
-            (None, _) => false,
+            (None, None) => cx.remote(),
+            (None, Some(_)) => false,
         };
         if !known {
             return Ok(Err(Denied::NotAuthorized));

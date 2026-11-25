@@ -3247,6 +3247,54 @@ async fn a_peers_hello_does_not_enumerate_names() {
     assert!(hello("proxy", owner.public()).await.is_ok());
 }
 
+/// Host review 25, finding 9: nor does a stranger's on a socket (another
+/// machine, another account on this one). As found, `hello("proxy")` was
+/// answered and `hello("nobody")` refused, which named every registered
+/// application to anyone who could reach the port. Both are answered
+/// alike now, and `prove` fails for the unknown name as for a wrong key.
+/// This user's own program is still told a name is not known.
+#[tokio::test]
+async fn a_strangers_hello_does_not_enumerate_names() {
+    use bindings::exports::icanhaz::nocap::applications::Handler as _;
+    let d = Daemon::new(Consent::AutoApprove);
+    let owner = ezcap::Keypair::generate().unwrap();
+    d.apps.configure("proxy", owner.public()).unwrap();
+    let caller = |remote: bool| ReqCtx {
+        conn: Some(crate::next_connection()),
+        channel: Some("tcp:127.0.0.1:40000>127.0.0.1:7777".to_string()),
+        remote,
+        ..Default::default()
+    };
+    let hello = |cx: ReqCtx, name: &'static str| {
+        let apps = d.apps.clone();
+        async move {
+            apps.hello(cx, name.to_string(), Bytes::from_static(&[1; NONCE_LEN]))
+                .await
+                .unwrap()
+        }
+    };
+    let known = hello(caller(true), "proxy").await;
+    let stranger = caller(true);
+    let unknown = hello(stranger.clone(), "nobody").await;
+    assert!(
+        known.is_ok() && unknown.is_ok(),
+        "a stranger can tell a registered name from the answer: {known:?} / {unknown:?}"
+    );
+    // The unknown name leads nowhere: `prove` on that socket is refused.
+    let proved = d
+        .apps
+        .prove(stranger, Bytes::from_static(&[0; 64]))
+        .await
+        .unwrap();
+    assert!(matches!(proved, Err(Denied::NotAuthorized)), "{proved:?}");
+    // This user's own program: told the name is not known.
+    assert!(matches!(
+        hello(caller(false), "nobody").await,
+        Err(Denied::NotAuthorized)
+    ));
+    assert!(hello(caller(false), "proxy").await.is_ok());
+}
+
 /// Host review of the iroh stream, item 7: a peer's `register` passes the
 /// host gate on the peer's own key, session or not. As found it gated on
 /// the context's principal, which for a peer with a bound session is the
