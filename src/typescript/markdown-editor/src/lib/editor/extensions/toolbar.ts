@@ -143,7 +143,7 @@ function matchCommands(commands: SlashCommand[], query: string, editor: unknown,
             keywords: [c.description],
             run: () => run(c),
             // A choice among kinds: the palette's fold (mission 11, A4).
-            ...(c.choices ? { choices: () => c.choices!(editor).map((kind) => ({ id: kind.title, current: kind.current, run: kind.run })) } : {}),
+            ...(c.choices ? { choices: () => c.choices!(editor).map((kind) => ({ id: kind.title, icon: kind.icon, current: kind.current, run: kind.run })) } : {}),
         }))
 }
 

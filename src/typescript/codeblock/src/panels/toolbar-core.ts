@@ -128,6 +128,8 @@ export interface HostCommand {
 /** One kind of a `HostCommand` with `choices`. */
 export interface HostChoice {
     id: string;
+    /** Its own mark: a glyph of the icon face, or an `<svg>` drawing
+     *  (the host's own markup). The command's icon without one. */
     icon?: string;
     /** The kind in force now. */
     current?: boolean;
@@ -595,6 +597,18 @@ const toolbarStyleModule = new StyleModule({
             fontSize: '0.85em',
             whiteSpace: 'nowrap',
             alignSelf: 'center',
+        },
+        // A drawn icon in the glyphs' column: at the column's end, as a
+        // glyph is, and on the row's middle.
+        '& .cm-search-result-icon.cm-search-result-icon-drawn': {
+            display: 'flex',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+        },
+        '& .cm-search-result-icon.cm-search-result-icon-drawn > svg': {
+            display: 'block',
+            width: '1.15em',
+            height: '1.15em',
         },
         // A fold's chevron or the check of the kind in force: a mark, at
         // the row's own size.
@@ -1250,7 +1264,11 @@ export class ToolbarCore {
                 resultIcon.textContent = result.icon;
                 if (result.iconColor) resultIcon.style.color = result.iconColor;
             } else if (isCommandResult(result)) {
-                resultIcon.textContent = result.icon;
+                // A host's drawn icon (a kind of a command with `choices`:
+                // its own mark, as a menu draws it) or a glyph of the face.
+                // The markup is the host's code, never a name or a path.
+                if (result.icon.startsWith('<svg')) { resultIcon.style.fontFamily = ''; resultIcon.innerHTML = result.icon; resultIcon.classList.add('cm-search-result-icon-drawn'); }
+                else resultIcon.textContent = result.icon;
                 if (result.iconColor) resultIcon.style.color = result.iconColor;
             } else {
                 const icon = getFileIcon(result.id);

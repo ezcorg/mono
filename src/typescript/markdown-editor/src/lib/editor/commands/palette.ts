@@ -7,6 +7,7 @@ import { setTabsPlacement, tabsPlacement } from '../ui/tabs-placement'
 import { settingsPageOf } from '../extensions/settings-page'
 import { foldsOf } from '../extensions/folding'
 import { LIST_KIND_NAMES, nestedListKinds } from '../extensions/block-actions'
+import { MENU_ICONS } from '../ui/icons'
 
 /** Where a command writes a setting: the host's one settings where the
  *  editor is in a workspace (so every tab's editor hears the choice at
@@ -135,6 +136,8 @@ export function paletteCommands(): SlashCommand[] {
             choices: (editor) =>
                 nestedListKinds(editor as Editor).map((kind) => ({
                     title: LIST_KIND_NAMES[kind.kind],
+                    // The kind's own mark, the one the menus' fold draws.
+                    icon: MENU_ICONS[kind.kind],
                     current: kind.current,
                     run: () => kind.run(editor as Editor),
                 })),

@@ -386,6 +386,11 @@ describe('A command that folds its kinds (mission 11, A4)', () => {
         await waitFor(() => labels(container).includes('Numbers'), 2000)
         expect(labels(container)).toEqual(['Bullets', 'Dashes', 'Numbers', 'Letters', 'Tasks'])
         expect(rows(container).map(mark)).toEqual(['✓', null, null, null, null])
+        // Each kind carries its own drawn mark (the menus' fold's), not
+        // the commands' one glyph five times (A fix 9).
+        const marks = rows(container).map((r) => r.querySelector('.cm-search-result-icon > svg')?.innerHTML ?? null)
+        expect(marks.every((drawing) => !!drawing)).toBe(true)
+        expect(new Set(marks).size).toBe(5)
         expect(selected(container)).toBe('Bullets')
         expect(input(container).placeholder).toBe('Turn nested list into…')
         expect(input(container).value).toBe('')

@@ -24,7 +24,7 @@ export interface SlashCommand {
      *  palette folds them behind its row (codeblock's
      *  `HostCommand.choices`), the one in force marked. `command` is not
      *  run for such a command. */
-    choices?: (editor: any) => Array<{ title: string; current?: boolean; run: () => void }>
+    choices?: (editor: any) => Array<{ title: string; icon?: string; current?: boolean; run: () => void }>
 }
 
 export interface SlashCommandsOptions {
