@@ -7,7 +7,7 @@
 //! session and releases the object on the daemon.
 
 import type { Transport } from "./wrpc";
-import { requestTerminalGrant } from "./wrpc";
+import { Refused, requestTerminalGrant } from "./wrpc";
 import { open, terminalAttach } from "./generated/terminal";
 import { drop } from "./generated/resources";
 import type { TerminalHandle } from "@joinezco/markdown-editor";
@@ -27,7 +27,7 @@ export async function openTerminal(
     // terminal grant.
     const grant = opts.grant ?? (await requestTerminalGrant(transport, opts.reason));
     const opened = await open(transport, grant);
-    if (opened.tag !== "ok") throw new Error(`terminal refused: ${opened.val}`);
+    if (opened.tag !== "ok") throw new Refused(`terminal refused: ${opened.val}`, opened.val);
     const terminal = opened.val;
     const session = await terminalAttach(transport, terminal, opts.cols, opts.rows);
 
@@ -65,6 +65,19 @@ export async function openTerminal(
     });
     session.onError((e) => {
         console.warn(`terminal session refused: ${e}`);
+        // Said in the terminal itself: a session the daemon ended (its
+        // grant revoked, the daemon gone) otherwise looks like a shell
+        // that exited by itself.
+        emitOutput(new TextEncoder().encode(`\r\n[the host ended this terminal: ${e}]\r\n`));
+        emitExit(1);
+        release();
+    });
+
+    // The call closed with the shell still running: the daemon ended it
+    // (the grant was revoked) or went away (its shells are its children).
+    session.onClose(() => {
+        if (exited) return;
+        emitOutput(new TextEncoder().encode("\r\n[the host ended this terminal]\r\n"));
         emitExit(1);
         release();
     });

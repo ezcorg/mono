@@ -17,7 +17,7 @@
 //! long-lived mount `root` is kept. `watch` is a no-op (wasi:filesystem@0.2 has no
 //! change notifications).
 
-import type { Transport } from "./wrpc";
+import { Refused, type Transport } from "./wrpc";
 import * as filesystem from "./generated/filesystem";
 import * as fs from "./generated/wasi-filesystem";
 import { open as watchOpen, watcherWatch } from "./generated/watch";
@@ -64,12 +64,26 @@ async function dropHandle(t: Transport, handle: Uint8Array): Promise<void> {
 }
 
 /**
+ * Whether `grant` is still a live filesystem grant, asked of the daemon:
+ * the root is opened and released again. `false` is the daemon saying no
+ * (revoked, expired); a daemon that does not answer throws. For a client
+ * that must tell "the grant is gone" from "the daemon is gone" after a
+ * file call failed.
+ */
+export async function filesystemAlive(t: Transport, grant: string): Promise<boolean> {
+    const mounted = await filesystem.open(t, grant);
+    if (mounted.tag !== "ok") return false;
+    await dropHandle(t, mounted.val);
+    return true;
+}
+
+/**
  * Mount a NoCap filesystem grant and present it as a `VfsInterface`. Throws if the
  * grant is refused at the consent gate.
  */
 export async function wrpcFilesystem(t: Transport, grant: string): Promise<VfsInterface> {
     const mounted = await filesystem.open(t, grant);
-    if (mounted.tag !== "ok") throw new Error(`filesystem mount denied: ${mounted.val}`);
+    if (mounted.tag !== "ok") throw new Refused(`filesystem mount denied: ${mounted.val}`, mounted.val);
     const root = mounted.val; // the grant-scoped root descriptor (an opaque handle)
 
     const open = async (path: string, openFlags: fs.OpenFlags, flags: fs.DescriptorFlags): Promise<Uint8Array> => {

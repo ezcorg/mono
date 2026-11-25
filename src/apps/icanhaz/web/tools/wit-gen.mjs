@@ -423,6 +423,11 @@ function emitStreamFn(name, sig) {
         throw new Error(`unsupported streaming result for '${name}'`);
     }
 
+    // The call ended, whoever ended it: the daemon closed it (a grant
+    // revoked, the capability done) or the transport died under it. Without
+    // this a caller hears only the stream's own end, never the daemon going.
+    members.push(`onClose(cb: () => void): void`);
+    impls.push(`onClose(cb) { call.onClose(cb); }`);
     members.push(`close(): void`);
     // A writable result stream signals EOF on its sub-channel (→ the server reads
     // end-of-input, commits the write, and closes the duplex itself). Tearing down

@@ -9,7 +9,7 @@
 //! deltas (0), then a usage record (1). An abort closes the call.
 
 import type { CompletionEvent, CompletionRequest, Inference } from "@joinezco/markdown-editor";
-import type { Transport } from "./wrpc";
+import { Refused, type Transport } from "./wrpc";
 import { requestScoped } from "./generated/broker";
 import { open, sessionComplete, sessionModels } from "./generated/inference";
 
@@ -32,11 +32,11 @@ export function editorInference(transport: Transport, grant: () => Promise<strin
     const opened = () =>
         (session ??= (async () => {
             const s = await open(transport, await grant());
-            if (s.tag !== "ok") throw new Error(`inference refused: ${s.val}`);
+            if (s.tag !== "ok") throw new Refused(`inference refused: ${s.val}`, s.val);
             let model = options.model;
             if (!model) {
                 const listed = await sessionModels(transport, s.val);
-                if (listed.tag !== "ok" || !listed.val.length) throw new Error("the grant covers no model");
+                if (listed.tag !== "ok" || !listed.val.length) throw new Refused("the grant covers no model", "no model");
                 model = listed.val[0]!.model;
             }
             return { handle: s.val, model };
@@ -68,7 +68,9 @@ export function editorInference(transport: Transport, grant: () => Promise<strin
                 wake?.();
             };
             call.onError((error) => {
-                failure = new Error(error);
+                // The gate's refusal of this completion (out of scope, the
+                // grant gone), in the daemon's words.
+                failure = new Refused(error, error);
                 done = true;
                 wake?.();
             });
@@ -90,13 +92,29 @@ export function editorInference(transport: Transport, grant: () => Promise<strin
                     const kind = bytes[at];
                     const payload = new TextDecoder().decode(bytes.subarray(at + 5, at + 5 + length));
                     if (kind === 0) push({ type: "text", text: payload });
-                    else if (kind === 1) {
+                    else if (kind === 2) {
+                        // The stream's error frame ends it: an answer that
+                        // failed (the gate's refusal mid-stream, the
+                        // provider's error) must not read as an empty one.
+                        failure = new Refused(payload, payload);
+                        done = true;
+                        wake?.();
+                    } else if (kind === 1) {
                         const usage = JSON.parse(payload) as { input_tokens?: number; output_tokens?: number };
                         push({ type: "usage", inputTokens: usage.input_tokens ?? 0, outputTokens: usage.output_tokens ?? 0 });
                     }
                     at += 5 + length;
                 }
                 pending = bytes.slice(at);
+            });
+            // The call closed before the stream said it was done: the
+            // daemon ended it (the grant revoked) or went away. Without
+            // this the answer would wait for ever.
+            call.onClose(() => {
+                if (done) return;
+                failure = new Error("the host ended the answer before it was whole (revoked, or the daemon went away)");
+                done = true;
+                wake?.();
             });
             const onAbort = () => {
                 done = true;

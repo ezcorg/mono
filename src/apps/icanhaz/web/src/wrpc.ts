@@ -169,6 +169,29 @@ function requestFrame(instance: string, func: string, params: number[]): Uint8Ar
     ]);
 }
 
+/** The daemon said no to something a grant was presented for (`open` on a
+ *  revoked or wrong token, a session it would not start). `reason` is the
+ *  daemon's own sentence; `message` reads as it always did. Typed, so a
+ *  caller tells "the daemon refused" from "the daemon is not there"
+ *  ([`Unreachable`]) without reading words. */
+export class Refused extends Error {
+    readonly reason: string;
+    constructor(message: string, reason: string) {
+        super(message);
+        this.name = "Refused";
+        this.reason = reason;
+    }
+}
+
+/** The daemon could not be reached, or its connection died under a call:
+ *  no socket, a socket that closed. Never the daemon's answer. */
+export class Unreachable extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "Unreachable";
+    }
+}
+
 /** The daemon answered a call by closing it without a reply: wRPC carries no
  *  error frame, so a call it refused before running (an unknown or released
  *  handle, a chain that is gone) or that failed in the host ends this way.
@@ -212,7 +235,9 @@ export function readList<T>(b: Uint8Array, o: number, readItem: (b: Uint8Array, 
 
 /** One invocation: send the request `frame` (+EOF), resolve the full response bytes. */
 export interface Transport {
-    readonly kind: "webtransport" | "websocket";
+    /** `relay`: carried by a native shell's own side over the daemon's
+     *  Unix socket (`@joinezco/icanhaz-sdk`'s `relayTransport`). */
+    readonly kind: "webtransport" | "websocket" | "relay";
     exchange(frame: Uint8Array): Promise<Uint8Array>;
     /** Open a persistent duplex byte channel for a streaming invocation. */
     openDuplex(): Promise<Duplex>;
@@ -262,20 +287,20 @@ export class WebSocketTransport implements Transport {
     /** The shared socket, (re)connecting on demand. */
     private socket(): Promise<WebSocket> {
         if (this.sock && this.sock.readyState === WebSocket.OPEN) return Promise.resolve(this.sock);
-        if (this.shut) return Promise.reject(new Error("transport closed"));
+        if (this.shut) return Promise.reject(new Unreachable("transport closed"));
         if (this.opening) return this.opening;
         this.opening = new Promise<WebSocket>((resolve, reject) => {
             const ws = new WebSocket(this.url);
             ws.binaryType = "arraybuffer";
             ws.addEventListener("open", () => { this.sock = ws; this.opening = null; resolve(ws); }, { once: true });
             ws.addEventListener("error", () => {
-                if (this.opening) { this.opening = null; reject(new Error("WebSocket error")); }
-                this.failAll(new Error("WebSocket error"));
+                if (this.opening) { this.opening = null; reject(new Unreachable("WebSocket error")); }
+                this.failAll(new Unreachable("WebSocket error"));
             });
             ws.addEventListener("close", () => {
                 if (this.sock === ws) this.sock = null;
                 this.opening = null;
-                this.failAll(new Error("WebSocket closed"));
+                this.failAll(new Unreachable("WebSocket closed"));
             });
             ws.addEventListener("message", (e) => this.dispatch(e.data));
         });
@@ -338,7 +363,7 @@ export class WebSocketTransport implements Transport {
 
     close(): void {
         this.shut = true;
-        this.failAll(new Error("transport closed"));
+        this.failAll(new Unreachable("transport closed"));
         if (this.sock) { try { this.sock.close(); } catch { /* ignore */ } this.sock = null; }
     }
 }
