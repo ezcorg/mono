@@ -454,8 +454,8 @@ carry no type.
 | the socket of another account, open to others, or without an identity file | found, not used | platform, said | `unavailable` | "icanhaz was found and not used: … gives its group or others access" |
 | the socket does not accept in 2 s; a page's socket silent for 1.5 s | found, not used / not there | platform, said | `unavailable` | "… did not answer within 2s" |
 | a page's socket opens and closes at once (`browsers` off) | found, not used | platform, said | `unavailable` | "the daemon at … serves no pages" |
-| `hello` or `prove` unanswered (5 s), the socket dying mid-handshake | `away` | platform, said | `unavailable` | "icanhaz stopped answering at this start (…)" |
-| the daemon answers as another identity than the pinned one | `away` (found, not used) | platform, said | `unavailable` | "… it is not the daemon eznote first met here … delete `daemon.pin`" |
+| the socket accepts and says nothing (2 s); `hello` or `prove` unanswered (5 s); the socket dying mid-handshake | `away` | no host (`unavailable`): a daemon is there | `unavailable` | "icanhaz stopped answering at this start (…)" |
+| the daemon answers as another identity than the pinned one | `away` (found, not used) | no host (`unavailable`) | `unavailable` | "… it is not the daemon eznote first met here … delete `daemon.pin`" |
 | `register`: `user-rejected` | `refused` | no host | no host | "icanhaz refused eznote: registering it was declined at the tray" |
 | `register`: `not-authorized` (the name is held by another key, or was given to the daemon at its start) | `refused` | no host | no host | "this icanhaz already knows an application named eznote under another key than this one (…)" |
 | a grant: `user-rejected` | `refused` | no host (files) / the function stops | same | "icanhaz refused the files for eznote: it was declined at the tray" |
@@ -464,10 +464,10 @@ carry no type.
 | a grant: `revoked`, `quota`, `invalid-scope`, `out-of-scope` | `refused` | as above | as above | the daemon's own sentence after "icanhaz refused …" |
 | a grant: `no-provider`, `unsupported`; "no model" | `lacking` | platform (files) / the function absent | no host (files) | "this icanhaz has nothing that gives …" |
 | the root does not contain the notes' folder | `lacking` | platform, said | (not asked: its own tree) | "… serves `<root>`, not your notes in `<folder>`: start it with its root at or above that folder" |
-| nobody answers a prompt in 130 s | `refused` | no host | no host | "nobody answered icanhaz's question about … within 130s" |
+| nobody answers a prompt in 110 s (eznote and the page end the wait before the broker's two minutes, which would answer "rejected") | `refused`, marked unanswered: not remembered | no host | no host | "nobody answered at the tray: icanhaz asked about … and waited 110 s" |
 | mid-session: a file call fails and the daemon says the grant is no good | `refused` | the files stop | same | "not saved: the files' grant for … is no longer good (revoked at the tray, or lapsed)" |
 | mid-session: a call fails and the daemon does not answer | `away` | everything stops | same | "icanhaz is not answering (…)" |
-| a version of the wire the daemon does not speak | `away` | platform, said | `unavailable` | the transport's error; there is one version today and nothing to tell apart |
+| a version of the wire the daemon does not speak; any error nobody named | `away` | no host (`unavailable`) | `unavailable` | the transport's error; there is one version today and nothing to tell apart |
 
 `not-authorized` has a fourth meaning at the daemon (a consent set to
 approve one application only): it reaches a page as the Hosts sentence,
@@ -746,8 +746,9 @@ first meeting's waits on the tray's person are beside this.
   next block finds the grant refused and says so.
 - **The fourth meaning of `not-authorized`** and a wire-version
   mismatch are not told apart (the table says so).
-- **`unsavedGuard`** is wired in both shells; its dialog was not driven
-  in a test or a picture.
+- **The question before words are let go** is the editor's own
+  (`askBeforeLosing`, `leaveSafely`), driven by its tests; the SDK's
+  dialog that was wired and never driven is gone.
 - **eznote's bytes to the daemon travel as JSON arrays** through Tauri's
   IPC (a raw request body would spare large saves the encoding; a TODO).
 
