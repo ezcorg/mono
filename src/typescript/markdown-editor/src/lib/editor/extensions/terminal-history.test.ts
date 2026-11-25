@@ -440,8 +440,9 @@ describe('Terminal history', () => {
         const b = await reopen(a, second.host)
         await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
         expect(terminals(b.editor)[0].lines.slice(0, before.length)).toEqual(before)
-        // The colour is drawn (xterm's DOM renderer classes the 256-colour cell).
-        expect(b.container.querySelector('.xterm-rows .xterm-fg-208')?.textContent).toBe('orange')
+        // The colour is drawn (xterm's DOM renderer classes the 256-colour
+        // cells; it may draw one word in several spans, so they are joined).
+        await waitFor(() => [...b.container.querySelectorAll('.xterm-rows .xterm-fg-208')].map((span) => span.textContent).join('') === 'orange', 3000)
         // The new session gets a terminal with nothing switched on: a paste
         // is typed as it is, and a click sends no mouse report.
         await press(b.container)
