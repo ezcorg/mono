@@ -1249,6 +1249,29 @@ describe('Terminal history, after the critique', () => {
         await waitFor(() => !terminals(a.editor)[0].unsaved, 3000)
     })
 
+    it('leaves nothing beside the record when the move into place is refused (a host whose scope refuses a linked record\'s name)', async () => {
+        const inner = memoryVfs({ 'release.md': NOTE })
+        let refused = false
+        const fs: VfsInterface = {
+            ...inner,
+            rename: async (from, to) => {
+                if (refused) throw new Error(`forbidden path: ${to}`)
+                return inner.rename(from, to)
+            },
+        }
+        const { host, sessions } = scriptedHost()
+        const a = await open({}, host, { on: fs, path: 'release.md', terminalHistory: { pause: 100, maxWait: 300 } })
+        const path = await ran(a, sessions, 'first\r\n$ ')
+        const good = await fs.readFile(path)
+        refused = true
+        sessions[0].print('export TOKEN=hunter2\r\n$ ')
+        await waitFor(() => /could not be written: forbidden path/.test((a.editor.storage as any).testing.state().toolbar?.status ?? ''), 5000)
+        await new Promise((r) => setTimeout(r, 300))
+        // The record as it was, and what was to replace it not left lying beside it.
+        expect(await fs.readFile(path)).toBe(good)
+        expect((await fs.readDir(HISTORY_DIR)).map(([name]) => name).sort()).toEqual(['.gitignore', path.slice(HISTORY_DIR.length + 1)].sort())
+    })
+
     it('writes nothing through a link: a leftover beside the record is removed first, and a records\' folder that is a link is refused and said', async () => {
         const inner = memoryVfs({ 'release.md': NOTE, 'plan.md': '# Plan\n' })
         const ops: string[] = []

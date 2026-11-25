@@ -522,7 +522,15 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             const beside = `${path}.tmp`
             if (await fs.exists(beside)) await fs.unlink(beside)
             await fs.writeFile(beside, encodeRecord(snapshot, saved, options.note()))
-            await fs.rename(beside, path)
+            try {
+                await fs.rename(beside, path)
+            } catch (error) {
+                // The move was refused (eznote: Tauri's scope refuses every
+                // write at a name that is a link): what was to replace the
+                // record holds the screen too, and is not left lying there.
+                await fs.unlink(beside).catch(() => {})
+                throw error
+            }
         } catch (error) {
             // Said once, in the reader's sight (a console is not), and
             // tried again after longer each time (`mayWrite`): a folder
