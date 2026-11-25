@@ -4,7 +4,7 @@ import { commands, userEvent } from '@vitest/browser/context'
 import { isHidden, type FileOperations, type VfsInterface } from '@joinezco/storage'
 import { shareClosure } from '@joinezco/vault'
 import type { TerminalHandle, TerminalHost, TerminalState } from './terminal'
-import { TERMINAL_ROWS } from './terminal'
+import { clearTerminalHistory, TERMINAL_ROWS } from './terminal'
 import { CUT_MARK, encodeRecord, HISTORY_DIR, HISTORY_MAX_BYTES, HISTORY_SCROLLBACK, historyPathsIn, isHistoryPath, parseRecord } from './terminal-history'
 import { getMarkdownContent, menuItem, trackEditors, waitFor } from '../../../test/utils'
 import { settingsOf, type MarkdownEditor } from '..'
@@ -34,11 +34,13 @@ interface Session {
     cwd: string | null
     print(text: string): void
     exit(code: number): void
+    /** With `holdCwd`: the answers to `cwd()` not yet given, each let go by calling it. */
+    held: (() => void)[]
 }
 
 /** A host whose shells print what the test tells them to. `cwd`: where a
  *  new shell says it is, unless it was handed a directory to start in. */
-function scriptedHost(options: { cwd?: string | null; prompt?: string } = {}) {
+function scriptedHost(options: { cwd?: string | null; prompt?: string; holdCwd?: boolean } = {}) {
     const sessions: Session[] = []
     const host: TerminalHost = {
         async open(opts) {
@@ -56,6 +58,7 @@ function scriptedHost(options: { cwd?: string | null; prompt?: string } = {}) {
                     else pending.push(bytes)
                 },
                 exit: (code) => onExit?.(code),
+                held: [],
             }
             sessions.push(session)
             session.print(options.prompt ?? '$ ')
@@ -68,7 +71,7 @@ function scriptedHost(options: { cwd?: string | null; prompt?: string } = {}) {
                 resize() {},
                 onExit: (cb) => void (onExit = cb),
                 close: () => void (session.closed = true),
-                ...(options.cwd === null ? {} : { cwd: async () => session.cwd }),
+                ...(options.cwd === null ? {} : { cwd: () => (options.holdCwd ? new Promise<string | null>((answer) => session.held.push(() => answer(session.cwd))) : Promise.resolve(session.cwd)) }),
             }
             return handle
         },
@@ -688,6 +691,15 @@ function stored(body: string, header: { note?: string; saved?: string } = {}) {
         },
     }
 }
+/** Where the note's (first) terminal block is. */
+function blockAt(editor: MarkdownEditor): number {
+    let found = -1
+    editor.state.doc.descendants((node, pos) => {
+        if (found < 0 && node.type.name === 'ezcodeBlock') found = pos
+        return false
+    })
+    return found
+}
 const fadedRows = (c: HTMLElement) => c.querySelectorAll('.xterm-decoration.ezco-mde-terminal-restored').length
 
 /**
@@ -722,6 +734,32 @@ describe('Terminal history, after the critique', () => {
         expect(terminals(b.editor)[0].lines.slice(0, 5)).toEqual(rows)
         expect(terminals(b.editor)[0].lines[5]).toMatch(/^── restored from .+ the session below is new ──$/)
         expect(terminals(b.editor)[0].lines.length).toBe(7)
+    })
+
+    it('leaves nothing of a cleared terminal on disk when a write was under way as it was cleared', async () => {
+        // A host slow to say where its shell is: the write waits on it.
+        const { host, sessions } = scriptedHost({ holdCwd: true })
+        const a = await open({ 'release.md': NOTE }, host)
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        // (The directory asked for as the session opens: answered.)
+        await waitFor(() => sessions[0].held.length === 1, 3000)
+        sessions[0].held.shift()!()
+        sessions[0].print('export TOKEN=hunter2\r\n$ ')
+        // The write has begun: it is asking the host, and waits.
+        await waitFor(() => sessions[0].held.length === 1, 8000)
+        const path = linkOf(getMarkdownContent(a.editor))!
+        const clearing = clearTerminalHistory(a.editor, blockAt(a.editor))
+        // The host answers while the clearing is under way.
+        sessions[0].held.shift()!()
+        await clearing
+        expect(terminals(a.editor)[0].lines).toEqual(['$'])
+        // Long enough for the write to have landed, had it gone on.
+        await new Promise((r) => setTimeout(r, 800))
+        expect(await a.fs.exists(path)).toBe(false)
+        // And nothing brings it back when the note is closed.
+        a.editor.destroy()
+        await new Promise((r) => setTimeout(r, 300))
+        expect(await a.fs.exists(path)).toBe(false)
     })
 
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {

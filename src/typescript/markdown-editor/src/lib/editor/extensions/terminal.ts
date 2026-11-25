@@ -340,6 +340,9 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
     // where its shell is); older output dropped at some point.
     let dirty = false
     let asking = false
+    // How many times the history was cleared: a write that began before a
+    // clearing must not land after it.
+    let clears = 0
     let everCut = false
     let saves = 0
     let lastCwd: string | undefined
@@ -493,10 +496,14 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         if (!history || !term || !serializer || !dirty || !history.enabled()) return
         dirty = false
         asking = true
+        const cleared = clears
         const cwd = quick ? lastCwd : await currentCwd()
         asking = false
         // Taken down while the host was asked: `destroy` wrote the record.
         if (!term || destroyed) return
+        // Cleared while the host was asked: what would be written now is
+        // the screen as it was, which the reader has just asked to forget.
+        if (cleared !== clears) return
         if (await history.save(snapshot(cwd))) saves++
     }
     // A moment after output stops, and every so often while it keeps coming.
@@ -708,6 +715,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         },
         async clearHistory() {
             unschedule()
+            clears++
             dirty = false
             await history?.clear()
             everCut = false
