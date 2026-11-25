@@ -210,12 +210,24 @@ menu; shot menu-dark-on-icanhaz; escape
 shot settings-dark-on-icanhaz
 theme light
 
+# ---- A terminal's history on this host: what the daemon's shell printed
+# is kept in a file of the notes (`.terminal/<id>.log`, through the
+# daemon's files) and shown again when the note is opened again.
+xdotool key ctrl+w; sleep 1
+click 500 520 0.8
+xdotool type --delay 30 "echo kept through icanhaz"
+xdotool key Return
+sleep 4
+shot terminal-light-on-icanhaz
+stop_eznote
+start_eznote
+shot terminal-restored-light-on-icanhaz
+
 # ---- The daemon dies under the window: the host's row and line say so,
 # and nothing else steps in.
 stop_daemon
 sleep 1
 # A save is what finds out: type into the note.
-xdotool key ctrl+w; sleep 1
 click 600 375 0.6
 xdotool type --delay 30 " and a map"
 sleep 4

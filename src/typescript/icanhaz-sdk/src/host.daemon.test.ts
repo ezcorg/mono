@@ -10,6 +10,9 @@ import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { memoryVfs } from '@joinezco/storage'
 import type { EditorHost, TerminalHandle } from '@joinezco/markdown-editor'
+// The editor's own module for a terminal block's stored history, by its
+// path: it knows nothing of the page, so it loads in Node.
+import { parseRecord, terminalHistory } from '@joinezco/markdown-editor/extensions/terminal-history'
 import { chooseHost, memoryChoice, pageLink, type ChoiceStore, type Chosen } from './index'
 import { asPage, ICANHAZD, ORIGIN, startDaemon, type DaemonOptions, type TestDaemon } from '../test-setup/daemon'
 
@@ -156,6 +159,61 @@ describe('Consent given', () => {
 
         expect(own.used.made).toBe(0)
         expect(host.state!().status).toBe('ready')
+    })
+})
+
+describe('A terminal’s history', () => {
+    it('is stored through the host’s files and restored from them', async () => {
+        const d = await withDaemon({ consent: 'auto', hosts: [ORIGIN] })
+        writeFileSync(join(d.root, 'trip.md'), '# Trip\n\n```terminal\n```\n')
+        const own = platform()
+        const host = (await choose(d.ws, memoryChoice('icanhaz'), own)).host!
+
+        // A terminal block on the daemon's shell prints something.
+        const shell = await host.terminal!.open({ cols: 80, rows: 24 })
+        const out = reading(shell)
+        shell.write('echo kept-$((40 + 2))\n')
+        await expect.poll(() => out.text, { timeout: 30_000 }).toContain('kept-42')
+        // The icanhaz terminal does not say where its shell is (the daemon
+        // chooses directories, not the page): the optional member is left out.
+        expect(shell.cwd).toBeUndefined()
+
+        // The block's history, as the editor keeps it (terminal-history.ts):
+        // given the editor's filesystem, which on this host is the daemon's.
+        let link: string | null = null
+        const block = () =>
+            terminalHistory({
+                fs: () => host.fs,
+                note: () => 'trip.md',
+                path: () => link,
+                name: (path) => ((link = path), true),
+                enabled: () => true,
+            })
+        const first = block()
+        expect(first.link()).toBe(true)
+        expect(link).toMatch(/^\.terminal\/[a-z0-9]{8}\.log$/)
+        expect(await first.save({ cols: 80, rows: 24, cut: false, alt: false, body: out.text })).toBe(true)
+        shell.close()
+        first.release()
+
+        // The record is a file on the daemon's disk, under the notes, and
+        // nowhere of the platform's.
+        const stored = parseRecord(readFileSync(join(d.root, link!), 'utf8'))
+        expect(stored).toMatchObject({ cols: 80, rows: 24, note: 'trip.md', complete: true })
+        expect(stored!.body).toContain('kept-42')
+        expect(own.used.made).toBe(0)
+
+        // The note opened again: a new view of the same fence reads the
+        // record back through the host, with no directory to return to.
+        const restored = await block().load(true)
+        expect(restored!.owner).toBe(true)
+        expect(restored!.record.body).toContain('kept-42')
+        expect(restored!.record.cwd).toBeUndefined()
+
+        // With the daemon gone the record is not to be had, and that is
+        // the host's failure, not an empty history from somewhere else.
+        await d.kill()
+        await expect(host.fs.readFile(link!)).rejects.toMatchObject({ outcome: 'away' })
     })
 })
 
