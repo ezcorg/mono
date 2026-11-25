@@ -7,6 +7,7 @@
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createConnection, createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -157,9 +158,40 @@ export default async function setup({ provide }: GlobalSetupContext) {
     cli(["configure", "registries", `127.0.0.1:${pubRegistry}`, "username=publisher", "password:secret=pw"], wsUrl);
     const linksSource = `oci://127.0.0.1:${pubRegistry}/example/links:v1`;
     provide("icanhazLinks", { provider: linksHash, source: linksSource });
+
+    // One address that is answered by the test daemon and then, when a test
+    // says so, by another daemon (the publisher: another identity): what a
+    // page meets when something else holds its daemon's port while the daemon
+    // is down. A plain TCP relay, so the page's WebSocket (and its `Origin`)
+    // reaches whichever is behind it; a control port switches it
+    // (`/daemon`, `/impostor`). `src/daemon-identity.browser.test.ts`.
+    let behind = wsPort;
+    const relay = createServer((client) => {
+        const upstream = createConnection({ port: behind, host: "127.0.0.1" });
+        client.pipe(upstream);
+        upstream.pipe(client);
+        client.on("error", () => upstream.destroy());
+        upstream.on("error", () => client.destroy());
+    });
+    const relayPort = await freePort();
+    await new Promise<void>((resolve) => relay.listen(relayPort, "127.0.0.1", resolve));
+    const control = createHttpServer((req, res) => {
+        behind = req.url === "/impostor" ? pubWs : wsPort;
+        res.setHeader("access-control-allow-origin", "*");
+        res.end(req.url === "/impostor" ? "impostor" : "daemon");
+    });
+    const controlPort = await freePort();
+    await new Promise<void>((resolve) => control.listen(controlPort, "127.0.0.1", resolve));
+    provide("icanhazImpostor", {
+        ws: `ws://127.0.0.1:${relayPort}`,
+        control: `http://127.0.0.1:${controlPort}`,
+        behind: publisherWs,
+    });
     console.log(`[icanhaz publisher] serving ${publisherWs}, registry 127.0.0.1:${pubRegistry}: ${linksHash} as ${linksSource}`);
 
     return async () => {
+        relay.close();
+        control.close();
         daemon?.kill("SIGKILL");
         publisher?.kill("SIGKILL");
         try { rmSync(jail, { recursive: true, force: true }); } catch { /* best effort */ }

@@ -6,6 +6,7 @@ declare module "vitest" {
         icanhazWs: string;
         icanhazLinks: { provider: string; source: string };
         icanhazWebDir: string;
+        icanhazImpostor: { ws: string; control: string; behind: string };
     }
 }
 
@@ -22,3 +23,8 @@ export const LINKS: { provider: string; source: string } = inject("icanhazLinks"
 
 /** This package's directory on the host running the daemon. */
 export const WEB_DIR: string = inject("icanhazWebDir");
+
+/** One address answered by the test daemon and, once a test asks its control
+ *  port for `/impostor`, by another daemon (`behind`: that daemon's own
+ *  address); `/daemon` puts the test daemon back. See the global setup. */
+export const IMPOSTOR: { ws: string; control: string; behind: string } = inject("icanhazImpostor");
