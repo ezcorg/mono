@@ -2558,6 +2558,11 @@ describe('The composers (mission 10, item 2)', () => {
         }
         expect(linesOf(field).length).toBeGreaterThanOrEqual(2)
         expect(Math.min(...gaps), `the least gap of ${gaps.length}`).toBeGreaterThanOrEqual(8)
+        // (The widths typed are samples. The rule itself: the room kept
+        // after the last word is the way from the text's edge to the
+        // disc's, and 8px or more.)
+        const room = parseFloat(getComputedStyle(field.querySelector('p:last-child') as HTMLElement, '::after').paddingRight)
+        expect(room - (field.getBoundingClientRect().right - discOf(post).left)).toBeGreaterThanOrEqual(8)
         // And no more is kept than that and a letter's width: the text
         // comes as near the disc as 8px allows.
         expect(Math.min(...gaps)).toBeLessThan(20)
