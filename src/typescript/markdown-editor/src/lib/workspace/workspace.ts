@@ -164,7 +164,7 @@ export interface Workspace {
     destroy(): void
 }
 
-const TAB_KEYS: KeyPath[] = ['keys.newTab', 'keys.closeTab', 'keys.nextTab', 'keys.previousTab', 'keys.splitRight', 'keys.splitDown', 'keys.nextPane', 'keys.previousPane', 'keys.settings']
+const TAB_KEYS: KeyPath[] = ['keys.newTab', 'keys.closeTab', 'keys.nextTab', 'keys.previousTab', 'keys.splitRight', 'keys.splitDown', 'keys.nextPane', 'keys.previousPane', 'keys.settings', 'keys.sidePanel']
 
 let workspaces = 0
 
@@ -862,6 +862,12 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         'keys.previousPane': () => focusPane(-1),
         // The settings page, from anywhere in the workspace.
         'keys.settings': () => (openSettings(), true),
+        // The side panel of the pane the key is pressed in (or the focused
+        // one): the note's own keymap hears the key only with the focus in
+        // the note, and a press on the panel's button, an Escape or a
+        // click on a pane's blank part leaves the focus on nothing. False
+        // (the key left alone) for a pane whose editor has no side panel.
+        'keys.sidePanel': (pane) => pane.editor.commands.toggleSidePanel?.() ?? false,
     }
 
     /** The pane a key was pressed in, else the focused one. */

@@ -270,6 +270,31 @@ describe('The side panel in a workspace', () => {
         await waitFor(() => !railOf(second).classList.contains('is-collapsed'), 5000)
     })
 
+    it('takes its key with the focus on nothing, as the workspace’s other keys are taken (found by the final pass)', async () => {
+        const { element, pane } = await workspaceOf(1200)
+        const rail = railOf(pane.editor)
+        expect(shown(rail)).toBe(true)
+        // The focus on nothing: a press on the button takes none, and after
+        // Escape or a click on a pane's blank part it is the page's.
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        expect(document.activeElement).toBe(document.body)
+        await sidePanelKey()
+        await waitFor(() => !shown(rail), 2000)
+        expect(toggleOf(element)!.getAttribute('aria-pressed')).toBe('false')
+        await sidePanelKey()
+        await waitFor(() => shown(rail), 2000)
+        // And from the note it is still one turn a press, not two (the
+        // workspace takes the key before the note's own keymap hears it).
+        pane.editor.commands.focus()
+        await waitFor(() => pane.editor.view.hasFocus(), 2000)
+        await sidePanelKey()
+        await waitFor(() => !shown(rail), 2000)
+        await frames(4)
+        expect(shown(rail)).toBe(false)
+        await sidePanelKey()
+        await waitFor(() => shown(rail), 2000)
+    })
+
     it('leaves Escape to what is open in the note under an open drawer: the slash menu first, then the drawer (host review m118, 8)', async () => {
         const { element, pane } = await workspaceOf(700)
         const editor = pane.editor
