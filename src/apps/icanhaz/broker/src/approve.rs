@@ -185,6 +185,13 @@ pub fn open_approval_page(url: &str) {
 
 /// Serve the loopback approval UI on `listener` until cancelled. `nonce` gates the
 /// decide endpoint (the page embeds it; a cross-origin site can't read it).
+///
+/// The page decides this user's prompts, and a loopback port is open to
+/// every account on the machine: the nonce keeps other *sites* out, not
+/// other *accounts*, which could fetch the page that carries it. So every
+/// connection is asked what the daemon's own ports ask (mission 11, E fix
+/// 2; [`crate::peer_owner`]): only a socket this user owns is answered;
+/// anyone else's is closed unanswered.
 pub async fn serve_approval(
     listener: TcpListener,
     pending: PendingConsent,
@@ -192,15 +199,38 @@ pub async fn serve_approval(
 ) -> anyhow::Result<()> {
     let nonce: Arc<str> = nonce.into();
     loop {
-        let (stream, _addr) = listener.accept().await.context("approval accept")?;
+        let (stream, peer) = listener.accept().await.context("approval accept")?;
         let pending = pending.clone();
         let nonce = Arc::clone(&nonce);
         tokio::spawn(async move {
+            // Asked in the connection's own task, before a byte is read.
+            if !this_users(&stream, peer).await {
+                tracing::info!(%peer, "approval page: closed unanswered, not this user's socket");
+                return;
+            }
             if let Err(err) = handle(stream, &pending, &nonce).await {
                 tracing::debug!(?err, "approval connection error");
             }
         });
     }
+}
+
+/// Whether the approval page answers `peer`: a loopback socket this user
+/// owns, by the kernel's record; where the kernel keeps none the daemon
+/// reads (not Linux), any loopback socket, as before. Never a peer off
+/// loopback: a decision already needed a loopback `Origin`, so the page
+/// was of no use from there.
+async fn this_users(stream: &TcpStream, peer: core::net::SocketAddr) -> bool {
+    use crate::peer_owner::{peer_owner, PeerOwner, Protocol};
+    let Ok(local) = stream.local_addr() else {
+        return false;
+    };
+    if !peer.ip().to_canonical().is_loopback() {
+        return false;
+    }
+    // The lookup reads the machine's socket tables: on a blocking thread.
+    let owner = tokio::task::spawn_blocking(move || peer_owner(Protocol::Tcp, peer, local)).await;
+    matches!(owner, Ok(PeerOwner::ThisUser | PeerOwner::Unattributable))
 }
 
 async fn handle(

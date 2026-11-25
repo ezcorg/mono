@@ -1766,3 +1766,60 @@ async fn a_udp_port_another_account_just_left_is_not_this_users() {
         "a vacated port: the daemon's own socket vouched for the peer"
     );
 }
+
+/// E fix 2: the page of `ICANHAZ_CONSENT=surface` is a loopback listener
+/// of its own, and it answered anyone: another account could fetch the
+/// page (which carries the nonce that gates a decision), list what is
+/// pending, and post an approval of this user's prompts. It asks the same
+/// question as the daemon's ports now: whose socket is this? Another
+/// account's is closed unanswered.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_consent_page_answers_this_user_only() {
+    use icanhaz_broker::approve::{serve_approval, PendingConsent};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    const NONCE: &str = "the-nonce-that-gates-a-decision";
+    /// What a plain HTTP client is sent for `GET path`, whole.
+    async fn get(addr: std::net::SocketAddr, path: &str) -> String {
+        let mut socket = tokio::net::TcpStream::connect(addr).await.expect("dial");
+        let request =
+            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        // A refused socket may be closed under the write: that is an answer.
+        let _ = socket.write_all(request.as_bytes()).await;
+        let mut answer = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(30), socket.read_to_end(&mut answer))
+            .await
+            .expect("answered or closed");
+        String::from_utf8_lossy(&answer).into_owned()
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let pending = PendingConsent::new(format!("http://{addr}"));
+    let server = tokio::spawn(serve_approval(listener, pending, NONCE.to_string()));
+
+    // This user's browser: the page, with the nonce in it, and the list.
+    let page = get(addr, "/").await;
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains(NONCE), "the page carries the nonce");
+    assert!(get(addr, "/pending").await.starts_with("HTTP/1.1 200"));
+
+    let tried = as_another_account(
+        "the_consent_page_answers_this_user_only",
+        move || async move { (get(addr, "/").await, get(addr, "/pending").await) },
+    )
+    .await;
+    server.abort();
+    let Some((page, list)) = tried else {
+        eprintln!("not root: another account's side of the page is not tried");
+        return;
+    };
+    assert!(
+        !page.contains(NONCE),
+        "another account was sent the nonce that gates a decision"
+    );
+    assert_eq!(page, "", "another account was answered");
+    assert_eq!(list, "", "another account was shown what is pending");
+}

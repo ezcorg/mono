@@ -33,8 +33,9 @@ pub mod watch;
 /// LLM inference through the host's configured providers (`inference.wit`).
 pub mod inference;
 /// The daemon's serving layer — every capability on one wRPC server per transport.
-/// Whose socket is at the far end of a loopback connection.
-pub mod peer_owner;
+/// Whose socket is at the far end of a loopback connection. It lives in the
+/// broker crate, whose consent page asks the same question (E fix 2).
+pub use icanhaz_broker::peer_owner;
 pub mod provided_serve;
 /// The inference backends and their streaming clients.
 pub mod providers;
