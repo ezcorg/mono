@@ -6391,9 +6391,11 @@ export const styleModule: StyleModule = new StyleModule({
         'z-index': 2,
         background: 'var(--ezco-mde-bg)',
         // At most 40% of the panel, so the outline and the files keep
-        // their room, but never under five rows and "New tab" where the
-        // panel has that much (6 x 28px, their 1px gaps, the insets).
-        'max-height': 'max(calc(var(--ezco-mde-rail-height, 100vh) * 0.4), min(var(--ezco-mde-rail-height, 100vh), 184px))',
+        // their room, but never under five rows and a half and "New tab"
+        // where the panel has that much. The half is on purpose: capped
+        // on a row's edge the list gave no sign that it goes on (the fix
+        // round's 6); a row cut and fading does.
+        'max-height': 'max(calc(var(--ezco-mde-rail-height, 100vh) * 0.4), min(var(--ezco-mde-rail-height, 100vh), 198px))',
         // 8px on both sides (the fix round's 4: the rows stood 11px in at
         // the left and ran to the panel's edge at the right).
         padding: 'var(--ezco-mde-row-inset) 8px',
