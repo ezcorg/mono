@@ -194,10 +194,17 @@ repository root), not here.
   use). Plain `ws://` is not an authenticated channel: a process of this
   user's that holds the port while the daemon answers elsewhere can
   carry a page's session across and read its tokens.
-- **The tray's "remember" for a page that proves no key.** The prompt
-  offers it for every page; it takes effect only when the request
-  carried a proof (the web client of mission 11 on). For an older client
-  it does nothing and the prompt does not say so.
+- **"Remember" for a page that proves no key.** The tray's prompt and
+  the `surface` page offer it for every page; it takes effect only when
+  the request carried a proof (the web client of mission 11 on). For an
+  older client it does nothing and the prompt does not say so. The
+  pending request would carry "a key was proved" (`Consent::decide`,
+  `approve::PendingRequest`, the tray's `PendingDto`, `App.tsx`).
+- **A share of the used-proofs table for each origin.** The daemon
+  holds at most 4,096 used pairing proofs for a minute each, by any key
+  that verifies. One approved origin can fill it with throwaway keys,
+  and no page's remembered approval works until they age out (every
+  request is then asked).
 - **`ICANHAZ_BROWSERS=0` does not reach WebTransport.** The switch
   closes the WebSocket to pages; the WebTransport listener, when bound,
   serves them regardless.

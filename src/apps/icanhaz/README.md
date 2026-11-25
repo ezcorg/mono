@@ -366,7 +366,11 @@ they connect.
 account on the machine, so the daemon asks the kernel who owns the
 socket at the other end of each loopback TCP connection and WebTransport
 session (Linux: `/proc/net/tcp`, `/proc/net/udp`). Only a socket this
-user's process made is local. Another account's is a stranger's: with an
+user's process made is local; over WebTransport, only a UDP socket
+connected to the daemon, as a browser's is (a client that binds without
+connecting is not placed, and a page then uses the WebSocket). The page
+of `ICANHAZ_CONSENT=surface` asks the same before it answers. Another
+account's socket is a stranger's: with an
 `Origin` it is closed unanswered (a page's name said by another account
 is not that page, as from another machine), without one it has the
 handshake only, so it cannot register an application or raise a prompt.
@@ -377,7 +381,10 @@ What this does not cover, plainly:
 - whatever this user runs that forwards into loopback (`ssh -L`, a port
   proxy) makes the far end this user;
 - **macOS and Windows keep no record the daemon reads**: there a
-  loopback peer is taken as before, another account included. On a
+  loopback peer is taken as before, another account included. It can
+  say an approved page's origin, and if the prompt it raises under that
+  page's name is approved with "remember", it is *its* key that is
+  remembered. The `surface` page answers it too. On a
   shared Mac, run `icanhazd` with neither port bound
   (`ICANHAZ_WS_BIND=none`, `ICANHAZ_WT_BIND=none`) and use the socket,
   which serves no pages. The tray always binds both;

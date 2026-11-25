@@ -57,9 +57,31 @@ loopback TCP peer. Run as root, a client under uid 65534
   this user's that dials an address it was given.
 - A peer in another network namespace reaches loopback only through a
   forwarder in ours, and the row is the forwarder's.
-- UDP (WebTransport): `/proc/net/udp` lists each bound socket with its
-  owner. A QUIC client's socket is usually not connected, so the lookup
-  is by the peer's port: every socket bound to it must be this user's.
+- UDP (WebTransport): `/proc/net/udp` lists each socket with its
+  owner and, when it is connected, its remote address. A datagram's
+  sender need not still have a socket when the table is read, so a row
+  merely *bound* to the peer's port number proves nothing. (My first
+  rule was "every socket on that port number is this user's". The
+  critique walked through it: another account binds
+  `127.0.0.2:<the daemon's own port number>`, sends, closes; what is
+  left on that number is the daemon's listener, this user's.) So a UDP
+  peer is this user's only by **its own row connected to the daemon**,
+  alone on its port number.
+- What a real browser's QUIC socket looks like: Chromium 153 holding a
+  WebTransport session to the daemon has one row,
+  `127.0.0.1:33416 -> 127.0.0.1:47778`, state `01`, this user's: a
+  connected socket (`tmp/wt/` in the builder's worktree: a page served
+  from loopback, the table sampled meanwhile). Against the fixed daemon
+  its session opens and stays open. The `wtransport` crate's client
+  binds and does not connect: such a client is a stranger now. Firefox
+  was not looked at.
+- The tables are not snapshots: the kernel walks them a buffer at a
+  time, and I take it a row can be passed over while other sockets come
+  and go (not shown; one test run read as if it had). That fails closed
+  (a peer with no row is not this user's); the lookup looks again,
+  three times in all, for a peer it did not find at all.
+- "Linux" here is `target_os = "linux"`. Android has the same files and
+  is built as another target: it gets the fallback below.
 - macOS and Windows have no `/proc`. macOS has the same fact in
   `sysctl net.inet.tcp.pcblist_n` (`xsocket_n.so_uid`, what `netstat`
   reads). Not built: nothing here can run it.
@@ -101,8 +123,12 @@ Windows) the listener is as it was: another account that says an
 approved origin is that page: a prompt under the page's name, and,
 after (b), a remembered approval only with a proof the page made in the
 last thirty seconds, which that account gets by holding the port while
-the page asks. One with no origin is "a local program" and reaches the
-tray with `register`. A page's identity on a shared
+the page asks. And with no port to hold: that account signs its
+request with a key of its own, the prompt shows the page's name, and an
+approval with "remember" pairs *that* key for that capability for good
+(the old secret went to the same asker). One with no origin is "a local
+program" and reaches the tray with `register`. A page's identity on a
+shared
 machine cannot be proved by the daemon alone there. CI runs these
 crates on macOS over loopback TCP, so refusing every unplaced peer
 there would stop its tests and the Mac's pages; the per-user secret
@@ -131,7 +157,14 @@ side is on the socket.
 listener, loopback or not, the owner the kernel named, an `Origin` or
 none, whether pages are served) and returns the caller's `Locality` or
 a refusal. The WebSocket accept (TCP and Unix) and the WebTransport
-accept both ask it and nothing else decides. The property: over every
+accept both ask it and nothing else decides who a caller of the
+daemon's interfaces is. One more loopback listener exists, and after
+the critique it asks the same owner question before it answers: the
+page of `ICANHAZ_CONSENT=surface` (`broker/src/approve.rs`), which
+decides this user's prompts and which any account could fetch (with the
+nonce that gates a decision in it). Another account's socket is closed
+unanswered there too. The lookup itself runs in each connection's own
+task, on a blocking thread, never in an accept loop. The property: over every
 combination, a caller without the kernel's word is never the operator
 and, on Linux, never a page or a local program; and no caller gets more
 than the old rule gave it (the old rule is kept in the test as the
@@ -243,14 +276,19 @@ reply carries anything that works as a pairing.
 
 ## As built
 
-**(a)** `host/src/peer_owner.rs` reads the owner of a loopback peer's
-socket (`peer_owner`); `serve::admit` is the one decision, asked by the
+**(a)** `broker/src/peer_owner.rs` reads the owner of a loopback peer's
+socket (`peer_owner`: for TCP the peer's end of the connection, for UDP
+the peer's own socket connected to the daemon); it is asked from each
+connection's own task on a blocking thread. `serve::admit` is the one
+decision, asked by the
 WebSocket accept (TCP and Unix) and the WebTransport accept;
 `serve::caller_context` builds what each invocation carries from its
 answer. A stranger is `Locality::Remote`, so the mux's existing filter
 (`anonymous_may_call`) gives it the handshake only: no handler changed.
 WebTransport sessions no longer migrate (`allow_migration(false)`): a
-session is judged by the socket it started from.
+session is judged by the socket it started from. The consent page of
+`ICANHAZ_CONSENT=surface` (`approve.rs`) asks `peer_owner` at its own
+accept and answers this user's socket only.
 
 **(b)** `broker.rs`: `pairing_proof` (the bytes), `Pairings::proved`
 (the one door), pairings keyed by the page's public key in a new store
@@ -290,7 +328,6 @@ against a real `icanhazd`, where the other account is tried.
 | `admit` takes another uid on the Unix socket for local | the property, the table; daemon: the command line as uid 65534 |
 | the TCP accept does not ask the kernel | daemon: `register`, the forged origin, the command line (no unit test: it is the wiring) |
 | a row with no inode, or not established, counts | `an_orphaned_row_is_nobodys`, `a_socket_this_process_made_is_this_users` (as root, a closed peer reads as root's) |
-| one socket of this user's on a UDP port is enough | `a_udp_port_shared_with_another_account_is_not_this_users` |
 | a UDP peer is not looked up | daemon: WebTransport; `a_socket_this_process_made_is_this_users` |
 | a proof is taken twice | the rule case by case, the model |
 | a proof of any age is taken | the rule case by case, the model, the clock set back |
@@ -300,18 +337,54 @@ against a real `icanhazd`, where the other account is tried.
 | the older daemon's file of secrets is left in place | `a_pairing_heard_on_the_port_buys_no_grant`, the store test |
 | (web) the page leaves its origin out of what it signs | the browser test: "expected undefined to be 'paired'" |
 
+**The critique's round** (a fresh reviewer attacked the two fixes
+together; `tmp/critic/` in the builder's worktree has its scripts). One
+blocker: over WebTransport the lookup "by port" could be vacated, so
+(a) was not closed there. Each fix with a test that failed first:
+
+| Finding | Fix | Failed first |
+| --- | --- | --- |
+| 1. a UDP port another account just left read as this user's | a UDP peer is placed only by its own row connected to the daemon, alone on its port number | "a vacated port: the daemon's own socket vouched for the peer" (unit, and the critique's walk against the real table); "an unconnected socket was given standing: Ok(0)" (daemon) |
+| 2. the `surface` consent page answered any account | its accept asks `peer_owner` | "another account was sent the nonce that gates a decision" |
+| 3. the lookup ran on the accept loop | each connection's own task, on a blocking thread | no test (it would have to time the kernel's tables) |
+| 6. the root-only tests passed silently without root | each records `ran` or `skipped`; the gate ends with `ROOT_TESTS: n ran …, m skipped …` | (the gate's line) |
+| 7. the second reading was held by no test | `judge` takes its reader; a test hands it tables that change | (new cases; the mutation below) |
+| 7. an unreadable `tcp6`/`udp6` read as "no IPv6" | only "not found" does | (new case; the mutation below) |
+| 7. `Pairings::load` unlinked a path it had not looked at | removed only if it reads as an older daemon's file | "a file that was never looked at was removed" |
+| 7. (web) two first requests each made a key | settled in one transaction | three proofs, two keys |
+| 7. (web) a proof was made on any transport | only on a page's own socket | "expected 'v1.…' to be undefined" |
+
+Mutations of the round's fixes (`tmp/mutate2.sh`):
+
+| Broken | Failing tests |
+| --- | --- |
+| a UDP row merely bound to the peer's port is enough | the unit test, `a_socket_this_process_made_is_this_users`; daemon: the vacated-port walk, WebTransport |
+| other sockets are allowed beside the peer's own on its port | none at first (an unconnected neighbour already fails "connected"); a case with two connected sockets was added and catches it |
+| one reading used twice | `the_two_readings_are_two` |
+| a table that cannot be read is an empty one | `a_table_that_cannot_be_read_is_not_an_empty_one` |
+| the consent page answers whoever connects | daemon: `the_consent_page_answers_this_user_only` |
+| (web) the client as it was | the two new browser tests |
+
 **Not seen, not done.**
 
-- No browser was driven over WebTransport (nothing in the repository
-  does): Chromium's own QUIC socket is assumed to be bound like any
-  other UDP socket.
+- A browser over WebTransport was driven by hand only (Chromium 153,
+  the probe above), not in a test; Firefox not at all.
+- No test shows an accept not waiting on another connection's lookup:
+  the lookup reads the kernel's real tables and the listener takes no
+  seam for it, so the test would have to time it.
 - macOS and Windows: nothing built, nothing run. The lookup returns
   `Unattributable` there and the listener is as it was.
 - A real second account's *process* was used only through `setpriv` and
   the command line; the forged origin and `register` were tried from a
   thread with another fsuid, which the kernel records the same way.
-- The tray's prompt still offers "remember" to a page that proved no
-  key (`next.md`).
+- The tray's prompt, and the `surface` page's "Approve & remember",
+  still offer to remember a request that proved no key (`next.md`).
+  Hiding it means carrying "a key was proved" through `Consent::decide`,
+  the pending request, the tray's own copy of it and its page: four
+  places and a tray build that no gate here makes. Left.
+- `latest_ms` never goes back: a clock stepped forward and then
+  corrected leaves every proof "outside its window" until time catches
+  up or the daemon restarts. It fails closed (pages are asked).
 - The signed challenge, and binding a proof to the want: designed
   above, not built.
 - A daemon restarted inside a proof's thirty seconds has forgotten

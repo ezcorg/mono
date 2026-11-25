@@ -3739,3 +3739,15 @@ Store busy (`store-busy`), found while fixing:
   transport" (host review, before access round 3) still says anonymous
   local callers may `register`; the round-3 table under it is the
   current one, and now carries a paragraph for mission 11.
+- (fix round) The vacated-port test against the real table passed once
+  on the *old* lookup, run beside the WebTransport test, and failed as
+  it should when run alone. Not explained: `/proc/net/udp` is walked a
+  buffer at a time, and a row passed over while sockets come and go
+  would read so (it fails closed); the lookup now looks again for a
+  peer it did not find at all.
+- (fix round) Chromium 153 refuses a WebTransport to loopback from a
+  page whose own address it does not know
+  (`ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS`): a page that Playwright
+  fulfils from a route cannot open one; a page served from loopback can.
+- (fix round) The `surface` consent page also shows "Approve &
+  remember" for a request that proved no key.
