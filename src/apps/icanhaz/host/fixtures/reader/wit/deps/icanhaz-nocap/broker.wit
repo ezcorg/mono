@@ -11,10 +11,12 @@ interface broker {
   use ezco:ezcap/types@0.1.0.{ scope, capability };
 
   /// A successful grant. `token` is the bearer to present when claiming/using the
-  /// capability. `pairing` is set only when the host *first* pairs this origin: a
-  /// durable, origin-bound secret the client stores (origin-partitioned) and
-  /// presents on later `request`s to skip re-consent. `none` once already paired
-  /// (or when there is no origin to pair, e.g. a non-browser peer).
+  /// capability. `pairing` is `paired` when this approval was remembered for the
+  /// page key that asked (see `request`): a marker, not a secret, and saying it
+  /// proves nothing. `none` otherwise: nothing was remembered (the person did
+  /// not choose to, the request proved no key, or there is no origin to pair,
+  /// e.g. a non-browser peer), or the request rode an approval already
+  /// remembered.
   ///
   /// A pairing covers **capabilities**, not kinds: each approval the human chose
   /// to remember is recorded as the want that was approved (its canonical
@@ -33,11 +35,23 @@ interface broker {
     pairing: option<string>,
   }
 
-  /// Ask for authority. `pairing` is a previously-issued pairing secret for this
-  /// origin (or `none`); a valid one covering this very want under this scope
-  /// (see `grant`) skips the consent prompt. Otherwise consent is raised, and on
-  /// approval the origin is paired for the capability as approved (a new secret
-  /// may be returned) before the grant is issued.
+  /// Ask for authority. `pairing` is a page's proof that the request is from the
+  /// key an earlier approval was remembered for (or `none`):
+  ///
+  ///     v1.<page public key>.<milliseconds since the epoch>.<nonce>.<signature>
+  ///
+  /// each field base64url without padding but the time. The key is an Ed25519
+  /// key the page keeps for this daemon alone; the nonce is 16 random bytes;
+  /// the signature is over `icanhaz-pairing-proof-v1`, then this daemon's
+  /// `identity` as text, the SHA-256 of the page's origin, the time as eight
+  /// big-endian bytes, and the nonce. The daemon takes a proof once, within
+  /// thirty seconds of the time it names, from a connection of that origin. A
+  /// proved key holding an approval for this very want under this scope (see
+  /// `grant`) skips the consent prompt. Otherwise consent is raised, and on an
+  /// approval the person chose to remember, the proved key is paired for the
+  /// capability as approved before the grant is issued. Anything else in
+  /// `pairing` (a secret from before this scheme, a stale or repeated proof)
+  /// is as `none`.
   request: func(want: capability-kind, reason: string, pairing: option<string>) -> result<grant, denied>;
 
   /// `request` with an admission scope (`ezco:ezcap/types.scope`). The provider
