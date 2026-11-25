@@ -115,7 +115,9 @@ async function startDaemon(name, hosts) {
     })
     child.once('exit', (code) => reject(new Error(`icanhazd exited (${code}): ${seen}`)))
   })
-  return { ws, stop: () => new Promise((resolve) => (child.exitCode !== null ? resolve() : (child.once('exit', resolve), child.kill('SIGKILL')))) }
+  // (A child killed by a signal has no exit code: both are "gone".)
+  const gone = () => child.exitCode !== null || child.signalCode !== null
+  return { ws, stop: () => new Promise((resolve) => (gone() ? resolve() : (child.once('exit', resolve), child.kill('SIGKILL')))) }
 }
 
 const browser = await chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {})

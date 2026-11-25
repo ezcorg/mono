@@ -691,14 +691,22 @@ function App() {
     };
 
     (async () => {
-      const side = SHARING ? await sideOf('ezco-demo-device') : null;
-      if (side) setSharingStatus(side.status);
-
       // ---- The host, chosen once, before anything is opened.
+      const kept = storedChoice(localStorage, HOST_KEY);
+      const browserOnly = HOST_FLAG === 'browser' || !!SHARING?.join;
+      const wantsDaemon = !browserOnly && (kept.get() === 'icanhaz' || HOST_FLAG === 'icanhaz');
+      // Sharing is this browser's: its device key, its stores and the
+      // log its saves go through are kept in the page. On a daemon's
+      // files a save through that log did not say when it failed (seen:
+      // the daemon killed, the note still "saved"), so the page on a
+      // daemon is the plain one, whose saves are the host's and are said.
+      // TODO: sharing over a daemon's files, once a failed write of the
+      // share's log is the editor's to report.
+      const side = SHARING && !wantsDaemon ? await sideOf('ezco-demo-device') : null;
+      if (side) setSharingStatus(side.status);
       const place = TABS ? workspaceElRef.current : editorBodyRef.current;
       /** What stands where the editor would while there is no host. */
       const say = (title: string, detail: string, actions: { label: string; run(): void }[]) => place?.replaceChildren(hostScreen(title, detail, actions));
-      const kept = storedChoice(localStorage, HOST_KEY);
       const ws = localStorage.getItem(`${HOST_KEY}.ws`) ?? DEFAULT_WS;
       // `?host=icanhaz` with nothing chosen yet: ask, and connect only on
       // the press. The address a link named is shown before it is used,
@@ -731,7 +739,6 @@ function App() {
         return null;
       }
       let made: ReturnType<typeof openVault> | null = null;
-      const browserOnly = HOST_FLAG === 'browser' || !!SHARING?.join;
       const choose = () => chooseHost({
         // This browser: the demo's own vault, opened as it always was.
         platform: () => {

@@ -3543,4 +3543,16 @@ Store busy (`store-busy`), found while fixing:
   nobody serves.
 - Under Xvfb, with the selection menu's prose panel open, a terminal
   block under it is drawn blank until the panel goes.
+- The demo with sharing on (its default) over a host whose writes fail:
+  the daemon killed under the page, a sentence typed, and six seconds
+  later `persistence.unsaved()` is false and no file call had failed
+  through the host's files (with `?nopeer` the same steps fail the save
+  and say so). The share's path does not surface a failed write; the
+  demo on a daemon runs without sharing for it.
+- The tray's consent card offers "expires: 1 hour" and "remember this
+  site" for an application's request too, whose grants last until
+  revoked whatever is chosen there.
+- A terminal the daemon starts under the tray shows its prompt's escapes
+  as text (`\[\][\[\]root@nixos:~]#\[\]`): the shell it starts does
+  not read the prompt as the login shell would.
 
