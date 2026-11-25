@@ -2,6 +2,160 @@
 import { StyleModule } from 'style-mod';
 import { tabStripStyles } from '@joinezco/codeblock';
 
+// ==============================================================================
+// The two designs: `lines` and `none` (borderless)
+// ==============================================================================
+//
+// The chrome is drawn in one of two designs, chosen by the setting
+// `appearance.borders` and applied by the host as `data-borders` on the
+// element that carries its `data-theme` (the document's root):
+//
+// - `lines` (the default, and what an absent attribute means): regions,
+//   cards, menus and fields are told apart by hairlines.
+// - `none`: by surface steps, space and shadow; a line is drawn only where
+//   nothing else can do the job.
+//
+// The rule that keeps the two one app: **a component never asks which
+// design it is in.** It reads the semantic tokens below (what kind of edge
+// is this? what kind of surface?) and is the same rule in both designs.
+// The switch's selectors declare custom properties and nothing else
+// (`borderless.test.ts` reads the generated sheet and holds it), so a
+// component added later is borderless-ready by using the tokens, with no
+// rule of its own for `none`. docs/borderless.md is the design of record.
+//
+// A border's box never goes: in `none` its colour is `transparent`, so
+// nothing moves by a pixel between the designs.
+
+/** The attribute a host sets beside `data-theme`; absent means `lines`. */
+export const BORDERS_ATTRIBUTE = 'data-borders'
+
+/** The two inks `lines` has always drawn hairlines in (they differ in
+ *  dark, by a shade): spelled once, so the roles below read as roles. */
+const HAIRLINE = 'var(--ezco-mde-context-menu-border)'
+const HAIRLINE_SOFT = 'var(--ezco-mde-divider)'
+
+/**
+ * The semantic tokens as `lines` resolves them: every one is exactly what
+ * the components drew before the tokens existed, so today's look does not
+ * change. They reference themed values, so they are declared wherever the
+ * theme's are (a custom property is resolved where it is declared, and a
+ * dark editor in a light page must not inherit the page's).
+ *
+ * Three tokens are left unset here on purpose (`--ezco-mde-surface-code`,
+ * `--ezco-mde-surface-dropdown`, `--ezco-mde-line-code`): in `lines` a
+ * code window's surface, a tab's list and the list's rule are codeblock's
+ * own theme's, which stands wherever these are not given (`noneDesign`).
+ */
+const linesDesign: Record<string, string> = {
+    // Separators: who the edge belongs to.
+    // A region's edge: a bar against the note, a panel against the note,
+    // a pane against a pane.
+    '--ezco-mde-line': HAIRLINE,
+    // Between the sections of one panel (the side panel's lists, the
+    // backlinks under a note).
+    '--ezco-mde-line-section': HAIRLINE_SOFT,
+    // A card's, a frame's or a code window's own edge.
+    '--ezco-mde-line-card': HAIRLINE,
+    // The soft edge of a thing set into the note's flow: an embedded
+    // note, a player, a PDF, a composer's well.
+    '--ezco-mde-line-frame': HAIRLINE_SOFT,
+    // A menu's, a popover's, a dialog's, a tooltip's edge.
+    '--ezco-mde-line-overlay': HAIRLINE,
+    // An input's, a bordered button's, a chip's edge; and what it
+    // becomes pointed at.
+    '--ezco-mde-line-field': HAIRLINE,
+    '--ezco-mde-line-field-hover': `color-mix(in srgb, var(--ezco-mde-fg) 32%, ${HAIRLINE})`,
+    // Between rows or groups inside one surface (a menu's separator, a
+    // card's inner rule).
+    '--ezco-mde-line-row': HAIRLINE,
+    // The few lines both designs keep (docs/borderless.md lists each
+    // with its reason).
+    '--ezco-mde-line-strong': HAIRLINE,
+    // Surfaces: three steps beside the note's ground (`--ezco-mde-bg`).
+    // Bars and side panels.
+    '--ezco-mde-surface-sunken': 'var(--ezco-mde-bg)',
+    // Cards.
+    '--ezco-mde-surface-raised': 'var(--ezco-mde-context-menu-bg)',
+    // Menus, popovers, dialogs: what floats over the page.
+    '--ezco-mde-surface-overlay': 'var(--ezco-mde-context-menu-bg)',
+    // A field or a quiet button, on whatever it stands on.
+    '--ezco-mde-surface-field': 'var(--ezco-mde-context-menu-bg)',
+    // A frame set into the note (an embedded note, a player's card).
+    '--ezco-mde-surface-inset': 'color-mix(in srgb, var(--ezco-mde-fg) 3.5%, transparent)',
+    // A sheet to draw on inside its frame (the doodle's): the note's
+    // ground inside a hairline; in `none` the frame's own tint, since the
+    // tint is then the frame.
+    '--ezco-mde-surface-sheet': 'var(--ezco-mde-bg)',
+    // Elevation: what lifts an overlay, and a card, off what is under it.
+    '--ezco-mde-elevation-overlay': 'var(--ezco-mde-chrome-shadow)',
+    '--ezco-mde-elevation-card': 'var(--ezco-mde-bubble-shadow)',
+}
+
+/**
+ * What `none` is drawn in, per theme: the palette its tokens point at.
+ * Declared with the theme (not under the switch) so that the switch has
+ * one block for both themes.
+ *
+ * The steps, as CIELAB lightness (docs/borderless.md has the table and
+ * `borderless.test.ts` measures them in the browser): light ground 100,
+ * sunken 96.5, raised 95.2; dark ground 11.3, sunken 6.4, raised 18.3,
+ * overlay 22.7. The note is the brightest (light) or the calm middle
+ * (dark) and the chrome recedes from it. Raised is the code tint the
+ * palette already had, so cards, code and inline code are one tint.
+ *
+ * An overlay in light is the ground's own white, carried by its shadow
+ * alone; in dark a black shadow on a dark page shows little, so the
+ * overlay is the lightest surface and the shadow only anchors it.
+ */
+const flatLight: Record<string, string> = {
+    '--ezco-mde-flat-sunken': '#f5f5f7',
+    '--ezco-mde-flat-raised': 'var(--ezco-mde-code-bg)',
+    '--ezco-mde-flat-overlay': '#ffffff',
+    // Ink over whatever the field stands on, so it steps from a bar as
+    // it does from the note or a card.
+    '--ezco-mde-flat-fill': 'rgba(0, 0, 0, 0.055)',
+    '--ezco-mde-flat-elevation': '0 14px 36px rgba(0, 0, 0, 0.16), 0 3px 10px rgba(0, 0, 0, 0.10), 0 0 3px rgba(0, 0, 0, 0.10)',
+}
+const flatDark: Record<string, string> = {
+    '--ezco-mde-flat-sunken': '#141415',
+    '--ezco-mde-flat-raised': 'var(--ezco-mde-code-bg)',
+    '--ezco-mde-flat-overlay': '#363638',
+    '--ezco-mde-flat-fill': 'rgba(255, 255, 255, 0.08)',
+    '--ezco-mde-flat-elevation': '0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.4)',
+}
+
+/**
+ * The semantic tokens as `none` resolves them. Custom properties only:
+ * this object is the whole of the borderless design.
+ */
+const noneDesign: Record<string, string> = {
+    '--ezco-mde-line': 'transparent',
+    '--ezco-mde-line-section': 'transparent',
+    '--ezco-mde-line-card': 'transparent',
+    '--ezco-mde-line-frame': 'transparent',
+    '--ezco-mde-line-overlay': 'transparent',
+    '--ezco-mde-line-field': 'transparent',
+    '--ezco-mde-line-field-hover': 'transparent',
+    '--ezco-mde-line-row': 'transparent',
+    // (`--ezco-mde-line-strong` is not here: it is the same line in both.)
+    '--ezco-mde-surface-sunken': 'var(--ezco-mde-flat-sunken)',
+    '--ezco-mde-surface-raised': 'var(--ezco-mde-flat-raised)',
+    '--ezco-mde-surface-overlay': 'var(--ezco-mde-flat-overlay)',
+    '--ezco-mde-surface-field': 'var(--ezco-mde-flat-fill)',
+    '--ezco-mde-surface-inset': 'var(--ezco-mde-flat-raised)',
+    '--ezco-mde-surface-sheet': 'var(--ezco-mde-flat-raised)',
+    // The three a code window and a tab strip read, set here only (in
+    // `lines` they are invalid on purpose, and codeblock's own theme
+    // stands): a code window is a raised card whatever its code theme's
+    // ground, a tab's list is a menu, and the list's rule is space.
+    '--ezco-mde-surface-code': 'var(--ezco-mde-flat-raised)',
+    '--ezco-mde-surface-dropdown': 'var(--ezco-mde-flat-overlay)',
+    '--ezco-mde-line-code': 'transparent',
+    '--ezco-mde-elevation-overlay': 'var(--ezco-mde-flat-elevation)',
+    // A card is a tint on the note, not a sheet over it: no shadow.
+    '--ezco-mde-elevation-card': 'none',
+}
+
 const darkModeStyles: Record<string, string> = {
     '--ezco-mde-code-bg': 'var(--ezco-mde-code-bg-dark)',
     '--ezco-mde-bg': 'var(--ezco-mde-bg-dark)',
@@ -53,6 +207,9 @@ const darkModeStyles: Record<string, string> = {
     '--ezco-mde-comment-action': '#f2c56a',
     '--ezco-mde-comment-quiet': 'color-mix(in srgb, var(--ezco-mde-fg) 60%, var(--ezco-mde-bg))',
     '--ezco-mde-comment-quiet-opacity': '0.5',
+    // The designs' tokens (above), where the theme's values are.
+    ...flatDark,
+    ...linesDesign,
 }
 /** A code window in the note (`data-fence` on its `.cm-editor`). */
 const FENCE_WINDOW = '.ezco-mde .ezco-mde-body .cm-editor[data-fence]'
@@ -94,7 +251,12 @@ const TAB_VARIABLES = {
     '--cm-tab-lineno': 'var(--ezco-mde-cb-lineno)',
     '--cm-tab-gcol': 'var(--ezco-mde-cb-gcol)',
     '--cm-tab-glineno': 'var(--ezco-mde-cb-glineno)',
-    '--cm-tab-shadow': 'var(--ezco-mde-chrome-shadow)',
+    '--cm-tab-shadow': 'var(--ezco-mde-elevation-overlay)',
+    // Set only where the design names them (`none`): left invalid, the
+    // strip's own fallbacks stand (the list on the tab's surface, its
+    // separator in the strip's ink), which is `lines`.
+    '--cm-tab-list-bg': 'var(--ezco-mde-surface-dropdown)',
+    '--cm-search-separator': 'var(--ezco-mde-line-code)',
 }
 
 export const styleModule: StyleModule = new StyleModule({
@@ -354,25 +516,25 @@ export const styleModule: StyleModule = new StyleModule({
     // together. The `--cm-tooltip-border` alias keeps the codeblock's own
     // tooltip parts (e.g. the pointer/arrow) on the same colour.
     '.ezco-mde .cm-tooltip': {
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-overlay)',
         'border-radius': '6px',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
-        '--cm-tooltip-border': 'var(--ezco-mde-context-menu-border)',
+        'box-shadow': 'var(--ezco-mde-elevation-overlay)',
+        '--cm-tooltip-border': 'var(--ezco-mde-line-overlay)',
     },
     // The codeblock's right-click menu (context-menu/menu.ts copies these
     // onto it, since it lives on <body>): the same frame as the editor's own
     // menus — surface, hairline, corners, inset, shadow, rounded rows — in
     // the codeblock's monospace, as its toolbar and dropdown are.
     '.ezco-mde .cm-editor': {
-        '--cm-menu-background': 'var(--ezco-mde-context-menu-bg)',
+        '--cm-menu-background': 'var(--ezco-mde-surface-overlay)',
         '--cm-menu-color': 'var(--ezco-mde-context-menu-color)',
-        '--cm-menu-border': '1px solid var(--ezco-mde-context-menu-border)',
+        '--cm-menu-border': '1px solid var(--ezco-mde-line-overlay)',
         '--cm-menu-radius': '6px',
         '--cm-menu-padding': '4px',
-        '--cm-menu-shadow': 'var(--ezco-mde-chrome-shadow)',
+        '--cm-menu-shadow': 'var(--ezco-mde-elevation-overlay)',
         '--cm-menu-item-padding': '4px 8px',
         '--cm-menu-item-radius': '4px',
-        '--cm-menu-divider': 'var(--ezco-mde-context-menu-border)',
+        '--cm-menu-divider': 'var(--ezco-mde-line-row)',
         '--cm-menu-divider-margin': '4px 2px',
         '--cm-menu-divider-opacity': '1',
     },
@@ -574,7 +736,14 @@ export const styleModule: StyleModule = new StyleModule({
         '--cm-search-result-select-bg': '#2490e9',
         '--cm-command-result-color': '#000000',
         '--cm-tooltip-border': '#c8c8c8',
+        // The designs' tokens (the head of this file), where the theme's
+        // values are.
+        ...flatLight,
+        ...linesDesign,
     },
+    // The switch. After both themes' blocks and no more specific than
+    // they are, so it wins by order; custom properties only.
+    [`:root[${BORDERS_ATTRIBUTE}="none"], [${BORDERS_ATTRIBUTE}="none"] .ezco-mde, .ezco-mde[${BORDERS_ATTRIBUTE}="none"]`]: noneDesign,
     '.ezco-mde-body': {
 
         // Grow to fill the (flex-column) body host so the whole area is a click
@@ -1298,7 +1467,9 @@ export const styleModule: StyleModule = new StyleModule({
     // rows' icon columns the gutter's.
     // ─────────────────────────────────────────────────────────────
     '.ezco-mde .ezco-mde-body .cm-editor[data-fence]': {
-        '--ezco-mde-cb-tab-border': 'var(--ezco-mde-context-menu-border)',
+        '--ezco-mde-cb-tab-border': 'var(--ezco-mde-line-card)',
+        '--ezco-mde-cb-theme-bg': 'var(--cm-background)',
+        '--ezco-mde-cb-theme-gutter': 'var(--cm-gutter-background)',
         '--ezco-mde-cb-tab-tint': 'color-mix(in srgb, var(--cm-foreground) 6%, var(--cm-background))',
         // The icon column of the tabs and the dropdown's rows. The first
         // tab's is the gutter's (`-gcol`, with the glyph in the line
@@ -1338,6 +1509,16 @@ export const styleModule: StyleModule = new StyleModule({
     },
     ...windowTabStrip(FENCE_WINDOW, `${FENCE_WINDOW}[data-theme] .cm-toolbar-panel`, true),
     // The code area: the surface, square under the first tab.
+    // The window's parts take the design's code surface when it names one
+    // (`none`), else the code theme's own (`lines`). The theme declares
+    // `--cm-background` on the window itself, so the window keeps a copy
+    // under another name (`--ezco-mde-cb-theme-bg`, set with the strip's
+    // variables above) for its parts to fall back to: a custom property
+    // cannot fall back to itself, and one left invalid does not inherit.
+    '.ezco-mde .ezco-mde-body .cm-editor[data-fence] > .cm-panels, .ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-scroller, .ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-terminal, .ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-doodle': {
+        '--cm-background': 'var(--ezco-mde-surface-code, var(--ezco-mde-cb-theme-bg))',
+        '--cm-gutter-background': 'var(--ezco-mde-surface-code, var(--ezco-mde-cb-theme-gutter))',
+    },
     '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-scroller': {
         background: 'var(--cm-background)',
         border: '1px solid var(--ezco-mde-cb-tab-border)',
@@ -1454,11 +1635,11 @@ export const styleModule: StyleModule = new StyleModule({
         width: '100%',
         height: 'auto',
         'aspect-ratio': '2 / 1',
-        'background-color': 'var(--ezco-mde-bg)',
+        'background-color': 'var(--ezco-mde-surface-sheet)',
         'background-image': 'radial-gradient(circle, color-mix(in srgb, var(--ezco-mde-fg) 20%, transparent) 1px, transparent 1.5px)',
         'background-size': '24px 24px',
         'background-position': 'center',
-        'border-bottom': '1px solid var(--ezco-mde-cb-tab-border)',
+        'border-bottom': '1px solid var(--ezco-mde-line-row)',
         cursor: 'crosshair',
         // The pointer draws: no scrolling or zooming by touch on the sheet.
         'touch-action': 'none',
@@ -1516,7 +1697,7 @@ export const styleModule: StyleModule = new StyleModule({
         height: '16px',
         // 8px either side, with the row's own 2px.
         margin: '0 6px',
-        background: 'var(--ezco-mde-cb-tab-border)',
+        background: 'var(--ezco-mde-line-row)',
     },
     // One box for every tool: a button, or the picker's label.
     '.ezco-mde .ezco-mde-body .ezco-mde-doodle-tools button, .ezco-mde .ezco-mde-body .ezco-mde-doodle-picker': {
@@ -1687,7 +1868,7 @@ export const styleModule: StyleModule = new StyleModule({
         height: '24px',
         margin: '0 0 0 auto',
         padding: '0 6px',
-        border: '1px solid var(--ezco-mde-cb-tab-border)',
+        border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '6px',
         background: 'var(--ezco-mde-bg)',
         color: 'var(--ezco-mde-fg)',
@@ -1707,7 +1888,7 @@ export const styleModule: StyleModule = new StyleModule({
         'align-items': 'center',
         gap: '8px 16px',
         padding: '8px',
-        'border-top': '1px solid var(--ezco-mde-cb-tab-border)',
+        'border-top': '1px solid var(--ezco-mde-line-row)',
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
         'line-height': '20px',
@@ -1774,7 +1955,7 @@ export const styleModule: StyleModule = new StyleModule({
         width: '44px',
         height: '44px',
         background: 'var(--ezco-mde-bg)',
-        border: '1px solid var(--ezco-mde-cb-tab-border)',
+        border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '6px',
         cursor: 'crosshair',
         'touch-action': 'none',
@@ -2428,11 +2609,11 @@ export const styleModule: StyleModule = new StyleModule({
         'flex-direction': 'column',
         'min-width': '200px',
         padding: 'var(--ezco-mde-row-inset)',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        background: 'var(--ezco-mde-surface-overlay)',
         color: 'var(--ezco-mde-context-menu-color)',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-overlay)',
         'border-radius': '6px',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-overlay)',
         outline: 'none',
         // Sans-serif for the menu surface — the metaphor here is the
         // rich-text editor's affordances, not the code editor's.
@@ -3350,7 +3531,7 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-context-menu-separator': {
         height: '1px',
         margin: '4px 6px',
-        background: 'var(--ezco-mde-context-menu-border)',
+        background: 'var(--ezco-mde-line-row)',
     },
     // The reactions to give (emoji-picker.ts `reactionGrid`): two rows of
     // them, the last cell the whole picker; the reader's own lit. The same
@@ -3365,7 +3546,7 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-context-menu > .ezco-mde-reaction-grid': {
         'padding-bottom': '4px',
         'margin-bottom': '4px',
-        'border-bottom': '1px solid var(--ezco-mde-context-menu-border)',
+        'border-bottom': '1px solid var(--ezco-mde-line-row)',
     },
     '.ezco-mde-reaction-grid > .ezco-mde-emoji-cell': {
         width: 'auto',
@@ -3482,11 +3663,11 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-emoji-menu': {
         width: 'max-content',
         padding: '6px',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        background: 'var(--ezco-mde-surface-overlay)',
         color: 'var(--ezco-mde-context-menu-color)',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-overlay)',
         'border-radius': '8px',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-overlay)',
         outline: 'none',
         'font-family': 'var(--ezco-mde-chrome-font)',
     },
@@ -3524,7 +3705,7 @@ export const styleModule: StyleModule = new StyleModule({
         gap: '8px',
         padding: '6px 4px 2px',
         'margin-top': '4px',
-        'border-top': '1px solid var(--ezco-mde-context-menu-border)',
+        'border-top': '1px solid var(--ezco-mde-line-row)',
         'font-size': '12px',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         'max-width': '312px',
@@ -3544,11 +3725,11 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-reactions': {
         width: 'max-content',
         padding: '2px',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        background: 'var(--ezco-mde-surface-overlay)',
         color: 'var(--ezco-mde-context-menu-color)',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-overlay)',
         'border-radius': '8px',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-overlay)',
         'font-family': 'var(--ezco-mde-chrome-font)',
     },
     '.ezco-mde-emoji-row': {
@@ -3572,7 +3753,7 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '4px 6px',
         font: 'inherit',
         'font-size': '13px',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '4px',
         background: 'transparent',
         color: 'inherit',
@@ -3594,11 +3775,11 @@ export const styleModule: StyleModule = new StyleModule({
         'max-height': '320px',
         'overflow-y': 'auto',
         padding: '5px',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        background: 'var(--ezco-mde-surface-overlay)',
         color: 'var(--ezco-mde-context-menu-color)',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-overlay)',
         'border-radius': '8px',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-overlay)',
         outline: 'none',
         'font-family': 'var(--ezco-mde-chrome-font)',
     },
@@ -3715,9 +3896,9 @@ export const styleModule: StyleModule = new StyleModule({
         // Shares the menu surface var so all the floating chrome stays in one
         // palette; uses the themed text/border vars so the glyph stays legible
         // on the light surface (light mode) as well as the dark one.
-        background: 'var(--ezco-mde-context-menu-bg)',
+        background: 'var(--ezco-mde-surface-overlay)',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-overlay)',
         'border-radius': '6px',
         'box-shadow': '0 1px 4px rgba(0, 0, 0, 0.12)',
         cursor: 'pointer',
@@ -3730,7 +3911,7 @@ export const styleModule: StyleModule = new StyleModule({
         // Opaque lift + full-contrast themed glyph — a deliberate hover state
         // instead of the previous see-through look.
         background: 'var(--ezco-mde-context-menu-bg-hover)',
-        'border-color': 'var(--ezco-mde-context-menu-border)',
+        'border-color': 'var(--ezco-mde-line-overlay)',
         color: 'var(--ezco-mde-context-menu-color)',
         'box-shadow': '0 2px 6px rgba(0, 0, 0, 0.16)',
     },
@@ -3752,9 +3933,9 @@ export const styleModule: StyleModule = new StyleModule({
         display: 'block',
         'box-sizing': 'border-box',
         'max-width': 'min(100%, 560px)',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        background: 'var(--ezco-mde-surface-raised)',
         color: 'var(--ezco-mde-context-menu-color)',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-card)',
         'border-radius': '8px',
         overflow: 'hidden',
         'font-family': 'var(--ezco-mde-chrome-font)',
@@ -3774,7 +3955,7 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-link-card.is-floating': {
         width: '360px',
         'max-width': 'calc(100vw - 16px)',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-overlay)',
     },
     // Doubled for the note's own `& a` rules (colour, hover).
     '.ezco-mde-link-card .ezco-mde-link-card-link.ezco-mde-link-card-link': {
@@ -3828,7 +4009,7 @@ export const styleModule: StyleModule = new StyleModule({
         flex: 'none',
         width: '128px',
         'max-width': '30%',
-        'border-left': '1px solid var(--ezco-mde-context-menu-border)',
+        'border-left': '1px solid var(--ezco-mde-line-row)',
     },
     '.ezco-mde-link-card-media.is-wide': {
         width: '176px',
@@ -3859,9 +4040,9 @@ export const styleModule: StyleModule = new StyleModule({
         width: '22px',
         height: '22px',
         padding: 0,
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '6px',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        background: 'var(--ezco-mde-surface-overlay)',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         cursor: 'pointer',
         opacity: 0,
@@ -3894,11 +4075,11 @@ export const styleModule: StyleModule = new StyleModule({
         width: '320px',
         'max-width': 'calc(100vw - 16px)',
         padding: '4px 5px',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        background: 'var(--ezco-mde-surface-overlay)',
         color: 'var(--ezco-mde-context-menu-color)',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-overlay)',
         'border-radius': '8px',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-overlay)',
         outline: 'none',
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
@@ -4011,7 +4192,7 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
     '.ezco-mde-link-popover-apply.is-muted:focus-visible': {
-        'box-shadow': 'inset 0 0 0 1px var(--ezco-mde-context-menu-border)',
+        'box-shadow': 'inset 0 0 0 1px var(--ezco-mde-line-strong)',
     },
     // The `/embed` prompt (extensions/embed-command.ts): the same surface,
     // and a quiet line under the input when what was given is refused.
@@ -4164,11 +4345,11 @@ export const styleModule: StyleModule = new StyleModule({
     // growing with its content.
     '.ezco-mde-toolbar .cm-search-results': {
         'font-family': 'var(--cm-font-family)',
-        background: 'var(--ezco-mde-toolbar-popover-bg, var(--ezco-mde-context-menu-bg))',
+        background: 'var(--ezco-mde-toolbar-popover-bg, var(--ezco-mde-surface-overlay))',
         color: 'var(--ezco-mde-toolbar-fg, var(--ezco-mde-context-menu-color))',
-        border: 'var(--ezco-mde-toolbar-popover-border, 1px solid var(--ezco-mde-context-menu-border))',
+        border: 'var(--ezco-mde-toolbar-popover-border, 1px solid var(--ezco-mde-line-overlay))',
         'border-radius': '8px',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-overlay)',
         left: '0',
         right: 'auto',
         width: 'max-content',
@@ -4195,7 +4376,7 @@ export const styleModule: StyleModule = new StyleModule({
     // The lines between the list's sections (toolbar-core.ts), in the menus' rule colour.
     '.ezco-mde-toolbar .cm-search-separator': {
         margin: '4px 8px',
-        background: 'var(--ezco-mde-context-menu-border)',
+        background: 'var(--ezco-mde-line-row)',
     },
     '.ezco-mde-toolbar .cm-search-result > .cm-search-result-icon-container > .cm-search-result-icon': {
         width: '100%',
@@ -4650,8 +4831,8 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '8px 12px 10px',
         'box-sizing': 'border-box',
         'border-radius': '8px',
-        border: '1px solid var(--ezco-mde-divider)',
-        background: 'color-mix(in srgb, var(--ezco-mde-fg) 3.5%, transparent)',
+        border: '1px solid var(--ezco-mde-line-frame)',
+        background: 'var(--ezco-mde-surface-inset)',
         'box-shadow': 'inset 0 1px 3px color-mix(in srgb, var(--ezco-mde-fg) 9%, transparent)',
         // A quote of another document, set smaller than the note around it.
         '--ezco-mde-text-base': '15px',
@@ -4726,8 +4907,8 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '10px 14px',
         'box-sizing': 'border-box',
         'border-radius': '8px',
-        border: '1px solid var(--ezco-mde-divider)',
-        background: 'color-mix(in srgb, var(--ezco-mde-fg) 3.5%, transparent)',
+        border: '1px solid var(--ezco-mde-line-frame)',
+        background: 'var(--ezco-mde-surface-inset)',
         'background-size': 'cover',
         'background-position': 'center',
         cursor: 'pointer',
@@ -4791,9 +4972,9 @@ export const styleModule: StyleModule = new StyleModule({
         width: '22px',
         height: '22px',
         padding: 0,
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '6px',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        background: 'var(--ezco-mde-surface-overlay)',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         cursor: 'pointer',
         opacity: 0,
@@ -4817,7 +4998,7 @@ export const styleModule: StyleModule = new StyleModule({
     // a quarter of itself; quiet until the player is pointed at or focused.
     '.ezco-mde-player.is-loaded': {
         'border-radius': '8px',
-        border: '1px solid var(--ezco-mde-divider)',
+        border: '1px solid var(--ezco-mde-line-frame)',
         background: 'var(--ezco-mde-code-bg)',
     },
     '.ezco-mde-player.is-loaded > .ezco-mde-player-frame': {
@@ -4827,7 +5008,7 @@ export const styleModule: StyleModule = new StyleModule({
         top: '-11px',
         right: '-11px',
         'border-radius': '50%',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-overlay)',
         'z-index': 1,
     },
     '.ezco-mde-player-frame': {
@@ -4853,7 +5034,7 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-media--pdf': {
         width: '100%',
         height: '640px',
-        border: '1px solid var(--ezco-mde-divider)',
+        border: '1px solid var(--ezco-mde-line-frame)',
         background: 'var(--ezco-mde-code-bg)',
     },
     '.ezco-mde-media-card': {
@@ -4957,7 +5138,7 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde-comment-input, .ezco-mde-ai-ask': {
         'box-sizing': 'border-box',
-        border: '1px solid var(--ezco-mde-divider)',
+        border: '1px solid var(--ezco-mde-line-frame)',
         'border-radius': '6px',
         background: 'var(--ezco-mde-bg)',
         color: 'var(--ezco-mde-fg)',
@@ -4988,10 +5169,10 @@ export const styleModule: StyleModule = new StyleModule({
         'box-sizing': 'border-box',
         padding: '10px 12px 12px',
         'border-radius': '8px',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        border: '1px solid var(--ezco-mde-line-overlay)',
+        background: 'var(--ezco-mde-surface-overlay)',
         color: 'var(--ezco-mde-fg)',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-overlay)',
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
         'line-height': 1.5,
@@ -5360,8 +5541,8 @@ export const styleModule: StyleModule = new StyleModule({
         width: '100%',
         padding: '7px 10px 6px',
         'border-radius': '8px',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        border: '1px solid var(--ezco-mde-line-card)',
+        background: 'var(--ezco-mde-surface-raised)',
         '--ezco-mde-text-base': '16px',
         'overflow-wrap': 'anywhere',
         transition: 'border-color 120ms ease-out',
@@ -5394,7 +5575,7 @@ export const styleModule: StyleModule = new StyleModule({
         'max-height': 'none',
     },
     '.ezco-mde-comment-inline .ezco-mde-comment-bubble': {
-        'box-shadow': 'var(--ezco-mde-bubble-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-card)',
     },
     // A block with a comment beside it: a row, its text in one column
     // (the decoration gives the block its right padding, and the height
@@ -5614,8 +5795,8 @@ export const styleModule: StyleModule = new StyleModule({
         'font-size': '12.5px',
     },
     '.ezco-mde-comment-foot .ezco-mde-comment-button:not(.is-primary)': {
-        border: '1px solid var(--ezco-mde-context-menu-border)',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        border: '1px solid var(--ezco-mde-line-field)',
+        background: 'var(--ezco-mde-surface-field)',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
     '.ezco-mde-comment-foot .ezco-mde-comment-button:not(.is-primary):hover': {
@@ -5682,7 +5863,7 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-comment-thread.is-nested': {
         margin: '8px 0 0 9px',
         padding: '0 0 0 14px',
-        'border-left': '1.5px solid var(--ezco-mde-context-menu-border)',
+        'border-left': '1.5px solid var(--ezco-mde-line-row)',
     },
     '.ezco-mde-comment-thread > .ezco-mde-comment-message + .ezco-mde-comment-message, .ezco-mde-comment-thread > .ezco-mde-comment-message.is-composer': {
         'margin-top': 0,
@@ -5765,9 +5946,9 @@ export const styleModule: StyleModule = new StyleModule({
         'font-weight': 500,
         padding: '0 9px',
         'box-sizing': 'border-box',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '999px',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        background: 'var(--ezco-mde-surface-field)',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         cursor: 'pointer',
         transition: 'background-color 120ms ease-out, color 120ms ease-out',
@@ -5779,7 +5960,7 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde-comment-action:disabled': {
         cursor: 'default',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        background: 'var(--ezco-mde-surface-field)',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
     },
     '.ezco-mde-comment-action.is-danger': {
@@ -5855,8 +6036,8 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '0 9px',
         'box-sizing': 'border-box',
         'border-radius': '999px',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
-        background: 'var(--ezco-mde-context-menu-bg)',
+        border: '1px solid var(--ezco-mde-line-field)',
+        background: 'var(--ezco-mde-surface-field)',
         color: 'inherit',
         cursor: 'pointer',
         transition: 'background-color 120ms ease-out, border-color 120ms ease-out',
@@ -6084,10 +6265,10 @@ export const styleModule: StyleModule = new StyleModule({
         width: 'min(320px, 100%)',
     },
     '.ezco-mde-comment-margin.is-floating .ezco-mde-comment-card, .ezco-mde-comment-over > .ezco-mde-comment-card': {
-        background: 'var(--ezco-mde-context-menu-bg)',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        background: 'var(--ezco-mde-surface-overlay)',
+        border: '1px solid var(--ezco-mde-line-overlay)',
         'border-radius': '8px',
-        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-overlay)',
     },
     '.ezco-mde-comment-margin.is-floating .ezco-mde-comment-inside, .ezco-mde-comment-over .ezco-mde-comment-inside': {
         padding: '10px 12px 10px',
@@ -6184,8 +6365,8 @@ export const styleModule: StyleModule = new StyleModule({
         'font-size': '14px',
         'line-height': '30px',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
-        background: 'var(--ezco-mde-context-menu-bg)',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        background: 'var(--ezco-mde-surface-field)',
+        border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '6px',
         cursor: 'text',
         transition: 'border-color 120ms ease-out',
@@ -6196,7 +6377,7 @@ export const styleModule: StyleModule = new StyleModule({
     // hairline: no coloured border (mission 10, item 2), the caret shows
     // where the writing is.
     '.ezco-mde-comment-reply > button.ezco-mde-comment-reply-field:hover': {
-        'border-color': 'color-mix(in srgb, var(--ezco-mde-fg) 32%, var(--ezco-mde-context-menu-border))',
+        'border-color': 'var(--ezco-mde-line-field-hover)',
     },
     '.ezco-mde-comment-reply > button.ezco-mde-comment-reply-field:focus-visible': {
         outline: '2px solid var(--ezco-mde-accent)',
@@ -6383,9 +6564,9 @@ export const styleModule: StyleModule = new StyleModule({
         width: '100%',
         padding: '7px 10px 6px',
         'border-radius': '8px',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
-        background: 'var(--ezco-mde-context-menu-bg)',
-        'box-shadow': 'var(--ezco-mde-bubble-shadow)',
+        border: '1px solid var(--ezco-mde-line-card)',
+        background: 'var(--ezco-mde-surface-raised)',
+        'box-shadow': 'var(--ezco-mde-elevation-card)',
         'overflow-wrap': 'anywhere',
         transition: 'border-color 120ms ease-out',
     },
@@ -6470,7 +6651,7 @@ export const styleModule: StyleModule = new StyleModule({
         'font-weight': 500,
         'line-height': 1.2,
         padding: '5px 10px',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '5px',
         background: 'transparent',
         color: 'inherit',
@@ -7022,7 +7203,7 @@ export const styleModule: StyleModule = new StyleModule({
         'box-sizing': 'border-box',
         'margin-top': '2.5rem',
         'padding-top': '0.75rem',
-        'border-top': '1px solid var(--ezco-mde-divider)',
+        'border-top': '1px solid var(--ezco-mde-line-section)',
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
         'line-height': 1.4,
@@ -7035,7 +7216,7 @@ export const styleModule: StyleModule = new StyleModule({
     // yet stand under a hairline of their own.
     '.ezco-mde-links-dangling': {
         'padding-top': '0.5rem',
-        'border-top': '1px solid var(--ezco-mde-divider)',
+        'border-top': '1px solid var(--ezco-mde-line-section)',
     },
     '.ezco-mde-links-dangling[hidden]': {
         display: 'none',
@@ -7122,7 +7303,7 @@ export const styleModule: StyleModule = new StyleModule({
         'font-size': '13px',
         color: 'var(--ezco-mde-danger)',
         background: 'var(--ezco-mde-bg)',
-        'border-bottom': '1px solid var(--ezco-mde-divider)',
+        'border-bottom': '1px solid var(--ezco-mde-line-section)',
     },
     '.ezco-mde-settings-trouble[hidden]': {
         display: 'none',
@@ -7158,7 +7339,7 @@ export const styleModule: StyleModule = new StyleModule({
         'padding-bottom': '4px',
     },
     '.ezco-mde-share-group + .ezco-mde-share-group': {
-        'border-top': '1px solid var(--ezco-mde-context-menu-border)',
+        'border-top': '1px solid var(--ezco-mde-line-row)',
         'padding-top': '4px',
     },
     '.ezco-mde-share-heading': {
@@ -7176,7 +7357,7 @@ export const styleModule: StyleModule = new StyleModule({
         'font-size': '12px',
         color: 'var(--ezco-mde-context-menu-color)',
         background: 'transparent',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '4px',
         outline: 'none',
         'min-width': '380px',
@@ -7397,7 +7578,7 @@ export const styleModule: StyleModule = new StyleModule({
     // and says when a file of its name exists here.
     '.ezco-mde-suggestion-fence': {
         margin: '4px 0',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        border: '1px solid var(--ezco-mde-line-card)',
         'border-radius': '6px',
         overflow: 'hidden',
     },
@@ -7409,7 +7590,7 @@ export const styleModule: StyleModule = new StyleModule({
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '13px',
         color: 'var(--ezco-mde-context-menu-color)',
-        'border-bottom': '1px solid var(--ezco-mde-context-menu-border)',
+        'border-bottom': '1px solid var(--ezco-mde-line-row)',
     },
     '.ezco-mde-suggestion-fence-name': {
         'font-family': 'var(--cm-font-family)',
@@ -7471,10 +7652,10 @@ export const styleModule: StyleModule = new StyleModule({
         'font-size': '13px',
         'text-decoration': 'none',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
-        background: 'var(--ezco-mde-context-menu-bg)',
-        border: '1px solid color-mix(in srgb, var(--ezco-mde-suggester, var(--ezco-mde-suggestion-color)) 70%, var(--ezco-mde-context-menu-border))',
+        background: 'var(--ezco-mde-surface-overlay)',
+        border: '1px solid color-mix(in srgb, var(--ezco-mde-suggester, var(--ezco-mde-suggestion-color)) 70%, var(--ezco-mde-line-strong))',
         'border-radius': '6px',
-        'box-shadow': 'var(--ezco-mde-bubble-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-card)',
         'user-select': 'none',
         '-webkit-user-select': 'none',
     },
@@ -7518,10 +7699,10 @@ export const styleModule: StyleModule = new StyleModule({
         'font-size': '13px',
         'line-height': 1.4,
         color: 'var(--ezco-mde-context-menu-color)',
-        background: 'var(--ezco-mde-context-menu-bg)',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        background: 'var(--ezco-mde-surface-overlay)',
+        border: '1px solid var(--ezco-mde-line-overlay)',
         'border-radius': '6px',
-        'box-shadow': 'var(--ezco-mde-bubble-shadow)',
+        'box-shadow': 'var(--ezco-mde-elevation-card)',
         'user-select': 'none',
     },
     '.ezco-mde-suggestion-who': {

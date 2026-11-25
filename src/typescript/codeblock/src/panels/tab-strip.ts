@@ -463,6 +463,8 @@ type Rules = Record<string, Record<string, string | number>>;
  *   box in it (the glyph right-aligned, at the inline end);
  * - `--cm-tab-gcol`, `--cm-tab-glineno`: the first tab's, with `gutter`;
  * - `--cm-background`, `--cm-foreground`: the surface and the ink.
+ * - `--cm-tab-list-bg` (optional): the dropdown's surface where it is not
+ *   the tab's own; `--cm-tab-shadow` (optional): what lifts it.
  *
  * `gutter` (a code window's): the first tab keeps the code's gutter column,
  * its glyph on the line numbers and its name on the code, shown or not. A
@@ -626,7 +628,9 @@ export function tabStripStyles(S: string, panel: string, { gutter }: { gutter: b
             'margin-top': 0,
             padding: '4px',
             'box-sizing': 'border-box',
-            background: 'var(--cm-background)',
+            // (`--cm-tab-list-bg`: a host that draws the list as a menu of
+            // its own surface, not as the tab opened.)
+            background: 'var(--cm-tab-list-bg, var(--cm-background))',
             border: '1px solid var(--cm-tab-border, color-mix(in srgb, var(--cm-foreground, currentColor) 18%, transparent))',
             'border-radius': '8px',
             'border-start-start-radius': 0,

@@ -626,10 +626,12 @@ const toolbarStyleModule = new StyleModule({
         opacity: '1',
     },
     // A line between the list's sections (files, file commands, actions, settings).
+    // (`--cm-search-separator`: a host's own rule colour, or none at all
+    // where it separates the groups by space alone.)
     '.cm-search-separator': {
         height: '1px',
         margin: '3px 0',
-        background: 'color-mix(in srgb, var(--cm-search-result-color) 18%, transparent)',
+        background: 'var(--cm-search-separator, color-mix(in srgb, var(--cm-search-result-color) 18%, transparent))',
     },
 });
 
