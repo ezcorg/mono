@@ -207,7 +207,8 @@ const flatLight: Record<string, string> = {
     '--ezco-mde-flat-overlay': '#ffffff',
     // The shown tab in its bar: the note's own white. One pointed at:
     // the field's fill.
-    '--ezco-mde-flat-tab': '#ffffff',
+    '--ezco-mde-flat-ground': 'var(--ezco-mde-bg-light)',
+    '--ezco-mde-flat-tab': 'var(--ezco-mde-flat-ground)',
     '--ezco-mde-flat-tab-hover': 'rgba(0, 0, 0, 0.055)',
     // A chosen tool on a band of tools: ink strong enough without a ring.
     '--ezco-mde-flat-chosen': 'rgba(0, 0, 0, 0.14)',
@@ -230,7 +231,12 @@ const flatDark: Record<string, string> = {
     '--ezco-mde-flat-overlay': '#3e3e41',
     // The shown tab in its bar: a step over the note's ground, which is
     // too near the bar's to be the strongest thing in it.
-    '--ezco-mde-flat-tab': 'var(--ezco-mde-flat-raised)',
+    // The note's ground in `none`: `#1e1e1e` was 14 levels over the bar,
+    // "thin for a laptop panel" (the second reader); at `#232325` the
+    // frame is 9.1 L* and the shown tab can be the note's own colour,
+    // as in light, so the tab joins the page in both themes.
+    '--ezco-mde-flat-ground': '#232325',
+    '--ezco-mde-flat-tab': 'var(--ezco-mde-flat-ground)',
     // (Fainter than a field's fill, which on this bar would come within
     // 2.4 L* of the shown tab.)
     '--ezco-mde-flat-tab-hover': 'rgba(255, 255, 255, 0.045)',
@@ -254,6 +260,8 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-line-field-hover': 'transparent',
     '--ezco-mde-line-row': 'transparent',
     // (`--ezco-mde-line-strong` is not here: it is the same line in both.)
+    // The note's own ground: the theme's in light; lifted in dark.
+    '--ezco-mde-bg': 'var(--ezco-mde-flat-ground)',
     '--ezco-mde-surface-sunken': 'var(--ezco-mde-flat-sunken)',
     // For a host's own bar (a title bar it draws itself): the chrome's
     // one tint, so its bar and the editor's side panel are one shell.
