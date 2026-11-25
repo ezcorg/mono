@@ -883,8 +883,14 @@ function App() {
           autoHide: false,
           // The join's give-up window small with `?timing=fast` (scenarios).
           ...(TIMING === 'fast' ? { joinTimeout: 2000 } : {}),
-          // Export vault, Import vault, Clear vault in the Commands mode.
-          vault: {
+          // Export vault, Import vault, Clear vault in the Commands mode:
+          // for this browser's own vault only. On a daemon they would act
+          // on the daemon's whole tree (Clear would delete every file
+          // under its root), which no demo command should.
+          ...(onDaemon
+            ? {}
+            : {
+                vault: {
             name: 'ezco-demo-vault',
             cleared: () => localStorage.setItem(CLEARED_KEY, '1'),
             importing: () => keepStore.importing(),
@@ -892,7 +898,8 @@ function App() {
               if (ok) localStorage.removeItem(CLEARED_KEY);
               await keepStore.imported(ok);
             },
-          },
+                },
+              }),
           // The palette's one demo command, with sharing: the peer pane.
           // (The editor's own sharing commands come with `share`.)
           ...(side
