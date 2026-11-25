@@ -3,8 +3,10 @@ mod cli;
 mod decorations;
 // eznote as an application at the user's icanhaz daemon (a Unix socket:
 // desktop only, like the terminal).
+// (Public for `examples/icanhaz-link.rs`, the harness that lets the SDK's
+// tests drive this link from outside the app.)
 #[cfg(desktop)]
-mod icanhaz;
+pub mod icanhaz;
 mod link_preview;
 mod measure;
 // The terminal's PTY is desktop-only (portable-pty has no mobile backend).

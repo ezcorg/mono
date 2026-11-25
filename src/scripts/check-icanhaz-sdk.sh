@@ -46,9 +46,15 @@ fi
 # whole icanhaz set so cel-cpp is not rebuilt for a narrower one.
 src/apps/icanhaz/scripts/build-wasm.sh
 cargo build --package icanhaz-host --package icanhaz-broker --package ezcap --package annotate-core --package icanhaz-client --bins
+# eznote's link as a program of its own (`examples/icanhaz-link.rs`): what
+# lets the SDK's tests run eznote's real path against that daemon.
+cargo build --package eznote --example icanhaz-link
 
 # The SDK: the chooser and the relay over fakes, then the host against the
-# daemon (no daemon, consent given, denied, revoked, killed).
+# daemon, on a page's route (no daemon, consent given, denied, revoked,
+# killed, started again) and on eznote's own (`auto` with the notes'
+# folder: served, passed over, refused, a socket that never answers,
+# the daemon started again under the window).
 (cd src/typescript/icanhaz-sdk && pnpm test && env -u ICANHAZ_ANTHROPIC_API_KEY pnpm test:daemon)
 
 # eznote's link: the probe, the session and its three refusals, grants

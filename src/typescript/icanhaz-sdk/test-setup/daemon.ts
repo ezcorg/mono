@@ -22,6 +22,8 @@ export const ORIGIN = 'http://localhost:5184'
 
 export interface TestDaemon {
     ws: string
+    /** The port of `ws`. */
+    port: number
     /** The daemon's own directory (its home); its root is `root` under it. */
     dir: string
     root: string
@@ -40,6 +42,9 @@ export interface DaemonOptions {
     hosts?: string[]
     /** Start the daemon again in a directory an earlier one used. */
     dir?: string
+    /** Its WebSocket's port (an earlier daemon's, to stand where it
+     *  stood); a free one otherwise. */
+    port?: number
 }
 
 function environment(extra: Record<string, string>): NodeJS.ProcessEnv {
@@ -67,7 +72,7 @@ export async function startDaemon(options: DaemonOptions): Promise<TestDaemon> {
         ICANHAZ_DB_KEY: 'test',
         ICANHAZ_PAIRINGS: join(dir, 'pairings.json'),
         ICANHAZ_HOSTS: hosts,
-        ICANHAZ_WS_BIND: '127.0.0.1:0',
+        ICANHAZ_WS_BIND: `127.0.0.1:${options.port ?? 0}`,
         ICANHAZ_WT_BIND: 'none',
         ICANHAZ_IROH: '0',
         ICANHAZ_ECHO: '1',
@@ -95,10 +100,15 @@ export async function startDaemon(options: DaemonOptions): Promise<TestDaemon> {
     const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
     const end = async (signal: NodeJS.Signals) => {
         if (child.exitCode === null && child.signalCode === null) child.kill(signal)
+        // A daemon asked to stop that has not (a client still attached)
+        // is stopped: a test's end does not wait on it.
+        const impatient = setTimeout(() => child.exitCode === null && child.signalCode === null && child.kill('SIGKILL'), 3000)
         await exited
+        clearTimeout(impatient)
     }
     return {
         ws,
+        port: Number(new URL(ws).port),
         dir,
         root,
         icanhaz(...args) {

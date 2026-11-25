@@ -5,7 +5,7 @@
  * killed mid-session, and a page the daemon has not met. The page route:
  * every socket carries an `Origin`, as a browser's does.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { memoryVfs } from '@joinezco/storage'
@@ -26,6 +26,8 @@ afterEach(async () => {
     undo?.()
     undo = null
     await daemon?.stop()
+    // (A daemon started again in an earlier one's home leaves it to us.)
+    if (daemon) rmSync(daemon.dir, { recursive: true, force: true })
     daemon = null
 })
 
@@ -321,5 +323,32 @@ describe('The daemon killed mid-session', () => {
         await expect(host.terminal!.open({ cols: 80, rows: 24 })).rejects.toMatchObject({ outcome: 'away' })
         expect(own.used.made).toBe(0)
         expect(host.actions!().map((a) => a.label)).toEqual(['Choose the host again', 'Use this browser directly'])
+
+        // The daemon is back, where it stood (the same home, the same
+        // port): the page's socket would open again by itself. The host
+        // stays away, and its calls still fail: nothing is mended behind
+        // the editor.
+        daemon = await startDaemon({ consent: 'auto', hosts: [ORIGIN], dir: d.dir, port: d.port })
+        await expect(host.fs.readFile('/note.md')).rejects.toThrow()
+        expect(host.state!().status).toBe('away')
+        expect(readFileSync(join(d.root, 'note.md'), 'utf8')).toBe('before\n')
+        expect(own.used.made).toBe(0)
+    })
+
+    it('started again with nothing asked between: the page’s grant did not outlive it, and that is said', async () => {
+        const d = await withDaemon({ consent: 'auto', hosts: [ORIGIN] })
+        const own = platform()
+        const host = (await choose(d.ws, memoryChoice('icanhaz'), own)).host!
+        await host.fs.writeFile('/note.md', 'before\n')
+        await d.kill()
+        daemon = await startDaemon({ consent: 'auto', hosts: [ORIGIN], dir: d.dir, port: d.port })
+        // The socket opens again by itself; the new daemon never issued
+        // this page's grant. Not ready, and not quietly: the save fails
+        // and the host says the grant is no good.
+        await expect(host.fs.writeFile('/note.md', 'after\n')).rejects.toMatchObject({ outcome: 'refused' })
+        expect(host.state!()).toMatchObject({ status: 'refused' })
+        expect(host.state!().detail).toContain('no longer good')
+        expect(readFileSync(join(d.root, 'note.md'), 'utf8')).toBe('before\n')
+        expect(own.used.made).toBe(0)
     })
 })

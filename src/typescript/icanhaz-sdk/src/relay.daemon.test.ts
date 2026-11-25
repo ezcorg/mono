@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * eznote's own path against a real `icanhazd` (sdk.md, "Tests"): the
+ * chooser under `auto` with the notes' folder, the daemon's host over the
+ * relay's transport, and the Rust link itself (`test-setup/relay.ts`), on
+ * the daemon's Unix socket as the application `eznote`.
+ */
+import { createServer, type Server, type Socket } from 'node:net'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { memoryVfs } from '@joinezco/storage'
+import type { EditorHost, TerminalHandle } from '@joinezco/markdown-editor'
+import { chooseHost, memoryChoice, type ChoiceStore, type Chosen } from './index'
+import { ICANHAZD, startDaemon, type TestDaemon } from '../test-setup/daemon'
+import { LINK, startRelay, type Relay } from '../test-setup/relay'
+
+let daemon: TestDaemon | null = null
+let relay: Relay | null = null
+let mute: Server | null = null
+/** The connections the mute socket accepted, ended with the test. */
+const held = new Set<Socket>()
+
+beforeAll(() => {
+    for (const built of [ICANHAZD, LINK]) if (!existsSync(built)) throw new Error(`${built} is not built: run src/scripts/check-icanhaz-sdk.sh, which builds it first`)
+})
+afterEach(async () => {
+    relay?.stop()
+    relay = null
+    for (const socket of held) socket.destroy()
+    held.clear()
+    await new Promise<void>((resolve) => (mute ? mute.close(() => resolve()) : resolve()))
+    mute = null
+    await daemon?.stop()
+    if (daemon) rmSync(daemon.dir, { recursive: true, force: true })
+    daemon = null
+})
+
+/** The platform's own host, counting how often anything of it is used. */
+function platform() {
+    const used = { made: 0 }
+    return {
+        used,
+        host: (): EditorHost => {
+            used.made++
+            return { label: 'This computer', fs: memoryVfs({ '/own.md': 'this computer’s\n' }) }
+        },
+    }
+}
+
+/** A daemon, the notes' folder (under its root, or beside it), and eznote. */
+async function setup(consent: 'auto' | 'deny', served: boolean) {
+    daemon = await startDaemon({ consent })
+    const notes = served ? join(daemon.root, 'notes') : join(daemon.dir, 'notes-elsewhere')
+    mkdirSync(notes, { recursive: true })
+    writeFileSync(join(notes, 'trip.md'), '# Trip\n')
+    relay = startRelay(daemon.dir, join(daemon.dir, 'eznote-keys'))
+    return { d: daemon, notes, eznote: relay }
+}
+
+/** Choose as eznote does: `auto` unless told, the notes' folder given. */
+function choose(link: Relay, notes: string, own = platform(), choice: ChoiceStore = memoryChoice('auto'), over: { terminals?: boolean } = {}): Promise<Chosen> {
+    return chooseHost({
+        platform: own.host,
+        daemon: link.link,
+        choice,
+        fallback: 'auto',
+        folder: notes,
+        platformName: 'this computer',
+        restart: () => {},
+        daemonOptions: { terminals: over.terminals ?? true, lasting: 'until you revoke it' },
+    })
+}
+
+/** How many live grants of `kind` a listing shows (one line each, by its handle). */
+const holds = (listing: string, kind: string) => listing.split('\n').filter((line) => new RegExp(`^\\s+[0-9a-f]{16}\\s+${kind}\\b`).test(line)).length
+
+function reading(handle: TerminalHandle) {
+    const out = { text: '', exit: null as number | null }
+    const decoder = new TextDecoder()
+    handle.onOutput((bytes) => (out.text += decoder.decode(bytes, { stream: true })))
+    handle.onExit((code) => (out.exit = code))
+    return out
+}
+
+async function answer(host: EditorHost, text: string): Promise<string> {
+    let out = ''
+    for await (const event of host.inference!.complete({ messages: [{ role: 'user', content: text }] })) {
+        if (event.type === 'text') out += event.text
+    }
+    return out
+}
+
+describe('eznote under `auto`, on its own path', () => {
+    it('a daemon that serves the notes: files, a terminal and the model through it, as the application', async () => {
+        const { d, notes, eznote } = await setup('auto', true)
+        const own = platform()
+        const chosen = await choose(eznote, notes, own)
+        expect(chosen).toMatchObject({ on: 'icanhaz', why: 'chosen' })
+        const host = chosen.host!
+        // A glance at the root, then the folder itself.
+        expect(eznote.asked).toEqual(['look', 'files'])
+        expect(host.detail).toContain(`Notes in ${notes} there`)
+        // The daemon knows eznote as an application, holding one grant
+        // over the folder (the glance was given back).
+        expect(d.icanhaz('applications', 'list')).toMatch(/^eznote\s/m)
+        const grants = d.icanhaz('grants', 'list')
+        expect(grants).toMatch(/eznote \(application\)\n\s+editor/)
+        expect(holds(grants, 'filesystem')).toBe(1)
+        expect(grants).toContain('until revoked')
+
+        // The same files as the folder on this disk.
+        expect(await host.fs.readFile('/trip.md')).toBe('# Trip\n')
+        await host.fs.writeFile('/saved.md', 'saved through the relay\n')
+        expect(readFileSync(join(notes, 'saved.md'), 'utf8')).toBe('saved through the relay\n')
+
+        const shell = await host.terminal!.open({ cols: 80, rows: 24 })
+        const out = reading(shell)
+        shell.write('echo relayed-$((40 + 2))\n')
+        await expect.poll(() => out.text, { timeout: 30_000 }).toContain('relayed-42')
+        shell.close()
+        expect(await answer(host, 'make this better')).toContain('make this better')
+        expect(own.used.made).toBe(0)
+
+        // A later start asks nothing: the grant is held, the root remembered.
+        const store = memoryChoice('auto')
+        store.setRoot(d.root)
+        const later = startRelay(d.dir, join(d.dir, 'eznote-keys'))
+        try {
+            const again = await choose(later, notes, own, store)
+            expect(again.on).toBe('icanhaz')
+            expect(later.asked).toEqual(['files'])
+            expect(holds(d.icanhaz('grants', 'list'), 'filesystem')).toBe(1)
+        } finally {
+            later.stop()
+        }
+    })
+
+    it('a daemon rooted elsewhere is passed over: this computer, said, and nothing of the daemon’s tree held', async () => {
+        const { d, notes, eznote } = await setup('auto', false)
+        const own = platform()
+        const chosen = await choose(eznote, notes, own)
+        expect(chosen).toMatchObject({ on: 'platform', why: 'lacking' })
+        expect(chosen.detail).toBe(`icanhaz on this computer serves ${d.root}, not your notes in ${notes}: start it with its root at or above that folder`)
+        expect(eznote.asked).toEqual(['look'])
+        expect(own.used.made).toBe(1)
+        expect(holds(d.icanhaz('grants', 'list'), 'filesystem')).toBe(0)
+    })
+
+    it('refused at the tray: no host, and this computer is not used behind it', async () => {
+        const { notes, eznote } = await setup('deny', true)
+        const own = platform()
+        const choice = memoryChoice('auto')
+        const chosen = await choose(eznote, notes, own, choice)
+        expect(chosen).toMatchObject({ host: null, why: 'refused' })
+        expect(chosen.detail).toBe('icanhaz refused eznote: registering it was declined at the tray')
+        expect(own.used.made).toBe(0)
+        expect(choice.refused()).toBe(chosen.detail)
+    })
+
+    it('a daemon that accepts and never answers: found and not waited for, this computer, said', async () => {
+        // A daemon ran here once (its identity is beside its socket);
+        // what now holds the socket accepts and says nothing.
+        const { d, notes, eznote } = await setup('auto', true)
+        await d.kill()
+        const socket = join(d.dir, 'icanhazd.sock')
+        rmSync(socket, { force: true })
+        mute = createServer((socket) => void held.add(socket))
+        await new Promise<void>((resolve) => mute!.listen(socket, resolve))
+        chmodSync(socket, 0o600)
+        const own = platform()
+        const started = Date.now()
+        const chosen = await choose(eznote, notes, own)
+        expect(chosen).toMatchObject({ on: 'platform', why: 'no-daemon' })
+        expect(chosen.detail).toContain('icanhaz stopped answering at this start')
+        expect(chosen.host!.state!().detail).toBe(chosen.detail)
+        // The handshake's own bound, not a wait for ever.
+        expect(Date.now() - started).toBeLessThan(20_000)
+        expect(own.used.made).toBe(1)
+    })
+})
+
+describe('The daemon stopped and started again under an eznote window', () => {
+    it('the host is away from then on, and says so, though the daemon is there and the grant is good', async () => {
+        const { d, notes, eznote } = await setup('auto', true)
+        const own = platform()
+        const host = (await choose(eznote, notes, own)).host!
+        await host.fs.writeFile('/note.md', 'before\n')
+        const heard: string[] = []
+        host.subscribe!(() => heard.push(host.state!().status))
+
+        // Stopped and started again in the same home, with nothing asked
+        // of it between: the socket is the same path, the application and
+        // its grant are known to the new daemon.
+        await d.kill()
+        daemon = await startDaemon({ consent: 'auto', dir: d.dir })
+        expect(holds(daemon.icanhaz('grants', 'list'), 'filesystem')).toBe(1)
+
+        // The first save finds out, and says the connection ended.
+        await expect(host.fs.writeFile('/note.md', 'after\n')).rejects.toMatchObject({ outcome: 'away' })
+        expect(host.state!().status).toBe('away')
+        expect(host.state!().detail).toContain('its connection to icanhaz ended')
+        expect(heard).toEqual(['away'])
+        expect(readFileSync(join(notes, 'note.md'), 'utf8')).toBe('before\n')
+
+        // For good in this window: later calls, a terminal, the model.
+        await expect(host.fs.readFile('/note.md')).rejects.toMatchObject({ outcome: 'away' })
+        await expect(host.terminal!.open({ cols: 80, rows: 24 })).rejects.toMatchObject({ outcome: 'away' })
+        await expect(answer(host, 'anything')).rejects.toMatchObject({ outcome: 'away' })
+        expect(host.state!().status).toBe('away')
+        expect(own.used.made).toBe(0)
+
+        // The window started again ("Choose the host again"): a new
+        // connection, the same notes, nothing asked.
+        const again = startRelay(d.dir, join(d.dir, 'eznote-keys'))
+        try {
+            const store = memoryChoice('auto')
+            store.setRoot(d.root)
+            const next = (await choose(again, notes, own, store)).host!
+            expect(await next.fs.readFile('/note.md')).toBe('before\n')
+            expect(again.asked).toEqual(['files'])
+        } finally {
+            again.stop()
+        }
+    })
+})

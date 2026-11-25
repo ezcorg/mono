@@ -441,6 +441,34 @@ impl Link {
         };
         let session = Session::new(APPLICATION, key, pins).registering(REGISTER_REASON);
         let url = format!("unix:{}", self.socket().display());
+        // Whatever holds the socket must first answer as a daemon does,
+        // and soon: the session's own steps are bounded (`hello`, `prove`)
+        // or wait on a person (`register`), but the upgrade under them is
+        // not, and a socket that accepts and says nothing would hold the
+        // window's start for ever. Asked on a connection of its own, with
+        // nothing sent on it but the upgrade.
+        let answers = async {
+            MuxClient::lazy(&url)
+                .map_err(|err| format!("{err:#}"))?
+                .channel()
+                .await
+                .map_err(|err| format!("{err:#}"))
+        };
+        match tokio::time::timeout(ANSWER_DEADLINE, answers).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(err)) => {
+                return Err(Failure::away(format!(
+                    "icanhaz stopped answering at this start ({err})"
+                )))
+            }
+            Err(_) => {
+                return Err(Failure::away(format!(
+                "icanhaz stopped answering at this start (what holds {} accepted and said nothing \
+                     for {ANSWER_DEADLINE:?})",
+                self.socket().display()
+            )))
+            }
+        }
         let client = MuxClient::authenticated(&url, session)
             .map_err(|err| Failure::away(format!("{err:#}")))?;
         if let Err(err) = client.establish().await {
