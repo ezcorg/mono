@@ -13,6 +13,7 @@ import {
     type FileEvent,
     type FileVersions,
 } from '@joinezco/codeblock'
+import { saveFailed } from '../host'
 import { conflictCopyName, dirname, normalizePath, type VfsInterface } from '@joinezco/storage'
 import { ChangeSet, Compartment, EditorState, Text, Transaction, type Extension as CMExtension } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
@@ -936,6 +937,19 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                     emit({ type: 'save', path })
                 } catch (error) {
                     console.error(`[Filesystem] Failed to save content to ${path}:`, error)
+                    // The words are still only in the window: the note is
+                    // unsaved again (the flag was cleared when the save
+                    // set out), so its tab keeps its mark, the next edit
+                    // tries again, and closing asks first. Only for the
+                    // note that is open still: another's failed save is
+                    // not this document's state.
+                    if (storage.options.filepath && normalizePath(storage.options.filepath) === normalizePath(path)) {
+                        storage.dirty = true
+                        for (const listener of [...(unsavedOf.get(storage.listeners) ?? [])]) listener()
+                    }
+                    // The person is told, not only the console: with a
+                    // host, a line over the note that stays (host.ts).
+                    saveFailed(editor, error)
                 } finally {
                     storage.saving--
                 }

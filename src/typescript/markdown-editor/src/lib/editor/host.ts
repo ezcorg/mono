@@ -122,7 +122,115 @@ export function takenFromHost<O extends Hosted>(options: O): O {
     }
 }
 
-/** Keeps the host where the chrome finds it (`hostOf`). */
+// ==============================================================================
+// Words the host did not take
+// ==============================================================================
+
+/** The editor's file state, as the notice needs it (filesystem.ts's
+ *  storage, read by its name: that module tells this one of a failed
+ *  save, so this one does not import it). */
+interface Persisted {
+    unsaved?(): boolean
+    watchUnsaved?(listener: () => void): unknown
+    save?(): Promise<unknown>
+}
+const persisted = (editor: Editor): Persisted | undefined => (editor.storage as unknown as { persistence?: Persisted }).persistence
+
+/** Whether `editor` holds words its host will not take now: unsaved
+ *  edits, on a host that is away or refuses. */
+export function lostWords(editor: Editor | null | undefined): boolean {
+    if (!editor || editor.isDestroyed) return false
+    const state = hostOf(editor)?.state?.()
+    return !!state && state.status !== 'ready' && !!persisted(editor)?.unsaved?.()
+}
+
+/** The note's text, as it would have been saved. */
+const textOf = (editor: Editor): string => (editor.storage as unknown as { markdown?: { getMarkdown(): string } }).markdown?.getMarkdown() ?? editor.getText()
+
+interface HostNotice {
+    /** A save of the note failed with `error`. */
+    saveFailed(error: unknown): void
+    destroy(): void
+}
+const notices = new WeakMap<Editor, HostNotice>()
+
+/** filesystem.ts: a save of `editor`'s note failed. Said over the note
+ *  when the editor has a host (it stays said: the words are still only
+ *  in the window). */
+export function saveFailed(editor: Editor, error: unknown): void {
+    notices.get(editor)?.saveFailed(error)
+}
+
+/**
+ * Ask before `editor`'s words are let go (its tab closed, its window
+ * closed or started again): a host that went away or refused has not
+ * taken them, and nothing else will. The note's text is offered to the
+ * clipboard, which is an act of the person's, not another host stepping
+ * in. `proceed` runs only on the press that says so.
+ */
+export function askBeforeLosing(editor: Editor, options: { proceed: () => void; verb: string }): void {
+    const host = hostOf(editor)
+    document.querySelector('.ezco-mde-host-ask')?.remove()
+    const overlay = document.createElement('div')
+    overlay.className = 'ezco-mde-host-ask'
+    overlay.setAttribute('role', 'alertdialog')
+    overlay.setAttribute('aria-modal', 'true')
+    const box = document.createElement('div')
+    box.className = 'ezco-mde-host-ask-box'
+    const title = document.createElement('div')
+    title.className = 'ezco-mde-host-ask-title'
+    title.textContent = 'This note has words that were not saved'
+    const words = document.createElement('div')
+    words.className = 'ezco-mde-host-ask-detail'
+    const word = host ? hostWord(host) : null
+    words.textContent = `${host ? `${host.label} did not take them` : 'They could not be saved'}${word ? `: ${word.replace(/^Not saved: /, '')}` : ''}. Copy the note’s text first, and paste it where it belongs after.`
+    const row = document.createElement('div')
+    row.className = 'ezco-mde-host-ask-actions'
+    const close = () => overlay.remove()
+    const button = (label: string, press: () => void, kind = '') => {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = `ezco-mde-settings-button ${kind}`.trim()
+        b.textContent = label
+        b.addEventListener('click', press)
+        row.appendChild(b)
+        return b
+    }
+    const copy = button('Copy this note’s text', () => void navigator.clipboard?.writeText(textOf(editor)).catch(() => {}))
+    button(options.verb, () => {
+        close()
+        options.proceed()
+    })
+    button('Cancel', close)
+    overlay.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') close()
+    })
+    box.append(title, words, row)
+    overlay.appendChild(box)
+    document.body.appendChild(overlay)
+    copy.focus()
+}
+
+/**
+ * Let go of `editors` (close them, start the window again) without
+ * losing words: what can still be saved is saved first; if one then holds
+ * words its host did not take, the person is asked (`askBeforeLosing`),
+ * else `proceed` runs.
+ */
+export async function leaveSafely(editors: readonly Editor[], options: { proceed: () => void; verb: string }): Promise<void> {
+    for (const editor of editors) {
+        if (editor.isDestroyed || !persisted(editor)?.unsaved?.()) continue
+        // A host that is there takes the save; one that went fails it,
+        // which is what is asked about below.
+        await persisted(editor)?.save?.().catch(() => {})
+    }
+    const holding = editors.find((editor) => lostWords(editor))
+    if (holding) askBeforeLosing(holding, options)
+    else options.proceed()
+}
+
+/** Keeps the host where the chrome finds it (`hostOf`), and says over
+ *  the note when the host has not taken its words. */
 export const HostExtension = Extension.create<{ host: EditorHost | null }, { host: EditorHost | null }>({
     name: 'editorHost',
     addOptions() {
@@ -133,6 +241,87 @@ export const HostExtension = Extension.create<{ host: EditorHost | null }, { hos
     },
     onBeforeCreate() {
         this.storage.host = this.options.host
+    },
+    onCreate() {
+        const editor = this.editor
+        const host = this.options.host
+        if (!host || typeof document === 'undefined') return
+
+        // ---- The line over the note. It stays while the host is not
+        // ready or a save has failed and the words are still unsaved:
+        // there is nothing to dismiss, the words are only in the window.
+        const dom = document.createElement('div')
+        dom.className = 'ezco-mde-conflict ezco-mde-host-notice'
+        dom.setAttribute('role', 'alert')
+        dom.hidden = true
+        const message = document.createElement('span')
+        message.className = 'ezco-mde-conflict-message'
+        const actions = document.createElement('span')
+        actions.className = 'ezco-mde-host-notice-actions'
+        dom.append(message, actions)
+        ;(editor.view.dom as HTMLElement).before(dom)
+
+        /** The last failed save's words, while the note is still unsaved. */
+        let failure: string | null = null
+        const button = (label: string, press: () => void) => {
+            const b = document.createElement('button')
+            b.type = 'button'
+            b.className = 'ezco-mde-conflict-button is-link'
+            b.textContent = label
+            b.addEventListener('click', press)
+            return b
+        }
+        const draw = () => {
+            if (editor.isDestroyed) return
+            const state = host.state?.() ?? { status: 'ready' as const }
+            const unsaved = !!persisted(editor)?.unsaved?.()
+            if (!unsaved) failure = null
+            const gone = state.status !== 'ready'
+            if (!gone && !failure) {
+                dom.hidden = true
+                return
+            }
+            const why = (gone ? state.detail : failure) ?? (state.status === 'away' ? `${host.label} is not answering` : `${host.label} refused`)
+            // "Not saved" when there are words to lose; a host that went
+            // under a saved note says what is to come.
+            message.textContent = unsaved
+                ? `Not saved: ${why.replace(/^Not saved: /, '')}.`.replace(/\.\.$/, '.')
+                : `${why.replace(/^Not saved: /, '')}. What is written here from now on is not saved.`
+            // Drawn again only when what is offered changed: this runs at
+            // every keystroke and press, and a button replaced under a
+            // press never hears it.
+            const offered = host.actions?.() ?? []
+            const key = offered.map((action) => action.label).join('\n')
+            if (actions.dataset.offered !== key || !actions.childElementCount) {
+                actions.dataset.offered = key
+                actions.replaceChildren(
+                    // (Asked again at the press: the host's actions are
+                    // made anew each time it is asked.)
+                    ...offered.map((action, index) => button(action.label, () => (host.actions?.() ?? [])[index]?.run())),
+                    button('Copy this note’s text', () => void navigator.clipboard?.writeText(textOf(editor)).catch(() => {})),
+                )
+            }
+            dom.hidden = false
+        }
+        const unsubscribe = host.subscribe?.(draw)
+        persisted(editor)?.watchUnsaved?.(draw)
+        editor.on('transaction', draw)
+        notices.set(editor, {
+            saveFailed(error) {
+                failure = error instanceof Error ? error.message : String(error)
+                draw()
+            },
+            destroy() {
+                unsubscribe?.()
+                editor.off('transaction', draw)
+                dom.remove()
+            },
+        })
+        draw()
+    },
+    onDestroy() {
+        notices.get(this.editor)?.destroy()
+        notices.delete(this.editor)
     },
 })
 

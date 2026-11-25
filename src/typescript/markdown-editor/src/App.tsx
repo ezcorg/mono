@@ -10,8 +10,8 @@ import { applyBatch, deferredVfs, memoryNetwork, memoryVfs, type RestoreProgress
 import { settingsOf } from './lib/editor/settings';
 import { clearToolbarStatus, showToolbarStatus } from './lib/editor/extensions/toolbar';
 import { Vault, type DeviceKey } from '@joinezco/vault';
-import { chooseHost, DEFAULT_WS, hostScreen, isLoopbackWs, memoryChoice, pageLink, platformHost, storedChoice, unsavedGuard } from '@joinezco/icanhaz-sdk';
-import { overHost, type EditorHost } from './lib/editor/host';
+import { chooseHost, DEFAULT_WS, hostScreen, isLoopbackWs, memoryChoice, pageLink, platformHost, storedChoice } from '@joinezco/icanhaz-sdk';
+import { leaveSafely, lostWords, overHost, type EditorHost } from './lib/editor/host';
 import { setLanguageServerStopDelay } from '@joinezco/codeblock';
 import { liveOf } from './lib/editor/live/live';
 import { testingOf } from './lib/editor/testing';
@@ -771,13 +771,9 @@ function App() {
         choice: browserOnly ? memoryChoice('platform') : kept,
         fallback: 'platform',
         platformName: 'this browser',
-        restart: unsavedGuard(
-          () => window.location.reload(),
-          () => {
-            const unsaved = editorsNow().find((each) => (each.storage as unknown as { persistence?: { unsaved?: () => boolean } }).persistence?.unsaved?.());
-            return unsaved ? unsaved.storage.markdown.getMarkdown() : null;
-          },
-        ),
+        // What can still be saved is saved first; words the host did
+        // not take are asked about before the page starts again.
+        restart: () => void leaveSafely(editorsNow(), { proceed: () => window.location.reload(), verb: 'Start again without them' }),
         waiting: say,
         // A page's grants lapse (the tray's person chooses how long, an
         // hour unless changed; no approval is remembered); a terminal is
@@ -789,6 +785,11 @@ function App() {
       // two questions at the tray for one page.
       const chosen = await (!browserOnly && kept.get() === 'icanhaz' ? (daemonChoice ??= choose()) : choose());
       Object.assign(window as unknown as Record<string, unknown>, { demoHost: { on: chosen.on, why: chosen.why, detail: chosen.detail } });
+      // Leaving the page with words its host did not take: the browser's
+      // own question (a page can ask no other at that moment).
+      window.addEventListener('beforeunload', (event) => {
+        if (editorsNow().some((each) => lostWords(each))) event.preventDefault();
+      });
       if (!chosen.host) {
         say('This page has no host for its notes', chosen.detail, chosen.actions);
         return null;

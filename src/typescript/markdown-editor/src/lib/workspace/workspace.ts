@@ -25,6 +25,7 @@
 import { getFileIcon, COG_ICON, DEFAULT_FILE_ICON, TAB_STRIP_MEASURE_EVENT, type ToolbarTab } from '@joinezco/codeblock'
 import { createEditor, type MarkdownEditor, type MarkdownEditorOptions } from '../editor/index'
 import { persistenceOf } from '../editor/extensions/filesystem'
+import { hostOf, leaveSafely } from '../editor/host'
 import { normalizePath } from '@joinezco/storage'
 import { openToolbarField, restToolbarField, toolbarFieldFor, type EditorTabs } from '../editor/extensions/toolbar'
 import { SEARCH_ICON } from '../editor/ui/icons'
@@ -295,6 +296,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
             if (!tab || destroyed) return null
             const view = makeView(pane, tab.id, tab.path, head, element, index, !!beside || views.size > 0)
             views.set(tabId, view)
+            editorOfTab.set(tabId, view.editor)
             return view
         }
 
@@ -623,10 +625,14 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         return view
     }
 
+    /** Each tab's editor, by the tab's id: what closing a tab asks about. */
+    const editorOfTab = new Map<string, MarkdownEditor>()
+
     /** An editor whose tab (or pane) closed: destroyed once its unsaved
      *  edits are written (destroying writes them too, but without waiting:
      *  the same file opened again at once read it as it was). */
     function retire(editor: MarkdownEditor) {
+        for (const [tab, held] of editorOfTab) if (held === editor) editorOfTab.delete(tab)
         const persistence = persistenceOf(editor)
         if (!persistence?.unsaved()) {
             editor.destroy()
@@ -862,9 +868,17 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
     }
 
     /** False when there was nothing to close (the last pane's one empty tab). */
-    function closeTab(id?: string, pane = current()): boolean {
+    function closeTab(id?: string, pane = current(), asked = false): boolean {
         const tab = id ?? pane.tabs.active()?.id
         if (!tab) return false
+        // A tab whose editor has a host and unsaved words: saved first,
+        // and if the host did not take them (it went, it refused), the
+        // person is asked before the tab and its words go (host.ts).
+        const held = asked ? undefined : editorOfTab.get(tab)
+        if (held && !held.isDestroyed && hostOf(held) && persistenceOf(held)?.unsaved()) {
+            void leaveSafely([held], { proceed: () => void closeTab(tab, pane, true), verb: 'Close without them' })
+            return true
+        }
         if (pane.tabs.tabs().length > 1) {
             pane.tabs.close(tab)
             return true

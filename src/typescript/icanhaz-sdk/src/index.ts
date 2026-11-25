@@ -15,4 +15,4 @@ export { asHostError, HostError, type DaemonLink, type GrantKind, type Outcome, 
 export { DEFAULT_WS, denied, isLoopbackWs, pageLink, type PageLinkOptions } from './page'
 export { platformHost, type PlatformParts } from './platform'
 export { relayTransport, type RelayPipe, type RelayStream } from './relay'
-export { hostScreen, unsavedGuard } from './screen'
+export { hostScreen } from './screen'

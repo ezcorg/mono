@@ -60,31 +60,3 @@ export function hostScreen(title: string, detail: string, actions: HostAction[] 
     screen.appendChild(box)
     return screen
 }
-
-/**
- * A restart that does not lose words: "Choose the host again" reloads
- * the window, and a note with edits its host never took (the daemon went
- * away, the grant was revoked) would lose them. Asked first, with the
- * note's text offered to the clipboard: an explicit act of the person's,
- * not another host stepping in.
- */
-export function unsavedGuard(restart: () => void, unsaved: () => string | null): () => void {
-    return () => {
-        const text = unsaved()
-        if (text === null) return restart()
-        const overlay = document.createElement('div')
-        overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:color-mix(in srgb, var(--ezco-mde-bg, Canvas) 92%, transparent)'
-        const close = () => overlay.remove()
-        overlay.appendChild(
-            hostScreen('This note has edits its host did not take', 'Starting again on another host would lose them. Copy the note’s text first, and paste it where it belongs after.', [
-                {
-                    label: 'Copy the note’s text',
-                    run: () => void navigator.clipboard.writeText(text).catch(() => {}),
-                },
-                { label: 'Start again without them', run: restart },
-                { label: 'Cancel', run: close },
-            ]),
-        )
-        document.body.appendChild(overlay)
-    }
-}

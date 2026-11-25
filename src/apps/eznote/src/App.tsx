@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createSignal, onCleanup, onMount } from "solid-js";
-import { applyBorders, createWorkspace, followBorders, overHost, storedBorders, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
-import { chooseHost, hostScreen, platformHost, storedChoice, unsavedGuard } from "@joinezco/icanhaz-sdk";
+import { applyBorders, createWorkspace, followBorders, leaveSafely, lostWords, overHost, storedBorders, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
+import { chooseHost, hostScreen, platformHost, storedChoice } from "@joinezco/icanhaz-sdk";
 import { followSettingsTheme, storedTheme, type ThemeFollower } from "./lib/theme";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
@@ -238,6 +238,8 @@ function App() {
     // PTY, no model. Never parts of both. What the daemon refuses is not
     // worked around: the window says so and waits for a press.
     const hostChoice = storedChoice(localStorage, "eznote-host");
+    /** Every tab's editor of this window. */
+    const everyEditor = () => (workspace?.panes() ?? []).flatMap((pane) => [...pane.editors()]);
     /** What stands in the panes' place while there is no host. */
     const say = (title: string, detail: string, actions: { label: string; run(): void }[]) =>
       workspaceHost.replaceChildren(hostScreen(title, detail, actions));
@@ -260,18 +262,10 @@ function App() {
       platformName: "this computer",
       // Choosing again starts the window again; a note with edits its
       // host never took is offered to the clipboard first.
-      restart: unsavedGuard(
-        () => location.reload(),
-        () => {
-          for (const pane of workspace?.panes() ?? []) {
-            for (const each of pane.editors()) {
-              const files = (each.storage as unknown as { persistence?: { unsaved?: () => boolean } }).persistence;
-              if (files?.unsaved?.()) return each.storage.markdown.getMarkdown();
-            }
-          }
-          return null;
-        },
-      ),
+      // Choosing again starts the window again. What can still be saved
+      // is saved first; words the host did not take are asked about (the
+      // editor's own question, with the note's text for the clipboard).
+      restart: () => void leaveSafely(everyEditor(), { proceed: () => location.reload(), verb: "Start again without them" }),
       waiting: say,
       daemonOptions: { terminals: writable, lasting: "until you revoke it" },
     });
@@ -377,6 +371,20 @@ function App() {
       if (event.type === "show" && workspace?.focused() === event.pane) editor = event.editor;
       (window as unknown as { editor?: MarkdownEditor }).editor = editor ?? undefined;
     });
+    // Closing a window whose host did not take its words asks first
+    // (the editor's own question). The first window is only hidden when
+    // closed (src-tauri/src/lib.rs): nothing of it is lost, nothing asked.
+    // With this listener the page is what closes the others, so it needs
+    // `core:window:allow-destroy`.
+    if (launch.label !== "main") {
+      unlistenWindow.push(
+        await win.onCloseRequested((event) => {
+          if (!everyEditor().some((each) => lostWords(each))) return;
+          event.preventDefault();
+          void leaveSafely(everyEditor(), { proceed: () => void win.destroy().catch(() => {}), verb: "Close without them" });
+        }),
+      );
+    }
     // The theme follows the settings from here on (the menu, the settings
     // page, the file edited by hand or by a sync; a new tab's editor),
     // and this install's stored theme goes into them once (lib/theme.ts).

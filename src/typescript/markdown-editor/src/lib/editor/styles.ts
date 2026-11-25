@@ -5403,6 +5403,58 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-conflict[hidden]': {
         display: 'none',
     },
+    // The host's line over the note (host.ts): a save the host did not
+    // take. The conflict notice's place and shape, in the danger colour:
+    // words are at risk, and it stays until they are safe.
+    '.ezco-mde-host-notice': {
+        'border-left-color': 'var(--ezco-mde-danger)',
+        background: 'color-mix(in srgb, var(--ezco-mde-danger) 9%, transparent)',
+    },
+    '.ezco-mde-host-notice-actions': {
+        display: 'flex',
+        'flex-wrap': 'wrap',
+        gap: '4px 12px',
+    },
+    // The question before such words are let go (a tab closed, the window
+    // started again): over the window, in the menus' surface.
+    '.ezco-mde-host-ask': {
+        position: 'fixed',
+        inset: 0,
+        'z-index': 2147483000,
+        display: 'flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        padding: '24px',
+        background: 'color-mix(in srgb, var(--ezco-mde-bg) 70%, transparent)',
+        'font-family': 'var(--ezco-mde-chrome-font)',
+        'font-size': '13px',
+        'line-height': 1.45,
+    },
+    '.ezco-mde-host-ask-box': {
+        'max-width': '30rem',
+        display: 'flex',
+        'flex-direction': 'column',
+        gap: '8px',
+        padding: '16px',
+        background: 'var(--ezco-mde-context-menu-bg)',
+        color: 'var(--ezco-mde-context-menu-color)',
+        border: '1px solid var(--ezco-mde-context-menu-border)',
+        'border-radius': '8px',
+        'box-shadow': 'var(--ezco-mde-chrome-shadow)',
+    },
+    '.ezco-mde-host-ask-title': {
+        'font-weight': 600,
+    },
+    '.ezco-mde-host-ask-detail': {
+        color: 'var(--ezco-mde-context-menu-item-color-muted)',
+        'overflow-wrap': 'anywhere',
+    },
+    '.ezco-mde-host-ask-actions': {
+        display: 'flex',
+        'flex-wrap': 'wrap',
+        gap: '8px',
+        'margin-top': '8px',
+    },
     '.ezco-mde-conflict-message': {
         flex: '1 1 20em',
     },
