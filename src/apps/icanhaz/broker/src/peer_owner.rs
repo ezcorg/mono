@@ -117,10 +117,11 @@ const LOOKS: usize = 3;
 ///
 /// The tables are not snapshots: the kernel walks them a buffer at a time,
 /// and a row can be passed over when other sockets come and go meanwhile.
-/// So a peer with *no row at all* is looked for again, [`LOOKS`] times in
-/// all, before it is given up as gone. That helps nobody else: a row that
-/// is there is judged as it reads, and another account's never reads as
-/// this user's.
+/// So a peer with *no row at all* in a reading is looked for again,
+/// [`LOOKS`] times in all, before it is given up as gone. That helps
+/// nobody else: a row that is there is judged as it reads, another
+/// account's never reads as this user's, and the answer is always from
+/// two readings, one after the other, that both found the peer.
 #[cfg(any(target_os = "linux", test))]
 fn judge(
     protocol: Protocol,
@@ -137,10 +138,15 @@ fn judge(
         if first.is_empty() {
             continue;
         }
-        return match reading() {
-            Some(second) => verdict(own, &first, &second),
-            None => PeerOwner::NotThisUser,
+        let Some(second) = reading() else {
+            return PeerOwner::NotThisUser;
         };
+        // Passed over in the second reading, or gone: look again. Either
+        // way nothing is said on one reading alone.
+        if second.is_empty() {
+            continue;
+        }
+        return verdict(own, &first, &second);
     }
     PeerOwner::NotThisUser
 }
@@ -450,9 +456,19 @@ mod tests {
             (PeerOwner::NotThisUser, 2),
             "the socket lost its owner between the readings"
         );
+        // Gone by the second reading: looked for again, and given up.
         assert_eq!(
             judged(&[Some(&live), Some(&empty)]),
-            (PeerOwner::NotThisUser, 2)
+            (PeerOwner::NotThisUser, 4)
+        );
+        // Passed over in the second reading only: judged by the next two.
+        assert_eq!(
+            judged(&[Some(&live), Some(&empty), Some(&live)]),
+            (PeerOwner::ThisUser, 4)
+        );
+        assert_eq!(
+            judged(&[Some(&live), Some(&empty), Some(&live), Some(&orphan)]),
+            (PeerOwner::NotThisUser, 4)
         );
         assert_eq!(
             judged(&[Some(&live), None]),
@@ -616,6 +632,13 @@ mod tests {
                 &[]
             ),
             PeerOwner::NotThisUser
+        );
+        // Even a second socket of this user's, connected to us from the
+        // same address: the peer is one socket, alone on its number.
+        assert_eq!(
+            judged(peer, daemon, &[browser, (peer, daemon, "01", ME, 25)], &[]),
+            PeerOwner::NotThisUser,
+            "two sockets on the peer's port number"
         );
         // A daemon bound to every address is reached on its port at a
         // loopback address.
