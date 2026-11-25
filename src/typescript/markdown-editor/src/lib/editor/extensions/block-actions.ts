@@ -109,6 +109,60 @@ function turnIntoHeading(current: number | null, section?: string): BlockAction 
     }
 }
 
+// ==============================================================================
+// Turn into list, and a callout's kind: folded the same way (mission 11, A4)
+// ==============================================================================
+//
+// The maintainer: "'Nested list to <x>' (and anything similar) should have
+// the same treatment as the heading conversion". What is similar in this
+// menu: rows that are one choice among kinds. A paragraph's five list
+// rows and a list's four ("Numbered list", "Lettered list"…) are one row,
+// "Turn into list", that opens the five kinds with the list's own marked;
+// a callout's kinds are one row, "Callout kind". Rows that are separate
+// acts stay as they are: a table's rows and columns (add, delete: nothing
+// is chosen among them), a task list's "Mark all…", "Lift to paragraphs".
+
+/** The order the kinds are listed in, everywhere. */
+const LIST_KINDS: ListKind[] = ['bullets', 'dashes', 'numbers', 'letters', 'tasks']
+
+/** The row that folds the list kinds: `current` is the kind the block
+ *  already is (none for a block that is no list), `run` what each does. */
+function turnIntoList(current: ListKind | null, run: Record<ListKind, BlockAction['run']>, section?: string): BlockAction {
+    return {
+        label: 'Turn into list',
+        icon: MENU_ICONS.list,
+        section,
+        run: FOLDS,
+        children: LIST_KINDS.map<BlockAction>((kind) => ({
+            label: LIST_KIND_NAMES[kind],
+            icon: MENU_ICONS[kind],
+            selected: kind === current,
+            // (The kind it already is: nothing to do.)
+            run: kind === current ? FOLDS : run[kind],
+        })),
+    }
+}
+
+/** A list block turned into each kind, the whole list (its nested lists
+ *  with it): a numbered list keeps its start and delimiter when it only
+ *  changes between numbers and letters. */
+const LIST_INTO: Record<ListKind, BlockAction['run']> = {
+    bullets: ({ editor, pos, node }) => convertList(editor, pos, node, 'bulletList', { marker: 'bullet' }),
+    dashes: ({ editor, pos, node }) => convertList(editor, pos, node, 'bulletList', { marker: 'dash' }),
+    numbers: ({ editor, pos, node }) => (node.type.name === 'orderedList' ? convertList(editor, pos, node, 'orderedList', { ...node.attrs, type: null }) : convertList(editor, pos, node, 'orderedList')),
+    letters: ({ editor, pos, node }) => convertList(editor, pos, node, 'orderedList', node.type.name === 'orderedList' ? { ...node.attrs, type: 'a' } : { type: 'a' }),
+    tasks: ({ editor, pos, node }) => convertList(editor, pos, node, 'taskList'),
+}
+
+/** A paragraph (or the blocks selected) made a list of each kind. */
+const PARAGRAPH_INTO: Record<ListKind, BlockAction['run']> = {
+    bullets: ({ editor }) => editor.chain().focus().toggleBulletList().updateAttributes('bulletList', { marker: 'bullet' }).run(),
+    dashes: ({ editor }) => editor.chain().focus().toggleBulletList().updateAttributes('bulletList', { marker: 'dash' }).run(),
+    numbers: ({ editor }) => editor.chain().focus().toggleOrderedList().updateAttributes('orderedList', { type: null }).run(),
+    letters: ({ editor }) => editor.chain().focus().toggleOrderedList().updateAttributes('orderedList', { type: 'a' }).run(),
+    tasks: ({ editor }) => editor.chain().focus().toggleTaskList().run(),
+}
+
 /** The space between the indicator's icon and the block menu under it. */
 const MENU_GAP = 6
 /** The glyph of "Fold" in the menus. */
@@ -691,11 +745,7 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
         case 'paragraph':
             return [
                 turnIntoHeading(null, TURN_INTO),
-                into('Bullet list', '•', ({ editor }) => editor.chain().focus().toggleBulletList().updateAttributes('bulletList', { marker: 'bullet' }).run()),
-                into('Dashed list', '–', ({ editor }) => editor.chain().focus().toggleBulletList().updateAttributes('bulletList', { marker: 'dash' }).run()),
-                into('Numbered list', '1.', ({ editor }) => editor.chain().focus().toggleOrderedList().updateAttributes('orderedList', { type: null }).run()),
-                into('Lettered list', 'a.', ({ editor }) => editor.chain().focus().toggleOrderedList().updateAttributes('orderedList', { type: 'a' }).run()),
-                into('Task list', '☐', ({ editor }) => editor.chain().focus().toggleTaskList().run()),
+                turnIntoList(null, PARAGRAPH_INTO, TURN_INTO),
                 into('Quote', '"', ({ editor }) => editor.chain().focus().toggleBlockquote().run()),
                 into('Callout', CALLOUT_ICON, ({ editor }) => editor.chain().focus().chooseCalloutKind().run()),
                 remove,
@@ -704,38 +754,16 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
             // Every level, its own marked, and "Text" to turn it back (it
             // listed the five levels it was not, and "Paragraph").
             return [turnIntoHeading((node.attrs as { level?: number }).level ?? 1, TURN_INTO), remove]
-        case 'bulletList': {
-            // Offer the *other* marker so a bullet (•) list can become a
-            // dashed (–) list and vice-versa: the list's own affair, not a
-            // conversion.
-            const isDash = (node.attrs as { marker?: string }).marker === 'dash'
-            const markerSwap: BlockAction = isDash
-                ? { label: 'Bullet list', icon: '•', section: 'List', run: ({ editor, pos, node }) => convertList(editor, pos, node, 'bulletList', { marker: 'bullet' }) }
-                : { label: 'Dashed list', icon: '–', section: 'List', run: ({ editor, pos, node }) => convertList(editor, pos, node, 'bulletList', { marker: 'dash' }) }
+        case 'bulletList':
+        case 'orderedList':
+            // Every kind behind one row, the list's own marked (it offered
+            // the other kinds as rows: three under "Turn into", and the
+            // other marker or the other counting under "List").
             return [
-                into('Numbered list', '1.', ({ editor, pos, node }) => convertList(editor, pos, node, 'orderedList')),
-                into('Lettered list', 'a.', ({ editor, pos, node }) => convertList(editor, pos, node, 'orderedList', { type: 'a' })),
-                into('Task list', '☐', ({ editor, pos, node }) => convertList(editor, pos, node, 'taskList')),
-                markerSwap,
+                turnIntoList(allListKinds(node).find((k) => k.is)?.kind ?? null, LIST_INTO, TURN_INTO),
                 { label: 'Lift to paragraphs', icon: '¶', section: 'List', run: ({ editor, pos, node }) => liftListToParagraphs(editor, pos, node) },
                 remove,
             ]
-        }
-        case 'orderedList': {
-            // Numbers or letters: the other is offered.
-            const lettered = (node.attrs as { type?: string | null }).type === 'a' || (node.attrs as { type?: string | null }).type === 'A'
-            const countSwap: BlockAction = lettered
-                ? { label: 'Numbered list', icon: '1.', section: 'List', run: ({ editor, pos, node }) => convertList(editor, pos, node, 'orderedList', { ...node.attrs, type: null }) }
-                : { label: 'Lettered list', icon: 'a.', section: 'List', run: ({ editor, pos, node }) => convertList(editor, pos, node, 'orderedList', { ...node.attrs, type: 'a' }) }
-            return [
-                into('Bullet list', '•', ({ editor, pos, node }) => convertList(editor, pos, node, 'bulletList', { marker: 'bullet' })),
-                into('Dashed list', '–', ({ editor, pos, node }) => convertList(editor, pos, node, 'bulletList', { marker: 'dash' })),
-                into('Task list', '☐', ({ editor, pos, node }) => convertList(editor, pos, node, 'taskList')),
-                countSwap,
-                { label: 'Lift to paragraphs', icon: '¶', section: 'List', run: ({ editor, pos, node }) => liftListToParagraphs(editor, pos, node) },
-                remove,
-            ]
-        }
         case 'taskList': {
             const markAll = (checked: boolean) => ({ editor, pos, node }: Parameters<BlockAction['run']>[0]) => {
                 const tr = editor.state.tr
@@ -748,10 +776,7 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
                 editor.view.dispatch(tr)
             }
             return [
-                into('Bullet list', '•', ({ editor, pos, node }) => convertList(editor, pos, node, 'bulletList', { marker: 'bullet' })),
-                into('Dashed list', '–', ({ editor, pos, node }) => convertList(editor, pos, node, 'bulletList', { marker: 'dash' })),
-                into('Numbered list', '1.', ({ editor, pos, node }) => convertList(editor, pos, node, 'orderedList')),
-                into('Lettered list', 'a.', ({ editor, pos, node }) => convertList(editor, pos, node, 'orderedList', { type: 'a' })),
+                turnIntoList('tasks', LIST_INTO, TURN_INTO),
                 { label: 'Mark all complete', icon: '☑', section: 'Tasks', run: markAll(true) },
                 { label: 'Mark all incomplete', icon: '☐', section: 'Tasks', run: markAll(false) },
                 { label: 'Lift to paragraphs', icon: '¶', section: 'List', run: ({ editor, pos, node }) => liftListToParagraphs(editor, pos, node) },
@@ -811,13 +836,20 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
             const kinds = CALLOUT_KINDS.filter((k) => COMMON_KINDS.includes(k.type)).map<BlockAction>((k) => ({
                 label: k.label,
                 icon: k.icon,
-                section: 'Kind',
                 selected: k.type === kind,
                 run: ({ editor, pos }) => editor.chain().focus().setCalloutKind(k.type, pos).run(),
             }))
             return [
-                ...kinds,
-                { label: 'Other kind…', icon: '…', section: 'Kind', run: ({ editor, pos }) => editor.chain().focus(pos + 2).chooseCalloutKind(pos).run() },
+                // The kinds behind one row (mission 11, A4: they were six
+                // rows of the menu), the one in force marked; "Other
+                // kind…" last among them, the menu of every kind.
+                {
+                    label: 'Callout kind',
+                    icon: CALLOUT_ICON,
+                    section: 'Callout',
+                    run: FOLDS,
+                    children: [...kinds, { label: 'Other kind…', icon: '…', run: ({ editor, pos }) => editor.chain().focus(pos + 2).chooseCalloutKind(pos).run() }],
+                },
                 { label: 'Collapsible', icon: '▾', section: 'Callout', checked: !!(node.attrs as { fold: string }).fold, run: ({ editor, pos }) => editor.chain().focus().toggleCalloutFold(pos).run() },
                 into('Plain quote', '"', ({ editor, pos }) => editor.chain().focus().calloutToQuote(pos).run()),
                 into('Paragraphs', '¶', ({ editor, pos }) => editor.chain().focus().unsetCallout(pos).run()),
@@ -1341,11 +1373,14 @@ class BlockActionsView {
         }))
         if (editor.can().setParagraph()) levels.push({ label: 'Text', icon: MENU_ICONS.text, selected: false, onSelect: run(() => editor.chain().focus().setParagraph().run()) })
         if (levels.length) items.push({ label: 'Turn into heading', icon: MENU_ICONS.heading, submenu: levels })
-        add('Bullet list', '•', editor.can().toggleBulletList(), () => editor.chain().focus().toggleBulletList().updateAttributes('bulletList', { marker: 'bullet' }).run())
-        add('Dashed list', '–', editor.can().toggleBulletList(), () => editor.chain().focus().toggleBulletList().updateAttributes('bulletList', { marker: 'dash' }).run())
-        add('Numbered list', '1.', editor.can().toggleOrderedList(), () => editor.chain().focus().toggleOrderedList().updateAttributes('orderedList', { type: null }).run())
-        add('Lettered list', 'a.', editor.can().toggleOrderedList(), () => editor.chain().focus().toggleOrderedList().updateAttributes('orderedList', { type: 'a' }).run())
-        add('Task list', '☐', editor.can().toggleTaskList(), () => editor.chain().focus().toggleTaskList().run())
+        // And the list kinds, folded as a paragraph's are.
+        const can: Record<ListKind, boolean> = { bullets: editor.can().toggleBulletList(), dashes: editor.can().toggleBulletList(), numbers: editor.can().toggleOrderedList(), letters: editor.can().toggleOrderedList(), tasks: editor.can().toggleTaskList() }
+        const lists: ContextMenuEntry[] = LIST_KINDS.filter((kind) => can[kind]).map((kind) => ({
+            label: LIST_KIND_NAMES[kind],
+            icon: MENU_ICONS[kind],
+            onSelect: run(() => PARAGRAPH_INTO[kind]({ editor, pos: span.from, node: editor.state.doc })),
+        }))
+        if (lists.length) items.push({ label: 'Turn into list', icon: MENU_ICONS.list, submenu: lists })
         add('Quote', '"', editor.can().toggleBlockquote(), () => editor.chain().focus().toggleBlockquote().run())
 
         if (items.length === 0) {

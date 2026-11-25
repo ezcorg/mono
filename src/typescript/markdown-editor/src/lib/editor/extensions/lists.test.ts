@@ -232,17 +232,16 @@ describe('Backspace in an empty item', () => {
 })
 
 describe('The block menu', () => {
-    it('offers letters for numbers and numbers for letters', () => {
+    it('offers letters for numbers and numbers for letters, each list’s own kind marked', () => {
         const { editor } = open('1. one\n2. two')
-        const list = { node: editor.state.doc.firstChild!, pos: 0 }
-        const labels = actionsForNode(list.node, editor).map((a) => a.label)
-        expect(labels).toContain('Lettered list')
-        expect(labels).not.toContain('Numbered list')
-        actionsForNode(list.node, editor).find((a) => a.label === 'Lettered list')!.run({ editor, pos: 0, node: list.node })
+        // (The kinds stand behind "Turn into list" since mission 11's A4:
+        // every kind, the list's own marked.)
+        const kinds = () => actionsForNode(editor.state.doc.firstChild!, editor).find((a) => a.label === 'Turn into list')!.children!
+        expect(kinds().map((a) => `${a.label}${a.selected ? '*' : ''}`)).toEqual(['Bullets', 'Dashes', 'Numbers*', 'Letters', 'Tasks'])
+        kinds().find((a) => a.label === 'Letters')!.run({ editor, pos: 0, node: editor.state.doc.firstChild! })
         expect(md(editor)).toBe('a. one\nb. two')
-        const lettered = { node: editor.state.doc.firstChild!, pos: 0 }
-        expect(actionsForNode(lettered.node, editor).map((a) => a.label)).toContain('Numbered list')
-        actionsForNode(lettered.node, editor).find((a) => a.label === 'Numbered list')!.run({ editor, pos: 0, node: lettered.node })
+        expect(kinds().map((a) => `${a.label}${a.selected ? '*' : ''}`)).toEqual(['Bullets', 'Dashes', 'Numbers', 'Letters*', 'Tasks'])
+        kinds().find((a) => a.label === 'Numbers')!.run({ editor, pos: 0, node: editor.state.doc.firstChild! })
         expect(md(editor)).toBe('1. one\n2. two')
     })
 })

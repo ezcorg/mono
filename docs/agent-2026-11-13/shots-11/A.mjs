@@ -598,7 +598,9 @@ try {
             return page
         })
     }
-    for (const [tag, text, fold] of [['paragraph', 'Prune the apple trees', 'Turn into'], ['list', 'Tools', 'Turn into list'], ['callout', 'Cover the blossom', 'Kind'], ['table', 'Bramley', 'Rows']]) {
+    // (The fold each block's menu has after mission 11, where it has one:
+    // before it, the rows are flat and nothing opens.)
+    for (const [tag, text, fold] of [['paragraph', 'Prune the apple trees', 'Turn into list'], ['list', 'Tools', 'Turn into list'], ['callout', 'Cover the blossom', 'Callout kind'], ['table', 'Bramley', 'Rows']]) {
         await scene(`A4-block-${tag}-light`, async (keep) => {
             const page = keep(await open({ height: 760, extraTabs: false }))
             await caretIn(page, text)

@@ -700,7 +700,12 @@ demo. So, for any change that shows:
   heading (m11 A3: `turnIntoHeading`, `HEADING_LEVELS`, `HEADING_ICONS`
   in block-actions.ts). A level the block already is must be shown and
   marked, never filtered by `can()` (which is false for a change that
-  changes nothing). A key shown in a menu must be one that
+  changes nothing). The list kinds and a callout's kinds are folded the
+  same way (m11 A4: `turnIntoList`, "Callout kind"; in the palette one
+  command, "Turn nested list into…", whose kinds take the list's place:
+  codeblock's `HostCommand.choices`, a `SlashCommand`'s `choices`). A
+  new family of rows that are one choice among kinds is a fold; rows
+  that are separate acts (a table's rows and columns) are not. A key shown in a menu must be one that
   acts: `keyFor` for a setting, `FIXED_KEYS` for a keymap's own, and a
   test that presses it (Tiptap's ⇧⌘B for a quote is taken by its bold's
   `Mod-B`, so Quote shows none).

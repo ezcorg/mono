@@ -496,11 +496,17 @@ right, its first row level with its own, and to the left where the right
 has no room (a narrow window), always inside the window. Nested lists and
 shortcuts are the shared menu's (`ContextMenuItem.submenu`, `.shortcut`
 in `ui/context-menu.ts`). The block menu shows no keys and keeps its own
-glyphs, but folds the heading levels the same way (mission 11): its
-"Turn into heading" opens the same six levels with the block's own
+glyphs, but folds its families of sibling choices the same way (mission
+11): "Turn into heading" opens the same six levels with the block's own
 marked, and "Text" for a heading (it had offered a paragraph three
-levels and a heading the five it was not), also for several blocks
-selected. The `/` menu lists Heading 1 to Heading 6.
+levels and a heading the five it was not); "Turn into list" opens
+Bullets, Dashes, Numbers, Letters and Tasks, a list's own marked (a
+paragraph had five rows for them, a list four); a callout's kinds stand
+behind "Callout kind", its own marked, "Other kind…" last. Several
+blocks selected fold the levels and the kinds too. What is not a choice
+among kinds stays a row: a table's rows and columns, a task list's
+"Mark all…", "Lift to paragraphs", Quote, Callout. The `/` menu lists
+Heading 1 to Heading 6.
 
 The outline lights the section being read as the note scrolls, and scrolls
 itself to keep that entry in view when it is longer than its column.

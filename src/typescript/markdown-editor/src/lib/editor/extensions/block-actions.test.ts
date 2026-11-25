@@ -69,10 +69,10 @@ describe('Block actions', () => {
             ['Heading 4', (b) => expect(b).toMatchObject({ type: 'heading', attrs: { level: 4 } })],
             ['Heading 5', (b) => expect(b).toMatchObject({ type: 'heading', attrs: { level: 5 } })],
             ['Heading 6', (b) => expect(b).toMatchObject({ type: 'heading', attrs: { level: 6 } })],
-            ['Bullet list', (b) => expect(b).toMatchObject({ type: 'bulletList', attrs: { marker: 'bullet' } })],
-            ['Dashed list', (b) => expect(b).toMatchObject({ type: 'bulletList', attrs: { marker: 'dash' } })],
-            ['Numbered list', (b) => expect(b.type).toBe('orderedList')],
-            ['Task list', (b) => expect(b.type).toBe('taskList')],
+            ['Bullets', (b) => expect(b).toMatchObject({ type: 'bulletList', attrs: { marker: 'bullet' } })],
+            ['Dashes', (b) => expect(b).toMatchObject({ type: 'bulletList', attrs: { marker: 'dash' } })],
+            ['Numbers', (b) => expect(b.type).toBe('orderedList')],
+            ['Tasks', (b) => expect(b.type).toBe('taskList')],
             ['Quote', (b) => expect(b.type).toBe('blockquote')],
         ]
         for (const [label, assert] of cases) {
@@ -103,15 +103,15 @@ describe('Block actions', () => {
     // ── Bullet list (star) ───────────────────────────────────────
     it('bullet list: dashes, ordered, task, lift, delete', async () => {
         let editor = await makeEditor('* one\n* two')
-        runAction(editor, 'bulletList', 'Dashed list')
+        runAction(editor, 'bulletList', 'Dashes')
         expect(firstBlock(editor)).toMatchObject({ type: 'bulletList', attrs: { marker: 'dash' } })
 
         editor = await makeEditor('* one\n* two')
-        runAction(editor, 'bulletList', 'Numbered list')
+        runAction(editor, 'bulletList', 'Numbers')
         expect(firstBlock(editor)?.type).toBe('orderedList')
 
         editor = await makeEditor('* one\n* two')
-        runAction(editor, 'bulletList', 'Task list')
+        runAction(editor, 'bulletList', 'Tasks')
         expect(firstBlock(editor)?.type).toBe('taskList')
 
         editor = await makeEditor('* one\n* two')
@@ -127,22 +127,22 @@ describe('Block actions', () => {
     it('dash list: offers conversion back to a bullet (disc) list', async () => {
         const editor = await makeEditor('- one\n- two')
         expect(firstBlock(editor)).toMatchObject({ type: 'bulletList', attrs: { marker: 'dash' } })
-        runAction(editor, 'bulletList', 'Bullet list')
+        runAction(editor, 'bulletList', 'Bullets')
         expect(firstBlock(editor)).toMatchObject({ type: 'bulletList', attrs: { marker: 'bullet' } })
     })
 
     // ── Ordered list ─────────────────────────────────────────────
     it('ordered list: bullet, dashed, task, lift, delete', async () => {
         let editor = await makeEditor('1. one\n2. two')
-        runAction(editor, 'orderedList', 'Bullet list')
+        runAction(editor, 'orderedList', 'Bullets')
         expect(firstBlock(editor)).toMatchObject({ type: 'bulletList', attrs: { marker: 'bullet' } })
 
         editor = await makeEditor('1. one\n2. two')
-        runAction(editor, 'orderedList', 'Dashed list')
+        runAction(editor, 'orderedList', 'Dashes')
         expect(firstBlock(editor)).toMatchObject({ type: 'bulletList', attrs: { marker: 'dash' } })
 
         editor = await makeEditor('1. one\n2. two')
-        runAction(editor, 'orderedList', 'Task list')
+        runAction(editor, 'orderedList', 'Tasks')
         expect(firstBlock(editor)?.type).toBe('taskList')
 
         editor = await makeEditor('1. one\n2. two')
@@ -157,15 +157,15 @@ describe('Block actions', () => {
     // ── Task list ────────────────────────────────────────────────
     it('task list: bullet, dashed, ordered, mark all, lift, delete', async () => {
         let editor = await makeEditor('- [ ] one\n- [ ] two')
-        runAction(editor, 'taskList', 'Bullet list')
+        runAction(editor, 'taskList', 'Bullets')
         expect(firstBlock(editor)).toMatchObject({ type: 'bulletList', attrs: { marker: 'bullet' } })
 
         editor = await makeEditor('- [ ] one\n- [ ] two')
-        runAction(editor, 'taskList', 'Dashed list')
+        runAction(editor, 'taskList', 'Dashes')
         expect(firstBlock(editor)).toMatchObject({ type: 'bulletList', attrs: { marker: 'dash' } })
 
         editor = await makeEditor('- [ ] one\n- [ ] two')
-        runAction(editor, 'taskList', 'Numbered list')
+        runAction(editor, 'taskList', 'Numbers')
         expect(firstBlock(editor)?.type).toBe('orderedList')
 
         editor = await makeEditor('- [ ] one\n- [x] two')
@@ -231,7 +231,9 @@ describe('Block actions', () => {
         const editor = await makeEditor('> [!warning] Mind\n> body')
         const callout = () => findNode(editor, 'callout')!
         const actions = actionsForNode(callout().node, editor)
-        expect(actions.filter((a) => a.section === 'Kind').map((a) => `${a.label}${a.selected ? '*' : ''}`)).toEqual(['Note', 'Info', 'Tip', 'Warning*', 'Danger', 'Example', 'Quote', 'Other kind…'])
+        // The kinds stand behind one row, "Callout kind" (mission 11, A4).
+        expect(actions.find((a) => a.label === 'Callout kind')!.children!.map((a) => `${a.label}${a.selected ? '*' : ''}`)).toEqual(['Note', 'Info', 'Tip', 'Warning*', 'Danger', 'Example', 'Quote', 'Other kind…'])
+        expect(actions.map((a) => a.label).slice(0, 4)).toEqual(['Callout kind', 'Collapsible', 'Plain quote', 'Paragraphs'])
         expect(actions.find((a) => a.label === 'Collapsible')?.checked).toBe(false)
         runAction(editor, 'callout', 'Danger')
         expect(getMarkdownContent(editor)).toBe('> [!danger] Mind\n> body')
@@ -503,7 +505,7 @@ describe('Block actions', () => {
         const menu = document.querySelector('.ezco-mde-block-action-menu')
         // (An item's text is its glyph and its label.)
         const labels = [...menu!.querySelectorAll('.ezco-mde-context-menu-item')].map((i) => i.textContent?.trim() ?? '')
-        expect(labels.some((l) => l.endsWith('Numbered list'))).toBe(true)
+        expect(labels.some((l) => l.endsWith('Turn into list'))).toBe(true)
         expect(labels.some((l) => l.endsWith('Fold'))).toBe(true)
         ;(editor.storage as any).blockActions.blockActionsView.closeMenu()
     })
@@ -531,6 +533,19 @@ describe('Block actions', () => {
         return menu()!
     }
 
+    /** "Turn into list" pressed open in the block menu and the kind
+     *  `label` pressed in it; the menu gone. `kinds`, when given, is what
+     *  the fold must list (the list's own kind starred). */
+    const kind = async (label: string, kinds?: string[]) => {
+        const fold = menuItem('Turn into list', menu()!)!
+        await userEvent.click(fold)
+        await waitFor(() => !!menu()?.querySelector('.ezco-mde-context-submenu') && fold.getAttribute('aria-expanded') === 'true', 2000)
+        const sub = menu()!.querySelector<HTMLElement>('.ezco-mde-context-submenu')!
+        if (kinds) expect([...sub.querySelectorAll<HTMLElement>('.ezco-mde-context-menu-item')].map((row) => `${itemLabel(row)}${row.getAttribute('aria-checked') === 'true' ? '*' : ''}`)).toEqual(kinds)
+        await userEvent.click(menuItem(label, sub)!)
+        await waitFor(() => !menu(), 2000)
+    }
+
     it('a glyph pressed opens its block’s menu; an item pressed converts the block and the note keeps the focus', async () => {
         const editor = await makeEditor('# Title\n\n* one\n* two')
         const container = created[created.length - 1].container
@@ -538,15 +553,16 @@ describe('Block actions', () => {
         // The items in sections by what they are for, a line between: what
         // the list can become, what a list can do, what any block can.
         expect(open.querySelectorAll('.ezco-mde-context-menu-separator').length).toBe(2)
-        expect(open.querySelector('.ezco-mde-context-menu-separator')?.nextElementSibling).toBe(menuItem('Dashed list', open))
-        expect(menuLabels(open)).toEqual(['Numbered list', 'Lettered list', 'Task list', 'Dashed list', 'Lift to paragraphs', 'Fold', 'Delete'])
-        expect(focused()).toBe('Numbered list')
+        expect(open.querySelector('.ezco-mde-context-menu-separator')?.nextElementSibling).toBe(menuItem('Lift to paragraphs', open))
+        expect(menuLabels(open)).toEqual(['Turn into list', 'Lift to paragraphs', 'Fold', 'Delete'])
+        expect(focused()).toBe('Turn into list')
         // Under the glyph, in its column (the indicator's icon stands on
         // it now: the case after this measures that).
         const glyph = glyphs(container)[1].getBoundingClientRect()
         expect(open.getBoundingClientRect().top).toBeGreaterThan(glyph.top)
-        await userEvent.click(menuItem('Numbered list', open)!)
-        await waitFor(() => !menu(), 2000)
+        // The kinds behind the row (mission 11, A4): pressed open, the
+        // list's own marked; a kind pressed converts.
+        await kind('Numbers', ['Bullets*', 'Dashes', 'Numbers', 'Letters', 'Tasks'])
         expect(editor.getJSON().content?.[1]?.type).toBe('orderedList')
         expect(getMarkdownContent(editor)).toBe('# Title\n\n1. one\n2. two')
         expect(editor.isFocused).toBe(true)
@@ -557,9 +573,8 @@ describe('Block actions', () => {
         expect(glyphs(container)[1].textContent).toBe('1.')
         editor.commands.setTextSelection(findNode(editor, 'orderedList')!.pos + 3)
         const again = await openIndicator(container)
-        expect(menuLabels(again)).toEqual(['Bullet list', 'Dashed list', 'Task list', 'Lettered list', 'Lift to paragraphs', 'Fold', 'Delete'])
-        await userEvent.click(menuItem('Task list', again)!)
-        await waitFor(() => !menu(), 2000)
+        expect(menuLabels(again)).toEqual(['Turn into list', 'Lift to paragraphs', 'Fold', 'Delete'])
+        await kind('Tasks', ['Bullets', 'Dashes', 'Numbers*', 'Letters', 'Tasks'])
         // (A task list writes itself loose, `* [ ]`: lists.test.ts.)
         const tasks: JSONContent = editor.getJSON().content![1]
         expect(tasks.type).toBe('taskList')
@@ -669,8 +684,8 @@ describe('Block actions', () => {
         const container = created[created.length - 1].container
         const open = await openGlyph(container, 1)
         expect(editor.state.selection.$from.parent.textContent).toBe('one')
-        await userEvent.click(menuItem('Numbered list', open)!)
-        await waitFor(() => !menu(), 2000)
+        expect(menuItem('Turn into list', open)).not.toBeNull()
+        await kind('Numbers')
         expect(getMarkdownContent(editor)).toBe('# Title\n\n1. one\n2. two')
         expect(editor.state.selection.$from.node(1).type.name).toBe('orderedList')
         expect(editor.state.selection.$from.parent.textContent).toBe('one')
@@ -682,11 +697,11 @@ describe('Block actions', () => {
         await openGlyph(container, 1)
         expect(focused()).toBe('Turn into heading')
         await userEvent.keyboard('{ArrowDown}')
-        expect(focused()).toBe('Bullet list')
+        expect(focused()).toBe('Turn into list')
         await userEvent.keyboard('{ArrowDown}{ArrowDown}')
-        expect(focused()).toBe('Numbered list')
+        expect(focused()).toBe('Callout')
         await userEvent.keyboard('{ArrowUp}')
-        expect(focused()).toBe('Dashed list')
+        expect(focused()).toBe('Quote')
         await userEvent.keyboard('{End}')
         expect(focused()).toBe('Delete')
         await userEvent.keyboard('{ArrowDown}')
@@ -837,8 +852,8 @@ describe('A nested list’s kind is not the block menu’s (m8 C3: the selection
         await userEvent.keyboard('{ArrowUp}{ArrowUp}')
         await waitFor(() => editor.state.selection.$from.parent.textContent === 'two', 2000)
         const labels = await labelsHere()
-        // The top-level list's own conversions still there.
-        expect(labels).toContain('Numbered list')
+        // The top-level list's own conversions still there (behind one row).
+        expect(labels).toContain('Turn into list')
         expect(labels.some((l) => l.startsWith('Nested'))).toBe(false)
     })
 
@@ -861,9 +876,12 @@ describe('A nested list’s kind is not the block menu’s (m8 C3: the selection
  * "Turn into heading", that opens all six with the block's own marked and
  * "Text" for a heading. The flat rows it replaces are gone (a paragraph's
  * "Heading 1" to "Heading 3"; a heading's five other levels and
- * "Paragraph"). Everything else is held as it was.
+ * "Paragraph"). A4 folds what is like them the same way: the list kinds
+ * behind "Turn into list" (a paragraph's five rows, a list's four) and a
+ * callout's kinds behind "Callout kind". Everything else is held as it
+ * was.
  */
-describe('The block menu’s rows, order and glyphs (m10 item 6b; the heading fold, m11 A3)', () => {
+describe('The block menu’s rows, order and glyphs (m10 item 6b; the folds, m11 A3 and A4)', () => {
     const { created } = trackEditors()
     const menu = () => document.querySelector<HTMLElement>('.ezco-mde-block-action-menu')
     /** Each of the menu's own rows as [its glyph's text ("drawn" for a
@@ -909,8 +927,7 @@ describe('The block menu’s rows, order and glyphs (m10 item 6b; the heading fo
 
     it('a paragraph’s, a heading’s and a list’s: the rows, their order and their glyphs', async () => {
         expect(rows(await menuAt('One.\n\nTwo.', 'One.'))).toEqual([
-            ['drawn', 'Turn into heading'],
-            ['•', 'Bullet list'], ['–', 'Dashed list'], ['1.', 'Numbered list'], ['a.', 'Lettered list'], ['☐', 'Task list'],
+            ['drawn', 'Turn into heading'], ['drawn', 'Turn into list'],
             ['"', 'Quote'], ['!', 'Callout'],
             ['❝', 'Comment'], ['▸', 'Fold'], ['✕', 'Delete'],
         ])
@@ -921,10 +938,43 @@ describe('The block menu’s rows, order and glyphs (m10 item 6b; the heading fo
         ])
         await close()
         expect(rows(await menuAt('* one\n* two', 'one'))).toEqual([
-            ['1.', 'Numbered list'], ['a.', 'Lettered list'], ['☐', 'Task list'],
-            ['–', 'Dashed list'], ['¶', 'Lift to paragraphs'],
+            ['drawn', 'Turn into list'],
+            ['¶', 'Lift to paragraphs'],
             ['❝', 'Comment'], ['▸', 'Fold'], ['✕', 'Delete'],
         ])
+        await close()
+        expect(rows(await menuAt('> [!tip] Mind\n> body', 'body'))).toEqual([
+            ['!', 'Callout kind'], ['▾', 'Collapsible'],
+            ['"', 'Plain quote'], ['¶', 'Paragraphs'],
+            ['❝', 'Comment'], ['▸', 'Fold'], ['✕', 'Delete'],
+        ])
+    })
+
+    it('"Turn into list" opens the five kinds: none marked for a paragraph, the list’s own for a list; "Callout kind" the kinds, its own marked', async () => {
+        const KINDS = ['Bullets', 'Dashes', 'Numbers', 'Letters', 'Tasks']
+        await menuAt('One.\n\nTwo.', 'One.')
+        expect(await unfold('Turn into list')).toEqual(KINDS.map((label) => ['drawn', label, false]))
+        await close()
+        await menuAt('- one\n- two', 'one')
+        expect(await unfold('Turn into list')).toEqual(KINDS.map((label) => ['drawn', label, label === 'Dashes']))
+        await close()
+        await menuAt('a. one\nb. two', 'one')
+        expect(await unfold('Turn into list')).toEqual(KINDS.map((label) => ['drawn', label, label === 'Letters']))
+        // A kind chosen converts the whole list; its own, chosen, changes nothing.
+        await userEvent.click(menuItem('Letters', submenu()!)!)
+        await waitFor(() => !menu(), 2000)
+        expect(getMarkdownContent(created[created.length - 1].editor)).toBe('a. one\nb. two')
+        await userEvent.keyboard('{Control>}/{/Control}')
+        await waitFor(() => !!menu() && focusedLabel() !== null, 2000)
+        await unfold('Turn into list')
+        await userEvent.click(menuItem('Tasks', submenu()!)!)
+        await waitFor(() => !menu(), 2000)
+        expect(getMarkdownContent(created[created.length - 1].editor)).toContain('[ ] one')
+        await menuAt('> [!tip] Mind\n> body', 'body')
+        expect((await unfold('Callout kind')).map(([, label, marked]) => `${label}${marked ? '*' : ''}`)).toEqual(['Note', 'Info', 'Tip*', 'Warning', 'Danger', 'Example', 'Quote', 'Other kind…'])
+        await userEvent.click(menuItem('Warning', submenu()!)!)
+        await waitFor(() => !menu(), 2000)
+        expect(getMarkdownContent(created[created.length - 1].editor)).toBe('> [!warning] Mind\n> body')
     })
 
     it('"Turn into heading" opens every level: none marked and no "Text" in a paragraph; the block’s own marked, and "Text", in a heading', async () => {
@@ -985,20 +1035,21 @@ describe('The block menu’s rows, order and glyphs (m10 item 6b; the heading fo
 
     it('has no key at a row’s end, Delete in the rows’ own colour, and the rows’ box as it was', async () => {
         const open = await menuAt('One.\n\nTwo.', 'One.')
-        // One row folds (the levels): a chevron at its end, nothing open.
-        expect([...open.querySelectorAll('[aria-haspopup]')].map((row) => itemLabel(row as HTMLElement))).toEqual(['Turn into heading'])
+        // Two rows fold (the levels, the list kinds): a chevron at the
+        // end of each, nothing open.
+        expect([...open.querySelectorAll('[aria-haspopup]')].map((row) => itemLabel(row as HTMLElement))).toEqual(['Turn into heading', 'Turn into list'])
         expect(open.querySelectorAll('.ezco-mde-context-menu-shortcut, .ezco-mde-context-submenu').length).toBe(0)
         // Two lines between three sections, as before.
         expect(open.querySelectorAll('.ezco-mde-context-menu-separator').length).toBe(1)
         expect(open.querySelector('.ezco-mde-context-menu-separator')?.nextElementSibling).toBe(menuItem('Comment', open))
         // → on a row that folds nothing opens nothing.
-        await userEvent.keyboard('{ArrowDown}{ArrowRight}')
-        expect(focusedLabel()).toBe('Bullet list')
+        await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowRight}')
+        expect(focusedLabel()).toBe('Quote')
         expect(open.querySelector('.ezco-mde-context-submenu')).toBeNull()
         expect(getComputedStyle(menuItem('Delete', open)!).color).toBe(getComputedStyle(menuItem('Fold', open)!).color)
         // The rows' height and the glyph column's place, as measured
         // before: 30.9px rows, a 20px column 10px in.
-        const first = menuItem('Bullet list', open)!
+        const first = menuItem('Quote', open)!
         expect(first.getBoundingClientRect().height).toBeCloseTo(30.9, 0)
         const column = first.querySelector('.ezco-mde-context-menu-item-icon')!.getBoundingClientRect()
         expect(column.width).toBeCloseTo(20, 0)

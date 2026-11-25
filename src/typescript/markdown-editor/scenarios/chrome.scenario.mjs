@@ -168,8 +168,16 @@ export const scenarios = [
             await host.keyboard.press('Control+Slash')
             await host.locator('.ezco-mde-block-action-menu').last().waitFor({ timeout: 3000 })
             const kinds = await menuRows(host, '.ezco-mde-block-action-menu')
-            t.expect(kinds?.some((k) => k.label === 'Note' && k.end === 10), 'the callout’s menu: its kinds, Note checked')
             t.expect(kinds?.some((k) => k.label === 'Collapsible' && k.end === 10), 'the callout’s menu: the Collapsible switch')
+            // The kinds stand behind one row since mission 11 (A4): "Callout
+            // kind", the menu's first, opened by → and closed again by ←.
+            t.expect(kinds?.some((k) => k.label === 'Callout kind'), 'the callout’s menu: one row for its kinds')
+            await host.keyboard.press('ArrowRight')
+            await host.locator('.ezco-mde-block-action-menu .ezco-mde-context-submenu').waitFor({ timeout: 3000 })
+            const folded = await menuRows(host, '.ezco-mde-block-action-menu .ezco-mde-context-submenu')
+            t.expect(folded?.some((k) => k.label === 'Note' && k.end === 10), 'the callout’s kinds, Note checked')
+            await host.keyboard.press('ArrowLeft')
+            await waitFor(host, () => host.evaluate(() => !document.querySelector('.ezco-mde-block-action-menu .ezco-mde-context-submenu')), 3000, 'the kinds to close')
             await checkMenu(t, host, '.ezco-mde-block-action-menu', 'callout-menu')
 
             t.step('the share dialog')
