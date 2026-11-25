@@ -3397,3 +3397,8 @@ Store busy (`store-busy`), found while fixing:
   (`history` "opens by its key", `own-line-keys` "two players",
   `callout` "draws the kind's icon", `emoji-picker` "opens a searchable
   grid"). `live/components -t fence` alone failed 1 run in 3.
+- The base's own whole Chromium runs (`8b29074c`'s sources, a quiet
+  machine, 2026-11-25): 4 failed of 1,384, then 5 of 1,384: the two
+  `codeblock-shadow`, and one-offs in `history` ("opens by its key"),
+  `embed-keys` (one, then two cases) and `code-tabs`. The suite has a
+  floor of flaky cases that mission 9's "3 failed" did not show.

@@ -414,8 +414,18 @@ the agent saw under load on the first tip (`link-preview`, `codeblock`,
 `wrap-selection`, `emoji-picker`, `presence`). None is in code this
 mission changed for its own sake, but one mission change touches
 every menu (rows take the pointer's focus on a move, not on entering),
-and `callout` and `emoji-picker` choose from menus: whether that made
-them flakier than before was not measured. It is in "Unfinished".
+and `callout` and `emoji-picker` choose from menus.
+
+**Measured against the base** (the lead, 01:12Z to 01:16Z, the
+machine quiet): the whole suite twice on the sources as they were
+before this mission (`8b29074c`, a worktree with its own builds):
+1,380 passed and **4 failed**, then 1,379 passed and **5 failed**: the
+two `codeblock-shadow` both times, and one-offs of the same kind
+(`history`, "opens by its key…", the very case seen above;
+`embed-keys`, one case then two; `code-tabs`, one). So whole runs were
+this unsteady before the mission, on this machine, today; mission 9's
+"3 failed" in both of its runs was not the whole of it. What is not
+known is each case's rate, and why.
 
 ## Mission 9 (2026-11-18): measure the model, close the list, sketch the panes
 
@@ -1778,9 +1788,10 @@ found, in the mission's section above):
   `own-line-keys`, `callout`, `emoji-picker`; under load also
   `link-preview`, `codeblock`, `wrap-selection`, `presence`), and
   `live/components`' fence cases fail alone too, now and then (1 run
-  in 3). Not measured: whether this mission's change to every menu
-  (rows take the pointer's focus on a move) made the two menu-driven
-  ones flakier than they were.
+  in 3). The base's sources do the same (two whole runs: 4 and 5
+  failed, with `history`, `embed-keys` and `code-tabs` one-offs), so
+  it is older than this mission; no case's rate was measured, and none
+  is explained.
 - **Flaky scenarios, measured, not fixed** (all fail on the base too):
   `accept-ts-tabs-same-file-again` (5 of 12 runs), `tabs-mod-enter-opens-in-a-new-tab`
   (1 of 12), `comments-3-acc-4-menus` in Firefox (5 of 10), and under a
