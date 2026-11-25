@@ -265,30 +265,30 @@ component added later with a hard-coded border fails
 `borderless.test.ts`.
 
 <!-- census:begin -->
-Elements that draw a line, summed over the capture's 26 scenes and
+Elements that draw a line, summed over the capture's 27 scenes and
 every state each is shot in, both themes (as counted on 2026-11-25,
 after the first reader's fix round: `node B-census.mjs --base …` prints
 this table and exits 1 on a line `none` draws that the kept list does
 not name):
 
-**1,636 in `lines`, 741 in `none`.** Of the 741 kept: 374 are the
+**1,664 in `lines`, 743 in `none`.** Of the 743 kept: 374 are the
 writer's content (a table's rows, typed dividers, a callout's and a
 quote's rule), 248 are the doodle's colour swatches (each one's edge,
-the chosen one's ring), 88 are the 2px bar of a panel's current row
+the chosen one's ring), 90 are the 2px bar of a panel's current row
 that is not its solid one (the outline's heading in every window, the
-open file, the settings' chosen section), 17 the block mark, 10 focus
-rings and a field being written in, 2 the version shown, 2 the code's
-caret. No region, card, menu, field or bar draws one.
+open file, the settings' chosen section), 17 the block mark, 12
+focus rings and a field being written in, 2 the code's caret. No
+region, card, menu, field or bar draws one.
 
 | component | line | `lines` | `none` | kept in `none` because |
 |---|---|---:|---:|---|
 | `.ezco-mde-doodle-ink::before` | ring | 186 | 248 | a colour swatch’s edge (a white ink must show) and the chosen swatch’s ring |
 | `.ezco-mde-body tr` | border | 186 | 186 | a table’s grid is the writer’s content |
-| `.cm-toolbar-input-container` | border | 154 | 0 |  |
+| `.cm-toolbar-input-container` | border | 156 | 0 |  |
 | `.ezco-mde-doodle-separator` | rule | 124 | 0 |  |
 | `.ezco-mde-keycap` | border | 110 | 0 |  |
-| `.ezco-mde-pane-head` | border | 92 | 0 |  |
-| `.cm-toolbar-tab` | border | 82 | 0 |  |
+| `.ezco-mde-pane-head` | border | 94 | 0 |  |
+| `.cm-toolbar-tab` | border | 84 | 0 |  |
 | `.ezco-mde-body hr` | border | 62 | 62 | a divider the writer typed (`---`) |
 | `.ezco-mde-body hr` | rule | 62 | 62 | a divider the writer typed (`---`) |
 | `.ezco-mde-callout` | border | 62 | 62 | a callout’s rule is content: its colour says its kind |
@@ -296,28 +296,29 @@ caret. No region, card, menu, field or bar draws one.
 | `.ezco-mde-doodle` | border | 62 | 0 |  |
 | `.ezco-mde-doodle-sheet` | border | 62 | 0 |  |
 | `.ezco-mde-doodle-width` | ring | 62 | 0 |  |
-| `.ezco-mde-settings-row::before` | rule | 48 | 0 |  |
-| `.ezco-mde-settings-card` | border | 20 | 0 |  |
+| `.ezco-mde-settings-row::before` | rule | 50 | 0 |  |
+| `.ezco-mde-settings-card` | border | 26 | 0 |  |
 | `.ezco-mde-block-action-btn` | border | 18 | 17 | the block mark in the margin: the 2px bar says which block the menu is for |
 | `.ezco-mde-context-menu-separator` | rule | 14 | 0 |  |
+| `.ezco-mde-settings-tab` | ring | 10 | 10 | a panel’s current row that is not its one solid row (the outline’s heading, the open file beside the tabs’ list, the settings’ chosen section): a 2px accent bar beside a pale tint; focus ring |
 | `.ezco-mde-context-menu` | border | 10 | 0 |  |
 | `.ezco-mde-nav` | border | 10 | 0 |  |
 | `.ezco-mde-segment` | ring | 10 | 0 |  |
+| `.ezco-mde-settings-side` | border | 10 | 0 |  |
 | `.ezco-mde-sidebar-link` | ring | 8 | 78 | a panel’s current row that is not its one solid row (the outline’s heading, the open file beside the tabs’ list, the settings’ chosen section): a 2px accent bar beside a pale tint |
-| `.ezco-mde-settings-tab` | ring | 8 | 8 | a panel’s current row that is not its one solid row (the outline’s heading, the open file beside the tabs’ list, the settings’ chosen section): a 2px accent bar beside a pale tint; focus ring |
 | `.ezco-mde-bar-search-key` | border | 8 | 0 |  |
 | `.ezco-mde-files::before` | rule | 8 | 0 |  |
-| `.ezco-mde-settings-side` | border | 8 | 0 |  |
+| `.ezco-mde-select select` | border | 8 | 0 |  |
 | `.ezco-mde-side-tabs::after` | rule | 8 | 0 |  |
 | `.ezco-mde-switch::after` | ring | 8 | 0 |  |
 | `.cm-search-results` | border | 6 | 0 |  |
 | `.ezco-mde-comment-card` | border | 6 | 0 |  |
+| `.ezco-mde-settings-button` | border | 6 | 0 |  |
 | `.ezco-mde-comment-reply-field` | border | 4 | 2 | the field being written in: its ring (drawn as its edge, in the ink or the accent) |
 | `.cm-search-separator` | rule | 4 | 0 |  |
 | `.ezco-mde-doodle-brush` | border | 4 | 0 |  |
 | `.ezco-mde-doodle-brush-button` | ring | 4 | 0 |  |
 | `.ezco-mde-doodle-pad` | border | 4 | 0 |  |
-| `.ezco-mde-select select` | border | 4 | 0 |  |
 | `.ezco-mde-selection-menu-btn` | border | 4 | 0 |  |
 | `.ezco-mde-split-handle::before` | rule | 4 | 0 |  |
 | `.cm-cursor` | border | 2 | 2 | inside code: the caret, a selection, a fold’s mark (the code theme’s own) |
@@ -325,7 +326,7 @@ caret. No region, card, menu, field or bar draws one.
 | `.ezco-mde-comment-quoted` | border | 2 | 2 | a comment’s quoted words: a quote’s rule, in the comments’ amber |
 | `.ezco-mde-doodle-name-field` | ring | 2 | 2 | focus ring |
 | `.ezco-mde-files-item` | ring | 2 | 2 | a panel’s current row that is not its one solid row (the outline’s heading, the open file beside the tabs’ list, the settings’ chosen section): a 2px accent bar beside a pale tint |
-| `.ezco-mde-history-bubble` | border | 2 | 2 | the thread looked at, the version shown: an accent ring on the one card |
+| `.ezco-mde-history-bubble` | border | 2 | 2 | the history entry holding the keyboard’s focus: its ring, drawn as its edge |
 | `.ezco-mde-link-popover-input` | ring | 2 | 2 | focus ring |
 | `.ezco-mde-settings-field` | ring | 2 | 2 | focus ring |
 | `.ezco-mde-doodle-name-field` | border | 2 | 0 |  |
@@ -334,12 +335,12 @@ caret. No region, card, menu, field or bar draws one.
 | `.ezco-mde-emoji-menu` | border | 2 | 0 |  |
 | `.ezco-mde-link-popover` | border | 2 | 0 |  |
 | `.ezco-mde-player-card` | border | 2 | 0 |  |
-| `.ezco-mde-settings-button` | border | 2 | 0 |  |
 | `.ezco-mde-settings-field` | border | 2 | 0 |  |
 | `.ezco-mde-share-group` | border | 2 | 0 |  |
 | `.ezco-mde-slash-menu` | border | 2 | 0 |  |
 | `.ezco-mde-wikilink-menu` | border | 2 | 0 |  |
-| **all** | | **1636** | **741** | |
+| `button` | border | 2 | 0 |  |
+| **all** | | **1664** | **743** | |
 <!-- census:end -->
 
 ## The lines `none` keeps, and why
