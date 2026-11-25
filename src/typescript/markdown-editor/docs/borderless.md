@@ -55,7 +55,7 @@ nothing moves.
 | token | the edge of | `lines` | `none` |
 |---|---|---|---|
 | `--ezco-mde-line` | a region: a bar, a panel, a pane | hairline | transparent |
-| `--ezco-mde-line-section` | a section of one panel | soft hairline | transparent |
+| `--ezco-mde-line-section` | a section of one panel, and a side panel's inner edge | soft hairline | transparent |
 | `--ezco-mde-line-card` | a card, a frame, a code window | hairline | transparent |
 | `--ezco-mde-line-frame` | a thing set into the note's flow (an embedded note, a player, a PDF, a composer's well) | soft hairline | transparent |
 | `--ezco-mde-line-overlay` | a menu, a popover, a dialog, a tooltip | hairline | transparent |
@@ -78,7 +78,7 @@ Three steps beside the note's ground (`--ezco-mde-bg`).
 | token | what stands on it | `lines` | `none`, light | `none`, dark |
 |---|---|---|---|---|
 | `--ezco-mde-bg` | the note | `#ffffff` / `#1e1e1e` | the same | the same |
-| `--ezco-mde-surface-sunken` | bars and side panels | the note's ground | `#f5f5f7` | `#141415` |
+| `--ezco-mde-surface-sunken` | bars and side panels | the note's ground | `#f2f2f5` | `#141415` |
 | `--ezco-mde-surface-raised` | cards, code windows, frames | `#ffffff` / `#252525` | `#f1f1f1` | `#2c2c2c` |
 | `--ezco-mde-surface-overlay` | menus, popovers, dialogs | `#ffffff` / `#252525` | `#ffffff` | `#363638` |
 | `--ezco-mde-surface-field` | a field or quiet button | as the card it is in | ink at 5.5% | white at 8% |
@@ -88,12 +88,18 @@ cards, code windows and inline code are one tint. A field is ink over
 whatever it stands on, so it steps from a bar as it does from the note
 or a card; it is not a fourth surface.
 
-Aliases, each one of the three steps in `none` and what its component
-drew before in `lines`: `--ezco-mde-surface-field-clear` (a field that
-was only its hairline: clear, then the fill), `--ezco-mde-surface-inset`
-(an embedded note: ink at 3.5%, then raised), `--ezco-mde-surface-sheet`
-(the doodle's sheet: the note's ground inside a hairline, then raised:
-the tint is the frame).
+Aliases, each one of the three steps (or the fill) in `none` and what
+its component drew before in `lines`:
+
+| alias | what | `lines` | `none` |
+|---|---|---|---|
+| `--ezco-mde-surface-field-clear` | a field or button that was only its hairline | clear | the fill |
+| `--ezco-mde-surface-inset` | an embedded note, a player's card | ink at 3.5% | raised |
+| `--ezco-mde-surface-sheet` | the doodle's sheet | the note's ground, inside a hairline | raised (the tint is the frame) |
+| `--ezco-mde-surface-group` | a card that groups controls (the settings page's) | ink at 3%, inside a hairline | raised |
+| `--ezco-mde-surface-tab` | a tab at rest in a bar | a faint tint inside its hairline | the bar itself: a label |
+| `--ezco-mde-surface-tab-shown` | the shown tab | the note's ground | the note's white (light); raised (dark) |
+| `--ezco-mde-surface-tab-hover` | a tab pointed at | a stronger tint | a faint fill, never stronger than the shown tab |
 
 Three tokens are set only in `none`: `--ezco-mde-surface-code`,
 `--ezco-mde-surface-dropdown`, `--ezco-mde-line-code`. In `lines` a code
@@ -108,6 +114,7 @@ own theme, and stand wherever these are not given.
 | `--ezco-mde-elevation-card` | a card on the note | `--ezco-mde-bubble-shadow` | none | none |
 | `--ezco-mde-elevation-control` | a control's raised part (the chosen segment) | a 1px hairline ring | a soft 1px shadow | the same |
 | `--ezco-mde-elevation-inset` | an embedded note's inner shade | a soft inner shadow | none | none |
+| `--ezco-mde-elevation-tab` | the shown tab off its bar | none (its hairline does) | a soft 1px shadow | the same |
 
 In light an overlay is the ground's own white: its shadow alone carries
 it, so the shadow is stronger than `lines`' and reaches a little above
@@ -117,11 +124,57 @@ it. A card is a tint on the note, not a sheet over it: no shadow.
 
 ### Space and radius
 
-Radii are the ones the chrome had: 4px a row, 6px a field or a menu, 8px
-a card, a code window or a popover. No radius changes between the
-designs, and nothing moves: `borderless.test.ts` measures thirteen boxes
-(the bar, a tab, the note's column, a code window, a table, a menu and
-its rows) and finds them equal.
+Radii are the ones the chrome had: 4px a row, 6px a field, a tab or a
+menu, 8px a card, a code window or a popover, 10px a settings card. No
+radius changes between the designs, and nothing moves:
+`borderless.test.ts` measures the bar, a tab, the note's column, a code
+window, a table, a menu and its rows, the side panel, both panes of a
+split and a settings card and row, and finds them the same boxes.
+
+One thing is drawn wider, and moves nothing: **a split's seam**.
+`--ezco-mde-gap-region` is 1px in `lines` (a hairline,
+`--ezco-mde-gap-fill`) and 7px in `none`, where it is a groove of the
+bars' surface drawn over the two panes' edges inside the handle's 9px.
+Two notes side by side on the same ground need something between them,
+and the groove makes them two sheets on one shell; the panes keep their
+sizes.
+
+Considered and not built: **a gap round a floating side panel, or the
+note as a rounded sheet** inset in the shell (Arc's and Linear's way).
+It would move the note and every box both hosts measure (the title
+row's insets, the side list's column, the centre lines mission 11's
+item A just set), in a design that is meant to change nothing but
+colour. The shell is told from the sheet by its step alone. It is the
+obvious next thing to ask for if the step reads as too little.
+
+## How the window is composed in `none`
+
+- **One shell, one sheet.** The title row and tab bar, and the side
+  panel's column when it holds the tabs' list, are the sunken surface,
+  joined with no seam; the note is the brightest thing in light and
+  the calm middle in dark. With the tabs in the bar the outline stays
+  on the note's ground beside the text, as in `lines`: there it is part
+  of the page, not a region of the window.
+- **Tabs.** The shown tab is a pill of the note's white with a soft
+  shadow (in dark, a step over the note's ground, which is too near the
+  bar's to be the strongest thing in it); the others are labels on the
+  bar, and one pointed at takes a faint fill.
+- **The side list and the files.** The shown tab is the accent's solid
+  fill, a row pointed at the hover tint, the outline's current heading
+  a faint tint with its 2px bar: as in `lines`. Sections are separated
+  by their own space.
+- **Cards** (a code window, the doodle's frame, a comment's bubble, a
+  link's card, a settings card) are the raised tint with no shadow;
+  **fields** are fills that take a ring when focused.
+- **Menus, popovers, dialogs, the drawer** are overlays: shadow in
+  light, the lightest surface in dark. A menu's groups are 9px apart.
+- **A split** is two sheets with a groove between them.
+- **eznote's four title-bar modes.** The row is the shell's surface in
+  all four. In `client` and `plain` it meets the compositor's or GTK's
+  frame as it did; in `bare` (a tiled desktop) the window has no frame
+  at all, and its top edge is then the shell's tint against the
+  desktop's gap while its sides are the note's ground. Nothing is drawn
+  to stand in for a frame.
 
 ## The steps, in numbers
 
@@ -133,13 +186,13 @@ checked in the browser from the computed colours: **3.0 L\* in light,
 | | light L\* | dark L\* |
 |---|---:|---:|
 | the note's ground | 100.0 | 11.3 |
-| sunken | 96.6 | 6.4 |
+| sunken | 95.6 | 6.4 |
 | raised | 95.1 | 18.0 |
 | overlay | 100.0 | 22.7 |
 
 | pair that meets | light ΔL\* (ratio) | dark ΔL\* (ratio) |
 |---|---:|---:|
-| a bar or side panel against the note | 3.4 (1.09) | 4.9 (1.10) |
+| a bar or side panel against the note | 4.4 (1.12) | 4.9 (1.10) |
 | a card or code window on the note | 4.9 (1.13) | 6.7 (1.19) |
 | a field on the note | 4.9 (1.13) | 8.6 (1.26) |
 | a field in a bar | 4.7 (1.13) | 9.2 (1.23) |
@@ -149,16 +202,22 @@ checked in the browser from the computed colours: **3.0 L\* in light,
 | a hovered row in a menu | 5.3 (1.14) | 8.4 (1.34) |
 | a menu over the note | 0 (shadow) | 11.4 (1.38) |
 | a menu over a card or code | 4.9 (1.13) | 4.7 (1.16) |
-| a menu over a bar | 3.4 (1.09) | 16.3 (1.53) |
+| a menu over a bar | 4.4 (1.12) | 16.3 (1.53) |
+| the shown tab in its bar | 4.4 (1.12) | 11.7 (1.32) |
+| a tab pointed at, in its bar | 4.7 (1.13) | 5.4 (1.12) |
+| the shown tab beside a tab pointed at | 9.1 (1.26) | 6.2 (1.19) |
 
-Raised and sunken are 1.5 L\* apart in light and are never put side by
+Raised and sunken are 0.4 L\* apart in light and are never put side by
 side: what stands in a bar or a side panel is a field (the fill), a row
-(the hover tint) or the note's own ground (the shown tab).
+(the hover tint) or the note's own white (the shown tab). The bar was
+first `#f5f5f7` (3.4 L\* under the note, macOS's own step); with a
+white pill on it for the shown tab it has to be clearly a surface of
+its own, and is `#f2f2f5`.
 
 Text: the ink is 14.9:1 or better on every surface in light and 9.5:1
 or better in dark; muted ink is 3.9:1 or better in light (4.0 on white,
 today's value) and 4.6:1 or better in dark. A selected row (the
-accent's fill) is 33 L\* from a hovered row in light and 46 in dark.
+accent's fill) is 32 L\* from a hovered row in light and 46 in dark.
 
 ## The census
 
@@ -172,8 +231,7 @@ component added later with a hard-coded border fails
 `borderless.test.ts`.
 
 <!-- census:begin -->
-(The table is written here from the census once the title row, the side
-panel and the settings page are in: see "Not covered yet".)
+(census table)
 <!-- census:end -->
 
 ## The lines `none` keeps, and why
@@ -200,7 +258,8 @@ Controls whose line is the control:
 - a colour swatch's edge (a white ink must show on a light sheet), the
   chosen swatch's ring and the chosen tool's ring in the doodle's row;
   the empty tip pad's dashed edge ("draw here");
-- a switch's track and thumb, a slider's thumb.
+- a slider's thumb (its 1px edge, `--ezco-mde-line-strong`: a white
+  disc on a pale track has no other).
 
 Focus:
 
@@ -224,14 +283,11 @@ own).
    list. A line that should be kept goes in `scripts/visible-lines.mjs`
    with its reason.
 
-## Not covered yet
+## Not covered
 
-- **The title row and tab bar, tabs (top and side), the side panel and
-  its sections, the settings page, a split's seam and the narrow
-  drawer** still draw their hairlines in both designs: they were being
-  changed by another item while this was built, and follow once that
-  has landed. The stray check in `borderless.test.ts` leaves the pane's
-  bar out until then (a TODO there).
+- **The real eznote window.** eznote's rows were shot from its browser
+  harness in both designs; the Tauri window itself (GTK's frame in
+  `client`, a tiled desktop in `bare`) was not run in `none`.
 - The AI dialog (`.ezco-mde-ai`) reads the overlay tokens but was not
   looked at: the demo does not turn the extension on.
 - A loaded player and a PDF frame read the frame tokens but were not

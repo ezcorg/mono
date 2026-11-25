@@ -212,12 +212,12 @@ describe('The borderless design’s switch', () => {
 // ==============================================================================
 
 /** Elements built by class alone, read for their edge and their ground. */
-function specimen(html: string, selector: string): CSSStyleDeclaration {
+function specimen(html: string, selector: string, pseudo?: string): CSSStyleDeclaration {
     const holder = document.createElement('div')
     holder.setAttribute('data-borderless-probe', '')
     holder.innerHTML = html
     document.body.append(holder)
-    return getComputedStyle(holder.querySelector(selector)!)
+    return getComputedStyle(holder.querySelector(selector)!, pseudo)
 }
 
 describe('The `lines` design', () => {
@@ -227,7 +227,7 @@ describe('The `lines` design', () => {
         light: { hairline: 'rgba(0, 0, 0, 0.12)', soft: 'rgba(0, 0, 0, 0.12)', surface: 'rgb(255, 255, 255)', ground: 'rgb(255, 255, 255)' },
         dark: { hairline: 'rgba(245, 245, 245, 0.16)', soft: 'rgba(255, 255, 255, 0.14)', surface: 'rgb(37, 37, 37)', ground: 'rgb(30, 30, 30)' },
     }
-    const SPECIMENS: { name: string; html: string; selector: string; edge: 'hairline' | 'soft'; side?: string; fill?: 'surface' | 'ground' | 'clear' }[] = [
+    const SPECIMENS: { name: string; html: string; selector: string; edge: 'hairline' | 'soft'; side?: string; fill?: 'surface' | 'ground' | 'clear'; pseudo?: string }[] = [
         { name: 'a menu', html: '<div class="ezco-mde-context-menu"></div>', selector: '.ezco-mde-context-menu', edge: 'hairline', fill: 'surface' },
         { name: 'a menu’s separator', html: '<div class="ezco-mde-context-menu"><div class="ezco-mde-context-menu-separator"></div></div>', selector: '.ezco-mde-context-menu-separator', edge: 'hairline', side: 'background-color' },
         { name: 'the slash menu', html: '<div class="ezco-mde-slash-menu"></div>', selector: '.ezco-mde-slash-menu', edge: 'hairline', fill: 'surface' },
@@ -244,6 +244,12 @@ describe('The `lines` design', () => {
         { name: 'a composer’s well', html: '<div class="ezco-mde-comment-input"></div>', selector: '.ezco-mde-comment-input', edge: 'soft', fill: 'ground' },
         { name: 'the backlinks’ rule', html: '<div class="ezco-mde-links"></div>', selector: '.ezco-mde-links', edge: 'soft', side: 'border-top-color' },
         { name: 'the share dialog’s field', html: '<input class="ezco-mde-share-link">', selector: '.ezco-mde-share-link', edge: 'hairline' },
+        // The window's own parts, as mission 11's item A left them.
+        { name: 'a settings card’s row rule', html: '<div class="ezco-mde-settings-row"></div><div class="ezco-mde-settings-row"></div>', selector: '.ezco-mde-settings-row + .ezco-mde-settings-row', edge: 'hairline', side: 'background-color', pseudo: '::before' },
+        { name: 'the settings page’s sidebar', html: '<div class="ezco-mde-settings-side"></div>', selector: '.ezco-mde-settings-side', edge: 'soft', side: 'border-inline-end-color', fill: 'ground' },
+        { name: 'a settings field', html: '<input class="ezco-mde-settings-field">', selector: '.ezco-mde-settings-field', edge: 'hairline', fill: 'surface' },
+        { name: 'a keycap', html: '<kbd class="ezco-mde-keycap"></kbd>', selector: '.ezco-mde-keycap', edge: 'hairline', fill: 'surface' },
+        { name: 'the single editor’s floating bar', html: '<div class="cm-toolbar-panel ezco-mde-toolbar"></div>', selector: '.ezco-mde-toolbar', edge: 'hairline', fill: 'surface' },
     ]
     for (const theme of themes) {
         it(`draws the edges and grounds it drew before the tokens (${theme})`, async () => {
@@ -253,11 +259,43 @@ describe('The `lines` design', () => {
             const drawn: Record<string, string> = {}
             const expected: Record<string, string> = {}
             for (const each of SPECIMENS) {
-                const style = specimen(each.html, each.selector)
+                const style = specimen(each.html, each.selector, each.pseudo)
                 drawn[each.name] = style.getPropertyValue(each.side ?? 'border-top-color') + (each.fill ? ` on ${style.backgroundColor}` : '')
                 expected[each.name] = then[theme][each.edge] + (each.fill ? ` on ${each.fill === 'clear' ? 'rgba(0, 0, 0, 0)' : then[theme][each.fill]}` : '')
             }
             expect(drawn).toEqual(expected)
+        })
+    }
+
+    for (const theme of themes) {
+        it(`draws the pane’s bar, its tabs, the side list’s column and a split’s seam as item A left them (${theme})`, async () => {
+            const { element, workspace } = await open()
+            setTheme(theme)
+            const was = then[theme]
+            workspace.open('map.md', { newTab: true })
+            await waitFor(() => !!element.querySelector('.ezco-mde-pane-head .ezco-mde-pane-bar:not([hidden]) .cm-toolbar-tab:not(.cm-toolbar-tab-add)'), 5000)
+            const head = getComputedStyle(element.querySelector('.ezco-mde-pane-head')!)
+            const bar = element.querySelector('.ezco-mde-pane-head .ezco-mde-pane-bar:not([hidden])')!
+            const shown = getComputedStyle(bar.querySelector('.cm-toolbar-input-container')!)
+            const other = getComputedStyle(bar.querySelector('.cm-toolbar-tab:not(.cm-toolbar-tab-add)')!)
+            const tint = colour('color-mix(in srgb, var(--ezco-mde-fg) 6%, var(--ezco-mde-bg))')
+            expect({ edge: head.borderBottomColor, ground: head.backgroundColor }).toEqual({ edge: was.hairline, ground: was.ground })
+            expect({ edge: shown.borderTopColor, ground: shown.backgroundColor, shadow: shown.boxShadow }).toEqual({ edge: was.hairline, ground: was.ground, shadow: 'none' })
+            expect(other.borderTopColor).toBe(was.hairline)
+            expect(parse(other.backgroundColor)).toEqual(tint)
+            // The side list's column: its inner hairline in the soft ink,
+            // on the note's ground.
+            await workspace.settings.set('layout.tabs', 'side')
+            await waitFor(() => !!element.querySelector('.ezco-mde-pane.is-side-tabs .ezco-mde-side-tabs-row'), 5000)
+            const rail = getComputedStyle(element.querySelector('.ezco-mde-pane.is-side-tabs .ezco-mde-content > .ezco-mde-rail')!)
+            expect({ edge: rail.borderInlineEndColor, ground: rail.backgroundColor }).toEqual({ edge: was.soft, ground: was.ground })
+            // A split's seam: one pixel of the hairline, in the middle of
+            // the handle's nine.
+            await workspace.settings.set('layout.tabs', 'top')
+            workspace.split('row')
+            await waitFor(() => !!element.querySelector('.ezco-mde-split-handle[data-direction="row"]'), 5000)
+            const seam = getComputedStyle(element.querySelector('.ezco-mde-split-handle[data-direction="row"]')!, '::before')
+            expect({ ink: seam.backgroundColor, width: seam.inlineSize, at: seam.insetInlineStart }).toEqual({ ink: was.hairline, width: '1px', at: '4px' })
         })
     }
 
@@ -448,7 +486,10 @@ describe('The `none` design', () => {
                 'a field in a bar': [field(sunken), sunken],
                 'a field in a card': [field(raised), raised],
                 'a field in a menu': [field(overlay), overlay],
-                'the shown tab (the note’s ground) in its bar': [ground, sunken],
+                'the shown tab in its bar': [colour(token('surface-tab-shown')), sunken],
+                'a tab pointed at, in its bar': [over(colour(token('surface-tab-hover')), sunken), sunken],
+                'the shown tab beside a tab pointed at': [colour(token('surface-tab-shown')), over(colour(token('surface-tab-hover')), sunken)],
+                'a split’s seam between two notes': [colour(token('gap-fill')), ground],
                 'a hovered row in a side panel': [hover(sunken), sunken],
                 'a hovered row in a menu': [hover(overlay), overlay],
             }
@@ -575,15 +616,57 @@ describe('The `none` design', () => {
             take('a menu’s second row', document.querySelectorAll('.ezco-mde-context-menu-item')[1])
             take('a menu’s separator', document.querySelector('.ezco-mde-context-menu-separator'))
             take('the side panel', element.querySelector('.ezco-mde-pane-body:not([hidden]) .ezco-mde-rail'))
+            take('an outline row', element.querySelector('.ezco-mde-pane-body:not([hidden]) .ezco-mde-sidebar-link'))
+            take('the bar’s side panel button', element.querySelector('.ezco-mde-pane-head .ezco-mde-side-toggle'))
             await userEvent.keyboard('{Escape}')
             await waitFor(() => !document.querySelector('.ezco-mde-context-menu'), 3000)
             return measured
         }
-        const lines = await boxes()
+        // The window's other states, each measured in both designs: the
+        // tabs in the side panel, a split, the settings page.
+        const states = async () => {
+            const measured: Record<string, string> = {}
+            const take = (name: string, el: Element | null | undefined) => {
+                if (!el) return void (measured[name] = 'absent')
+                const r = el.getBoundingClientRect()
+                measured[name] = `${r.left},${r.top} ${r.width}x${r.height}`
+            }
+            await workspace.settings.set('layout.tabs', 'side')
+            await waitFor(() => !!element.querySelector('.ezco-mde-pane.is-side-tabs .ezco-mde-side-tabs-row'), 5000)
+            await frames()
+            take('side tabs: the panel’s column', element.querySelector('.ezco-mde-pane.is-side-tabs .ezco-mde-content > .ezco-mde-rail'))
+            take('side tabs: a row', element.querySelector('.ezco-mde-side-tabs-row'))
+            take('side tabs: the search pill', element.querySelector('.ezco-mde-pane-head .ezco-mde-bar-search'))
+            take('side tabs: the note’s column', element.querySelector('.ezco-mde-pane-body:not([hidden]) .ezco-mde-body'))
+            await workspace.settings.set('layout.tabs', 'top')
+            await waitFor(() => !element.querySelector('.ezco-mde-pane.is-side-tabs'), 5000)
+            const second = workspace.split('row')
+            await waitFor(() => element.querySelectorAll('.ezco-mde-pane').length === 2, 5000)
+            await frames()
+            const panes = [...element.querySelectorAll('.ezco-mde-pane')]
+            take('a split: the first pane', panes[0])
+            take('a split: the second pane', panes[1])
+            take('a split: the handle', element.querySelector('.ezco-mde-split-handle'))
+            workspace.openSettings('appearance')
+            await waitFor(() => !!element.querySelector('.ezco-mde-settings-page .ezco-mde-settings-card'), 5000)
+            await frames()
+            take('settings: the sidebar', element.querySelector('.ezco-mde-settings-side'))
+            take('settings: a card', element.querySelector('.ezco-mde-settings-card'))
+            take('settings: a row', element.querySelector('.ezco-mde-settings-row'))
+            take('settings: a segmented control', element.querySelector('.ezco-mde-settings-row .ezco-mde-segmented'))
+            // Back to one pane showing the note.
+            for (let i = 0; i < 4 && workspace.panes().length > 1; i++) {
+                workspace.closeTab(undefined, second)
+                await frames()
+            }
+            await waitFor(() => element.querySelectorAll('.ezco-mde-pane').length === 1, 5000)
+            return measured
+        }
+        const lines = { ...(await boxes()), ...(await states()) }
         // (Measured, not vacuous: the boxes that matter are there.)
-        for (const name of ['the pane’s bar', 'the shown tab', 'the code window', 'the menu', 'a menu’s row']) expect(lines[name], name).not.toBe('absent')
+        for (const name of ['the pane’s bar', 'the shown tab', 'the code window', 'the menu', 'a menu’s row', 'the side panel', 'side tabs: the panel’s column', 'side tabs: the search pill', 'a split: the second pane', 'a split: the handle', 'settings: a card', 'settings: the sidebar']) expect(lines[name], name).not.toBe('absent')
         await design(workspace, 'none')
-        const none = await boxes()
+        const none = { ...(await boxes()), ...(await states()) }
         expect(none).toEqual(lines)
     })
 })

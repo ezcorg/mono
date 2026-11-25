@@ -80,7 +80,7 @@ const linesDesign: Record<string, string> = {
     '--ezco-mde-surface-tab': 'color-mix(in srgb, var(--ezco-mde-fg) 6%, var(--ezco-mde-bg))',
     // The shown tab (the note's ground) and a tab pointed at (a stronger
     // tint). In `none` the shown tab must be the strongest thing in its
-    // bar, so the pointed-at one is only the field's fill.
+    // bar, so the pointed-at one is only a faint fill.
     '--ezco-mde-surface-tab-shown': 'var(--ezco-mde-bg)',
     '--ezco-mde-surface-tab-hover': 'color-mix(in srgb, var(--ezco-mde-fg) 10%, var(--ezco-mde-bg))',
     // A card that groups controls (the settings page's): the ink at 3%
@@ -140,8 +140,10 @@ const flatLight: Record<string, string> = {
     '--ezco-mde-flat-sunken': '#f2f2f5',
     '--ezco-mde-flat-raised': 'var(--ezco-mde-code-bg)',
     '--ezco-mde-flat-overlay': '#ffffff',
-    // The shown tab in its bar: the note's own white.
+    // The shown tab in its bar: the note's own white. One pointed at:
+    // the field's fill.
     '--ezco-mde-flat-tab': '#ffffff',
+    '--ezco-mde-flat-tab-hover': 'rgba(0, 0, 0, 0.055)',
     // Ink over whatever the field stands on, so it steps from a bar as
     // it does from the note or a card.
     '--ezco-mde-flat-fill': 'rgba(0, 0, 0, 0.055)',
@@ -154,6 +156,9 @@ const flatDark: Record<string, string> = {
     // The shown tab in its bar: a step over the note's ground, which is
     // too near the bar's to be the strongest thing in it.
     '--ezco-mde-flat-tab': 'var(--ezco-mde-code-bg)',
+    // (Fainter than a field's fill, which on this bar would come within
+    // 2.4 L* of the shown tab.)
+    '--ezco-mde-flat-tab-hover': 'rgba(255, 255, 255, 0.045)',
     '--ezco-mde-flat-fill': 'rgba(255, 255, 255, 0.08)',
     '--ezco-mde-flat-elevation': '0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.4)',
 }
@@ -175,7 +180,7 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-surface-sunken': 'var(--ezco-mde-flat-sunken)',
     '--ezco-mde-surface-tab': 'transparent',
     '--ezco-mde-surface-tab-shown': 'var(--ezco-mde-flat-tab)',
-    '--ezco-mde-surface-tab-hover': 'var(--ezco-mde-flat-fill)',
+    '--ezco-mde-surface-tab-hover': 'var(--ezco-mde-flat-tab-hover)',
     '--ezco-mde-surface-group': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-surface-raised': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-surface-overlay': 'var(--ezco-mde-flat-overlay)',
