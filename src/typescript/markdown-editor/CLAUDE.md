@@ -484,6 +484,25 @@ demo. So, for any change that shows:
   (hidden) scroller: CodeMirror observes only its content, so a child of
   its outer element stays. The hidden content must never keep the focus
   (it forwards to xterm), or keys typed go into the fence's body.
+- A terminal's history (m11 C, `extensions/terminal-history.ts`,
+  `docs/terminal-history.md`): the record is a hidden file the fence
+  names by the node's `history` attribute (the info string's second
+  word; never `file`, which codeblock would open as the fence's text).
+  Only `.terminal/<name>.log` is a link (`isHistoryPath`): the word is
+  the note's, and the terminal writes and deletes what it names. The
+  fence is named at a session's first output, by a transaction of the
+  node view's own (`namingTerminal`): its `update` rebuilds the view for
+  any other change of `history`, or a reused view would write its screen
+  into another fence's record. A view being destroyed can no longer
+  change the note or read settings (they answer with defaults once
+  taken down): what the last write needs is cached (`terminalWhere`).
+  A restored record is written into xterm *before* `open()` and before
+  `listening` is set, so what xterm answers to queries in a record is
+  dropped. Its rows are faded by one xterm decoration per row (a
+  proposed API: `allowProposedApi`), drawn again after a resize; a
+  decoration is shown only while its own first row is on screen, so one
+  tall decoration vanishes when scrolled. Tests read a terminal through
+  `testing.state().terminals` (the scrollback is not in the DOM).
 - xterm.js takes colours, not `var()` or `color-mix()`: the theme is read
   through a probe element's computed `color`. A `ResizeObserver` that
   resizes the terminal in its callback reports a loop; resize a frame later.

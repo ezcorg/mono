@@ -504,7 +504,9 @@ createEditor({
     terminal: {
         // The terminal's size in cells, and the note's folder (a path in
         // the editor's filesystem, `/` at the top): map it, or ignore it.
-        async open({ cols, rows, cwd }): Promise<TerminalHandle> { … },
+        // `hostCwd` (optional): where this terminal's last session was,
+        // as its handle's `cwd()` said it; start there if you can.
+        async open({ cols, rows, cwd, hostCwd }): Promise<TerminalHandle> { … },
     },
 })
 
@@ -514,17 +516,58 @@ interface TerminalHandle {
     resize(cols: number, rows: number): void
     onExit(cb: (code: number) => void): void
     close(): void // the block went: end the session
+    cwd?(): Promise<string | null | undefined> // optional: where the shell is now, a path of the host's own
 }
 ```
 
 eznote opens a PTY on its Tauri side (its `terminal` plugin), icanhaz-web
 a session on the daemon's consent-gated terminal capability
-(`icanhazTerminal`). Each block opens its own session when it is drawn
-and closes it when it goes (the session does not outlive the block: a
-note opened again starts a fresh shell). A refusal (`open` rejects) is
-shown in the block. An editor that only shows (`editable: false`, an
-embedded note, a comment) never opens one. `mountTerminal` draws the same
-terminal outside a note.
+(`icanhazTerminal`). Each block opens its own session and closes it when
+it goes: the session does not outlive the block. A refusal (`open`
+rejects) is shown in the block. An editor that only shows (`editable:
+false`, an embedded note, a comment) never opens one. `mountTerminal`
+draws the same terminal outside a note.
+
+### History
+
+What a terminal showed is there when the note is reopened (the design
+and its gaps: [docs/terminal-history.md](docs/terminal-history.md)).
+
+- **Where**: a hidden file of the vault the fence names with its second
+  word, ```` ```terminal .terminal/k3x9qa7b.log ````. The editor writes
+  that word into the fence at a session's first output. The file holds a
+  one-line JSON header (when, size, working directory, whether it was
+  cut) and the terminal's screen and scrollback serialised
+  (`@xterm/addon-serialize`): text and colours, the last 1000 rows above
+  the screen and at most 256 KB. Nothing a terminal prints is in the
+  note. A hidden path is in no share, live session, version or
+  replication; it is in an export of the vault and in the folder on
+  disk.
+- **Reopened**: the record is drawn faded and ended by a dim rule
+  (`── restored from 25 Nov, 06:12 · press a key to start a new session
+  ──`). No shell runs until a key is typed in the terminal; that key
+  starts one (where the last was, if the host says and the directory
+  still exists) and is typed into it. A terminal with no record starts
+  its shell at once, as before.
+- **Not restored**: the process, its environment and jobs, a full-screen
+  program's screen (the rule says one was open). The shell's own history
+  file is the shell's; nothing is passed to it.
+- **No shell** (no `terminal` option, or a note only shown): a stored
+  record is shown read-only, its rule ending "no shell is linked here".
+- **Clear history**: the block's menu (and the terminal's field
+  dropdown) deletes the record and empties the scrollback; the session
+  goes on. A block removed from the note has its record deleted 30
+  seconds later or when the note is closed; a note deleted in the editor
+  takes its records with it.
+- **The setting** `terminal.history` (on): off, nothing is written or
+  shown ([docs/settings.md](docs/settings.md)).
+- **A host** gets the stored screen for free (it is the editor's). To
+  have the working directory restored too it answers `cwd()` and honours
+  `hostCwd`: eznote does on Linux; icanhaz-web has neither and starts
+  where its daemon chooses.
+- **Two views** of one note each run a shell; the first to open writes
+  the record, the other does not until the first is gone. Two windows
+  or devices are not coordinated (the last writer wins).
 
 ## Models
 
@@ -1488,6 +1531,11 @@ walkthrough `sharing.md` is a search away).
 | `?peer`, `?peer=N` | single editors side by side | on; the peers beside the page's | `sharing.md` |
 | `?iroh`, `?ws` | a workspace (`&notabs`: the single editor) | on, on that transport | `sharing.md` |
 | `?join` | the single editor | on; an empty vault in memory | none |
+
+`?noshell` (with any of these): terminal blocks get no shell. Without it
+they open the demo's stand-in shell (`src/demo/shell.ts`: a few built-in
+commands that run in the page, so a terminal's history can be tried
+here).
 
 With sharing on, a note opened without an `id:` is given one in its
 front matter (live mode names its document by it), and saves go through

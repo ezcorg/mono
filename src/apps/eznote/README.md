@@ -243,10 +243,26 @@ note's folder, as you, with the app's environment and
 keystrokes, resize and close as commands), reached from
 `src/lib/terminal.ts`. Its commands are allowed by `terminal:default` in
 `src-tauri/capabilities/default.json`; take that line out and the blocks
-show the refusal instead. Each block's shell starts when the block is drawn
-and is killed when it goes, when the page starts loading again (a reload),
-when the window is destroyed, or when the app quits;
-nothing of a session is kept in the note.
+show the refusal instead. Each block's shell is killed when the block
+goes, when the page starts loading again (a reload), when the window is
+destroyed, or when the app quits.
+
+**What a terminal showed is kept** (the editor's terminal history; its
+README's "History" and `docs/terminal-history.md` there). The screen and
+scrollback are written to a hidden file in the notes folder,
+`.terminal/<id>.log`, which the fence names (```` ```terminal
+.terminal/k3x9qa7b.log ````): secrets printed included, so ignore
+`.terminal/` if the folder is a git repository. Reopened, the block shows
+that record faded, with a rule saying when it is from, and starts no
+shell until you type in it; the new shell starts in the directory the
+last one was in. That directory is read from `/proc/<pid>/cwd` (the
+plugin's `cwd` command), so **on Linux only**: on macOS and Windows the
+new shell starts in the note's folder (a TODO in `terminal.rs`). A block
+with no record starts its shell when it is drawn, as before. *Clear
+history* in the block's menu deletes the record; the setting *Keep
+terminal history* (Settings, Notes) turns the keeping off. The record is
+written a second after output stops, when the shell exits and when the
+window is hidden; an app killed outright can lose the last five seconds.
 
 ## Link previews
 
