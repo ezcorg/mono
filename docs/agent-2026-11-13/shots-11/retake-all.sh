@@ -5,7 +5,7 @@
 # lesson: shots taken as each item landed go stale as others land).
 #
 #   docs/agent-2026-11-13/shots-11/retake-all.sh --base http://127.0.0.1:5173/ --out <dir> \
-#       [--eznote <release eznote binary>] [--icanhazd <binary>] [--tray <binary>]
+#       [--eznote <release eznote binary>] [--icanhazd <binary>] [--tray <binary>] [--display :N]
 #
 # The befores are the tree before the mission and are left alone. Item B's
 # pairs are two designs of one tree (`lines`, `none`): both are retaken.
@@ -17,8 +17,11 @@
 # `--out` has no default: name the directory (the hand-off's, or a scratch
 # one). The real-window scenes run only when their binaries are named:
 # `--eznote` for items A and C (Xvfb and a headless sway are started by
-# the scripts themselves), `--icanhazd` with it for item D's eznote
-# scenes, `--tray` for the real tray's prompts.
+# the scripts themselves); `--icanhazd` and `--display` (an X display
+# that is up, an Xvfb here) with it for item D's eznote scenes; `--tray`
+# with those for the real tray's prompts. Item E's two pictures of the
+# tray's "remember" box are `E-remember.sh`'s, run by hand (it needs a
+# program that asks: its header says which).
 set -euo pipefail
 
 base=""
@@ -26,6 +29,7 @@ out=""
 eznote=""
 icanhazd=""
 tray=""
+display=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) base="$2"; shift 2 ;;
@@ -33,11 +37,12 @@ while [ $# -gt 0 ]; do
     --eznote) eznote="$2"; shift 2 ;;
     --icanhazd) icanhazd="$2"; shift 2 ;;
     --tray) tray="$2"; shift 2 ;;
-    *) echo "usage: $0 --base <url> --out <dir> [--eznote <bin>] [--icanhazd <bin>] [--tray <bin>]" >&2; exit 2 ;;
+    --display) display="$2"; shift 2 ;;
+    *) echo "usage: $0 --base <url> --out <dir> [--eznote <bin>] [--icanhazd <bin>] [--tray <bin>] [--display :N]" >&2; exit 2 ;;
   esac
 done
 if [ -z "$base" ] || [ -z "$out" ]; then
-  echo "usage: $0 --base <url> --out <dir> [--eznote <bin>] [--icanhazd <bin>] [--tray <bin>]" >&2
+  echo "usage: $0 --base <url> --out <dir> [--eznote <bin>] [--icanhazd <bin>] [--tray <bin>] [--display :N]" >&2
   exit 2
 fi
 
@@ -94,13 +99,15 @@ if [ -n "$eznote" ]; then
   find "$out" -maxdepth 1 \( -name 'A*-eznote-*-after.png' -o -name 'C-eznote-*-after.png' \) -delete
   run "$here/eznote.sh" "$eznote" "$out" after
   run "$here/C-eznote.sh" "$eznote" --suffix after --out "$out"
-  if [ -n "$icanhazd" ]; then
+  run "$here/C-eznote-edges.sh" "$eznote" --out "$out"
+  if [ -n "$icanhazd" ] && [ -n "$display" ]; then
     find "$out" -maxdepth 1 -name 'D-eznote-*-after.png' -delete
-    run "$here/D-eznote.sh" --eznote "$eznote" --icanhazd "$icanhazd" --suffix after --out "$out"
+    run "$here/D-eznote.sh" --eznote "$eznote" --icanhazd "$icanhazd" --suffix after --out "$out" --display "$display"
+    run "$here/D-eznote-close.sh" --eznote "$eznote" --icanhazd "$icanhazd" --out "$out" --display "$display"
   fi
-  if [ -n "$tray" ]; then
-    run "$here/D-tray.sh" --eznote "$eznote" --tray "$tray" --out "$out"
-    run node "$here/D-demo-tray.mjs" --base "$slashed" --tray "$tray" --out "$out" --display "${DISPLAY:-:14}"
+  if [ -n "$tray" ] && [ -n "$display" ]; then
+    run "$here/D-tray.sh" --eznote "$eznote" --tray "$tray" --out "$out" --display "$display"
+    run node "$here/D-demo-tray.mjs" --base "$slashed" --tray "$tray" --out "$out" --display "$display"
   fi
 fi
 
