@@ -875,7 +875,9 @@ async fn the_sockets_peer_and_owner_are_checked() {
         .arg("-u")
         .output()
         .expect("id runs");
-    if String::from_utf8_lossy(&uid.stdout).trim() != "0" {
+    let root = String::from_utf8_lossy(&uid.stdout).trim() == "0";
+    root_test("the_sockets_peer_and_owner_are_checked", root);
+    if !root {
         eprintln!("not root: another account's side of the socket is not tried");
         daemon.child.kill().await.expect("stop icanhazd");
         return;
@@ -1325,6 +1327,29 @@ async fn the_command_line_shows_why_a_rubric_is_refused() {
 // tests ask, as another account would, for the two things the review found
 // it could have: an application's name, and an approved page's standing.
 
+/// Record whether a test that acts as another account did. That needs
+/// root, and without it the test asserts nothing about the other account:
+/// a green run as an ordinary user must not read as fault (a)'s regression
+/// tests passing. So each says `ran` or `skipped` on stderr and in the file
+/// the gate names (`ICANHAZ_ROOT_TESTS_REPORT`), and
+/// `src/scripts/check-icanhaz.sh` prints the two counts.
+fn root_test(test: &str, ran: bool) {
+    use std::io::Write as _;
+    let word = if ran { "ran" } else { "skipped" };
+    eprintln!("ROOT_TESTS {word}: {test}");
+    let Ok(path) = std::env::var("ICANHAZ_ROOT_TESTS_REPORT") else {
+        return;
+    };
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path);
+    if let Ok(mut file) = file {
+        // One short line a write: whole even when tests append at once.
+        let _ = writeln!(file, "{word} {test}");
+    }
+}
+
 /// Run `work` as **a caller the kernel does not give to this user**: on a
 /// thread of its own whose filesystem uid is another account's (65534) for
 /// as long as it lives, with a runtime of its own, so every socket `work`
@@ -1336,9 +1361,10 @@ async fn the_command_line_shows_why_a_rubric_is_refused() {
 /// two apart by the socket alone.
 ///
 /// Changing the fsuid needs root. Run as anyone else this returns `None`
-/// and the caller says what it did not try.
+/// and the caller says what it did not try; either way [`root_test`]
+/// records which it was, under the test's name.
 #[cfg(target_os = "linux")]
-async fn as_another_account<T, F, Fut>(work: F) -> Option<T>
+async fn as_another_account<T, F, Fut>(test: &str, work: F) -> Option<T>
 where
     T: Send + 'static,
     F: FnOnce() -> Fut + Send + 'static,
@@ -1346,7 +1372,9 @@ where
 {
     const NOBODY: libc::uid_t = 65534;
     // SAFETY: `geteuid` reads this process's credentials and cannot fail.
-    if unsafe { libc::geteuid() } != 0 {
+    let root = unsafe { libc::geteuid() } == 0;
+    root_test(test, root);
+    if !root {
         return None;
     }
     // A thread of its own, not one of the runtime's: it ends with `work`,
@@ -1398,47 +1426,57 @@ async fn another_account_on_loopback_tcp_registers_and_is_granted_nothing() {
     let squatter = ezcap::Keypair::generate().expect("key");
     let squatter_key = squatter.public().to_string();
     let known = alpha.clone();
-    let tried = as_another_account(move || async move {
-        let client = MuxClient::connect(&url).await.expect("the port accepts");
-        let registered = tokio::time::timeout(
-            call,
-            icanhaz_client::applications::register(
-                &client,
-                (),
-                "notes",
-                &squatter_key,
-                "sync notes",
-                &bytes::Bytes::from_static(&[7; 32]),
-            ),
-        )
-        .await
-        .expect("answered");
-        let want = CapabilityKind::Configuration(ConfigurationRequest {
-            capability: "annotate".to_string(),
-            write: false,
-        });
-        let asked = tokio::time::timeout(call, broker::request(&client, (), &want, "r", None))
+    let tried = as_another_account(
+        "another_account_on_loopback_tcp_registers_and_is_granted_nothing",
+        move || async move {
+            let client = MuxClient::connect(&url).await.expect("the port accepts");
+            let registered = tokio::time::timeout(
+                call,
+                icanhaz_client::applications::register(
+                    &client,
+                    (),
+                    "notes",
+                    &squatter_key,
+                    "sync notes",
+                    &bytes::Bytes::from_static(&[7; 32]),
+                ),
+            )
             .await
             .expect("answered");
-        // The handshake, on a fresh socket (the daemon may have closed the
-        // first for what it refused): `alpha` is known to the daemon, and
-        // whoever holds its key is `alpha` from anywhere.
-        let client = MuxClient::connect(&url).await.expect("the port accepts");
-        let channel = client.channel().await.expect("the socket");
-        let session = tokio::time::timeout(
-            call,
-            icanhaz_host::applications::session(&client, (), "alpha", &known, &identity, &channel),
-        )
-        .await
-        .expect("answered");
-        (
-            format!("{registered:?}"),
-            matches!(registered, Ok(Ok(_))),
-            format!("{asked:?}"),
-            matches!(asked, Ok(Ok(_))),
-            session.map_err(|e| format!("{e:#}")),
-        )
-    })
+            let want = CapabilityKind::Configuration(ConfigurationRequest {
+                capability: "annotate".to_string(),
+                write: false,
+            });
+            let asked = tokio::time::timeout(call, broker::request(&client, (), &want, "r", None))
+                .await
+                .expect("answered");
+            // The handshake, on a fresh socket (the daemon may have closed the
+            // first for what it refused): `alpha` is known to the daemon, and
+            // whoever holds its key is `alpha` from anywhere.
+            let client = MuxClient::connect(&url).await.expect("the port accepts");
+            let channel = client.channel().await.expect("the socket");
+            let session = tokio::time::timeout(
+                call,
+                icanhaz_host::applications::session(
+                    &client,
+                    (),
+                    "alpha",
+                    &known,
+                    &identity,
+                    &channel,
+                ),
+            )
+            .await
+            .expect("answered");
+            (
+                format!("{registered:?}"),
+                matches!(registered, Ok(Ok(_))),
+                format!("{asked:?}"),
+                matches!(asked, Ok(Ok(_))),
+                session.map_err(|e| format!("{e:#}")),
+            )
+        },
+    )
     .await;
     let Some((registered, was_registered, asked, was_granted, session)) = tried else {
         eprintln!("not root: another account's side of the port is not tried");
@@ -1510,20 +1548,23 @@ async fn an_origin_claimed_by_another_account_is_refused() {
     };
 
     let url = daemon.url.clone();
-    let tried = as_another_account(move || async move {
-        let page = MuxClient::as_page(&url, ORIGIN).expect("url");
-        let asked = tokio::time::timeout(call, broker::request(&page, (), &want(), "r", None))
-            .await
-            .expect("answered");
-        let listed = tokio::time::timeout(call, broker::granted(&page, ()))
-            .await
-            .expect("answered");
-        (
-            format!("{asked:?}"),
-            matches!(asked, Ok(Ok(_))),
-            listed.is_ok(),
-        )
-    })
+    let tried = as_another_account(
+        "an_origin_claimed_by_another_account_is_refused",
+        move || async move {
+            let page = MuxClient::as_page(&url, ORIGIN).expect("url");
+            let asked = tokio::time::timeout(call, broker::request(&page, (), &want(), "r", None))
+                .await
+                .expect("answered");
+            let listed = tokio::time::timeout(call, broker::granted(&page, ()))
+                .await
+                .expect("answered");
+            (
+                format!("{asked:?}"),
+                matches!(asked, Ok(Ok(_))),
+                listed.is_ok(),
+            )
+        },
+    )
     .await;
     let Some((asked, was_granted, was_served)) = tried else {
         eprintln!("not root: another account's side of the port is not tried");
@@ -1663,7 +1704,7 @@ async fn webtransport_serves_this_users_socket_and_not_another_accounts() {
 
     // Another account's, connected or not.
     let theirs = hash.clone();
-    let tried = as_another_account(move || async move {
+    let tried = as_another_account("ask", move || async move {
         (
             ask(port, theirs.clone(), Some(ORIGIN), true).await,
             ask(port, theirs.clone(), None, true).await,
@@ -1697,13 +1738,16 @@ async fn a_udp_port_another_account_just_left_is_not_this_users() {
     let daemon = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
     let local = daemon.local_addr().expect("addr");
     let peer = std::net::SocketAddr::from(([127, 0, 0, 2], local.port()));
-    let tried = as_another_account(move || async move {
-        let theirs = std::net::UdpSocket::bind(peer).expect("bind the same port number");
-        theirs.send_to(b"CONNECT", local).expect("send");
-        let while_bound = peer_owner(Protocol::Udp, peer, local);
-        drop(theirs);
-        while_bound
-    })
+    let tried = as_another_account(
+        "a_udp_port_another_account_just_left_is_not_this_users",
+        move || async move {
+            let theirs = std::net::UdpSocket::bind(peer).expect("bind the same port number");
+            theirs.send_to(b"CONNECT", local).expect("send");
+            let while_bound = peer_owner(Protocol::Udp, peer, local);
+            drop(theirs);
+            while_bound
+        },
+    )
     .await;
     let Some(while_bound) = tried else {
         eprintln!("not root: another account's side of the port is not tried");
