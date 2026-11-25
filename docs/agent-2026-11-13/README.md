@@ -946,6 +946,42 @@ binaries, built at `2faa003f`, stood in for its real-window runs);
 `B-same.mjs` (it needs the base's pictures); the two A4 table shots of
 its own capture run. It made no model call.
 
+**After the final pass.** Its find 1 is fixed (`b198e6aa`, by D's
+builder): **a remembered root is trusted only while it holds the
+notes' folder**; one that lacks them is no answer, and the daemon is
+asked where it is rooted at every start until it serves them. While
+the daemon lacks the notes eznote keeps its read-only glance at the
+daemon's root (one grant, read only, held on the Rust side, never
+handed to the page, revocable in the tray), so asking again is a few
+local calls and no question at the tray; it is given back once the
+daemon serves the notes. The Rust test runs the pass's two steps
+against a real `icanhazd` and failed first with the pass's own words;
+the SDK's generic path had the same memory and has the same rule.
+Driven in the real eznote (a debug build with the fix): rooted
+elsewhere, "platform (lacking)"; the same daemon home with its root
+above the notes, "icanhaz (chosen)" with nothing pressed; elsewhere
+again, lacking; above again, chosen; the daemon gone, "no-daemon".
+Its find 8's second half is fixed too (`c0fd3406`): a host can say why
+it opens no terminals, and the demo's block on an icanhaz host with
+terminals off reads "Terminals are off for this page: turn them on in
+the menu at the row's end." (`D-demo-on-icanhaz-*` retaken). Left: a
+read-only eznote window still shows the editor's own first line in a
+terminal block.
+
+**The last gates, on the final code** (`12b2e0e6`; the lead, under
+systemd in `/work/mono`, 22:44Z on): `check-icanhaz-sdk.sh`; the
+editor's typecheck and the five suites the late fixes share (`host`,
+`host-lost`, `terminal-history`, `palette`, `borderless`); eznote's
+`tsc` and `test:all`; `check-release.sh --only eznote --no-bundle
+--allow-dirty`. Their results are the last lines of this section.
+The three gates of the clean clone ran on `2faa003f`; between that and
+the final code are the fixes of the pass's own finds (the demo's page,
+the toolbar's and the workspace's keys, eznote's remembered root, a
+terminal block's sentence) and nothing under `src/apps/icanhaz` but
+the web client's types. The real-window pictures on the sheet are from
+the release eznote built at `2faa003f`'s code (20:48Z): none of the
+later fixes changes what they show.
+
 <!-- m11-final-pass -->
 
 ## Mission 10 (2026-11-24): the maintainer looked at the editor
