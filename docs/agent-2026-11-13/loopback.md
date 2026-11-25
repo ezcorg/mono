@@ -136,65 +136,83 @@ comparison).
 **A pairing becomes a key the page holds for one daemon, never a
 string that whoever hears it can say again.**
 
-1. *The check before presenting.* The page sends a fresh nonce
-   (`broker.pairing-challenge(nonce)`, new). The daemon answers with
-   its identity (the Ed25519 key in `identity.pub`), a nonce of its own
-   bound to this connection, and its signature over both nonces and the
-   origin it sees. The page verifies it with WebCrypto (Ed25519:
-   Chromium 137, Firefox 129, Safari 17; the web client's tests run
-   Chromium 153). An answer that does not verify gets nothing more.
-2. *What is presented.* For that identity the page keeps a
-   non-extractable Ed25519 key in IndexedDB (made at first contact; one
-   per daemon identity, so a second daemon never sees the first one's
-   key). In `request`'s `pairing` field it sends the public key and a
-   signature over the daemon's identity, the daemon's nonce and its own
-   origin.
-3. *What the daemon accepts.* A nonce it issued, on this connection,
-   once, within a minute; a signature by a key it recorded for this
-   origin; the want and scope byte-equal to what was approved, as
-   today. At an approval the person chose to remember, it records the
-   public key. No secret crosses the wire, at pairing or after.
+1. *The check before presenting.* The page asks who it is talking to
+   (`broker.identity()`, which exists: the Ed25519 key in
+   `identity.pub`). For each identity it keeps its own non-extractable
+   Ed25519 key in IndexedDB (WebCrypto: Chromium 137, Firefox 129,
+   Safari 17; the web client's tests run Chromium 153), made at first
+   contact. A daemon it has not met gets a new key, so nothing made
+   with one daemon is ever shown to another.
+2. *What is presented.* In `request`'s `pairing` field, the page's
+   public key, the time, sixteen random bytes, and a signature over
+   the daemon's identity, the page's own origin, that time and those
+   bytes. No secret crosses the wire, at pairing or after.
+3. *What the daemon accepts.* A signature that names **its** identity
+   and the origin of this connection, by a key it recorded for that
+   origin, not older or newer than thirty seconds, never seen before
+   (it remembers each for a minute); then the want and scope
+   byte-equal to what was approved, as today. At an approval the
+   person chose to remember, it records the public key that signed the
+   request. A stored bearer secret is no pairing: dropped at start.
 
-A process squatting on the port learns a public key and a signature
-over a nonce the real daemon never issued. If it claimed the daemon's
-identity its challenge did not verify and it got nothing; if it showed
-its own, the page used another key. Nothing it holds is accepted
-anywhere, now or later. *Residue:* plain `ws://` is not an
-authenticated channel. A process that holds the port **while** the real
-daemon answers elsewhere, and can reach it under the page's origin
-(after (a): only as this user, or where the kernel keeps no record),
-can carry a live page's calls across and read the tokens that come
-back. Only an authenticated channel closes that (WebTransport with the
-pinned certificate hash is one).
+A process squatting on the port learns a public key and one signature.
+At any other daemon it names the wrong identity. At this daemon it is
+good once, for thirty seconds, and only from a socket that is the
+page's origin: after (a), on Linux, another account has no such
+socket. After thirty seconds it is nothing.
 
-*On the wire:* one function added to `icanhaz:nocap/broker`
-(`pairing-challenge`), and the `pairing` strings of `request` and
-`grant` mean something else (a proof in, a marker out). The WIT is
-vendored into every guest crate (`build-wasm.sh` copies it), and the
-bearer secret stops being accepted. *Who speaks it:* only `icanhaz-web`
-(`wrpc.ts`) presents or stores a pairing; witmproxy, the command line
-and the Rust client pass `none`; the tray lists and forgets pairings
-in-process.
+*Why no signed challenge from the daemon* (my first draft of this
+paragraph had one: a nonce each way, the daemon's signature checked by
+the page before it presents). It would be a new function in
+`icanhaz:nocap/broker`, whose WIT is vendored into every guest crate,
+and it buys less than it seems. The one attacker left is a process
+that holds the port **while** the real daemon answers elsewhere and
+that the daemon takes for the page's origin (this user's own process;
+or any account where the kernel keeps no record, (a)'s residue). That
+process can pass a challenge along as easily as it can use a
+thirty-second signature: plain `ws://` is not an authenticated
+channel, and it reads the tokens that come back either way. Only an
+authenticated channel closes that (WebTransport with the pinned
+certificate hash is one). Against everyone else the two designs give
+the same: nothing that works later, nothing that works elsewhere. The
+difference that remains: with a challenge a squatter that cannot reach
+the daemon learns nothing at all; here it learns a signature it cannot
+use. The challenge can be added behind the same door later.
 
-**What lands in this mission, and what does not.** The key proof is a
-protocol addition with a browser half; in these hours it is designed
-here and **not built**. What lands closes the fault the other way:
-**the daemon accepts no bearer pairing and mints none** (stored ones
-are dropped at start), and the web client presents none, stores none
-and deletes the one it holds. A page's approval is therefore **not
-remembered** until the key proof exists: every grant of a page is
-asked at the tray (what the review of `sdk.md` asked of the browser
-route anyway). The "remember" choice in a page's prompt does nothing
-meanwhile.
+*Not bound:* the signature does not name the want. Within its thirty
+seconds it stands for any capability already remembered for that key,
+not only the one the page was asking for. Binding it needs the page to
+spell the want as the daemon's store does; not built.
 
-**One entry.** `Pairings::presented` is the only place a string
-offered as a pairing is turned into "this request rides an earlier
-approval", and `consent_and_issue` asks it once. Today it answers
-"no" to every string; the key proof goes behind the same door. The
-property: over arbitrary requests (origins, wants, scopes, and as
-`pairing` nothing, anything a daemon ever returned, a secret an older
-daemon stored, noise) every grant issued was decided by the consent
-surface at that request, and no reply carries a secret.
+*On the wire:* no function added, no type changed. The `pairing`
+string of `request` means a proof where it meant a secret, and
+`grant.pairing` is a marker (`paired`) where it was the secret. A
+bearer secret presented by an old client is not accepted: the request
+is asked at the tray as if it had presented nothing. *Who speaks it:*
+only `icanhaz-web` (`wrpc.ts`) presents or stores a pairing;
+witmproxy, the command line and the Rust client pass `none`; the tray
+lists and forgets pairings in-process (by origin, as before).
+
+**What lands in this mission, and what does not.** The daemon's half,
+whole. In the web client: it stops presenting and storing the bearer
+secret and deletes the one it holds; whether it also makes the key
+and the proof in these hours is said in "As built". Until it does, a
+page's approval is **not remembered**: every grant of a page is asked
+at the tray (what the review of `sdk.md` asked of the browser route
+anyway), and "remember" in a page's prompt does nothing.
+
+**One entry.** `Pairings::proved` is the only place a string offered
+as a pairing becomes "this request is from the key that was paired":
+it parses, checks the identity, the origin, the time and the
+signature, and uses the proof up. `consent_and_issue` asks it once,
+and both the skip and the remembering go by the key it returns. The
+property: over arbitrary sequences of requests at two daemons
+(origins, wants, and as `pairing` nothing, a bearer secret an older
+daemon stored, a proof made for the other daemon, for another origin,
+by another key, too old, already used, or good), a grant is issued
+without the consent surface deciding only for a good proof of a key
+that surface was told to remember for that very capability; and no
+reply carries anything that works as a pairing.
 
 ## Tests
 
