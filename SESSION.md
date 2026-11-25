@@ -3349,3 +3349,8 @@ Store busy (`store-busy`), found while fixing:
   pane's head gets the old place: 6px under the button.
 - The app menu's button at rest is 85% of the row tint and at hover
   100%: the hover is a small step now.
+- `embed-keys.test.ts` failed one case in two of five runs here (once
+  "Backspace at the start of the block below selects the card" in a
+  whole run, once "Delete on its selected card … the undo brings it
+  back" run with one other file), and passed three times alone. Nothing
+  of this pass touches the players.
