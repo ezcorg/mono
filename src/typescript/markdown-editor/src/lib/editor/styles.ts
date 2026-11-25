@@ -2626,6 +2626,11 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-accent-fg)',
     },
     '.ezco-mde-settings-tab-icon > svg': { display: 'block', width: '13px', height: '13px' },
+    // The label: a box, so it can keep the width its bold form takes
+    // (settings-page.ts `reserve`) and nothing moves when the choice does.
+    '.ezco-mde-settings-tab-label': {
+        display: 'inline-block',
+    },
     // The tiles' colours: each from colours the editor has, darkened
     // toward black as far as its white glyph needs to stand at 3:1 or
     // better in both themes (the dark theme's tokens are the lighter:
@@ -2754,8 +2759,9 @@ export const styleModule: StyleModule = new StyleModule({
         content: '""',
         position: 'absolute',
         top: '0',
+        // Inset at both ends, as System Settings rules its rows.
         left: '16px',
-        right: '0',
+        right: '16px',
         height: '1px',
         background: 'var(--ezco-mde-context-menu-border)',
     },
@@ -2783,17 +2789,33 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-danger)',
     },
     '.ezco-mde-settings-status[hidden]': { display: 'none' },
-    // What a person types, or sees typed, in a quiet line: the code's
-    // face, in the ink (grey 12px quotes and dots were not readable).
+    // What a person types, in a quiet line: the code's face, in the
+    // line's own quiet colour (in the ink it was the heaviest second line
+    // on the page). Read whole: never broken at its hyphens.
     '.ezco-mde-settings-code': {
         'font-family': 'var(--cm-font-family, ui-monospace, monospace)',
-        'font-size': '13px',
-        color: 'var(--ezco-mde-context-menu-color)',
-        // What is typed is read whole: never broken at its hyphens.
+        'font-size': '12px',
+        color: 'inherit',
         'white-space': 'nowrap',
     },
+    // What the note shows for it: the note's own face, a size up, so a
+    // dash and two hyphens differ at a glance (in the code's face they
+    // do not).
+    '.ezco-mde-settings-result': {
+        'font-family': 'var(--ezco-mde-font)',
+        'font-size': '15px',
+        'white-space': 'nowrap',
+    },
+    '.ezco-mde-settings-path-start': {
+        flex: '0 1 auto',
+        'min-width': 0,
+        overflow: 'hidden',
+        'text-overflow': 'ellipsis',
+    },
+    '.ezco-mde-settings-path-end': { flex: 'none' },
     '.ezco-mde-settings-path': {
-        display: 'block',
+        display: 'flex',
+        'white-space': 'nowrap',
         'margin-top': '2px',
         'font-family': 'var(--cm-font-family, ui-monospace, monospace)',
         'font-size': '12px',
@@ -3019,18 +3041,41 @@ export const styleModule: StyleModule = new StyleModule({
             // for a pill's focus ring inside its clip.)
             padding: '14px 14px 0',
         },
+        // The row of pills on the cards' two edges: as wide as the pane's
+        // column (640px at most, centred), and 2px more at each side for
+        // the scroller's own padding.
         '.ezco-mde-settings-sidebar': {
             position: 'static',
             'flex-direction': 'row',
             gap: '4px',
             'overflow-x': 'auto',
             'scrollbar-width': 'none',
+            'box-sizing': 'border-box',
+            'max-width': '644px',
+            margin: '0 auto',
             padding: '2px',
         },
         '.ezco-mde-settings-tab': {
             flex: 'none',
             'border-radius': '14px',
-            padding: '0 12px 0 10px',
+            padding: '0 12px 0 8px',
+        },
+        '.ezco-mde-settings-tab-icon': {
+            width: '16px',
+            height: '16px',
+            'border-radius': '4px',
+        },
+        '.ezco-mde-settings-tab-icon > svg': {
+            width: '11px',
+            height: '11px',
+        },
+        // The chosen pill names the section: no title under it saying the
+        // word again (a single editor's Done keeps its row).
+        '.ezco-mde-settings-title': {
+            display: 'none',
+        },
+        '.ezco-mde-settings-head:not(:has(button))': {
+            display: 'none',
         },
         '.ezco-mde-settings-pane': {
             padding: '14px 16px 32px',

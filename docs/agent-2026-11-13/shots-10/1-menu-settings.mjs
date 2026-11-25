@@ -43,8 +43,12 @@ async function tabTo(page) {
 const menuClip = (page) => boxAround(page, [MENU, BUTTON], { l: 80, t: 12, r: 12, b: 32 })
 
 await eachCondition(PLAN, async (page, condition, shoot) => {
-    // ---- At rest: the title bar's end, and the whole window.
-    await page.mouse.move(200, 400)
+    // ---- At rest: the title bar's end, and the whole window. The
+    // pointer parked off the note (over it, the block under it shows its
+    // bar) and the note without the caret (with it, its block's mark in
+    // the margin is lit): as the window is before anything is touched.
+    await page.mouse.move(condition.width - 4, 896)
+    await page.evaluate(() => window.editor?.commands.blur())
     await settle(page, 300)
     await shoot('1-button-{c}-rest', await endClip(page))
     await shoot('1-window-{c}-rest')
@@ -183,7 +187,13 @@ if (SUFFIX !== 'before' && phone.length) {
         await page.locator(MENU).waitFor({ timeout: 5000 })
         await settle(page, 300)
         await shoot('1-menu-{c}-open')
-        await page.keyboard.press('Escape')
+        // ---- The settings page at 480px: the pills, the cards, a row's
+        // control beside its label still.
+        await page.locator(`${MENU} [role="menuitem"]`).filter({ hasText: 'Settings…' }).click()
+        await page.locator(PAGE).waitFor({ timeout: 5000 })
+        await page.mouse.move(476, 896)
+        await settle(page, 400)
+        await shoot('1-settings-{c}-appearance')
     }, phone)
 }
 void CONDITIONS

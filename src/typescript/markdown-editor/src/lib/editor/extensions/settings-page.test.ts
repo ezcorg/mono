@@ -718,18 +718,45 @@ describe('The settings page’s layout', () => {
         expect(hint('typography.ellipsis').textContent).toBe('... → …')
         expect(hint('typography.doubleQuotes').textContent).toBe('"x" → “x”')
         expect(hint('typography.singleQuotes').textContent).toBe('it\'s → it’s')
-        const codes = [...hint('typography.ellipsis').querySelectorAll('code')]
-        expect(codes.map((code) => code.textContent)).toEqual(['...', '…'])
-        expect(getComputedStyle(codes[0]).fontFamily).toMatch(/mono/i)
-        expect(getComputedStyle(codes[0]).color).toBe(getComputedStyle(rowAt(page, 'typography.ellipsis').querySelector('.ezco-mde-settings-label')!).color)
+        // What is typed in the code's face, what the note shows for it in
+        // the note's own face a size up (a dash and two hyphens differ at
+        // a glance); the whole line in the quiet colour of every hint.
+        const typed = hint('typography.emDash').querySelector('code')!
+        const shown = hint('typography.emDash').querySelector<HTMLElement>('.ezco-mde-settings-result')!
+        expect([typed.textContent, shown.textContent]).toEqual(['--', '—'])
+        expect(getComputedStyle(typed).fontFamily).toMatch(/mono/i)
+        expect(getComputedStyle(shown).fontFamily).toContain('Source Serif')
+        expect(parseFloat(getComputedStyle(shown).fontSize)).toBeGreaterThan(parseFloat(getComputedStyle(typed).fontSize))
+        const quiet = getComputedStyle(hint('typography.emDash')).color
+        expect([getComputedStyle(typed).color, getComputedStyle(shown).color]).toEqual([quiet, quiet])
+        expect(quiet).not.toBe(getComputedStyle(rowAt(page, 'typography.emDash').querySelector('.ezco-mde-settings-label')!).color)
+        // A row's rule is inset at both ends.
+        const rule = getComputedStyle(rowAt(page, 'typography.ellipsis'), '::before')
+        expect([rule.left, rule.right]).toEqual(['16px', '16px'])
         await userEvent.click(tabsOf(page).find((tab) => tab.textContent === 'Comments')!)
         expect(rowAt(page, 'comments.beside').querySelector('.ezco-mde-settings-label')!.textContent).toBe('Open a comment beside its paragraph')
         expect(hint('comments.beside').textContent).toBe('Off: under the paragraph.')
         await userEvent.click(tabsOf(page).find((tab) => tab.textContent === 'Advanced')!)
-        const text = page.querySelector('.ezco-mde-settings-pane')!.textContent!
-        expect(text).toContain('This device: only here. Everywhere: on every device that opens this vault.')
-        expect(text).toContain('A few settings have no control here: a custom style sheet, which properties stay hidden, and the keys themselves. They are in the settings file.')
-        expect(text).not.toContain('brush')
+        // Advanced: the scopes' meanings in the pop-up's own choices, a
+        // hint of one line each, the file's path whole in its title.
+        // (In the list: the pop-up at rest shows the name alone, and is
+        // no wider for the meanings.)
+        const scopes = page.querySelector<HTMLSelectElement>('select[aria-label="Apply changes to"]')!
+        expect([...scopes.options].map((o) => o.textContent)).toEqual(['Everywhere', 'This device'])
+        const atRest = box(scopes).width
+        expect(atRest).toBeLessThanOrEqual(170)
+        scopes.focus()
+        expect([...scopes.options].map((o) => o.textContent)).toEqual(['Everywhere (every device that opens this vault)', 'This device (only here)'])
+        expect(box(scopes).width).toBeCloseTo(atRest, 0)
+        scopes.blur()
+        expect([...scopes.options].map((o) => o.textContent)).toEqual(['Everywhere', 'This device'])
+        const hints = [...page.querySelectorAll<HTMLElement>('.ezco-mde-settings-pane .ezco-mde-settings-hint')].filter((h) => h.getClientRects().length > 0)
+        expect(hints.map((h) => h.textContent)).toEqual(['For changes made on this page.', 'A few settings have no control on this page: they are in this file.'])
+        for (const each of hints) expect(box(each).height, each.textContent!).toBeLessThanOrEqual(17)
+        const path = page.querySelector<HTMLElement>('.ezco-mde-settings-path')!
+        expect(path.textContent).toMatch(/^\.settings\/.+\.yaml$/)
+        expect(path.title).toBe(path.textContent)
+        expect(box(path).height).toBeLessThanOrEqual(17)
     })
 
     it('puts the sections in one row of pills over the pane where the page is under 720px wide, and no control leaves its card', async () => {
@@ -747,6 +774,22 @@ describe('The settings page’s layout', () => {
         for (const control of page.querySelectorAll('.ezco-mde-settings-control > :last-child')) expect(box(control).right).toBeLessThanOrEqual(box(control.closest('.ezco-mde-settings-card')!).right - 15)
         expect(getComputedStyle(sidebar).flexDirection).toBe('row')
         expect(box(sidebar).bottom).toBeLessThanOrEqual(box(pane).top)
+        // The row of pills on the cards' two edges; the tiles at 16px; no
+        // title under the pills (the chosen pill is it).
+        const firstCard = box(page.querySelector('.ezco-mde-settings-card')!)
+        expect(box(tabsOf(page)[0]).left).toBeCloseTo(firstCard.left, 0)
+        expect(box(sidebar).right - 2).toBeCloseTo(firstCard.right, 0)
+        expect(box(tabsOf(page)[0].querySelector('.ezco-mde-settings-tab-icon')!).width).toBe(16)
+        expect(page.querySelector<HTMLElement>('.ezco-mde-settings-title')!.getClientRects().length).toBe(0)
+        // Choosing another section moves no pill: each keeps the room its
+        // bold label takes.
+        const lefts = () => tabsOf(page).map((tab) => Math.round(box(tab).left * 10) / 10 + sidebar.scrollLeft)
+        const asChosen = lefts()
+        await userEvent.click(tabsOf(page)[2])
+        await waitFor(() => sectionOf(page) === 'Typing', 2000)
+        expect(lefts()).toEqual(asChosen)
+        await userEvent.click(tabsOf(page)[0])
+        await waitFor(() => sectionOf(page) === 'Appearance', 2000)
         // Narrow and Wide stay beside the slider at every width.
         expect([...rowAt(page, 'editor.measure').querySelectorAll<HTMLElement>('.ezco-mde-slider-end')].map((end) => (end.getClientRects().length ? end.textContent : ''))).toEqual(['Narrow', 'Wide'])
         const tabs = tabsOf(page).map(box)

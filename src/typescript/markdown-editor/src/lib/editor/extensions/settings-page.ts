@@ -62,9 +62,10 @@ interface RowSpec {
     path: SettingPath
     /** In plain words. */
     label: string
-    /** One quiet line under it, where it helps. What stands between
-     *  backticks is what a person types or sees typed: drawn in the
-     *  monospace face, in the ink (`hinted`). */
+    /** One quiet line under it, where it helps (a line break in it: two).
+     *  What stands between backticks is what a person types: drawn in the
+     *  monospace face. What stands between « and » is what the note shows
+     *  for it: in the note's own face, a size up (`hinted`). */
     hint?: string
     control: Control
 }
@@ -138,10 +139,10 @@ export const SECTIONS: readonly SectionSpec[] = [
             {
                 caption: 'As you type',
                 rows: [
-                    toggle('typography.emDash', 'Em dashes', '`--` → `—`'),
-                    toggle('typography.ellipsis', 'Ellipses', '`...` → `…`'),
-                    toggle('typography.doubleQuotes', 'Curly double quotes', '`"x"` → `“x”`'),
-                    toggle('typography.singleQuotes', 'Curly single quotes', '`it\'s` → `it’s`'),
+                    toggle('typography.emDash', 'Em dashes', '`--` → «—»'),
+                    toggle('typography.ellipsis', 'Ellipses', '`...` → «…»'),
+                    toggle('typography.doubleQuotes', 'Curly double quotes', '`"x"` → «“x”»'),
+                    toggle('typography.singleQuotes', 'Curly single quotes', '`it\'s` → «it’s»'),
                 ],
             },
         ],
@@ -292,8 +293,8 @@ const KEY_GROUPS: { caption: string; keys: KeyPath[]; workspace?: boolean }[] = 
 ]
 
 const SCOPE_NAMES: Record<Scope, string> = { device: 'This device', global: 'Everywhere', instance: 'This app' }
-/** What each scope means, said under the pop-up that picks one. */
-const SCOPE_HINTS: Record<Scope, string> = { device: 'This device: only here.', global: 'Everywhere: on every device that opens this vault.', instance: 'This app: only in this app.' }
+/** What each scope means: its second words in the pop-up that picks one. */
+const SCOPE_MEANS: Record<Scope, string> = { device: 'only here', global: 'every device that opens this vault', instance: 'only in this app' }
 
 // ==============================================================================
 // The extension
@@ -459,12 +460,16 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
     return node
 }
 
-/** A quiet line, what stands between backticks drawn as typed text. */
+/** A quiet line: what stands between backticks drawn as typed text, what
+ *  stands between « and » as the note shows it. */
 function hinted(text: string, className = 'ezco-mde-settings-hint'): HTMLElement {
     const node = el('div', className)
-    text.split('`').forEach((part, index) => {
-        if (part) node.append(index % 2 ? el('code', 'ezco-mde-settings-code', part) : part)
-    })
+    for (const part of text.split(/(`[^`]*`|«[^»]*»)/)) {
+        if (!part) continue
+        if (part.startsWith('`')) node.append(el('code', 'ezco-mde-settings-code', part.slice(1, -1)))
+        else if (part.startsWith('«')) node.append(el('span', 'ezco-mde-settings-result', part.slice(1, -1)))
+        else node.append(part)
+    }
     return node
 }
 
@@ -565,7 +570,8 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         tab.setAttribute('aria-controls', pane.id)
         const icon = el('span', 'ezco-mde-settings-tab-icon')
         icon.innerHTML = section.icon
-        tab.append(icon, section.title)
+        // (A box of its own: `reserve` below keeps its bold width.)
+        tab.append(icon, el('span', 'ezco-mde-settings-tab-label', section.title))
         tab.addEventListener('click', () => show(section.id))
         sidebar.appendChild(tab)
         return tab
@@ -604,8 +610,23 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
     sidebar.addEventListener('scroll', more, { passive: true })
     // The page's width changes (a pane resized, a side panel shown): the
     // pills may fit now, or no longer.
+    // ---- Each label keeps the room its bold form takes, so choosing a
+    // section moves no other in the row of pills. Measured (the chosen
+    // label is 600): not by a hidden bold copy in the label, which a
+    // reader of the page's names would be given twice.
+    const reserve = () => {
+        for (const tab of tabs) {
+            const label = tab.lastElementChild as HTMLElement
+            label.style.minWidth = ''
+            label.style.fontWeight = '600'
+            const bold = label.getBoundingClientRect().width
+            label.style.fontWeight = ''
+            if (bold > 0) label.style.minWidth = `${Math.ceil(bold * 10) / 10}px`
+        }
+    }
     const resizes = typeof ResizeObserver === 'function'
         ? new ResizeObserver(() => {
+              reserve()
               more()
               level()
           })
@@ -812,7 +833,7 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         const row = el('div', 'ezco-mde-settings-row')
         const text = el('div', 'ezco-mde-settings-row-text')
         text.appendChild(el('div', 'ezco-mde-settings-label', label))
-        if (hint) text.appendChild(hinted(hint))
+        for (const each of hint?.split('\n') ?? []) text.appendChild(hinted(each))
         const end = el('div', 'ezco-mde-settings-control')
         end.append(...controls)
         row.append(text, end)
@@ -849,7 +870,7 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         const change = card([
             plainRow(
                 'Change a shortcut',
-                'In the settings file, a line for each key, such as `bold: Mod-Shift-b`. `Mod` is ⌘ on a Mac and Ctrl elsewhere.',
+                'In the settings file, a line for each key. Mod is ⌘ on a Mac and Ctrl elsewhere.\n`bold: Mod-Shift-b`',
                 button('Change in the settings file', () => openFile(settings.file(scope) ?? settings.file('global'))),
             ),
         ])
@@ -869,7 +890,23 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
             option.value = each
             select.appendChild(option)
         }
+        // What each scope means is said in the list, as each choice's
+        // second words; the pop-up at rest shows the name alone (a
+        // platform's pop-up is as wide as its longest choice: with the
+        // meanings in it at rest it was 350px of "This device"). So the
+        // choices are spelled out while the pop-up has the focus, its
+        // width held as it was.
+        const spell = (out: boolean) => {
+            select.style.width = out ? `${select.offsetWidth}px` : ''
+            for (const option of select.options) option.textContent = out ? `${SCOPE_NAMES[option.value as Scope]} (${SCOPE_MEANS[option.value as Scope]})` : SCOPE_NAMES[option.value as Scope]
+        }
+        select.addEventListener('focus', () => spell(true))
+        select.addEventListener('blur', () => spell(false))
+        // The file's path on a line of its own: its folders give way (an
+        // ellipsis in the middle) before its name does; whole in its title.
         const path = el('code', 'ezco-mde-settings-path')
+        const [folders, fileName] = [el('span', 'ezco-mde-settings-path-start'), el('span', 'ezco-mde-settings-path-end')]
+        path.append(folders, fileName)
         select.addEventListener('change', () => {
             scope = select.value as Scope
             sync()
@@ -880,7 +917,7 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         // in one sentence a person can act on, beside the way there.
         const file = plainRow(
             'Settings file',
-            'A few settings have no control here: a custom style sheet, which properties stay hidden, and the keys themselves. They are in the settings file.',
+            'A few settings have no control on this page: they are in this file.',
             button('Open settings file', () => openFile(settings.file(scope) ?? settings.file('global'))),
         )
         file.querySelector('.ezco-mde-settings-row-text')!.appendChild(path)
@@ -890,12 +927,16 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         repair.querySelector('.ezco-mde-settings-row-text')!.appendChild(repairWhy)
         syncs.push(() => {
             select.value = scopes.includes(scope) ? scope : 'global'
-            path.textContent = settings.file(scopes.includes(scope) ? scope : 'global') ?? ''
+            const whole = settings.file(scopes.includes(scope) ? scope : 'global') ?? ''
+            const cut = whole.lastIndexOf('/')
+            folders.textContent = cut > 0 ? whole.slice(0, cut) : ''
+            fileName.textContent = cut > 0 ? whole.slice(cut) : whole
+            path.title = whole
             const trouble = settings.trouble()
             repair.hidden = !trouble || !/does not parse|not read/.test(trouble.message)
             repairWhy.textContent = trouble?.message.replace(/; Repair it with the palette.*$/, '.') ?? ''
         })
-        out.push(card([plainRow('Apply changes to', (['device', 'global', 'instance'] as const).filter((each) => scopes.includes(each)).map((each) => SCOPE_HINTS[each]).join(' '), wrap), file, repair], 'Where settings are kept'))
+        out.push(card([plainRow('Apply changes to', 'For changes made on this page.', wrap), file, repair], 'Where settings are kept'))
         if (offered('storage.backend')) {
             const note = settings.hostNotes['storage.backend']
             out.push(
@@ -944,6 +985,7 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
         column.replaceChildren(head, ...body)
         sync()
         level()
+        reserve()
         // The shown section's pill in view (the narrow layout scrolls them).
         const shown = tabs.find((tab) => tab.dataset.section === section.id)
         if (shown) reveal(shown)
