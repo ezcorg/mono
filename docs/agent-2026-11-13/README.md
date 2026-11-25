@@ -92,12 +92,28 @@ where each finding went, the last gates and the final pass, then
 
 He ran the rebuilt eznote on his desktop (Ubuntu, Hyprland) and the
 demo. Questions 34 to 38 were not corrected: those readings stand. What
-he asked for is below, mostly in his own words, in four items. Builders
-are Claude Fable 5.2, one a worktree, each from a brief the lead wrote
-(`/work/wt/briefs/m11-{a,b,c,d}.md`; D's was corrected by the maintainer
-through the operator within minutes of the start, message m123, kept
-whole in `m11-d-m123.md`). Each visual item is seen first as a picture:
-**`/work/handoff/shots-11/index.html`**.
+he asked for is below, mostly in his own words, in four items (A to D),
+and a fifth (E) that came out of D's design review. Builders, readers,
+critics and the final pass are Claude Fable 5.2 agents, a builder a
+worktree, each from a brief the lead wrote
+(`/work/wt/briefs/m11-{a,b,c,d,e}.md`; D's was corrected by the
+maintainer through the operator within minutes of the start, message
+m123, kept whole in `m11-d-m123.md`); the host's Opus reviewer read C,
+D and E after each landed (reviews 23, 24 and 25 in `/work/handoff/`).
+Each visual item is seen first as a picture:
+**`/work/handoff/shots-11/index.html`**. The work ran 05:25Z to 06:20Z
+and 16:05Z to 22:55Z on 25 November: the account's usage limit stopped
+every agent twice (ten hours the first time, a quarter of an hour the
+second); nothing was lost either time (each agent's work was in its
+worktree and each was resumed with its context).
+
+**In the order he will look**: the rows A1 to A7 and their pictures;
+B's row, then "B: what was taken…" for the steps, the census and what
+two fresh readers said; C's row and **"Gaps and gotchas"** under "C:
+the design…" (he asked for that list); D's row and "D: his question…"
+(why nothing prompted; what one host for everything costs); E; then
+the shots and last gates, the final pass, "Unfinished" and questions
+39 to 47.
 
 **How to read the "how to try it" cells**: `vitest run <files>` there means, in `src/typescript/markdown-editor` and inside the dev shell, `CHROMIUM_BIN=/work/bin/pw-chromium ./node_modules/.bin/vitest run <files>` (a bare `vitest` is not on the shell's path, and the shell's own Chromium does not start on this VM); `the demo` means `pnpm dev` there and the address it prints; a capture script always takes `--out <dir>` and has no default.
 
@@ -116,6 +132,39 @@ whole in `m11-d-m123.md`). Each visual item is seen first as a picture:
 | E | **Two faults on the daemon's loopback listener, fixed** (found by the attacker of D's design in existing icanhaz code; reported to the operator, who asked for both to be fixed this mission: answer `m11-daemon-faults`). **(a) The listener trusted what any local account said**: on `127.0.0.1:7777` only a *remote* `Origin` was refused, so another account could send an approved page's origin and be that page, or register an application name under its own key and reach the tray's prompt. **Now, on Linux, the daemon asks the kernel who owns the far end of every loopback connection** (`/proc/net/tcp` and `tcp6` by the whole 4-tuple, read twice; for WebTransport a UDP row *connected to the daemon*, alone on its port). A peer the kernel gives to another account, or cannot place, is a **stranger** wherever it connects from: closed unanswered if it says an `Origin`; `hello` and `prove` only otherwise, so `register`, grant requests and the component store never run and nothing reaches the tray. One entry, `serve::admit`. The Unix socket from another uid is a stranger too. The `surface` consent page's own loopback listener asks the same question. **(b) A page's pairing was a bearer string** it sent to whatever answered on the port: a process squatting the port could take it and replay it for a grant with no prompt. **Now a pairing is a key the page proves**: a non-extractable Ed25519 key a daemon identity in the page's IndexedDB; each request carries a signature over the daemon's identity, the page's origin, the time and a nonce; the daemon takes a proof once, within 30 seconds, from that origin's connection. No secret crosses the wire or is stored; stored bearer pairings are dropped at start; one entry, `Pairings::proved`. | `7968f25f`, `df0521b8` (the note, a paragraph a fix, first); `9a90a6c6`, `c6f2e2cc` (the failing tests); `7be984db`, `89fe2c39` (a); `0aa55f91`, `b0e6ebf3` (b); the critique's round `1f556232` (the blocker), `de7d9ea3`, `044f675e`, `56a55ff8`, `3ddc38e9`, `2a79dfb6`, `bc221a09`, `2eed4e54` | `src/scripts/check-icanhaz.sh` **as root** (the tests of another account make a socket under uid 65534 and need root; the gate says how many ran, `ROOT_TESTS: 7 ran as another account, 0 skipped for want of root`, and **fails if any was skipped** unless `ICANHAZ_ALLOW_ROOT_SKIP=1` is set); `src/scripts/check-witmproxy.sh`; in `src/apps/icanhaz/web`: `vitest run src/wrpc.browser.test.ts` (Chromium against a real daemon: an approval comes back `paired`, the same proof is refused the second time). The design of record: [loopback.md](loopback.md) | landed after a fresh Fable critique of the two together ("land after the blockers": one blocker, fixed), **then a second round for the host's security review 25** (nine of ten findings fixed, `cc5e610a`..`3e250380`: a loopback origin's proof counts only while this user holds its port; WebTransport refuses before it answers; the gate fails on a skipped root test; caps; the consent page held to its own `Host` and `Origin`; the page authenticating the daemon is designed, not built); `check-icanhaz.sh` lib 52 + 27 + 178 + 30 + 249 and daemon suites 21 + 17 + 5 + 3 + 3, `check-witmproxy.sh` 574 (581 with `remote`) and 12, both as root on the builder's tip; 17 mutations in Rust and 1 in the web client, all caught; by hand, a real uid-65534 process sending a page's origin is closed after the upgrade |
 
 <!-- m11-after-table -->
+
+### A: the fresh reader, and its fix round
+
+One fresh reader, shown only the shots (about 150 of 291 read; its
+answer is `/work/wt/briefs/m11-reader-A.md`, the lead's decision on
+each finding `m11-a-fix1.md`): every item is visibly done, A6
+"mostly"; "better than the befores … a person with taste would be
+mildly pleased, not delighted … Nothing is ugly; a few things look
+unfinished." It measured A1 (the icon's centre identical in every
+after: 214,52 in the demo; `client` 32,22, `plain` 27,17, `bare` 28,19
+in the real window) and A7 (the first row 4px under the bar, was 32;
+one ground for sidebar, page, editor and side panel). Asked which of
+the two bars to ship: **the pill, not the empty bar** ("the empty bar
+… reads as something missing").
+
+| # | finding | went |
+|---|---|---|
+| 1 (must) | the new-tab "+" stood 2.25px over the row's centre line in the demo, 1px in `bare` | fixed, `c10cd12f`. **Why A6's test had passed**: the button's box was on the line; its mark was the face's "+" character, whose ink sits above the middle of its line by an amount that depends on the face. The mark is a drawing in a 16px box now, in every strip, and the centre-line tests measure the mark's own box, after a tab switch and back |
+| 2 (must) | the outline's current row "Orchard plan" is bold right under the tab he complained about: "he will read it as A5 not done" | **the outline's H1 entries lose their 600**, `432625b6`: the lead's decision, agreed by the operator (answer `m11-outline-h1`); it goes beyond his word, one rule puts it back, question 45 |
+| 3 | the pill's hover invisible; a press showed the name unselected, so typing appended to it; two faces | fixed, `fe722f62`: a hover step; a press selects the whole name; one face. Under 720px of bar the pill says "Search" alone (the builder's) |
+| 4 | with the bold gone the settings' chosen section was a 6% grey, a hover's strength | `00183847`: the side panels' selected row (the accent tint with the bar; as a pill the tint alone) |
+| 5 | the block menu had two icon sets (the new folds drawn, the rest typed glyphs) | `15fd7c27`: every row drawn. **This goes past mission 10's "the block menu untouched"** (m114, said of that mission's item 6); taken because A3 and A4 put the drawn icons there |
+| 6 | the side panel's two rules differed (one inset, one full-bleed, unequal gaps, one over nothing) | `3ac69d0f`: one hairline, inset as the rows, 8px over and under, drawn only where something follows |
+| 7, 8, 9 | the check in two places; no "Text" checked for a paragraph; the palette's kinds one generic icon | `f61e2250`, `9bc114e4`, `7e136f19`: one check column in every menu, a fold opens on its current row; "Text" checked; the kinds' own icons |
+| 12 | every real-window shot showed the first heading half under the title row | **it was the app, and only in WebKit**, `858827c3`: ProseMirror stands in for scroll anchoring where CSS `overflow-anchor` does not exist and had no exception for a scroller at its top, so the note's load moved it down 103px (and the `id:` line 33px more). A scroller at its top now stays there across a change that asks for no scroll. He will have seen this on every start |
+| 10 | at 700px a flipped submenu stands past the window's edge | not changed: the submenu is kept inside the viewport, which in eznote is the window; in the demo the "window" is a drawing 20px inside the page |
+| 11 | the single editor's button and the workspace's are at different places | not changed: two hosts, each steady |
+
+After the round: the surface's 22 files 394 passed; eznote 3 + 37;
+`check-release.sh --only eznote --no-bundle` passed at the tip; every A
+after retaken (demo 122, real window 30). One scenario
+(`tabs-2-title-bar-with-the-tabs`) failed for item D's new line in the
+menu and went to D's round.
 
 ### B: what was taken from other apps, the steps, the census, the readers
 
@@ -245,38 +294,243 @@ player or PDF, tooltips; no test for the drawer's inset or a code
 file's ground; the host screen's text colours read tokens nothing
 defines (system colours).
 
-### A: the fresh reader, and its fix round
+### C: the design, the decisions, and the gaps and gotchas
 
-One fresh reader, shown only the shots (about 150 of 291 read; its
-answer is `/work/wt/briefs/m11-reader-A.md`, the lead's decision on
-each finding `m11-a-fix1.md`): every item is visibly done, A6
-"mostly"; "better than the befores … a person with taste would be
-mildly pleased, not delighted … Nothing is ugly; a few things look
-unfinished." It measured A1 (the icon's centre identical in every
-after: 214,52 in the demo; `client` 32,22, `plain` 27,17, `bare` 28,19
-in the real window) and A7 (the first row 4px under the bar, was 32;
-one ground for sidebar, page, editor and side panel). Asked which of
-the two bars to ship: **the pill, not the empty bar** ("the empty bar
-… reads as something missing").
+**In the document, or a file beside it?** Both were weighed in the
+note (`src/typescript/markdown-editor/docs/terminal-history.md`,
+section 1) against size, secrets, control sequences, diff noise, two
+editors and hosts without a shell. **A sidecar the fence names was
+taken**: in the note's body every save would rewrite the terminal's
+output, every share, live session, version, export and git commit of
+the note would carry whatever was printed (a `cat .env`), escape bytes
+would sit in Markdown, and the version log would three-way-merge two
+devices' screens. The sidecar is a **hidden path at the vault's root**
+(`.terminal/<8 characters>.log`), and hidden paths are already outside
+everything that leaves a replica through the editor (the version log, a
+share, replication, live mode's fence files, the file tree, search): so
+"never sent with a share" is the existing rule, not a new exclusion.
+**A serialised screen, not the raw stream**: the raw stream grows
+without bound, replays every frame of every progress bar and every mode
+switch into a terminal with no program behind it, and can only be cut
+mid-sequence; the serialised buffer is what the reader saw last,
+bounded by the scrollback.
 
-| # | finding | went |
-|---|---|---|
-| 1 (must) | the new-tab "+" stood 2.25px over the row's centre line in the demo, 1px in `bare` | fixed, `c10cd12f`. **Why A6's test had passed**: the button's box was on the line; its mark was the face's "+" character, whose ink sits above the middle of its line by an amount that depends on the face. The mark is a drawing in a 16px box now, in every strip, and the centre-line tests measure the mark's own box, after a tab switch and back |
-| 2 (must) | the outline's current row "Orchard plan" is bold right under the tab he complained about: "he will read it as A5 not done" | **the outline's H1 entries lose their 600**, `432625b6`: the lead's decision, agreed by the operator (answer `m11-outline-h1`); it goes beyond his word, one rule puts it back, question 45 |
-| 3 | the pill's hover invisible; a press showed the name unselected, so typing appended to it; two faces | fixed, `fe722f62`: a hover step; a press selects the whole name; one face. Under 720px of bar the pill says "Search" alone (the builder's) |
-| 4 | with the bold gone the settings' chosen section was a 6% grey, a hover's strength | `00183847`: the side panels' selected row (the accent tint with the bar; as a pill the tint alone) |
-| 5 | the block menu had two icon sets (the new folds drawn, the rest typed glyphs) | `15fd7c27`: every row drawn. **This goes past mission 10's "the block menu untouched"** (m114, said of that mission's item 6); taken because A3 and A4 put the drawn icons there |
-| 6 | the side panel's two rules differed (one inset, one full-bleed, unequal gaps, one over nothing) | `3ac69d0f`: one hairline, inset as the rows, 8px over and under, drawn only where something follows |
-| 7, 8, 9 | the check in two places; no "Text" checked for a paragraph; the palette's kinds one generic icon | `f61e2250`, `9bc114e4`, `7e136f19`: one check column in every menu, a fold opens on its current row; "Text" checked; the kinds' own icons |
-| 12 | every real-window shot showed the first heading half under the title row | **it was the app, and only in WebKit**, `858827c3`: ProseMirror stands in for scroll anchoring where CSS `overflow-anchor` does not exist and had no exception for a scroller at its top, so the note's load moved it down 103px (and the `id:` line 33px more). A scroller at its top now stays there across a change that asks for no scroll. He will have seen this on every start |
-| 10 | at 700px a flipped submenu stands past the window's edge | not changed: the submenu is kept inside the viewport, which in eznote is the window; in the demo the "window" is a drawing 20px inside the page |
-| 11 | the single editor's button and the workspace's are at different places | not changed: two hosts, each steady |
+**Decisions** (the builder's, from the lead's leans; each would be
+taken back on a word, and the first two are questions 41 and 42):
 
-After the round: the surface's 22 files 394 passed; eznote 3 + 37;
-`check-release.sh --only eznote --no-bundle` passed at the tip; every A
-after retaken (demo 122, real window 30). One scenario
-(`tabs-2-title-bar-with-the-tabs`) failed for item D's new line in the
-menu and went to D's round.
+1. **A restored block starts no shell until a key is typed** (and that
+   key goes to the new shell). A note reopened with ten terminals shows
+   ten records and runs nothing nobody asked for. A block with no
+   record starts at once, as before.
+2. **`terminal.history` is on by default.** He asked for it; the
+   record stays inside the replica by construction; it is the exposure
+   a terminal's own session restore and the shell's history file
+   already are. The settings page says plainly what is written where.
+   Off: nothing is written or shown, and existing records stay until
+   cleared.
+3. **The link is untrusted**: only a second word shaped
+   `.terminal/<1-64 of A-Za-z0-9_->.log` is followed; anything else is
+   kept as written and ignored, so a note cannot aim the terminal's
+   writes or deletes at another file. The editor writes the link into
+   the fence at a session's first output (one automatic edit a
+   terminal, outside the undo history).
+4. **Caps**: 1000 scrollback rows and 256 KB; the oldest end is cut,
+   marked in the header and by a first dim row.
+5. **Writes**: one second after output stops, at most five seconds
+   apart while it comes, on exit, when the block or the editor goes,
+   when the page is hidden. Whole records, never appended.
+6. **Two views of one note**: each has its own shell; the first with a
+   shell owns and writes the record. **A second view never takes
+   over** (the fix round; it used to, and wrote its stale copy over
+   the newer history): when the writer closes, the other stops
+   recording and says once "Another view kept this terminal's history;
+   this session is not recorded". Every write first compares the
+   record on disk with the last one this view read or wrote, so two
+   windows on one vault no longer overwrite each other in turn either:
+   the later one stays unrecorded and says so. Within one page, when
+   the writer has closed (so its record is settled), the view that
+   outlives it **records on**: its record becomes the newer record, a
+   rule, then its own session from its start (the second round).
+7. **A renamed or moved note**: nothing changes (the link is a vault
+   path). **A copy** shows the original's record and takes one of its
+   own at its first output (told by the header's `note`).
+8. **Clear history** deletes the record and empties the scrollback,
+   from whichever view it is asked in, in every view of that record
+   (their own sessions' rows included), and says what it did; the
+   running session and its screen stay. **"Delete all terminal
+   history"** is on the settings page's row, with the count of records
+   in the vault (orphans included), and is offered when the setting is
+   turned off. A block removed from the
+   note loses its record 30 seconds later or when the note closes
+   (an undo within that brings both back); a note deleted in the
+   editor takes its records with it.
+9. **A full-screen program** (vim, less): the normal buffer is stored,
+   the alternate screen is not; if one was open at the last save the
+   rule says so.
+10. **The shell's own history file** is the shell's: arrow-up in the
+    new shell comes from it, not from this record; this record holds
+    output, which that file never does. Nothing is passed to the shell
+    (no `HISTFILE`, no replayed commands).
+11. **Hosts**: two optional members, `TerminalHandle.cwd()` and
+    `open({ hostCwd })`. eznote answers from `/proc/<pid>/cwd`
+    (Linux), and starts a restored shell in the recorded directory
+    only if it is absolute, a directory, and inside the vault's folder
+    or the user's home (else the note's folder); the rule names the
+    directory when it is not the note's (`· in ~/src/api`). A host with neither (icanhaz-web's `icanhazTerminal`)
+    gets the screen and scrollback for free, since those are the
+    editor's: held by a test with a scripted host of that shape (the
+    operator's addition, answer `m11-start`).
+12. **An old editor** reads the fence as a plain terminal and drops
+    the link word when it saves the note: no harm to the note, an
+    orphan record.
+
+What the builder took from other apps: Terminal.app (restored text, a
+dated line, a new shell under it; processes are not revived), VS Code
+(the serialise addon, a capped scrollback, the working directory
+revived), iTerm2 (restoring is the default, with a switch).
+
+**Gaps and gotchas** (his words asked for these; section 8 of the note
+has the same list and is kept true to the code):
+
+*Not restored.* The process, its environment, its jobs, anything typed
+but not run. A full-screen program's screen. Terminal modes a program
+left on (on purpose). **The working directory on macOS and Windows**
+(the macOS branch is a stub that was never compiled; shells there start
+in the note's folder) and through icanhaz. Output older than 1000 rows
+or 256 KB.
+
+*Ways the record can be wrong or stale.*
+
+- **A crash or a kill loses up to five seconds of output**, and the
+  save on quit is best effort: a page being torn down does not wait for
+  an asynchronous write. eznote hides its window on close and stays
+  resident, so there is no "quit" the page hears; it writes when
+  hidden.
+- **A partial write** is shown as far as it goes and the rule says
+  `(incomplete)`; a header that does not parse, another format
+  version, an impossible size or a file over 1 MB restores nothing and
+  the next write replaces the file.
+- **Two windows on one vault**: the first to write keeps the record;
+  the other's session is not recorded, and says so. (A TODO: reload
+  the newer record above the running session.)
+- **A terminal already running when the setting is turned on** records
+  on from the record it never read (that record, a rule, its own
+  session); its screen is not redrawn, so the earlier history shows
+  when the note is reopened (the status line says so).
+- **A shell that was in `/srv`, `/tmp` or another volume** restarts in
+  the note's folder (eznote takes a recorded directory only inside the
+  vault or the home). The directory is the login shell's: a nested
+  shell, `ssh` or `tmux` is not seen.
+- **Two notes that name one record** (a copy made outside the editor,
+  whichever was renamed since): neither writes the shared record; each
+  takes its own at its first write (the shared past, then its own
+  session), and the shared one goes once neither names it. Telling a
+  rename from a copy walks the vault's Markdown files (5,000 at most)
+  when the note a record names is gone.
+- **Opening a note with a bare ```` ```terminal ```` fence and letting
+  it print edits and saves the note** (the link word): a git diff from
+  reading a note.
+- **A resize** reflows soft-wrapped lines only; a table a program laid
+  out for the old width stays as drawn.
+- **The working directory** is the last one seen at a save: a `cd`
+  right before `exit` can be missed.
+- **A program that repaints the normal screen** (`top`, Ctrl+L) has
+  the fade taken off the rows it reaches; scroll regions and reverse
+  index are not caught, so such a program's output could be drawn
+  faded.
+- **The setting off, then on**: the old record is shown again, as
+  stale as it was.
+- The record gains one `── restored from … ──` line a session; they
+  are not collapsed. A narrow terminal wraps the rule.
+
+*What can leak where.* Everything a terminal prints is in the record
+(`cat .env`, a token in a URL, a password typed in a command; a
+password typed at a prompt that does not echo is not), and the header
+holds the working directory, which names the user. **Not carried** by
+the editor: a share of the note, a live session, the version log,
+replication. **Kept out of git** by a `.terminal/.gitignore` holding
+`*`, which the editor writes when it makes the folder. **Carried**: an
+export of the vault, any outside sync or backup of the folder
+(Syncthing, Dropbox, a desktop backup). In eznote the folder is `0700`
+and each record `0600`, written beside itself and moved into place,
+never through a symbolic link. A record read back reaches the terminal
+only as a screen: it is first drawn into a throwaway terminal and
+serialised again, so modes, titles and links a crafted record carries
+are dropped, and only the reader's own key, paste or press starts a
+shell.
+
+*Orphan records* (never deleted; there is no sweep, a TODO): a note or
+folder deleted outside the editor; a folder deleted in it; a block
+deleted right before the app is killed; a note saved by an old editor;
+a note closed between a terminal's first output and the note's next
+save (with "Save as you type" off, until you save). A terminal **cut
+and pasted** loses its history (dragged, or undone, it keeps it).
+
+*Not tested.* macOS and Windows PTYs; the record under an outside sync
+tool; Firefox (the suite ran in Chromium, the app in WebKitGTK); the
+30-second timer itself (the tests close the note, which runs the same
+deletion at once); a live session with two peers each holding a shell;
+icanhaz's daemon behind it (a scripted host of its shape is; D's row
+says what was run through the real one); the scenario suite (no
+scenario uses a terminal). eznote's shots are light only (writing the
+dark theme into the vault's settings before the first start did not
+take), and its "before" shots used `/work/mono/target/release/eznote`,
+a binary builder A built from the base at 05:34Z.
+
+**The reviews of C, and where each finding went.** A fresh Fable
+critic read the code against the note (one must, four should, six
+mutations no test caught: `/work/wt/briefs/m11-c-critique-findings.md`),
+and the host's Opus reviewer read it at `044f6167` (review 23, operator
+message m131, twelve findings; its verdict: "Don't ship it on by
+default yet"; `/work/handoff/review-23.md`). Both went into one fix
+round by C's builder, the host's findings 2 and 3 first as the operator
+asked, one commit a finding, each with a test (C1 to C8 are the
+critic's, H1 to H12 the host's):
+
+| finding | what | commit | test failed first? |
+|---|---|---|---|
+| C1, H11 | a record whose cursor was not on its last row (a session saved after a cursor-up, or a crafted `ESC[H`) was restored with the rule in the wrong row, the rows under it unfaded, and they were erased on the first key | `82ae298b` | yes, both probes |
+| C2, H2c | a save in flight wrote the cleared output back after "Clear history" | `beca610a` | yes (a held `cwd()`) |
+| C3, H2a, H2b | Clear in a view that was not the writer said "cleared" and deleted nothing; a second view wrote the cleared output back | `94589fa3` | yes, both |
+| H2d | no way to remove every record; off left them unseen | `d068d637` ("Delete all terminal history", the count, offered when turned off) | yes |
+| C4 | a rename was taken for a copy once the old name existed again, and the old record was never deleted | `d5c7b871` | the probe yes |
+| C5, H3 | the settings page said "It is never shared" | `ccb7f3a9`, `42fe70a3` | yes |
+| H3 | eznote wrote the record `0644`, visible to git | `42fe70a3` (`.terminal/.gitignore` holding `*`), `cd643fae` (`0700`, `0600`, no write through a link) | the editor's yes; the adapter's yes; the Rust mode test written with it |
+| H1, H8 | a view that took over a record wrote its stale copy over newer history; a queued write re-claimed the record for a view that was gone | `3008cd90` (compare and swap on the header's `saved`) | written with the fix; fails under its two mutations |
+| H5 | a crafted record left focus reporting, mouse and charset modes on: a press started the shell and typed into it | `71e5906c` (a record reaches the terminal only as a screen) | yes |
+| H4, C's nit 6 | a link written by another editor or a peer rebuilt the view and killed the running shell | `5d65eec1` (the link is adopted) | the rename's yes; adoption held by a mutation |
+| H7 | the setting turned on after a copy was opened overwrote the original's record; Save as | `ecdb64e2` | yes, both |
+| H6, C7 | the write truncated in place and followed links; a failed write was not tried again | `64c39e27` (beside itself, then moved; a linked folder refused; said once, backs off) | yes |
+| H9, C7 | the whole file was read before the 1 MB cap | `ac31905d` | yes |
+| H10, C6 | `hostCwd` from the file was used unchecked and unseen; any window could ask a session's directory; the pid stayed readable after the shell was reaped | `8d9f9482`, `07c27eb3`, `fa407275` | the rule's yes; the Rust tests written with the change; the pid has none |
+| C8, H12 | six claims no test could fail (the 30 s grace and its cancelling, `(incomplete)`, the fade retired on a repaint, the 5 s ceiling, the settings waited for, a copy's deletion paths); eznote's plumbing untested | `e9573127`, `c8fd43e1` | each of the critic's mutations now fails a test |
+
+Found by the round itself and fixed: a fence equal to the old one kept
+its view with no `update`, so a shell from one note kept running in
+another note's identical fence (`5d65eec1`); after Ctrl+L the terminal
+forgot which scrollback rows were the record's (`e9573127`); a terminal
+taken down the moment it was drawn threw from xterm's own timer
+(`95a189a7`). **A short second round closed what the first left** (the operator's
+m134: every fix round to be done): H7's third case (`5b1d2499`: two
+notes that name one record each take their own); the owner table keyed
+by vault as well as path (`f3196b46`); a view recording on from the
+newer record it could not show, and a terminal running when the
+setting is turned on (`6b560a2f`); and, run once in the real app
+(`docs/agent-2026-11-13/shots-11/C-eznote-edges.sh`): two windows on
+one vault (the record keeps window one's later output, window two says
+it is not recorded: `C-eznote-two-windows-after.png`), `.terminal` as a
+link out of the vault (nothing written through it, the window says so),
+a record that is a link to a note (the note untouched). That run found
+two more: the file written beside the record was left behind after
+each refused move (`85082db8`), and **`eznote --new-window` handed to a
+running eznote opened no window** (the single-instance callback read
+GTK's decoration layout on the bus thread and panicked: `64b0ecc7`
+asks on the main thread). **Still not closed**: a second *window* (or
+device) never joins the other's record (that writer may still be
+writing; joining at each write would copy each session into the
+other's); no test runs two live peers. **The default is still on** after
+these fixes (the host's verdict was "not yet"; its findings 2 and 3
+are fixed): question 42 puts it to him.
 
 ### D: his question, the design, its attack, and what is not built
 
@@ -544,244 +798,6 @@ client is never remembered; WebTransport sessions no longer migrate.
 Not done: a browser driven over WebTransport in a test; `sock_diag` in
 place of reading every row; a test that an accept does not wait on
 another connection's lookup.
-
-### C: the design, the decisions, and the gaps and gotchas
-
-**In the document, or a file beside it?** Both were weighed in the
-note (`src/typescript/markdown-editor/docs/terminal-history.md`,
-section 1) against size, secrets, control sequences, diff noise, two
-editors and hosts without a shell. **A sidecar the fence names was
-taken**: in the note's body every save would rewrite the terminal's
-output, every share, live session, version, export and git commit of
-the note would carry whatever was printed (a `cat .env`), escape bytes
-would sit in Markdown, and the version log would three-way-merge two
-devices' screens. The sidecar is a **hidden path at the vault's root**
-(`.terminal/<8 characters>.log`), and hidden paths are already outside
-everything that leaves a replica through the editor (the version log, a
-share, replication, live mode's fence files, the file tree, search): so
-"never sent with a share" is the existing rule, not a new exclusion.
-**A serialised screen, not the raw stream**: the raw stream grows
-without bound, replays every frame of every progress bar and every mode
-switch into a terminal with no program behind it, and can only be cut
-mid-sequence; the serialised buffer is what the reader saw last,
-bounded by the scrollback.
-
-**Decisions** (the builder's, from the lead's leans; each would be
-taken back on a word, and the first two are questions 41 and 42):
-
-1. **A restored block starts no shell until a key is typed** (and that
-   key goes to the new shell). A note reopened with ten terminals shows
-   ten records and runs nothing nobody asked for. A block with no
-   record starts at once, as before.
-2. **`terminal.history` is on by default.** He asked for it; the
-   record stays inside the replica by construction; it is the exposure
-   a terminal's own session restore and the shell's history file
-   already are. The settings page says plainly what is written where.
-   Off: nothing is written or shown, and existing records stay until
-   cleared.
-3. **The link is untrusted**: only a second word shaped
-   `.terminal/<1-64 of A-Za-z0-9_->.log` is followed; anything else is
-   kept as written and ignored, so a note cannot aim the terminal's
-   writes or deletes at another file. The editor writes the link into
-   the fence at a session's first output (one automatic edit a
-   terminal, outside the undo history).
-4. **Caps**: 1000 scrollback rows and 256 KB; the oldest end is cut,
-   marked in the header and by a first dim row.
-5. **Writes**: one second after output stops, at most five seconds
-   apart while it comes, on exit, when the block or the editor goes,
-   when the page is hidden. Whole records, never appended.
-6. **Two views of one note**: each has its own shell; the first with a
-   shell owns and writes the record. **A second view never takes
-   over** (the fix round; it used to, and wrote its stale copy over
-   the newer history): when the writer closes, the other stops
-   recording and says once "Another view kept this terminal's history;
-   this session is not recorded". Every write first compares the
-   record on disk with the last one this view read or wrote, so two
-   windows on one vault no longer overwrite each other in turn either:
-   the later one stays unrecorded and says so. Within one page, when
-   the writer has closed (so its record is settled), the view that
-   outlives it **records on**: its record becomes the newer record, a
-   rule, then its own session from its start (the second round).
-7. **A renamed or moved note**: nothing changes (the link is a vault
-   path). **A copy** shows the original's record and takes one of its
-   own at its first output (told by the header's `note`).
-8. **Clear history** deletes the record and empties the scrollback,
-   from whichever view it is asked in, in every view of that record
-   (their own sessions' rows included), and says what it did; the
-   running session and its screen stay. **"Delete all terminal
-   history"** is on the settings page's row, with the count of records
-   in the vault (orphans included), and is offered when the setting is
-   turned off. A block removed from the
-   note loses its record 30 seconds later or when the note closes
-   (an undo within that brings both back); a note deleted in the
-   editor takes its records with it.
-9. **A full-screen program** (vim, less): the normal buffer is stored,
-   the alternate screen is not; if one was open at the last save the
-   rule says so.
-10. **The shell's own history file** is the shell's: arrow-up in the
-    new shell comes from it, not from this record; this record holds
-    output, which that file never does. Nothing is passed to the shell
-    (no `HISTFILE`, no replayed commands).
-11. **Hosts**: two optional members, `TerminalHandle.cwd()` and
-    `open({ hostCwd })`. eznote answers from `/proc/<pid>/cwd`
-    (Linux), and starts a restored shell in the recorded directory
-    only if it is absolute, a directory, and inside the vault's folder
-    or the user's home (else the note's folder); the rule names the
-    directory when it is not the note's (`· in ~/src/api`). A host with neither (icanhaz-web's `icanhazTerminal`)
-    gets the screen and scrollback for free, since those are the
-    editor's: held by a test with a scripted host of that shape (the
-    operator's addition, answer `m11-start`).
-12. **An old editor** reads the fence as a plain terminal and drops
-    the link word when it saves the note: no harm to the note, an
-    orphan record.
-
-What the builder took from other apps: Terminal.app (restored text, a
-dated line, a new shell under it; processes are not revived), VS Code
-(the serialise addon, a capped scrollback, the working directory
-revived), iTerm2 (restoring is the default, with a switch).
-
-**Gaps and gotchas** (his words asked for these; section 8 of the note
-has the same list and is kept true to the code):
-
-*Not restored.* The process, its environment, its jobs, anything typed
-but not run. A full-screen program's screen. Terminal modes a program
-left on (on purpose). **The working directory on macOS and Windows**
-(the macOS branch is a stub that was never compiled; shells there start
-in the note's folder) and through icanhaz. Output older than 1000 rows
-or 256 KB.
-
-*Ways the record can be wrong or stale.*
-
-- **A crash or a kill loses up to five seconds of output**, and the
-  save on quit is best effort: a page being torn down does not wait for
-  an asynchronous write. eznote hides its window on close and stays
-  resident, so there is no "quit" the page hears; it writes when
-  hidden.
-- **A partial write** is shown as far as it goes and the rule says
-  `(incomplete)`; a header that does not parse, another format
-  version, an impossible size or a file over 1 MB restores nothing and
-  the next write replaces the file.
-- **Two windows on one vault**: the first to write keeps the record;
-  the other's session is not recorded, and says so. (A TODO: reload
-  the newer record above the running session.)
-- **A terminal already running when the setting is turned on** records
-  on from the record it never read (that record, a rule, its own
-  session); its screen is not redrawn, so the earlier history shows
-  when the note is reopened (the status line says so).
-- **A shell that was in `/srv`, `/tmp` or another volume** restarts in
-  the note's folder (eznote takes a recorded directory only inside the
-  vault or the home). The directory is the login shell's: a nested
-  shell, `ssh` or `tmux` is not seen.
-- **Two notes that name one record** (a copy made outside the editor,
-  whichever was renamed since): neither writes the shared record; each
-  takes its own at its first write (the shared past, then its own
-  session), and the shared one goes once neither names it. Telling a
-  rename from a copy walks the vault's Markdown files (5,000 at most)
-  when the note a record names is gone.
-- **Opening a note with a bare ```` ```terminal ```` fence and letting
-  it print edits and saves the note** (the link word): a git diff from
-  reading a note.
-- **A resize** reflows soft-wrapped lines only; a table a program laid
-  out for the old width stays as drawn.
-- **The working directory** is the last one seen at a save: a `cd`
-  right before `exit` can be missed.
-- **A program that repaints the normal screen** (`top`, Ctrl+L) has
-  the fade taken off the rows it reaches; scroll regions and reverse
-  index are not caught, so such a program's output could be drawn
-  faded.
-- **The setting off, then on**: the old record is shown again, as
-  stale as it was.
-- The record gains one `── restored from … ──` line a session; they
-  are not collapsed. A narrow terminal wraps the rule.
-
-*What can leak where.* Everything a terminal prints is in the record
-(`cat .env`, a token in a URL, a password typed in a command; a
-password typed at a prompt that does not echo is not), and the header
-holds the working directory, which names the user. **Not carried** by
-the editor: a share of the note, a live session, the version log,
-replication. **Kept out of git** by a `.terminal/.gitignore` holding
-`*`, which the editor writes when it makes the folder. **Carried**: an
-export of the vault, any outside sync or backup of the folder
-(Syncthing, Dropbox, a desktop backup). In eznote the folder is `0700`
-and each record `0600`, written beside itself and moved into place,
-never through a symbolic link. A record read back reaches the terminal
-only as a screen: it is first drawn into a throwaway terminal and
-serialised again, so modes, titles and links a crafted record carries
-are dropped, and only the reader's own key, paste or press starts a
-shell.
-
-*Orphan records* (never deleted; there is no sweep, a TODO): a note or
-folder deleted outside the editor; a folder deleted in it; a block
-deleted right before the app is killed; a note saved by an old editor;
-a note closed between a terminal's first output and the note's next
-save (with "Save as you type" off, until you save). A terminal **cut
-and pasted** loses its history (dragged, or undone, it keeps it).
-
-*Not tested.* macOS and Windows PTYs; the record under an outside sync
-tool; Firefox (the suite ran in Chromium, the app in WebKitGTK); the
-30-second timer itself (the tests close the note, which runs the same
-deletion at once); a live session with two peers each holding a shell;
-icanhaz's daemon behind it (a scripted host of its shape is; D's row
-says what was run through the real one); the scenario suite (no
-scenario uses a terminal). eznote's shots are light only (writing the
-dark theme into the vault's settings before the first start did not
-take), and its "before" shots used `/work/mono/target/release/eznote`,
-a binary builder A built from the base at 05:34Z.
-
-**The reviews of C, and where each finding went.** A fresh Fable
-critic read the code against the note (one must, four should, six
-mutations no test caught: `/work/wt/briefs/m11-c-critique-findings.md`),
-and the host's Opus reviewer read it at `044f6167` (review 23, operator
-message m131, twelve findings; its verdict: "Don't ship it on by
-default yet"; `/work/handoff/review-23.md`). Both went into one fix
-round by C's builder, the host's findings 2 and 3 first as the operator
-asked, one commit a finding, each with a test (C1 to C8 are the
-critic's, H1 to H12 the host's):
-
-| finding | what | commit | test failed first? |
-|---|---|---|---|
-| C1, H11 | a record whose cursor was not on its last row (a session saved after a cursor-up, or a crafted `ESC[H`) was restored with the rule in the wrong row, the rows under it unfaded, and they were erased on the first key | `82ae298b` | yes, both probes |
-| C2, H2c | a save in flight wrote the cleared output back after "Clear history" | `beca610a` | yes (a held `cwd()`) |
-| C3, H2a, H2b | Clear in a view that was not the writer said "cleared" and deleted nothing; a second view wrote the cleared output back | `94589fa3` | yes, both |
-| H2d | no way to remove every record; off left them unseen | `d068d637` ("Delete all terminal history", the count, offered when turned off) | yes |
-| C4 | a rename was taken for a copy once the old name existed again, and the old record was never deleted | `d5c7b871` | the probe yes |
-| C5, H3 | the settings page said "It is never shared" | `ccb7f3a9`, `42fe70a3` | yes |
-| H3 | eznote wrote the record `0644`, visible to git | `42fe70a3` (`.terminal/.gitignore` holding `*`), `cd643fae` (`0700`, `0600`, no write through a link) | the editor's yes; the adapter's yes; the Rust mode test written with it |
-| H1, H8 | a view that took over a record wrote its stale copy over newer history; a queued write re-claimed the record for a view that was gone | `3008cd90` (compare and swap on the header's `saved`) | written with the fix; fails under its two mutations |
-| H5 | a crafted record left focus reporting, mouse and charset modes on: a press started the shell and typed into it | `71e5906c` (a record reaches the terminal only as a screen) | yes |
-| H4, C's nit 6 | a link written by another editor or a peer rebuilt the view and killed the running shell | `5d65eec1` (the link is adopted) | the rename's yes; adoption held by a mutation |
-| H7 | the setting turned on after a copy was opened overwrote the original's record; Save as | `ecdb64e2` | yes, both |
-| H6, C7 | the write truncated in place and followed links; a failed write was not tried again | `64c39e27` (beside itself, then moved; a linked folder refused; said once, backs off) | yes |
-| H9, C7 | the whole file was read before the 1 MB cap | `ac31905d` | yes |
-| H10, C6 | `hostCwd` from the file was used unchecked and unseen; any window could ask a session's directory; the pid stayed readable after the shell was reaped | `8d9f9482`, `07c27eb3`, `fa407275` | the rule's yes; the Rust tests written with the change; the pid has none |
-| C8, H12 | six claims no test could fail (the 30 s grace and its cancelling, `(incomplete)`, the fade retired on a repaint, the 5 s ceiling, the settings waited for, a copy's deletion paths); eznote's plumbing untested | `e9573127`, `c8fd43e1` | each of the critic's mutations now fails a test |
-
-Found by the round itself and fixed: a fence equal to the old one kept
-its view with no `update`, so a shell from one note kept running in
-another note's identical fence (`5d65eec1`); after Ctrl+L the terminal
-forgot which scrollback rows were the record's (`e9573127`); a terminal
-taken down the moment it was drawn threw from xterm's own timer
-(`95a189a7`). **A short second round closed what the first left** (the operator's
-m134: every fix round to be done): H7's third case (`5b1d2499`: two
-notes that name one record each take their own); the owner table keyed
-by vault as well as path (`f3196b46`); a view recording on from the
-newer record it could not show, and a terminal running when the
-setting is turned on (`6b560a2f`); and, run once in the real app
-(`docs/agent-2026-11-13/shots-11/C-eznote-edges.sh`): two windows on
-one vault (the record keeps window one's later output, window two says
-it is not recorded: `C-eznote-two-windows-after.png`), `.terminal` as a
-link out of the vault (nothing written through it, the window says so),
-a record that is a link to a note (the note untouched). That run found
-two more: the file written beside the record was left behind after
-each refused move (`85082db8`), and **`eznote --new-window` handed to a
-running eznote opened no window** (the single-instance callback read
-GTK's decoration layout on the bus thread and panicked: `64b0ecc7`
-asks on the main thread). **Still not closed**: a second *window* (or
-device) never joins the other's record (that writer may still be
-writing; joining at each write would copy each session into the
-other's); no test runs two live peers. **The default is still on** after
-these fixes (the host's verdict was "not yet"; its findings 2 and 3
-are fixed): question 42 puts it to him.
 
 ### Mission 11: the shots, the last gates
 
