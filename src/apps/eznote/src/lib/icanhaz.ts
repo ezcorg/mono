@@ -66,7 +66,7 @@ export function tauriDaemon(): DaemonLink {
         asker: 'eznote',
         // What the tray shows beside the name when it asks: a person
         // approving "eznote" checks it is this one.
-        proof: async () => (fingerprint ? `Its key there should read ${fingerprint}` : undefined),
+        proof: async () => (fingerprint ? `The key it shows for eznote should read ${fingerprint}` : undefined),
         async probe() {
             const found = await invoke<Probe>('plugin:icanhaz|probe')
             fingerprint = found.fingerprint

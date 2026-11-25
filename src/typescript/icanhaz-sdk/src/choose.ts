@@ -184,7 +184,7 @@ export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
         // The way out stands beside the wait from its first frame: a
         // person who is not at the tray is never held.
         const proof = await daemon.proof?.().catch(() => undefined)
-        options.waiting?.(`Waiting for ${daemon.label}`, `Approve ${daemon.asker} in its tray${proof ? `. ${proof}` : ''}.`, [usePlatform])
+        options.waiting?.(`Waiting for ${daemon.label}`, `Its tray is asking about ${daemon.asker}: answer it there${proof ? `. ${proof}` : ''}.`, [usePlatform])
         const transport = await daemon.connect()
         const functions = (options.functions ?? overTransport)(transport)
         const host = await daemonHost(daemon, functions, {

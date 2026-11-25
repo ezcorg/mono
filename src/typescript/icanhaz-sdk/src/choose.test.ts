@@ -151,7 +151,7 @@ describe('Choosing the one host', () => {
         expect(store.last()).toBe('icanhaz')
         expect(store.root()).toBe('/home/ada/Documents')
         // The wait showed what to check and the way out, before any answer.
-        expect(waited[0]).toBe('Waiting for icanhaz on this computer | Approve notes-app in its tray. Its key is ab12-cd34. | Use this computer directly')
+        expect(waited[0]).toBe('Waiting for icanhaz on this computer | Its tray is asking about notes-app: answer it there. Its key is ab12-cd34. | Use this computer directly')
     })
 
     it('the root is asked for once: a later start looks nowhere', async () => {
