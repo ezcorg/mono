@@ -169,6 +169,28 @@ async fn a_pairing_heard_on_the_port_buys_no_grant() {
     );
 }
 
+/// `Pairings::load` removes the file an older daemon kept its secrets in.
+/// It is handed a path (`ICANHAZ_PAIRINGS`, or the default in the home):
+/// whatever else is at that path is not that file, and is left alone.
+#[test]
+fn a_file_that_is_not_an_older_daemons_pairings_is_left_alone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let notes = dir.path().join("notes.txt");
+    std::fs::write(&notes, "not a pairings file").expect("write");
+    let _ = Pairings::load(notes.clone());
+    assert_eq!(
+        std::fs::read_to_string(&notes).ok().as_deref(),
+        Some("not a pairings file"),
+        "a file that was never looked at was removed"
+    );
+    // The file it is for goes, as before; and a path with nothing at it
+    // is nothing to do.
+    let legacy = stored_by_an_older_daemon(dir.path(), "8e1ef7b1", NOTES);
+    let _ = Pairings::load(legacy.clone());
+    assert!(!legacy.exists());
+    let _ = Pairings::load(dir.path().join("absent.json"));
+}
+
 /// The rule, case by case: a proof counts once, at the daemon it names,
 /// from the origin it names, while it is fresh, for a key that daemon
 /// remembered. Each refusal below is something a process that heard the

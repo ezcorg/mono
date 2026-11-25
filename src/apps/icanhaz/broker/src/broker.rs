@@ -3653,19 +3653,33 @@ impl Pairings {
     /// The file is where a daemon from before mission 11 kept bearer
     /// secrets. Nothing in it is a pairing any more (E(b)), and left in
     /// place it would be one again to an older daemon started on the same
-    /// home: it is removed.
+    /// home: it is removed. A file at `path` that does not read as that
+    /// one is left alone.
     pub fn load(path: PathBuf) -> Arc<Mutex<Self>> {
-        match std::fs::remove_file(&path) {
-            Ok(()) => tracing::info!(
+        // Looked at before it is removed: the path is whatever
+        // `ICANHAZ_PAIRINGS` names, and only a file that reads as what an
+        // older daemon wrote there (its pairings, by secret) is that file.
+        let legacy = std::fs::read_to_string(&path)
+            .ok()
+            .map(|text| serde_json::from_str::<HashMap<String, Pairing>>(&text).is_ok());
+        match legacy {
+            Some(true) => match std::fs::remove_file(&path) {
+                Ok(()) => tracing::info!(
+                    path = %path.display(),
+                    "removed the bearer pairings an older daemon stored: pages are asked again"
+                ),
+                Err(err) => tracing::warn!(
+                    ?err,
+                    path = %path.display(),
+                    "could not remove the bearer pairings an older daemon stored"
+                ),
+            },
+            Some(false) => tracing::warn!(
                 path = %path.display(),
-                "removed the bearer pairings an older daemon stored: pages are asked again"
+                "not a pairings file of an older daemon: left as it is"
             ),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => tracing::warn!(
-                ?err,
-                path = %path.display(),
-                "could not remove the bearer pairings an older daemon stored"
-            ),
+            // Nothing there (or nothing this daemon can read).
+            None => {}
         }
         Self::shared()
     }
