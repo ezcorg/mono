@@ -347,12 +347,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             }
             const record = parseRecord(text)
             if (!record) return null
-            const note = options.note()
-            try {
-                foreign = !!record.note && !!note && record.note !== note && (await fs.exists(record.note))
-            } catch {
-                foreign = false
-            }
+            foreign = await anothersRecord(fs, path, record, options.note())
             // A copy owns nothing of the original's: it will write its own.
             return { record, owner: foreign || !writer ? true : claim(path, who) }
         },
@@ -411,6 +406,29 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
 // Orphans
 // ==============================================================================
 
+/**
+ * Whether the record at `path` is another note's: `note` is then a copy
+ * of the note that wrote it, which shows the record and never writes or
+ * deletes it.
+ *
+ * Another note's: the record names a writer that is not `note`, that
+ * exists, **and whose text still names this record**. Existing alone is
+ * not enough: the record keeps its writer's old name until the next
+ * output, so a note renamed, with a new note made under its old name
+ * (`Untitled.md`, which a default name invites), was taken for a copy.
+ * It was given a second record, and the first, named by no fence, was
+ * never deleted.
+ */
+async function anothersRecord(fs: VfsInterface, path: string, record: TerminalRecord | null, note: string | undefined): Promise<boolean> {
+    const writer = record?.note
+    if (!writer || !note || writer === note) return false
+    try {
+        return (await fs.exists(writer)) && historyPathsIn(await fs.readFile(writer)).includes(path)
+    } catch {
+        return false
+    }
+}
+
 /** The records the terminal fences of `markdown` name: for a note about to
  *  be deleted, read as text (no editor has it open). */
 export function historyPathsIn(markdown: string): string[] {
@@ -421,17 +439,16 @@ export function historyPathsIn(markdown: string): string[] {
 
 /**
  * Delete the records `paths` name, for `note` (the note whose fences named
- * them). One already gone is no error. A record another note wrote, while
- * that note still exists, is left alone: `note` is a copy that never took
- * a record of its own, and the record is the original's.
+ * them). One already gone is no error. A record another note wrote and
+ * still names (`anothersRecord`) is left alone: `note` is a copy that
+ * never took a record of its own, and the record is the original's.
  */
 export async function removeHistories(fs: VfsInterface, paths: Iterable<string>, note: string | undefined): Promise<void> {
     for (const path of paths) {
         if (!isHistoryPath(path)) continue
         try {
             if (!(await fs.exists(path))) continue
-            const writer = parseRecord(await fs.readFile(path))?.note
-            if (writer && note && writer !== note && (await fs.exists(writer))) continue
+            if (await anothersRecord(fs, path, parseRecord(await fs.readFile(path)), note)) continue
             await fs.unlink(path)
         } catch {
             // Left behind: an orphan, which harms nothing.

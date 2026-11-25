@@ -822,6 +822,61 @@ describe('Terminal history, after the critique', () => {
         expect(linkOf(getMarkdownContent(a.editor))).not.toBe(path)
     })
 
+    it('takes a renamed note for the same note even once its old name is another note\'s, and deletes its record with its block', async () => {
+        const first = scriptedHost()
+        const a = await open({ 'Untitled.md': NOTE }, first.host)
+        const path = await ran(a, first.sessions, 'earlier history\r\n$ ')
+        a.editor.destroy()
+        await waitFor(async () => parseRecord(await a.fs.readFile(path))?.note === 'Untitled.md', 3000)
+        // Renamed, and a new note made under the default name it had.
+        await a.vault.files.rename('Untitled.md', 'Plan.md')
+        await a.fs.writeFile('Untitled.md', '# Another note\n')
+        const second = scriptedHost()
+        const b = await open({}, second.host, { vault: a.vault, path: 'Plan.md' })
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        await press(b.container)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
+        second.sessions[0].print('typed after the rename\r\n$ ')
+        await waitFor(async () => parseRecord(await b.fs.readFile(path))?.body.includes('typed after the rename') === true, 8000)
+        // The same link, the one record, now the renamed note's.
+        expect(linkOf(getMarkdownContent(b.editor))).toBe(path)
+        expect(await records(b.fs)).toEqual([path])
+        expect(parseRecord(await b.fs.readFile(path))!.note).toBe('Plan.md')
+        b.editor.destroy()
+
+        // The same again, without typing: the record still says the old
+        // name, which is another note's now. Its block removed, it goes.
+        await b.vault.files.rename('Plan.md', 'Roadmap.md')
+        await b.fs.writeFile('Plan.md', '# A new plan\n')
+        const c = await open({}, scriptedHost().host, { vault: a.vault, path: 'Roadmap.md' })
+        await waitFor(() => terminals(c.editor)[0]?.session === 'waiting', 5000)
+        const at = blockAt(c.editor)
+        c.editor.chain().focus().deleteRange({ from: at, to: at + c.editor.state.doc.nodeAt(at)!.nodeSize }).run()
+        await waitFor(() => windows(c.container).length === 0, 3000)
+        c.editor.destroy()
+        await waitFor(async () => !(await c.fs.exists(path)), 5000)
+    })
+
+    it('never deletes the original\'s record from a copy: not with the copy\'s block, nor with the copy', async () => {
+        const { files, path } = stored('the original\'s output\r\n$ ')
+        const original = files[path]
+        // A copy of the note, its fence naming the original's record; the block removed, the note closed.
+        const a = await open({ ...files, 'copy.md': files['note.md'], 'second copy.md': files['note.md'] }, scriptedHost().host, { path: 'copy.md' })
+        await waitFor(() => terminals(a.editor)[0]?.session === 'waiting', 5000)
+        const at = blockAt(a.editor)
+        a.editor.chain().focus().deleteRange({ from: at, to: at + a.editor.state.doc.nodeAt(at)!.nodeSize }).run()
+        await waitFor(() => windows(a.container).length === 0, 3000)
+        const files_ = a.editor.extensionManager.extensions.find((e) => e.name === 'ezcodeBlock')!.options.files as FileOperations
+        a.editor.destroy()
+        // Another copy, deleted whole through the editor's files.
+        await files_.remove('second copy.md')
+        expect(await a.fs.exists('second copy.md')).toBe(false)
+        // Long enough for either deletion to have landed, had one been made.
+        await new Promise((r) => setTimeout(r, 400))
+        expect(await a.fs.readFile(path)).toBe(original)
+    })
+
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {
         const ten = Array.from({ length: 10 }, (_, i) => `forged row ${i + 1}`)
         const { files } = stored(`${ten.join('\r\n')}\x1b[H`)
