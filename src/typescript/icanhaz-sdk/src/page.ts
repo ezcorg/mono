@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * A page's link to a daemon on the same machine: the route the daemon has
+ * offered a web origin all along (sdk.md, "A page: the route we had").
+ *
+ * The daemon's WebSocket on loopback accepts a handshake that carries an
+ * `Origin`, holds the origin to its host list, and asks its person for
+ * each grant. This module loosens nothing there, and is careful with what
+ * that route is worth, since the port is loopback TCP and any program of
+ * any account on the machine can dial it and claim an origin (sdk.md, "The
+ * security statement"):
+ *
+ * - **No pairing secret is stored or presented.** A remembered approval
+ *   is a secret one program on the port could collect and replay. Each
+ *   grant is asked of the person and lasts the daemon's short default.
+ * - **Loopback addresses only.** A page does not send its notes to an
+ *   address a link named.
+ * - **No terminal** unless the shell turns it on, and then a jailed one.
+ * - **The model is asked with a budget**, shown on the consent card.
+ */
+import { brokerRequestScoped, connect, type CapabilityKind, type Denied, type Transport } from '@joinezco/icanhaz-web'
+import { asHostError, HostError, type DaemonLink, type GrantKind, type Probe } from './link'
+
+export interface PageLinkOptions {
+    /** The daemon's WebSocket; loopback only. */
+    ws?: string
+    /** The host's name; "icanhaz on this computer" by default. */
+    label?: string
+    /** How long the probe waits for the socket to open, in ms. */
+    probeMs?: number
+    /** The most tokens the model's grant may spend. */
+    tokenBudget?: number
+}
+
+/** The daemon's default WebSocket, where a tray listens. */
+export const DEFAULT_WS = 'ws://127.0.0.1:7777'
+
+/** Whether `url` is a WebSocket on this machine: `ws://` to a loopback
+ *  literal or `localhost`. Anything else is refused before a byte goes. */
+export function isLoopbackWs(url: string): boolean {
+    try {
+        const parsed = new URL(url)
+        return parsed.protocol === 'ws:' && ['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)
+    } catch {
+        return false
+    }
+}
+
+const WHAT: Record<GrantKind, string> = { files: 'the files', terminal: 'a terminal', model: 'a model', look: 'a look at its files' }
+
+/** A broker's denial as a `HostError`, in words that say who refused and
+ *  what to do. `not-authorized` on a first request is a page the tray has
+ *  not met: it refuses those without a prompt, so the page must say where
+ *  the approval is given, and what approving an address means. */
+export function denied(kind: GrantKind, denial: Denied, asker: string): HostError {
+    const what = WHAT[kind]
+    switch (denial.tag) {
+        case 'user-rejected':
+            return new HostError('refused', `icanhaz refused ${what} for ${asker}: it was declined at the tray`)
+        case 'not-authorized':
+            return new HostError(
+                'refused',
+                `icanhaz does not know ${asker} yet. In the tray, under Hosts, approve ${asker}, then ask again. ` +
+                    `That approves whatever is served at this address, and any program on this computer that claims it`,
+            )
+        case 'revoked':
+            return new HostError('refused', `icanhaz revoked ${what} for ${asker}: change it under Grants in the tray, then ask again`)
+        case 'no-provider':
+            return new HostError('lacking', `this icanhaz has nothing that gives ${what}`)
+        case 'unsupported':
+            return new HostError('lacking', `this icanhaz cannot give ${what}: ${denial.val}`)
+        case 'quota':
+            return new HostError('refused', `icanhaz refused ${what} for ${asker}: too many grants are held`)
+        default:
+            return new HostError('refused', `icanhaz refused ${what} for ${asker}: ${denial.val}`)
+    }
+}
+
+export function pageLink(options: PageLinkOptions = {}): DaemonLink {
+    const ws = options.ws ?? DEFAULT_WS
+    const origin = typeof location !== 'undefined' && location.origin !== 'null' ? location.origin : 'this program'
+    const label = options.label ?? 'icanhaz on this computer'
+    let transport: Transport | null = null
+
+    const want = (kind: GrantKind, path: string): CapabilityKind => {
+        // What the editor uses of the files: it reads, writes, makes,
+        // deletes and renames, and follows outside changes.
+        if (kind === 'files') return { tag: 'filesystem', val: { roots: [{ path, rights: { read: true, write: true, create: true, delete: true, watch: true } }] } }
+        if (kind === 'look') return { tag: 'filesystem', val: { roots: [{ path: '/', rights: { read: true } }] } }
+        // A page's terminal is a jailed shell, never the host's own.
+        if (kind === 'terminal') return { tag: 'terminal', val: { shell: undefined, jailed: true } }
+        return { tag: 'inference', val: { models: [] } }
+    }
+
+    return {
+        label,
+        asker: origin,
+        async probe(): Promise<Probe> {
+            if (!isLoopbackWs(ws)) return { there: false, untrusted: true, why: `${ws} is not an address on this computer: a page connects to icanhaz on loopback only` }
+            // A socket that opens and stays open is a daemon that serves
+            // pages; one that errors or stays silent is none; one that
+            // opens and closes at once has its `browsers` switch off.
+            // Nothing is sent on it.
+            return new Promise((resolve) => {
+                let socket: WebSocket
+                try {
+                    socket = new WebSocket(ws)
+                } catch (error) {
+                    resolve({ there: false, why: `no socket to ${ws} (${error instanceof Error ? error.message : String(error)})` })
+                    return
+                }
+                let settle: ReturnType<typeof setTimeout> | undefined
+                const done = (probe: Probe) => {
+                    clearTimeout(timer)
+                    clearTimeout(settle)
+                    socket.onopen = socket.onerror = socket.onclose = null
+                    try {
+                        socket.close()
+                    } catch {
+                        /* never opened */
+                    }
+                    resolve(probe)
+                }
+                const timer = setTimeout(() => done({ there: false, why: `nothing answered at ${ws} in time` }), options.probeMs ?? 1500)
+                socket.onopen = () => {
+                    socket.onclose = () => done({ there: false, untrusted: true, why: `the daemon at ${ws} serves no pages (it closed the connection at once)` })
+                    settle = setTimeout(() => done({ there: true }), 150)
+                }
+                socket.onerror = socket.onclose = () => done({ there: false, why: `nothing listens at ${ws}` })
+            })
+        },
+        async connect() {
+            if (!isLoopbackWs(ws)) throw new HostError('refused', `${ws} is not an address on this computer`)
+            // A page has nothing to register: its origin is its name.
+            // WebSocket only: the WebTransport listener needs a
+            // certificate the page pins, which nothing hands it here.
+            transport = await connect({ ws, prefer: 'websocket' })
+            return transport
+        },
+        async grant(kind, reason, { path = '/' } = {}) {
+            if (!transport) throw new HostError('away', 'not connected to icanhaz')
+            // The model's grant carries a budget the consent card shows:
+            // an approved address is not a blank cheque on the daemon's key.
+            const allow = kind === 'model' ? `state.tokens < ${options.tokenBudget ?? 200_000}` : 'true'
+            let reply
+            try {
+                // No pairing presented, and the one a reply may carry is
+                // dropped: see the head of this file.
+                reply = await brokerRequestScoped(transport, want(kind, path), { when: 'true', allow }, reason, undefined)
+            } catch (error) {
+                throw asHostError(error, WHAT[kind], origin)
+            }
+            if (reply.tag !== 'ok') throw denied(kind, reply.val, origin)
+            return reply.val.token
+        },
+    }
+}

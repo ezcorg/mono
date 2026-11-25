@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from 'vitest'
+import { memoryVfs } from '@joinezco/storage'
+import type { EditorHost, Inference, TerminalHandle } from '@joinezco/markdown-editor'
+import type { Transport } from '@joinezco/icanhaz-web'
+import { chooseHost, type ChooseOptions } from './choose'
+import { memoryChoice, type HostChoice } from './choice'
+import type { DaemonFunctions } from './daemon-host'
+import { HostError, type DaemonLink, type GrantKind, type Probe } from './link'
+
+// ==============================================================================
+// A daemon and a platform, as fakes that remember what was asked of them
+// ==============================================================================
+
+const NOTES = '/home/ada/Documents/notes'
+
+interface Fake {
+    link: DaemonLink
+    functions: () => DaemonFunctions
+    /** Every grant asked for, in order. */
+    asked: GrantKind[]
+    /** What the daemon answers a grant with: a token, or a throw. */
+    answer: Partial<Record<GrantKind, () => string>>
+    /** Where the daemon keeps its files. */
+    root: string
+    /** Set false: the files' grant is revoked. Set to throw: it is gone. */
+    alive: () => boolean
+    /** Set: every read of the mounted files fails with it, as a mount
+     *  whose grant or daemon went does. */
+    broken: Error | null
+    probes: number
+    connects: number
+}
+
+function daemon(over: { probe?: Probe; root?: string } = {}): Fake {
+    const fake: Fake = {
+        asked: [],
+        answer: {},
+        root: over.root ?? '/home/ada/Documents',
+        alive: () => true,
+        broken: null,
+        probes: 0,
+        connects: 0,
+        link: {
+            label: 'icanhaz on this computer',
+            asker: 'notes-app',
+            proof: async () => 'Its key is ab12-cd34',
+            async probe() {
+                fake.probes++
+                return over.probe ?? { there: true }
+            },
+            async connect() {
+                fake.connects++
+                return {} as Transport
+            },
+            async grant(kind, _reason, options) {
+                fake.asked.push(kind)
+                const answer = fake.answer[kind]
+                return answer ? answer() : `${kind}:${options?.path ?? ''}`
+            },
+            async release() {},
+            // Plain path arithmetic is enough for a fake.
+            async within(root, folder) {
+                if (folder === root) return ''
+                return folder.startsWith(`${root}/`) ? folder.slice(root.length + 1) : null
+            },
+        },
+        functions: () => ({
+            async mount() {
+                const files = memoryVfs({ '/hello.md': 'on the daemon\n' })
+                return {
+                    ...files,
+                    async readFile(path: string) {
+                        if (fake.broken) throw fake.broken
+                        return files.readFile(path)
+                    },
+                }
+            },
+            alive: async () => fake.alive(),
+            // A grant is rooted at the daemon's root plus the path asked for.
+            root: async (grant) => `${fake.root}${grant.split(':')[1] === '/' ? '' : grant.split(':')[1]}`.replace(/\/$/, ''),
+            shell: async () => ({ onOutput() {}, onExit() {}, write() {}, resize() {}, close() {} }) as TerminalHandle,
+            model: (grant): Inference => ({
+                async *complete() {
+                    await grant()
+                    yield { type: 'text', text: 'from the daemon' }
+                },
+            }),
+        }),
+    }
+    return fake
+}
+
+/** The platform's own host, counting how often it was made. */
+function platform() {
+    const made = { count: 0 }
+    const host = (): EditorHost => {
+        made.count++
+        return { label: 'This computer', fs: memoryVfs({ '/hello.md': 'on this computer\n' }) }
+    }
+    return { host, made }
+}
+
+function setup(choice: HostChoice | null, fake: Fake | null, over: Partial<ChooseOptions> = {}) {
+    const own = platform()
+    const store = memoryChoice(choice)
+    const restarts = { count: 0 }
+    const waited: string[] = []
+    const options: ChooseOptions = {
+        platform: own.host,
+        daemon: fake?.link,
+        choice: store,
+        fallback: 'auto',
+        folder: NOTES,
+        platformName: 'this computer',
+        restart: () => void restarts.count++,
+        waiting: (title, detail, actions) => void waited.push(`${title} | ${detail} | ${actions.map((a) => a.label).join(', ')}`),
+        functions: fake ? () => fake.functions() : undefined,
+        ...over,
+    }
+    return { options, own, store, restarts, waited }
+}
+
+const labels = (actions: { label: string }[]) => actions.map((a) => a.label)
+
+describe('Choosing the one host', () => {
+    it('no daemon: the platform’s host for everything, nothing asked', async () => {
+        const fake = daemon({ probe: { there: false, why: 'no socket' } })
+        const { options, own } = setup('auto', fake)
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ on: 'platform', why: 'no-daemon', detail: '' })
+        expect(chosen.host!.label).toBe('This computer')
+        expect(fake.connects).toBe(0)
+        expect(fake.asked).toEqual([])
+        expect(own.made.count).toBe(1)
+    })
+
+    it('a daemon that serves the notes’ folder: everything comes from it, the files’ grant over that folder', async () => {
+        const fake = daemon()
+        const { options, own, store, waited } = setup('auto', fake)
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ on: 'icanhaz', why: 'chosen' })
+        // A glance at the root (once), then the folder itself: not `/`.
+        expect(fake.asked).toEqual(['look', 'files'])
+        expect(chosen.host!.detail).toContain(`Notes in ${NOTES}`)
+        expect(await chosen.host!.fs.readFile('/hello.md')).toBe('on the daemon\n')
+        expect(chosen.host!.terminal).toBeDefined()
+        expect(chosen.host!.inference).toBeDefined()
+        // The platform's host was never made: nothing of it is used.
+        expect(own.made.count).toBe(0)
+        expect(store.last()).toBe('icanhaz')
+        expect(store.root()).toBe('/home/ada/Documents')
+        // The wait showed what to check and the way out, before any answer.
+        expect(waited[0]).toBe('Waiting for icanhaz on this computer | Approve notes-app in its tray. Its key is ab12-cd34. | Use this computer directly')
+    })
+
+    it('the root is asked for once: a later start looks nowhere', async () => {
+        const fake = daemon()
+        const { options, store } = setup('auto', fake)
+        store.setRoot('/home/ada/Documents')
+        await chooseHost(options)
+        expect(fake.asked).toEqual(['files'])
+    })
+
+    it('a daemon rooted elsewhere lacks the files: passed over, with why and what would change it', async () => {
+        const fake = daemon({ root: '/tmp/icanhaz-demo-root' })
+        const { options, own } = setup('auto', fake)
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ on: 'platform', why: 'lacking' })
+        expect(chosen.detail).toBe(`icanhaz on this computer serves /tmp/icanhaz-demo-root, not your notes in ${NOTES}: start it with its root at or above that folder`)
+        expect(chosen.host!.detail).toContain('serves /tmp/icanhaz-demo-root')
+        // Only the glance was asked: never the files of the demo tree.
+        expect(fake.asked).toEqual(['look'])
+        expect(own.made.count).toBe(1)
+        expect(labels(chosen.host!.actions!())).toContain('Look for icanhaz again')
+    })
+
+    it('a root that moved since it was remembered is found before a note is read', async () => {
+        const fake = daemon({ root: '/srv/elsewhere' })
+        const { options, store } = setup('auto', fake)
+        store.setRoot('/home/ada/Documents')
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ on: 'platform', why: 'lacking' })
+        expect(store.root()).toBeNull()
+    })
+
+    it('refused: no host, the platform’s is not used until a person chooses it', async () => {
+        const fake = daemon()
+        fake.answer.files = () => {
+            throw new HostError('refused', 'icanhaz refused the files for notes-app: it was declined at the tray')
+        }
+        const { options, own, store, restarts } = setup('auto', fake)
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ host: null, on: null, why: 'refused' })
+        expect(chosen.detail).toContain('declined at the tray')
+        expect(own.made.count).toBe(0)
+        expect(labels(chosen.actions)).toEqual(['Ask again', 'Use this computer directly'])
+
+        // The refusal outlives the start: with the daemon gone, the next
+        // start shows it again instead of landing on the platform's host.
+        const gone = daemon({ probe: { there: false, why: 'no socket' } })
+        const next = await chooseHost({ ...options, daemon: gone.link })
+        expect(next).toMatchObject({ host: null, why: 'refused' })
+        expect(next.detail).toContain('(last time)')
+        expect(gone.probes).toBe(0)
+        expect(own.made.count).toBe(0)
+
+        // "Ask again" forgets it and starts again; nothing was asked meanwhile.
+        next.actions[0]!.run()
+        expect(store.refused()).toBeNull()
+        expect(restarts.count).toBe(1)
+        // "Use this computer directly" is the explicit act that moves on.
+        next.actions[1]!.run()
+        expect(store.get()).toBe('platform')
+        const after = await chooseHost(options)
+        expect(after).toMatchObject({ on: 'platform', why: 'chosen' })
+    })
+
+    it('the choice `platform` never probes', async () => {
+        const fake = daemon()
+        const { options } = setup('platform', fake)
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ on: 'platform', why: 'chosen' })
+        expect(fake.probes).toBe(0)
+    })
+
+    it('the choice `icanhaz`: the daemon’s own tree, or nothing', async () => {
+        const fake = daemon({ root: '/srv/notes' })
+        const { options, own } = setup('icanhaz', fake)
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ on: 'icanhaz', why: 'chosen' })
+        // No glance: the whole tree was asked for, as chosen.
+        expect(fake.asked).toEqual(['files'])
+        expect(chosen.host!.detail).toContain('Notes in /srv/notes there')
+
+        const gone = daemon({ probe: { there: false, why: 'no socket' } })
+        const none = await chooseHost({ ...options, daemon: gone.link })
+        expect(none).toMatchObject({ host: null, why: 'unavailable' })
+        expect(none.detail).toBe('icanhaz on this computer is not answering: no socket')
+        expect(labels(none.actions)).toEqual(['Try again', 'Use this computer directly'])
+        expect(own.made.count).toBe(0)
+    })
+
+    it('`auto` without a folder never chooses the daemon (a page’s daemon is by explicit choice)', async () => {
+        const fake = daemon()
+        const { options } = setup('auto', fake, { folder: undefined })
+        const chosen = await chooseHost(options)
+        expect(chosen.on).toBe('platform')
+        expect(fake.probes).toBe(0)
+    })
+
+    it('says so when a start lands on the platform after one on the daemon', async () => {
+        const fake = daemon()
+        const { options } = setup('auto', fake)
+        await chooseHost(options)
+        const gone = daemon({ probe: { there: false, why: 'no socket' } })
+        const chosen = await chooseHost({ ...options, daemon: gone.link })
+        expect(chosen).toMatchObject({ on: 'platform', why: 'no-daemon', detail: 'icanhaz was not found at this start; this window is on this computer directly' })
+    })
+
+    it('something that answers and must not be trusted is said, not used', async () => {
+        const fake = daemon({ probe: { there: false, untrusted: true, why: 'the socket is served by uid 1001' } })
+        const { options } = setup('auto', fake)
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ on: 'platform', why: 'no-daemon', detail: 'icanhaz was found and not used: the socket is served by uid 1001' })
+        expect(fake.connects).toBe(0)
+    })
+
+    it('a window pinned to the platform is the platform’s, whatever the choice', async () => {
+        const fake = daemon()
+        const { options } = setup('icanhaz', fake, { pinned: 'The folder was named on the command line' })
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ on: 'platform', why: 'pinned' })
+        expect(fake.probes).toBe(0)
+        expect(chosen.host!.actions!()).toEqual([])
+    })
+})
+
+describe('A daemon as the host, mid-session', () => {
+    const onDaemon = async (fake: Fake) => (await chooseHost(setup('auto', fake).options)).host!
+
+    it('asks for a terminal and for the model the first time each is used, not at start', async () => {
+        const fake = daemon()
+        const host = await onDaemon(fake)
+        expect(fake.asked).toEqual(['look', 'files'])
+        await host.terminal!.open({ cols: 80, rows: 24 })
+        await host.terminal!.open({ cols: 80, rows: 24 })
+        expect(fake.asked).toEqual(['look', 'files', 'terminal'])
+        for await (const event of host.inference!.complete({ messages: [] })) expect(event).toEqual({ type: 'text', text: 'from the daemon' })
+        expect(fake.asked).toEqual(['look', 'files', 'terminal', 'model'])
+    })
+
+    it('a refused terminal stops and says so; the next block asks again', async () => {
+        const fake = daemon()
+        const host = await onDaemon(fake)
+        fake.answer.terminal = () => {
+            throw new HostError('refused', 'icanhaz refused a terminal for notes-app: it was declined at the tray')
+        }
+        await expect(host.terminal!.open({ cols: 80, rows: 24 })).rejects.toThrow(/declined at the tray/)
+        // Not cached: the next explicit act is a new request.
+        fake.answer.terminal = undefined
+        await host.terminal!.open({ cols: 80, rows: 24 })
+        expect(fake.asked.filter((kind) => kind === 'terminal')).toHaveLength(2)
+        // The host itself is fine: a terminal is optional.
+        expect(host.state!().status).toBe('ready')
+    })
+
+    it('files revoked mid-session: the next read is refused and said, and nothing else steps in', async () => {
+        const fake = daemon()
+        const host = await onDaemon(fake)
+        const heard: string[] = []
+        host.subscribe!(() => heard.push(host.state!().status))
+        expect(await host.fs.readFile('/hello.md')).toBe('on the daemon\n')
+        // The tray revokes the files: calls fail, and the daemon, asked,
+        // says the grant is no good.
+        fake.broken = new Error('read /hello.md: access')
+        fake.alive = () => false
+        await expect(host.fs.readFile('/hello.md')).rejects.toMatchObject({ outcome: 'refused' })
+        expect(host.state!()).toMatchObject({ status: 'refused' })
+        expect(host.state!().detail).toContain('no longer good')
+        expect(heard).toEqual(['refused'])
+    })
+
+    it('the daemon gone mid-session: away, and it stays away (no mending behind the editor)', async () => {
+        const fake = daemon()
+        const host = await onDaemon(fake)
+        fake.broken = new Error('WebSocket closed')
+        fake.alive = () => {
+            throw new Error('WebSocket closed')
+        }
+        await expect(host.fs.readFile('/hello.md')).rejects.toMatchObject({ outcome: 'away' })
+        expect(host.state!().status).toBe('away')
+        // What went wrong first is what stays said: a later call that
+        // fails another way (the daemon back, the old grant unknown to
+        // it) is that failure's echo.
+        const first = host.state!().detail
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        fake.alive = () => false
+        await expect(host.fs.readFile('/hello.md')).rejects.toThrow()
+        expect(host.state!()).toEqual({ status: 'away', detail: first })
+        // The daemon is back: the state does not flip by itself, and the
+        // way on is a person's.
+        fake.broken = null
+        fake.alive = () => true
+        expect(host.state!().status).toBe('away')
+        expect(labels(host.actions!())).toEqual(['Choose the host again', 'Use this computer directly'])
+    })
+
+    it('a file that is simply not there is the file’s own error, not the host’s', async () => {
+        const fake = daemon()
+        const host = await onDaemon(fake)
+        await expect(host.fs.readFile('/missing.md')).rejects.toThrow()
+        expect(host.state!().status).toBe('ready')
+    })
+})

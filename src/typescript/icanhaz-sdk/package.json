@@ -1,0 +1,27 @@
+{
+  "name": "@joinezco/icanhaz-sdk",
+  "version": "0.0.1",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "description": "One host for the markdown editor: an icanhaz daemon when one is there, else the platform's own (a browser's storage, a native shell's disk), chosen once at start and never mixed.",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --config vitest.config.ts",
+    "test:daemon": "vitest run --config vitest.daemon.config.ts"
+  },
+  "dependencies": {
+    "@joinezco/icanhaz-web": "workspace:*",
+    "@joinezco/markdown-editor": "workspace:*",
+    "@joinezco/storage": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.5",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11"
+  }
+}

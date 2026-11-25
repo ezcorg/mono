@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * An icanhaz daemon as the editor's host: its files, its shells, its
+ * models (sdk.md, "Which function maps to which capability").
+ *
+ * The files are asked for at once (a host without them is not a host);
+ * a terminal and the model each the first time one is wanted, so the
+ * consent card appears with a reason, when the person did something.
+ * What the daemon refuses, lacks or stops answering **stops here and says
+ * so**: this module never reaches for another host, and does not mend a
+ * broken connection behind the editor's back (the files' handles and the
+ * vault's watch die with it; "Choose the host again" starts clean).
+ */
+import type { EditorHost, HostAction, HostState, Inference, TerminalHandle, TerminalHost } from '@joinezco/markdown-editor'
+import type { VfsInterface } from '@joinezco/storage'
+import { editorInference, filesystemAlive, openTerminal, workspaceRoot, wrpcFilesystem, type Transport } from '@joinezco/icanhaz-web'
+import { asHostError, HostError, type DaemonLink, type GrantKind } from './link'
+
+/** What the daemon does for a grant, as this module needs it: the seam
+ *  the tests put fakes in. `overTransport` is the real one. */
+export interface DaemonFunctions {
+    /** The granted directory as a filesystem. */
+    mount(grant: string): Promise<VfsInterface>
+    /** Is the files' grant still good? `false`: the daemon says no
+     *  (revoked, lapsed). Throws when the daemon does not answer. */
+    alive(grant: string): Promise<boolean>
+    /** The host path a files' grant is rooted at. */
+    root(grant: string): Promise<string>
+    shell(grant: string, size: { cols: number; rows: number }): Promise<TerminalHandle>
+    model(grant: () => Promise<string>): Inference
+}
+
+export function overTransport(transport: Transport): DaemonFunctions {
+    return {
+        mount: (grant) => wrpcFilesystem(transport, grant),
+        alive: (grant) => filesystemAlive(transport, grant),
+        root: (grant) => workspaceRoot(transport, grant),
+        shell: (grant, size) => openTerminal(transport, { ...size, grant }),
+        model: (grant) => editorInference(transport, grant),
+    }
+}
+
+export interface DaemonHostOptions {
+    /**
+     * The notes' folder on this machine (an absolute path). Given, the
+     * daemon is this host only if it serves that very folder: the files
+     * are then the same directory whether a start lands on the daemon or
+     * on the platform's own host. A daemon rooted elsewhere **lacks** the
+     * files. Needs a link that can tell (`within`).
+     */
+    folder?: string
+    /** Without `folder`: the directory under the daemon's root to show
+     *  (`/`, its whole tree). The daemon's own files, by a person's
+     *  explicit choice only. */
+    path?: string
+    /** Where the daemon's root is remembered once learned, so the glance
+     *  is asked once and not at every start. */
+    rootMemory?: { get(): string | null; set(root: string | null): void }
+    /** The words on each consent card. */
+    reasons?: Partial<Record<GrantKind, string>>
+    /** Terminal blocks on this host. Off: none are asked for. */
+    terminals?: boolean
+    /** How long each of its grants lasts, for the cards' words: "until
+     *  you revoke it" (an application's), "for ten minutes" (a page's). */
+    lasting?: string
+    /** Rows after the host's own on its line's menu. */
+    actions?: () => HostAction[]
+}
+
+/** A file error that is the file's own (it is not there, it is a
+ *  directory): not worth asking the daemon whether the grant still
+ *  stands. `wasi:filesystem`'s codes, as `wrpcFilesystem` words them. */
+const ORDINARY = /\b(no-entry|exist|is-directory|not-directory|not-empty|name-too-long|invalid)\b/
+
+/** An icanhaz daemon as an `EditorHost`. Asks for the files and mounts
+ *  them before it answers; throws a `HostError` when they are not to be
+ *  had (the chooser decides what that means). */
+export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, options: DaemonHostOptions = {}): Promise<EditorHost> {
+    const lasting = options.lasting ? ` (${options.lasting})` : ''
+    const reasons: Record<GrantKind, string> = {
+        files: `open and save your notes${lasting}`,
+        look: 'see where this icanhaz keeps its files, to know whether your notes folder is among them (read-only, given back at once)',
+        terminal: `a terminal block in a note${lasting}`,
+        model: `writing help in a note: rewrite, summarize, continue, ask${lasting}`,
+        ...options.reasons,
+    }
+
+    // ==========================================================================
+    // Grants: one per function, kept until the daemon says it is no good
+    // ==========================================================================
+
+    const held = new Map<GrantKind, Promise<string>>()
+    const grant = (kind: GrantKind, path?: string): Promise<string> => {
+        let asked = held.get(kind)
+        if (!asked) {
+            asked = link.grant(kind, reasons[kind], path === undefined ? undefined : { path })
+            held.set(kind, asked)
+            // A refusal is not kept: the next ask asks the person again.
+            asked.catch(() => held.get(kind) === asked && held.delete(kind))
+        }
+        return asked
+    }
+    const forget = (kind: GrantKind) => void held.delete(kind)
+
+    // ==========================================================================
+    // Which directory: the notes' own folder, or the daemon's tree
+    // ==========================================================================
+
+    let path = options.path ?? '/'
+    if (options.folder !== undefined) {
+        const folder = options.folder
+        if (!link.within) throw new HostError('lacking', `${link.label} cannot be checked for the folder ${folder} from here`)
+        // Where the daemon keeps its files: remembered, else learned by
+        // a read-only glance at its root, given back at once. A daemon
+        // says its root only through a files' grant, so this costs one
+        // prompt, once.
+        let root = options.rootMemory?.get() ?? null
+        if (root === null) {
+            const look = await grant('look')
+            forget('look')
+            try {
+                root = await functions.root(look)
+            } catch (error) {
+                throw asHostError(error, 'a look at its files', link.asker)
+            } finally {
+                await link.release?.(look).catch(() => {})
+            }
+            options.rootMemory?.set(root)
+        }
+        const relative = await link.within(root, folder)
+        if (relative === null) {
+            throw new HostError('lacking', `${link.label} serves ${root}, not your notes in ${folder}: start it with its root at or above that folder`)
+        }
+        path = `/${relative}`
+    }
+
+    // ==========================================================================
+    // The host's state, and who hears it
+    // ==========================================================================
+
+    let state: HostState = { status: 'ready' }
+    const listeners = new Set<() => void>()
+    const become = (next: HostState) => {
+        // What went wrong first is what is said: a later failure is its
+        // echo (every call after a revocation fails).
+        if (state.status !== 'ready') return
+        state = next
+        for (const listener of [...listeners]) listener()
+    }
+
+    // ==========================================================================
+    // Files: asked for and mounted now
+    // ==========================================================================
+
+    let filesGrant: string
+    let files: VfsInterface
+    let root: string
+    try {
+        filesGrant = await grant('files', path)
+        files = await functions.mount(filesGrant)
+        root = await functions.root(filesGrant)
+    } catch (error) {
+        forget('files')
+        throw asHostError(error, 'the files', link.asker)
+    }
+    // The grant is over the folder asked for: what the daemon says it is
+    // rooted at must be the notes' folder itself. A root that moved since
+    // it was remembered is found here, before a note is read.
+    if (options.folder !== undefined && (await link.within!(root, options.folder)) !== '') {
+        options.rootMemory?.set(null)
+        await link.release?.(filesGrant).catch(() => {})
+        throw new HostError('lacking', `${link.label} serves ${root} there, not your notes in ${options.folder}`)
+    }
+
+    /** Why a file call failed, having asked the daemon: the grant is no
+     *  good (`refused`), the daemon is gone (`away`), or neither (null:
+     *  the error is the file's own). One check answers every call that
+     *  failed together. */
+    let checking: Promise<HostError | null> | null = null
+    const diagnose = (): Promise<HostError | null> =>
+        (checking ??= (async () => {
+            try {
+                if (await functions.alive(filesGrant)) return null
+                return new HostError('refused', `not saved: the files' grant for ${link.asker} is no longer good (revoked at the tray, or lapsed)`)
+            } catch (error) {
+                return asHostError(error, 'the files', link.asker)
+            } finally {
+                setTimeout(() => (checking = null), 0)
+            }
+        })())
+
+    const guarded = async <T>(call: () => Promise<T>): Promise<T> => {
+        try {
+            return await call()
+        } catch (error) {
+            if (error instanceof Error && ORDINARY.test(error.message)) throw error
+            const why = await diagnose()
+            if (!why) throw error
+            become({ status: why.outcome === 'away' ? 'away' : 'refused', detail: why.message })
+            throw why
+        }
+    }
+
+    // Every method of the filesystem through the guard. `watch` is a
+    // stream, not a call: it ends when the daemon goes.
+    const fs = new Proxy({} as VfsInterface, {
+        get(_target, name: string) {
+            const member = (files as unknown as Record<string, unknown>)[name]
+            if (typeof member !== 'function' || name === 'watch') return typeof member === 'function' ? member.bind(files) : member
+            return (...args: unknown[]) => guarded(() => (member as (...a: unknown[]) => Promise<unknown>).apply(files, args))
+        },
+        has: (_target, name: string) => name in files,
+    })
+
+    // ==========================================================================
+    // Terminals: a grant at the first block, a session per block
+    // ==========================================================================
+
+    // The shell starts where the daemon starts it (its user's home): the
+    // daemon's interface has no working directory, and typing a `cd` into
+    // an unjailed shell on a folder's name is not something to do for the
+    // person (a `cwd` in the request, shown at consent, is next.md's).
+    const terminal: TerminalHost = {
+        async open({ cols, rows }) {
+            const token = await grant('terminal')
+            try {
+                return await functions.shell(token, { cols, rows })
+            } catch (error) {
+                // The token was no good (revoked since): the next block asks.
+                forget('terminal')
+                throw asHostError(error, 'a terminal', link.asker)
+            }
+        },
+    }
+
+    // ==========================================================================
+    // The model: a grant at the first prose action
+    // ==========================================================================
+
+    // The web client's `Inference` opens one session and keeps it. A
+    // session whose grant was revoked answers nothing for ever, so a
+    // failed answer drops it: the next action opens a new one, on a grant
+    // asked for again.
+    let model: Inference | null = null
+    const inference: Inference = {
+        async *complete(request, completion) {
+            const current = (model ??= functions.model(() => grant('model')))
+            try {
+                yield* current.complete(request, completion)
+            } catch (error) {
+                if (completion?.signal?.aborted) throw error
+                if (model === current) model = null
+                forget('model')
+                throw asHostError(error, 'a model', link.asker)
+            }
+        },
+    }
+
+    return {
+        label: link.label,
+        detail: `Notes in ${root} there${options.terminals === false ? '' : '; a terminal starts in its home folder'}`,
+        fs,
+        terminal: options.terminals === false ? undefined : terminal,
+        inference,
+        state: () => state,
+        subscribe(listener) {
+            listeners.add(listener)
+            return () => void listeners.delete(listener)
+        },
+        actions: () => options.actions?.() ?? [],
+    }
+}
