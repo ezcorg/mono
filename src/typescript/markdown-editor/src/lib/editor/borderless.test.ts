@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it } from 'vitest'
-import { userEvent } from '@vitest/browser/context'
+import { page, userEvent } from '@vitest/browser/context'
 import { memoryVfs } from '@joinezco/storage'
 import { Vault } from '@joinezco/vault'
 import { createWorkspace, type Workspace } from '../workspace'
 import { settingsOf } from './settings'
-import { bordersOf, followBorders, storedBorders } from './ui/borders'
+import { applyBorders, bordersOf, followBorders, storedBorders } from './ui/borders'
+import { createAppMenu } from './ui/app-menu'
+import type { EditorHost, HostState } from './host'
 import { BORDERS_ATTRIBUTE } from './styles'
 import { frames, menuItem, mod, trackEditors, waitFor } from '../../test/utils'
 import { KEPT, visibleLines } from '../../../scripts/visible-lines.mjs'
@@ -821,6 +823,119 @@ describe('The `none` design', () => {
         const rail = element.querySelector('.ezco-mde-pane-body:not([hidden]) .ezco-mde-rail')!.getBoundingClientRect()
         expect({ left: rail.left, top: rail.top, bottom: rail.bottom }).toEqual({ left: pane.left, top: head.bottom, bottom: pane.bottom })
     })
+})
+
+// ==============================================================================
+// A host that went away (mission 11, item D): its surfaces on the tokens
+// ==============================================================================
+
+/**
+ * Item D's surfaces came after the tokens: the line over a note whose
+ * save the host did not take, the mark on the menu's button while the
+ * host is not ready, and the question before a tab with unsaved words is
+ * closed. Held here as any component's are: `lines` draws the question's
+ * box as a menu's, `none` draws no line outside the kept list, on the
+ * tokens alone.
+ *
+ * `VITE_B_SHOTS=<dir>` also shoots them, as
+ * `B-host-<what>-<design>-<theme>.png` (the demo has no host to lose, so
+ * the capture script cannot). The path is taken from this file's folder
+ * and must be inside the repository, where the test's server may write:
+ * `VITE_B_SHOTS=../../../../../../tmp/b-host-shots` is the root's `tmp/`.
+ */
+describe('A host that went away, in both designs', () => {
+    const SHOTS = import.meta.env.VITE_B_SHOTS as string | undefined
+    /** A host whose files take saves until it goes (as host-lost.test.ts's). */
+    function hostThatGoes() {
+        const files = memoryVfs({ '/note.md': '# Orchard notes\n\nTwelve trees stand between the gate and the hedge.\n' })
+        let state: HostState = { status: 'ready' }
+        const listeners = new Set<() => void>()
+        const host: EditorHost = {
+            label: 'icanhaz on this computer',
+            fs: {
+                ...files,
+                async writeFile(path: string, data: string) {
+                    if (state.status !== 'ready') throw new Error(state.detail)
+                    return files.writeFile(path, data)
+                },
+            } as typeof files,
+            state: () => state,
+            subscribe: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
+            actions: () => (state.status === 'ready' ? [] : [{ label: 'Choose the host again', run: () => {} }]),
+        }
+        const go = (next: HostState) => {
+            state = next
+            for (const listener of [...listeners]) listener()
+        }
+        return { host, go }
+    }
+    let cleanups: (() => void)[] = []
+    afterEach(() => {
+        for (const cleanup of cleanups.splice(0)) cleanup()
+        document.querySelectorAll('.ezco-mde-host-ask').forEach((each) => each.remove())
+    })
+
+    for (const theme of themes) {
+        it(`draws the line over the note, the menu button’s mark and the question on the tokens: no stray line in \`none\` (${theme})`, async () => {
+            const { host, go } = hostThatGoes()
+            const bar = document.createElement('div')
+            Object.assign(bar.style, { width: '900px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', background: 'var(--ezco-mde-surface-sunken)' })
+            const element = document.createElement('div')
+            Object.assign(element.style, { width: '900px', height: '420px', background: 'var(--ezco-mde-bg)', color: 'var(--ezco-mde-fg)' })
+            document.body.append(bar, element)
+            const workspace = createWorkspace({ element, open: '/note.md', editor: () => ({ host, fs: { autoSave: true } }) })
+            const menu = createAppMenu({ workspace: () => workspace })
+            bar.appendChild(menu.element)
+            cleanups.push(() => {
+                menu.destroy()
+                workspace.destroy()
+                element.remove()
+                bar.remove()
+            })
+            setTheme(theme)
+            const editor = workspace.focused().editor
+            await waitFor(() => editor.getText().includes('Twelve trees'), 8000)
+            const notice = () => document.querySelector<HTMLElement>('.ezco-mde-host-notice:not([hidden])')
+            const asking = () => document.querySelector<HTMLElement>('.ezco-mde-host-ask-box')
+
+            // The host goes; the words typed next are not taken.
+            go({ status: 'away', detail: 'icanhaz is not answering (the daemon stopped)' })
+            await caretAt(editor, 'end')
+            await userEvent.keyboard(' Words the host never took.')
+            await waitFor(() => !!notice()?.textContent?.includes('Not saved'), 8000)
+            await waitFor(() => menu.element.classList.contains('is-host-trouble'), 3000)
+            // Closing the tab asks first.
+            workspace.closeTab()
+            await waitFor(() => !!asking(), 5000)
+
+            for (const choice of ['lines', 'none'] as const) {
+                applyBorders(choice)
+                await frames(3)
+                const box = getComputedStyle(asking()!)
+                if (choice === 'lines') {
+                    // The question's box is a menu's: its surface, its hairline.
+                    const menuLike = specimen('<div class="ezco-mde-context-menu"></div>', '.ezco-mde-context-menu')
+                    expect({ edge: box.borderTopColor, ground: box.backgroundColor, shadow: box.boxShadow }).toEqual({ edge: menuLike.borderTopColor, ground: menuLike.backgroundColor, shadow: menuLike.boxShadow })
+                } else {
+                    expect(parse(box.borderTopColor).a).toBe(0)
+                    expect(box.boxShadow).not.toBe('none')
+                    // The warning's bar on the line over the note is kept (a
+                    // conflict's, a callout's); nothing else draws a line.
+                    expect(strays()).toEqual([])
+                    expect(visibleLines(KEPT, notice()!.parentElement!).filter((line) => line.component === '.ezco-mde-conflict').length).toBeGreaterThan(0)
+                }
+                if (SHOTS) {
+                    await page.screenshot({ path: `${SHOTS}/B-host-ask-${choice}-${theme}.png` })
+                    const question = asking()!.parentElement!
+                    question.style.display = 'none'
+                    await frames(2)
+                    await page.screenshot({ path: `${SHOTS}/B-host-notice-${choice}-${theme}.png` })
+                    question.style.display = ''
+                }
+            }
+            applyBorders('lines')
+        })
+    }
 })
 
 // ==============================================================================

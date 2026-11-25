@@ -161,10 +161,26 @@ export const launch = () => chromium.launch(process.env.CHROMIUM_BIN ? { executa
  * through the workspace's settings; a tree without the setting can only
  * be asked for `lines`.
  */
-export async function open(browser, condition, { note = NOTE, query = '?tabs&nopeer', height = HEIGHT } = {}) {
+export async function open(browser, condition, { note = NOTE, query = '?tabs&nopeer', height = HEIGHT, screen = false } = {}) {
     const context = await browser.newContext({ viewport: { width: condition.width, height }, colorScheme: condition.theme, deviceScaleFactor: 1, locale: 'en-GB', timezoneId: 'UTC' })
     // The demo's own seeds stay out: the vault is ours.
     await context.addInitScript(() => localStorage.setItem('ezco-demo-cleared', '1'))
+    // `screen`: a page with no editor at all (the host's screen, shown
+    // while there is no host). No settings can be written there, so the
+    // design comes as a host's does before its vault is read: from the
+    // page's own first-paint copy, set before the page loads.
+    if (screen) {
+        await context.addInitScript((design) => localStorage.setItem('ezco-demo-borders', design), condition.design)
+        const bare = await context.newPage()
+        bare.on('pageerror', (e) => console.error('page error:', e.message))
+        await bare.clock.setFixedTime(new Date(NOW))
+        await bare.goto(`${BASE}${query}`, { waitUntil: 'domcontentloaded' })
+        await bare.locator('.ezco-host-screen').first().waitFor({ timeout: 120_000 })
+        await bare.addStyleTag({ content: AS_EZNOTE })
+        if (((await bare.evaluate(() => document.documentElement.getAttribute('data-borders'))) ?? 'lines') !== condition.design) throw new Error('the first-paint copy did not paint the design')
+        await settle(bare, 600)
+        return { context, page: bare }
+    }
     const page = await context.newPage()
     page.on('pageerror', (e) => console.error('page error:', e.message))
     // One moment for every run (timers still run): a comment's "4d" and a

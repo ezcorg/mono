@@ -498,6 +498,17 @@ export const SCENES = [
         },
     },
     {
+        name: 'host-screen',
+        what: 'What stands in the editor’s place while there is no host (item D): the question before a page connects to icanhaz',
+        query: '?host=icanhaz&nopeer',
+        screen: true,
+        narrow: false,
+        async run(page, c, shoot) {
+            await page.mouse.move(c.width - 3, 897)
+            await shoot('', await boxAround(page, ['.ezco-host-screen-box'], { l: 120, t: 80, r: 120, b: 80 }))
+        },
+    },
+    {
         name: 'single',
         what: 'The single editor (no workspace): its floating bar and list',
         query: '?notabs&nopeer',
@@ -525,7 +536,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const one = async ({ scene, condition }) => {
         let context
         try {
-            const opened = await open(browser, condition, { note: scene.note ?? NOTE, query: scene.query })
+            const opened = await open(browser, condition, { note: scene.note ?? NOTE, query: scene.query, screen: scene.screen })
             context = opened.context
             const shoot = async (state, clip) => {
                 const file = `B-${scene.name}-${condition.tag}${state ? `-${state}` : ''}.png`

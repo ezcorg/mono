@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useRef, useState } from 'react';
-import { createEditor, MarkdownEditor, showVaultProgress, type MarkdownEditorOptions } from './lib/editor';
+import { createEditor, MarkdownEditor, mountStyles, showVaultProgress, type MarkdownEditorOptions } from './lib/editor';
 import { createWorkspace, type Workspace } from './lib/workspace';
 import { createAppMenu } from './lib/editor/ui/app-menu';
 import { applyBorders, followBorders, storedBorders } from './lib/editor/ui/borders';
@@ -476,6 +476,12 @@ const TABS_PLACE_KEY = 'ezco-demo-tabs';
  *  here, as the module loads, before anything is drawn. */
 const BORDERS_KEY = 'ezco-demo-borders';
 applyBorders(storedBorders(BORDERS_KEY));
+// The editor's sheet, mounted before any editor is made: what the page
+// shows while there is none (the host's screen: "Show the files of
+// icanhaz…?", "waiting for…") reads the theme's and the design's tokens
+// from it, and without it fell back to system colours and a hairline of
+// its own in a borderless window.
+mountStyles();
 /** Set by Clear vault, taken away by Import vault: while set, the demo puts
  *  neither its snapshot nor its seed files into the vault as it opens, so a
  *  cleared vault (or the other store, switched to) stays empty for an

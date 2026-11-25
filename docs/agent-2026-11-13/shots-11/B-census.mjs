@@ -47,7 +47,7 @@ for (const scene of SCENES.filter((s) => wanted(s.name))) for (const condition o
 const one = async ({ scene, condition }) => {
     let context
     try {
-        const opened = await open(browser, condition, { note: scene.note ?? NOTE, query: scene.query })
+        const opened = await open(browser, condition, { note: scene.note ?? NOTE, query: scene.query, screen: scene.screen })
         context = opened.context
         // Where the capture takes a picture, the census counts.
         const count = async (state) => {
