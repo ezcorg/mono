@@ -1022,7 +1022,10 @@ const accept2Cases = [
             t.log('fence strip', JSON.stringify(m.fence))
             t.expect(m.pane && m.fence, 'both strips found')
             t.eq(m.pane?.font, m.fence?.font, 'the tab’s type the same')
-            t.expect(Math.abs((m.pane?.shownHeight ?? 0) - (m.fence?.shownHeight ?? 99)) <= 2, `the shown tab as tall (${m.pane?.shownHeight} vs ${m.fence?.shownHeight})`)
+            // (Not as tall since mission 11's A6: a pane's shown tab is a
+            // 26px box on the row's centre line, a code window's 31px,
+            // standing on its bar's floor and joined to the code.)
+            t.eq([m.pane?.shownHeight, m.fence?.shownHeight], [26, 31], 'the shown tab: a box on the centre line in the pane, on the floor in the code window')
             t.eq([m.pane?.add, m.pane?.close], [m.fence?.add, m.fence?.close], 'the same parts: "+" after the last, × on the shown tab')
             await t.shots('pane-and-fence-strips')
         },

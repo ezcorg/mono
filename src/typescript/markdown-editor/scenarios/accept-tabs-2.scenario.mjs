@@ -206,6 +206,17 @@ const tabGeometry = (page, i) =>
 // The cases
 // ------------------------------------------------------------------------------
 
+/**
+ * Where the title bar's end control (the app's menu button) stands in the
+ * workspace, from where the single editor has it. The same distance from
+ * the window's right edge; 3px higher since mission 11's A6: everything in
+ * a workspace's row is on the centre line of its 35px head (17px down),
+ * and the single editor's bar is 40px with its controls 20px down. Mission
+ * 8's C2 had the two on one line by putting the workspace's controls
+ * below their row's middle.
+ */
+const centred = (alone) => ({ ...alone, top: alone.top - 3 })
+
 export const scenarios = [
     // --------------------------------------------------------------------------
     // "Remove the ezco-mde-save-dot."
@@ -276,7 +287,11 @@ export const scenarios = [
             t.log('pane +', JSON.stringify(look.pane))
             t.log('fence +', JSON.stringify(look.fence))
             t.eq(look.pane.border, '0px 0px 0px 0px none', 'the pane’s "+" has no border')
-            t.eq(look.pane, look.fence, 'the pane’s "+" is the code window’s')
+            // (But for its height: in a pane it is a button of the row,
+            // 22px on the row's centre line, since mission 11's A6; a code
+            // window's stands 28px on its bar's floor.)
+            t.eq({ ...look.pane, height: look.fence.height }, look.fence, 'the pane’s "+" is the code window’s, but for its height')
+            t.eq(look.pane.height, 22, 'the pane’s "+" is a 22px button of the row')
             await t.shots('add-buttons')
         },
     },
@@ -603,7 +618,7 @@ export const scenarios = [
             t.expect(one.tabsAtTheTop, 'the tabs are the title bar (at the window’s top)')
             t.eq(one.surface, one.pageBg, 'the bar’s surface is the window’s (white in light)')
             t.expect(one.titlebar === 'rgba(0, 0, 0, 0)' || one.titlebar === one.pageBg, `no grey title bar over it (${one.titlebar})`)
-            t.eq(one.toggle, toggleAlone, 'the theme toggle where the single editor has it')
+            t.eq(one.toggle, centred(toggleAlone), 'the theme toggle where the single editor has it, on the row’s own centre line')
             t.expect(one.toggleClearOfTabs, 'the toggle clear of the tabs')
             await t.shots('title-bar')
 
@@ -616,7 +631,7 @@ export const scenarios = [
             const two = await bar()
             t.log(JSON.stringify(two))
             t.expect(two.lightsBeforeTabs && two.lightsOnTheTabsRow, 'the lights left of the left pane’s tabs')
-            t.eq(two.toggle, toggleAlone, 'the toggle where it was')
+            t.eq(two.toggle, centred(toggleAlone), 'the toggle where it was')
             t.expect(two.toggleClearOfTabs, 'the toggle clear of the right pane’s tabs')
             await t.shots('title-bar-split')
         },
@@ -711,7 +726,11 @@ export const scenarios = [
                 const panel = eval(shown)(0)
                 const tab = panel.querySelector('.cm-toolbar-input-container').getBoundingClientRect()
                 const list = panel.querySelector('.cm-search-results').getBoundingClientRect()
-                return { tabRight: tab.right, listRight: list.right, below: Math.abs(list.top - tab.bottom) <= 2 }
+                // (Under the row since mission 11's A6: the shown tab is a
+                // box on the row's centre line, 4px of air under it, and
+                // the list hangs 4px under the row's hairline; it hung
+                // from a tab that stood on the row's floor.)
+                return { tabRight: tab.right, listRight: list.right, below: list.top >= tab.bottom && list.top - tab.bottom <= 12 }
             }, SHOWN_PANEL)
             t.log(JSON.stringify(hangs))
             t.expect(Math.abs(hangs.tabRight - hangs.listRight) <= 2 && hangs.below, 'the list under the tab, flush with its right edge')
@@ -936,7 +955,19 @@ scenarios.push(
                     t.log(mode, part, differ.length ? differ.map((k) => `${k}: pane ${a[k]} / fence ${b[k]}`).join('; ') : 'same')
                     // The bar's surface is the pane's own (the title bar):
                     // logged, not asserted. The rest: one look.
-                    if (part !== 'bar') t.eq(differ.map((k) => `${k}: ${a[k]} vs ${b[k]}`), [], `${mode}: the pane’s ${part} as the code window’s`)
+                    // Mission 11 (A6): a pane's tabs are boxes on the row's
+                    // centre line with equal air over and under them; a
+                    // code window's still stand on its bar's floor, the
+                    // shown one joined to the code. What differs for that
+                    // is said here, and nothing else may.
+                    const CENTRED = {
+                        tab: ['borderBottomWidth: 1px vs 0px', 'borderRadius: 6px vs 7px 7px 0px 0px', 'h: 26 vs 28'],
+                        tabLabel: ['h: 17 vs 18'],
+                        field: ['borderBottomWidth: 1px vs 0px', 'borderRadius: 6px vs 7px 7px 0px 0px', 'h: 26 vs 31'],
+                        input: ['h: 24 vs 30'],
+                        add: ['h: 22 vs 28'],
+                    }
+                    if (part !== 'bar') t.eq(differ.map((k) => `${k}: ${a[k]} vs ${b[k]}`), CENTRED[part] ?? [], `${mode}: the pane’s ${part} as the code window’s, but for standing on the centre line`)
                 }
                 await t.shots(`${mode.toLowerCase()}-at-rest`)
 
@@ -1493,7 +1524,7 @@ scenarios.push(
             t.log(JSON.stringify(b))
             t.expect(b.lightsLeftOfTabs && !b.tabsOverLights, 'the lights left of every tab')
             t.eq(b.barBackground, 'rgb(255, 255, 255)', 'the bar white')
-            t.eq(b.toggle, alone, 'the toggle where the single editor has it')
+            t.eq(b.toggle, centred(alone), 'the toggle where the single editor has it, on the row’s own centre line')
             await t.shots('title-bar-light')
             t.step('dark: the same')
             await theme(page, 'Dark')
@@ -1521,7 +1552,7 @@ scenarios.push(
             t.expect(!many.tabsOverLights, 'no tab under the lights')
             t.expect(!many.tabsOverToggle, 'no tab drawn over the toggle')
             t.expect(many.addsWhole.every(Boolean), `"+" drawn whole, not under the toggle (${JSON.stringify(many.addsWhole)})`)
-            t.eq(many.toggle, alone, 'the toggle in place')
+            t.eq(many.toggle, centred(alone), 'the toggle in place')
             await t.shots('title-bar-many')
 
             // Neighbour: a split down: the lower pane's head is not under the
@@ -1535,7 +1566,7 @@ scenarios.push(
             const down = await bar()
             t.log(JSON.stringify(down))
             t.expect(!down.tabsOverLights && !down.tabsOverToggle, 'nothing under the lights or the toggle')
-            t.eq(down.toggle, alone, 'the toggle in place')
+            t.eq(down.toggle, centred(alone), 'the toggle in place')
             await t.shots('title-bar-split-down')
 
             // Neighbour: a narrow window.
