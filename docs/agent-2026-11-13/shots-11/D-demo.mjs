@@ -13,7 +13,7 @@
 // the page's side of that, against a real `icanhazd` this script starts
 // (a scratch home, the echo model, never the real one; its consent set to
 // approve, since a headless daemon has no tray to press: the tray's own
-// prompts are `D-tray.mjs`'s). `--out` has no default.
+// prompts are `D-tray.sh`'s). `--out` has no default.
 //
 // - `menu-this-browser` (before and after): the app's menu on the plain
 //   URL. After: the host's line and the way to icanhaz under it.
