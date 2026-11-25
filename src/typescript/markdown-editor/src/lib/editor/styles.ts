@@ -83,6 +83,26 @@ const linesDesign: Record<string, string> = {
     '--ezco-mde-panel-dock': '0px',
     '--ezco-mde-panel-height': 'auto',
     '--ezco-mde-panel-inset': '0px',
+    // The side panel's selected rows. In `lines` each list fills its own
+    // current row with the accent. In `none` a panel has one solid row
+    // at most: the outline's current heading is the pale tint with a 2px
+    // bar, and so is the file tree's open file when the tabs' list (whose
+    // shown tab is then the solid one) is in the panel. One radius for
+    // all of them, the depth of a heading inside its row's box, the
+    // sections a row apart, and the keyboard's ring on the open file the
+    // accent's.
+    '--ezco-mde-outline-current-bg': 'var(--ezco-mde-accent)',
+    '--ezco-mde-outline-current-fg': 'var(--ezco-mde-accent-fg)',
+    '--ezco-mde-outline-current-mark': 'none',
+    '--ezco-mde-outline-current-code': 'rgba(255, 255, 255, 0.22)',
+    '--ezco-mde-files-current-beside-tabs-bg': 'var(--ezco-mde-accent)',
+    '--ezco-mde-files-current-beside-tabs-fg': 'var(--ezco-mde-accent-fg)',
+    '--ezco-mde-files-current-beside-tabs-mark': 'none',
+    '--ezco-mde-files-current-ring': 'inset 0 0 0 1.5px var(--ezco-mde-accent-fg)',
+    '--ezco-mde-outline-radius': '5px',
+    '--ezco-mde-outline-step-outer': '0.75rem',
+    '--ezco-mde-outline-step-inner': '0rem',
+    '--ezco-mde-gap-section': '0px',
     // A tab at rest in a bar (the shown one is the note's ground): a
     // faint tint inside its hairline; in `none` the bar itself, a label
     // until pointed at.
@@ -199,6 +219,18 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-panel-dock': 'auto',
     '--ezco-mde-panel-height': 'var(--ezco-mde-rail-height, 100vh)',
     '--ezco-mde-panel-inset': '8px',
+    '--ezco-mde-outline-current-bg': 'color-mix(in srgb, var(--ezco-mde-accent) 12%, transparent)',
+    '--ezco-mde-outline-current-fg': 'var(--ezco-mde-fg)',
+    '--ezco-mde-outline-current-mark': 'inset 2px 0 0 var(--ezco-mde-accent)',
+    '--ezco-mde-outline-current-code': 'var(--ezco-mde-code-bg)',
+    '--ezco-mde-files-current-beside-tabs-bg': 'color-mix(in srgb, var(--ezco-mde-accent) 12%, transparent)',
+    '--ezco-mde-files-current-beside-tabs-fg': 'var(--ezco-mde-fg)',
+    '--ezco-mde-files-current-beside-tabs-mark': 'inset 2px 0 0 var(--ezco-mde-accent)',
+    '--ezco-mde-files-current-ring': '0 0 0 1.5px var(--ezco-mde-flat-sunken), 0 0 0 3.5px var(--ezco-mde-accent)',
+    '--ezco-mde-outline-radius': 'var(--ezco-mde-row-radius)',
+    '--ezco-mde-outline-step-outer': '0rem',
+    '--ezco-mde-outline-step-inner': '0.75rem',
+    '--ezco-mde-gap-section': '16px',
     '--ezco-mde-surface-tab': 'transparent',
     '--ezco-mde-surface-tab-shown': 'var(--ezco-mde-flat-tab)',
     '--ezco-mde-surface-tab-hover': 'var(--ezco-mde-flat-tab-hover)',
@@ -4600,13 +4632,19 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde-sidebar-item': {
         margin: 0,
-        // Indent by heading depth (the view sets `--depth` inline).
-        'padding-left': 'calc(var(--depth, 0) * 0.75rem)',
+        // Indent by heading depth (the view sets `--depth` inline): outside
+        // the row's box in `lines` (the current row's fill starts where
+        // its words do, 12px a level), inside it in `none`, where every
+        // selected row of the panel is one box with one inset and one
+        // radius whatever it is (a tab, a heading, a file). Two steps, of
+        // which one is 0.
+        'padding-left': 'calc(var(--depth, 0) * var(--ezco-mde-outline-step-outer))',
     },
     '.ezco-mde-sidebar-link': {
         display: 'block',
         padding: '3px 8px',
-        'border-radius': '5px',
+        'padding-inline-start': 'calc(8px + var(--depth, 0) * var(--ezco-mde-outline-step-inner))',
+        'border-radius': 'var(--ezco-mde-outline-radius)',
         color: 'var(--ezco-mde-context-menu-item-color-muted)',
         'text-decoration': 'none',
         // A whole number of pixels to a line (mission 11, A6): 1.35 of the
@@ -4638,8 +4676,12 @@ export const styleModule: StyleModule = new StyleModule({
     // Current section — solid accent fill (the scrolled-to anchor stays blue
     // independent of where the pointer is).
     '.ezco-mde-sidebar-link.is-active': {
-        color: 'var(--ezco-mde-accent-fg, #fff)',
-        background: 'var(--ezco-mde-accent, #2490e9)',
+        // The accent's solid fill, or (`none`, where a panel has one
+        // solid row at most) the pale tint with the 2px bar it already
+        // was beside the tabs' list.
+        color: 'var(--ezco-mde-outline-current-fg)',
+        background: 'var(--ezco-mde-outline-current-bg)',
+        'box-shadow': 'var(--ezco-mde-outline-current-mark)',
     },
     // Outline entries mirror a heading's inline marks: `<strong>`/`<em>`/`<s>`
     // render via their natural styling; inline `code` gets the editor's
@@ -4653,8 +4695,8 @@ export const styleModule: StyleModule = new StyleModule({
     },
     // Keep inline code legible on the active (accent-filled) row.
     '.ezco-mde-sidebar-link.is-active code': {
-        background: 'rgba(255, 255, 255, 0.22)',
-        color: 'var(--ezco-mde-accent-fg, #fff)',
+        background: 'var(--ezco-mde-outline-current-code)',
+        color: 'var(--ezco-mde-outline-current-fg)',
     },
     // ─────────────────────────────────────────────────────────────
     // Source on focus (extensions/source-view.ts): a node shows its rendered
@@ -6963,6 +7005,9 @@ export const styleModule: StyleModule = new StyleModule({
     // first draw, and a second rule stood right under the tab list's.)
     '.ezco-mde-rail > .ezco-mde-sidebar:has(.ezco-mde-sidebar-link) ~ .ezco-mde-files:not([hidden])': {
         'padding-top': '8px',
+        // (Where the hairline is not drawn, room parts the two lists:
+        // with it they stand more than a row apart.)
+        'margin-top': 'var(--ezco-mde-gap-section)',
     },
     '.ezco-mde-rail > .ezco-mde-sidebar:has(.ezco-mde-sidebar-link) ~ .ezco-mde-files:not([hidden])::before': {
         content: '""',
@@ -7061,8 +7106,27 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-accent-fg)',
         background: 'var(--ezco-mde-accent)',
     },
+    // The keyboard's ring on the open file: inside the fill in the fill's
+    // own ink (a white line on blue: the loudest line of a dark panel,
+    // and no line at all on a light one); in `none` the accent's, outside
+    // the row with a gap, the same in both themes.
     '.ezco-mde-files-item.is-current:focus-visible': {
-        'box-shadow': 'inset 0 0 0 1.5px var(--ezco-mde-accent-fg)',
+        'box-shadow': 'var(--ezco-mde-files-current-ring)',
+    },
+    // Beside the tabs' list the shown tab is the panel's one solid row
+    // (`none`): the open file is then the pale tint with the bar, as the
+    // outline's current heading is. (In `lines` it stays the solid fill.)
+    '.ezco-mde-rail:has(> .ezco-mde-side-tabs) .ezco-mde-files-item.is-current': {
+        color: 'var(--ezco-mde-files-current-beside-tabs-fg)',
+        background: 'var(--ezco-mde-files-current-beside-tabs-bg)',
+        'box-shadow': 'var(--ezco-mde-files-current-beside-tabs-mark)',
+    },
+    // (Its icon and chevron in the row's ink, as the row's words are.)
+    '.ezco-mde-rail:has(> .ezco-mde-side-tabs) .ezco-mde-files-item.is-current > .ezco-mde-files-icon, .ezco-mde-rail:has(> .ezco-mde-side-tabs) .ezco-mde-files-item.is-current > .ezco-mde-files-disclosure': {
+        color: 'var(--ezco-mde-files-current-beside-tabs-fg)',
+    },
+    '.ezco-mde-rail:has(> .ezco-mde-side-tabs) .ezco-mde-files-item.is-current:focus-visible': {
+        'box-shadow': 'var(--ezco-mde-files-current-ring)',
     },
     '.ezco-mde-files-item.is-confirming, .ezco-mde-files-item.is-confirming:hover': {
         color: 'var(--ezco-mde-danger)',
@@ -7192,6 +7256,7 @@ export const styleModule: StyleModule = new StyleModule({
         flex: 'none',
         height: '1px',
         'margin-top': '8px',
+        'margin-bottom': 'var(--ezco-mde-gap-section)',
         background: 'var(--ezco-mde-line-section)',
     },
     [`.ezco-mde-side-tabs:has(${AFTER_THE_TABS})`]: {

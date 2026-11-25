@@ -511,6 +511,68 @@ describe('The `none` design', () => {
         })
     }
 
+    for (const theme of themes) {
+        it(`has one solid row at most in the side panel, every selected row one box, the sections a row apart (${theme})`, async () => {
+            const { element, workspace, editor } = await open()
+            setTheme(theme)
+            editor.commands.toggleFileTree()
+            await waitFor(() => !!element.querySelector('.ezco-mde-pane-body:not([hidden]) .ezco-mde-files-item.is-current'), 5000)
+            ;(document.activeElement as HTMLElement | null)?.blur?.()
+            const rgb = (c: Rgb) => `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`
+            const accent = rgb(colour(token('accent')))
+            const body = () => element.querySelector('.ezco-mde-pane-body:not([hidden])')!
+            /** The panel's selected rows: which is which, its ground, its box. */
+            const selected = () =>
+                [...body().querySelectorAll<HTMLElement>('.ezco-mde-side-tabs-row[aria-selected="true"], .ezco-mde-sidebar-link.is-active, .ezco-mde-files-item.is-current')].map((row) => {
+                    const style = getComputedStyle(row)
+                    const box = row.getBoundingClientRect()
+                    return { what: row.className.split(' ')[0], solid: style.backgroundColor === accent, left: box.left, right: box.right, radius: style.borderTopLeftRadius }
+                })
+            const gapOver = (lower: string, upper: string) => {
+                const rows = [...body().querySelectorAll<HTMLElement>(upper)]
+                return body().querySelector(lower)!.getBoundingClientRect().top - rows[rows.length - 1].getBoundingClientRect().bottom
+            }
+            // `lines`, as it was: the outline's and the files' own rows both
+            // the accent's fill, a heading's fill indented with its words.
+            // (Waited for: a row's ground changes over 120ms with the theme.)
+            await waitFor(() => selected().length === 2 && selected().every((row) => row.solid), 5000)
+            expect(selected().map((row) => row.solid)).toEqual([true, true])
+            expect(selected().map((row) => row.radius)).toEqual(['5px', '4px'])
+
+            await design(workspace, 'none')
+            // Without the tabs' list: the open file is the one solid row,
+            // the outline's heading the pale tint with its bar.
+            await waitFor(() => !selected()[0].solid, 3000)
+            const alone = selected()
+            expect(alone.map((row) => [row.what, row.solid])).toEqual([['ezco-mde-sidebar-link', false], ['ezco-mde-files-item', true]])
+            expect(getComputedStyle(body().querySelector('.ezco-mde-sidebar-link.is-active')!).boxShadow).toContain('inset')
+            // One box for both: the same edges, the same radius.
+            expect(new Set(alone.map((row) => row.radius)).size).toBe(1)
+            expect(Math.abs(alone[0].left - alone[1].left)).toBeLessThanOrEqual(2)
+            expect(Math.abs(alone[0].right - alone[1].right)).toBeLessThanOrEqual(2)
+            // The outline and the files: more than a row (28px) apart.
+            expect(gapOver('.ezco-mde-files-item', '.ezco-mde-sidebar-link')).toBeGreaterThanOrEqual(28)
+
+            // With the tabs' list: its shown tab is the one solid row.
+            await workspace.settings.set('layout.tabs', 'side')
+            await waitFor(() => selected().length === 3 && !selected()[2].solid, 5000)
+            await frames()
+            expect(selected().map((row) => [row.what, row.solid])).toEqual([['ezco-mde-side-tabs-row', true], ['ezco-mde-sidebar-link', false], ['ezco-mde-files-item', false]])
+            expect(gapOver('.ezco-mde-sidebar-link', '.ezco-mde-side-tabs-new')).toBeGreaterThanOrEqual(28)
+            // The keyboard on the open file: the accent's ring, not the
+            // fill's own ink.
+            const file = body().querySelector<HTMLElement>('.ezco-mde-files-item.is-current')!
+            // (A key first: a focus set by script counts as the keyboard's
+            // only after one.)
+            await userEvent.keyboard('{Shift}')
+            file.focus()
+            await waitFor(() => file.matches(':focus-visible') && getComputedStyle(file).boxShadow.includes('3.5px'), 3000)
+            const ring = getComputedStyle(file).boxShadow
+            expect(ring).toContain(accent)
+            expect(ring).not.toContain('rgb(255, 255, 255)')
+        })
+    }
+
     it('catches a component that hard-codes a border', async () => {
         const { element, workspace } = await open()
         await design(workspace, 'none')

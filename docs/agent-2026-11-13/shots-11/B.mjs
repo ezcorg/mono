@@ -399,11 +399,22 @@ export const SCENES = [
         async run(page, c, shoot) {
             await page.evaluate(() => window.editor.commands.toggleFileTree())
             await page.locator('.ezco-mde-pane-body:not([hidden]) .ezco-mde-files-item').first().waitFor({ timeout: 8000 })
+            // At rest: the command leaves the keyboard's focus on the open
+            // file's row, which is not a window nobody has touched.
+            await page.evaluate(() => document.activeElement?.blur?.())
             await rest(page)
             await shoot('')
+            const clip = () => boxAround(page, ['.ezco-mde-pane-body:not([hidden]) .ezco-mde-rail'], { l: 24, t: 48, r: 120, b: 24 })
             await page.locator('.ezco-mde-pane-body:not([hidden]) .ezco-mde-files-item').nth(1).hover()
             await settle(page, 250)
-            await shoot('hover', await boxAround(page, ['.ezco-mde-pane-body:not([hidden]) .ezco-mde-rail'], { l: 24, t: 48, r: 120, b: 24 }))
+            await shoot('hover', await clip())
+            // The keyboard on the open file's row: its ring.
+            await page.locator('.ezco-mde-pane-body:not([hidden]) .ezco-mde-files-item.is-current').first().focus()
+            await page.keyboard.press('ArrowDown')
+            await page.keyboard.press('ArrowUp')
+            await page.mouse.move(c.width - 3, 897)
+            await settle(page, 250)
+            await shoot('focus', await clip())
         },
     },
     {
@@ -423,6 +434,12 @@ export const SCENES = [
             await page.locator('.ezco-mde-bar-search:visible').first().hover()
             await settle(page, 250)
             await shoot('pill', { x: 0, y: 0, width: c.width, height: 96 })
+            // The three lists in one panel: the tabs, the outline, the files.
+            await page.evaluate(() => window.editor.commands.toggleFileTree())
+            await page.locator('.ezco-mde-pane-body:not([hidden]) .ezco-mde-files-item').first().waitFor({ timeout: 8000 })
+            await page.evaluate(() => document.activeElement?.blur?.())
+            await rest(page)
+            await shoot('files', { x: 0, y: 0, width: 620, height: 640 })
         },
     },
     {
