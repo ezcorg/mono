@@ -594,6 +594,23 @@ pub const MAX_STREAMS_PER_SOCKET: usize = 1024;
 /// [`MAX_STREAMS_PER_SOCKET`].
 pub const MAX_STREAMS_UNPROVED: usize = 64;
 
+/// How many streams a **stranger's** socket may have open (host review 25,
+/// finding 3): it may only start the application handshake (`hello`, then
+/// `prove`), which needs two. With the share of any unproved socket (64),
+/// a few hundred strangers' sockets of lingering `hello` streams held
+/// every stream of [`MAX_STREAMS_PER_DAEMON`]. Once it proves an
+/// application's key, [`MAX_STREAMS_PER_SOCKET`], as anyone.
+pub const MAX_STREAMS_STRANGER: usize = 8;
+
+/// How long a connection may take over its WebSocket handshake before it
+/// is dropped: a peer that connects and says nothing holds a task and,
+/// before this, held it for ever.
+pub const HANDSHAKE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How many connections one listener serves at once. Past it a new one is
+/// closed unanswered, so connections cannot grow the daemon without bound.
+pub const MAX_CONNECTIONS: usize = 1024;
+
 /// How long a stream this daemon answered may wait for its client's `end`
 /// before it is forgotten (item 2).
 pub const STREAM_LINGER: std::time::Duration = std::time::Duration::from_secs(30);
@@ -857,16 +874,62 @@ async fn tcp_peer(peer: SocketAddr, local: SocketAddr) -> Via {
     Via::Tcp { loopback, owner }
 }
 
-/// [`crate::peer_owner::peer_owner`] on a blocking thread. A lookup that
-/// did not finish places nobody.
+/// How many owner lookups run at once. Each reads the machine's socket
+/// tables on a blocking thread; more connections than this wait their
+/// turn here, in their own tasks, instead of filling the runtime's
+/// blocking pool, where every other blocking call of the daemon would wait
+/// behind them (host review 25, finding 3).
+const MAX_LOOKUPS: usize = 8;
+
+/// [`crate::peer_owner::peer_owner`] on a blocking thread, [`MAX_LOOKUPS`]
+/// at a time. A lookup that did not finish places nobody.
 async fn owner_of(
     protocol: crate::peer_owner::Protocol,
     peer: SocketAddr,
     local: SocketAddr,
 ) -> PeerOwner {
+    static LOOKUPS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_LOOKUPS);
+    let Ok(_turn) = LOOKUPS.acquire().await else {
+        return PeerOwner::NotThisUser;
+    };
+    // A test's stand-in for the kernel's answer, by the listener's port.
+    #[cfg(test)]
+    if let Some(owner) = stand_in::owner_at(local.port()) {
+        return owner;
+    }
     tokio::task::spawn_blocking(move || crate::peer_owner::peer_owner(protocol, peer, local))
         .await
         .unwrap_or(PeerOwner::NotThisUser)
+}
+
+/// For the tests of this crate: say what the kernel "answers" about every
+/// peer of one listener, so a test that is not root can show the accept
+/// path asks and goes by the answer (host review 25, finding 5: only the
+/// root-only daemon tests noticed the lookup dropped from the accept).
+#[cfg(test)]
+pub(crate) mod stand_in {
+    use super::PeerOwner;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    static OWNERS: Mutex<Option<HashMap<u16, PeerOwner>>> = Mutex::new(None);
+
+    /// Every peer of the listener on local port `port` is `owner`'s.
+    pub(crate) fn set(port: u16, owner: PeerOwner) {
+        OWNERS
+            .lock()
+            .expect("a test's map")
+            .get_or_insert_with(HashMap::new)
+            .insert(port, owner);
+    }
+
+    pub(super) fn owner_at(port: u16) -> Option<PeerOwner> {
+        OWNERS
+            .lock()
+            .expect("a test's map")
+            .as_ref()
+            .and_then(|owners| owners.get(&port).copied())
+    }
 }
 
 /// Whether `channel` (`icanhaz_client::session::Channel`'s text) is a
@@ -946,8 +1009,13 @@ async fn serve_ws_mux<S>(
         .max_payload_len(Some(wire::MAX_MESSAGE));
     let (sink, mut stream) = ws.split();
     let (link, outbound) = Link::new(Side::Daemon, socket_limits());
-    // A small share until a session is proved on the socket (item 2).
-    link.set_stream_cap(MAX_STREAMS_UNPROVED);
+    // A small share until a session is proved on the socket (item 2), and
+    // a smaller one for a stranger, who may only start the handshake.
+    link.set_stream_cap(if locality == Locality::Remote {
+        MAX_STREAMS_STRANGER
+    } else {
+        MAX_STREAMS_UNPROVED
+    });
     let mut proved = false;
     // Streams this daemon answered and the client never ended are
     // forgotten after a while, so no client holds slots by never ending.
@@ -1256,7 +1324,19 @@ async fn serve_ws_connection<S>(
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    match wrpc_websockets::ServerBuilder::new().accept(stream).await {
+    let handshake = tokio::time::timeout(
+        HANDSHAKE_DEADLINE,
+        wrpc_websockets::ServerBuilder::new().accept(stream),
+    )
+    .await;
+    let Ok(handshake) = handshake else {
+        tracing::info!(
+            ?via,
+            "closed: no WebSocket handshake within {HANDSHAKE_DEADLINE:?}"
+        );
+        return;
+    };
+    match handshake {
         Ok((req, ws)) => {
             // Browser-attested Origin (page JS can't forge it) → the
             // requesting principal. Absent for non-browser clients.
@@ -1343,6 +1423,10 @@ pub async fn serve_websocket_all(
                 // Reap the connections that ended, so the set holds live ones.
                 while connections.try_join_next().is_some() {}
                 match listener.accept().await {
+                    Ok(_) if connections.len() >= MAX_CONNECTIONS => {
+                        // Dropped, and so closed, unanswered.
+                        tracing::warn!("{MAX_CONNECTIONS} connections open: a new one was closed");
+                    }
                     Ok(stream) => {
                         let srv = Arc::clone(&srv);
                         let handles = Arc::clone(&handles);
@@ -1598,10 +1682,6 @@ pub async fn serve_webtransport_all(
                         // page JS can't forge it) → the requesting principal, shared by
                         // every bidi stream on this session.
                         let origin = req.origin().map(str::to_string);
-                        let conn = req.accept().await.context("establish WT session")?;
-                        // One connection id per session; its streams share it.
-                        let id = crate::next_connection();
-                        conn_id = Some(id);
                         // Who this is, in the one place that decides
                         // (`admit`): a stranger is refused whatever it
                         // says, since WebTransport runs no application
@@ -1609,7 +1689,14 @@ pub async fn serve_webtransport_all(
                         // machine or account is not identity (E5, E(a)).
                         // This listener has no `browsers` switch: it is
                         // bound for pages.
-                        let peer = conn.remote_address();
+                        //
+                        // Decided on the request, *before* the CONNECT is
+                        // answered (host review 25, finding 4): a refusal
+                        // is a 403, the page's `ready` rejects, and its
+                        // client falls back to the WebSocket. Answered
+                        // first and closed after, the page held a session
+                        // that looked open and never fell back.
+                        let peer = req.remote_address();
                         let loopback = peer.ip().to_canonical().is_loopback();
                         let via = Via::WebTransport {
                             loopback,
@@ -1628,9 +1715,14 @@ pub async fn serve_webtransport_all(
                             Ok(locality) => locality,
                             Err(refusal) => {
                                 tracing::info!(%peer, ?via, "WebTransport refused: {refusal}");
+                                req.forbidden().await;
                                 anyhow::bail!("refused: {refusal}");
                             }
                         };
+                        let conn = req.accept().await.context("establish WT session")?;
+                        // One connection id per session; its streams share it.
+                        let id = crate::next_connection();
+                        conn_id = Some(id);
                         // Never the operator (access round 3): `admit`
                         // gives this listener no such locality. No
                         // application either: there is no handshake here.

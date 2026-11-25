@@ -1421,10 +1421,26 @@ async fn another_account_on_loopback_tcp_registers_and_is_granted_nothing() {
     let mut daemon = start(dir.path(), &[("alpha", &alpha)]).await;
     let call = Duration::from_secs(30);
 
-    let url = daemon.url.clone();
-    let identity = daemon.identity;
     let squatter = ezcap::Keypair::generate().expect("key");
     let squatter_key = squatter.public().to_string();
+    // This user's own program on the port, first, and whoever runs the
+    // test: "a local program", as it was. The fix refuses nobody it
+    // should not, and the harness below is one that works.
+    let local = connect(&daemon).await;
+    let mine = icanhaz_client::applications::register(
+        &local,
+        (),
+        "this-users",
+        &squatter.public().to_string(),
+        "sync notes",
+        &bytes::Bytes::from_static(&[7; 32]),
+    )
+    .await
+    .expect("invoke");
+    assert!(mine.is_ok(), "this user's program registers: {mine:?}");
+
+    let url = daemon.url.clone();
+    let identity = daemon.identity;
     let known = alpha.clone();
     let tried = as_another_account(
         "another_account_on_loopback_tcp_registers_and_is_granted_nothing",
@@ -1468,17 +1484,23 @@ async fn another_account_on_loopback_tcp_registers_and_is_granted_nothing() {
             )
             .await
             .expect("answered");
+            // How each call ended: served, denied by a handler, or (what
+            // a stranger's must be) reset unanswered at the socket.
             (
                 format!("{registered:?}"),
                 matches!(registered, Ok(Ok(_))),
                 format!("{asked:?}"),
                 matches!(asked, Ok(Ok(_))),
                 session.map_err(|e| format!("{e:#}")),
+                registered.as_ref().err().map(|e| format!("{e:#}")),
+                asked.as_ref().err().map(|e| format!("{e:#}")),
             )
         },
     )
     .await;
-    let Some((registered, was_registered, asked, was_granted, session)) = tried else {
+    let Some((registered, was_registered, asked, was_granted, session, register_reset, ask_reset)) =
+        tried
+    else {
         eprintln!("not root: another account's side of the port is not tried");
         daemon.child.kill().await.expect("stop icanhazd");
         return;
@@ -1488,6 +1510,14 @@ async fn another_account_on_loopback_tcp_registers_and_is_granted_nothing() {
         "another account registered an application: {registered}"
     );
     assert!(!was_granted, "another account was granted: {asked}");
+    // The refusal is the stranger's: each call reset at its first frame,
+    // not denied by a handler that ran, and not some other failure.
+    for (what, how) in [("register", &register_reset), ("request", &ask_reset)] {
+        assert!(
+            how.as_deref().is_some_and(|e| e.contains("reset")),
+            "{what} was not reset unanswered: {how:?} ({registered}; {asked})"
+        );
+    }
     let op = operator(&daemon).await;
     let apps = operator::applications(&op, ())
         .await
@@ -1509,20 +1539,6 @@ async fn another_account_on_loopback_tcp_registers_and_is_granted_nothing() {
         "an application the user knows proves its key from anywhere"
     );
 
-    // This user's own program on the same port is "a local program", as
-    // it was: the fix refuses nobody it should not.
-    let local = connect(&daemon).await;
-    let mine = icanhaz_client::applications::register(
-        &local,
-        (),
-        "notes",
-        &squatter.public().to_string(),
-        "sync notes",
-        &bytes::Bytes::from_static(&[7; 32]),
-    )
-    .await
-    .expect("invoke");
-    assert!(mine.is_ok(), "this user's program registers: {mine:?}");
     daemon.child.kill().await.expect("stop icanhazd");
 }
 
@@ -1547,6 +1563,15 @@ async fn an_origin_claimed_by_another_account_is_refused() {
         })
     };
 
+    // The origin from this user's own socket, first, and whoever runs the
+    // test: a page, as before, and granted (consent is `auto`).
+    let page = MuxClient::as_page(&daemon.url, ORIGIN).expect("url");
+    let mine = tokio::time::timeout(call, broker::request(&page, (), &want(), "r", None))
+        .await
+        .expect("answered")
+        .expect("invoke");
+    assert!(mine.is_ok(), "this user's page is served: {mine:?}");
+
     let url = daemon.url.clone();
     let tried = as_another_account(
         "an_origin_claimed_by_another_account_is_refused",
@@ -1562,11 +1587,13 @@ async fn an_origin_claimed_by_another_account_is_refused() {
                 format!("{asked:?}"),
                 matches!(asked, Ok(Ok(_))),
                 listed.is_ok(),
+                // Not denied by a handler: nothing was served on the socket.
+                asked.is_err() && listed.is_err(),
             )
         },
     )
     .await;
-    let Some((asked, was_granted, was_served)) = tried else {
+    let Some((asked, was_granted, was_served, closed)) = tried else {
         eprintln!("not root: another account's side of the port is not tried");
         daemon.child.kill().await.expect("stop icanhazd");
         return;
@@ -1576,24 +1603,22 @@ async fn an_origin_claimed_by_another_account_is_refused() {
         "another account was granted as the page: {asked}"
     );
     assert!(!was_served, "another account was served as the page");
+    assert!(
+        closed,
+        "the socket was not closed unanswered (a handler ran and denied): {asked}"
+    );
     let op = operator(&daemon).await;
     let grants = operator::grants(&op, ())
         .await
         .expect("invoke")
         .expect("the operator lists");
-    assert!(
-        grants.is_empty(),
-        "something is held under the page's name: {:?}",
+    assert_eq!(
+        grants.len(),
+        1,
+        "more than this user's own page's grant is held under the page's name: {:?}",
         grants.iter().map(|g| &g.holder).collect::<Vec<_>>()
     );
 
-    // The same origin from this user's own socket: a page, as before.
-    let page = MuxClient::as_page(&daemon.url, ORIGIN).expect("url");
-    let mine = tokio::time::timeout(call, broker::request(&page, (), &want(), "r", None))
-        .await
-        .expect("answered")
-        .expect("invoke");
-    assert!(mine.is_ok(), "this user's page is served: {mine:?}");
     daemon.child.kill().await.expect("stop icanhazd");
 }
 
@@ -1641,15 +1666,19 @@ async fn webtransport_serves_this_users_socket_and_not_another_accounts() {
         if let Some(origin) = origin {
             options = options.add_header("origin", origin);
         }
+        // A refusal is the answer to the CONNECT itself (host review 25,
+        // finding 4): the session never opens, which is what makes a page
+        // fall back to the WebSocket. One that opened and then went dead
+        // says `call:` below instead.
         let session = tokio::time::timeout(wait, endpoint.connect(options.build()))
             .await
             .map_err(|_| "the session was not answered".to_string())?
-            .map_err(|e| format!("{e:#}"))?;
+            .map_err(|e| format!("connect: {e:#}"))?;
         let client = wrpc_webtransport::Client::from(session);
         let held = tokio::time::timeout(wait, broker::granted(&client, ()))
             .await
             .map_err(|_| "the call was not answered".to_string())?
-            .map_err(|e| format!("{e:#}"))?;
+            .map_err(|e| format!("call: {e:#}"))?;
         Ok(held.len())
     }
 
@@ -1701,16 +1730,25 @@ async fn webtransport_serves_this_users_socket_and_not_another_accounts() {
         loose.is_err(),
         "an unconnected socket was given standing: {loose:?}"
     );
+    let refused_at_connect =
+        |answer: &Result<usize, String>| matches!(answer, Err(why) if why.starts_with("connect:"));
+    assert!(
+        refused_at_connect(&loose),
+        "refused only after the session opened (a page would not fall back): {loose:?}"
+    );
 
     // Another account's, connected or not.
     let theirs = hash.clone();
-    let tried = as_another_account("ask", move || async move {
-        (
-            ask(port, theirs.clone(), Some(ORIGIN), true).await,
-            ask(port, theirs.clone(), None, true).await,
-            ask(port, theirs, Some(ORIGIN), false).await,
-        )
-    })
+    let tried = as_another_account(
+        "webtransport_serves_this_users_socket_and_not_another_accounts",
+        move || async move {
+            (
+                ask(port, theirs.clone(), Some(ORIGIN), true).await,
+                ask(port, theirs.clone(), None, true).await,
+                ask(port, theirs, Some(ORIGIN), false).await,
+            )
+        },
+    )
     .await;
     let Some((as_page, bare, loose)) = tried else {
         eprintln!("not root: another account's side of the port is not tried");
@@ -1723,6 +1761,12 @@ async fn webtransport_serves_this_users_socket_and_not_another_accounts() {
     );
     assert!(bare.is_err(), "another account was served: {bare:?}");
     assert!(loose.is_err(), "another account was served: {loose:?}");
+    for answer in [&as_page, &bare, &loose] {
+        assert!(
+            refused_at_connect(answer),
+            "refused only after the session opened: {answer:?}"
+        );
+    }
     daemon.child.kill().await.expect("stop icanhazd");
 }
 
@@ -1782,8 +1826,7 @@ async fn the_consent_page_answers_this_user_only() {
     /// What a plain HTTP client is sent for `GET path`, whole.
     async fn get(addr: std::net::SocketAddr, path: &str) -> String {
         let mut socket = tokio::net::TcpStream::connect(addr).await.expect("dial");
-        let request =
-            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        let request = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
         // A refused socket may be closed under the write: that is an answer.
         let _ = socket.write_all(request.as_bytes()).await;
         let mut answer = Vec::new();
@@ -1822,4 +1865,96 @@ async fn the_consent_page_answers_this_user_only() {
     );
     assert_eq!(page, "", "another account was answered");
     assert_eq!(list, "", "another account was shown what is pending");
+}
+
+/// E host 1: an origin on a loopback port belongs to whoever holds that
+/// port. The user approves `http://localhost:<port>` (a development
+/// server) and ticks "remember"; the server stops; another account binds
+/// the port and serves its own script into the user's tab. That script is
+/// the same origin: it has the page's stored key and can sign. So a
+/// request from a loopback origin rides or makes a remembered approval
+/// only while every listener on the origin's port is this user's. With
+/// another account's listener there, or none, no proof is taken and
+/// nothing is remembered: the request is asked as any unremembered page's.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_loopback_origin_is_remembered_only_while_this_user_holds_its_port() {
+    use icanhaz_host::broker::pairing_proof;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut daemon = start_with(dir.path(), &[], &[("ICANHAZ_BROWSERS", "1")]).await;
+
+    // The page's own server: this user's listener on the origin's port.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = server.local_addr().expect("addr").port();
+    let origin = format!("http://localhost:{port}");
+    let page = MuxClient::as_page(&daemon.url, &origin).expect("url");
+    let key = ezcap::Keypair::generate().expect("key");
+    // Ask for `capability` with a fresh proof by the page's key; the daemon
+    // approves everything and "remembers" (consent `auto`). What the reply
+    // says was remembered. A capability of its own each time, so nothing
+    // rides an earlier approval.
+    let ask = |capability: &'static str, nonce: u8| {
+        let (page, key, origin, identity) = (&page, &key, &origin, daemon.identity);
+        async move {
+            let proof = pairing_proof(
+                key,
+                &identity,
+                origin,
+                std::time::SystemTime::now(),
+                [nonce; 16],
+            );
+            let want = CapabilityKind::Configuration(ConfigurationRequest {
+                capability: capability.to_string(),
+                write: false,
+            });
+            broker::request(page, (), &want, "r", Some(&proof))
+                .await
+                .expect("invoke")
+                .expect("approved (consent auto)")
+                .pairing
+        }
+    };
+
+    assert_eq!(
+        ask("annotate", 1).await.as_deref(),
+        Some("paired"),
+        "this user serves the origin's port: remembered for the page's key"
+    );
+
+    // The server stops: nobody holds the port.
+    drop(server);
+    assert_eq!(
+        ask("inference", 2).await,
+        None,
+        "nobody serves the origin's port, and its approval was remembered"
+    );
+
+    // Another account binds it.
+    let (bound, is_bound) = tokio::sync::oneshot::channel::<()>();
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
+    let squatter = tokio::spawn(as_another_account(
+        "a_loopback_origin_is_remembered_only_while_this_user_holds_its_port",
+        move || async move {
+            let theirs = std::net::TcpListener::bind(("127.0.0.1", port)).expect("bind the port");
+            let _ = bound.send(());
+            let _ = released.await;
+            drop(theirs);
+        },
+    ));
+    if is_bound.await.is_ok() {
+        assert_eq!(
+            ask("registry", 3).await,
+            None,
+            "another account serves the origin's port, and its approval was remembered"
+        );
+        let _ = release.send(());
+    } else {
+        eprintln!("not root: another account holding the port is not tried");
+    }
+    squatter.await.expect("the other account's thread");
+
+    // This user's server is back: remembered again.
+    let _server = std::net::TcpListener::bind(("127.0.0.1", port)).expect("bind again");
+    assert_eq!(ask("registries", 4).await.as_deref(), Some("paired"));
+    daemon.child.kill().await.expect("stop icanhazd");
 }

@@ -614,3 +614,65 @@ async fn a_dual_stack_daemon_binds_an_ipv4_client() {
         .expect("bound over IPv4 to a dual-stack listener");
     daemon.stop().await;
 }
+
+/// Host review 25, finding 5: the accept path asks whose socket a loopback
+/// peer's is, and goes by the answer. The tests of another account need
+/// root; this one does not: the kernel's answer for this daemon's port is
+/// replaced by a stand-in (`serve::stand_in`), so a change that drops the
+/// lookup from the accept fails here, in every run.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_accept_goes_by_the_owner_of_the_peers_socket() {
+    use crate::peer_owner::PeerOwner;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let daemon = start(dir.path(), "127.0.0.1:0", true).await;
+    let port = daemon.ready.ws.expect("bound").port();
+    let wait = Duration::from_secs(30);
+    let asked = |client: MuxClient| async move {
+        tokio::time::timeout(
+            wait,
+            broker_client::request(&client, (), &terminal(), "a shell", None),
+        )
+        .await
+        .expect("answered")
+    };
+    let local = || MuxClient::lazy(&daemon.ws_url()).expect("url");
+    let page = || MuxClient::as_page(&daemon.ws_url(), "https://notes.example.com").expect("url");
+
+    // The kernel says "another account's" of every peer of this port.
+    crate::serve::stand_in::set(port, PeerOwner::NotThisUser);
+    // No origin: a stranger. Its calls are reset unanswered, all but the
+    // application handshake.
+    let refused = asked(local())
+        .await
+        .expect_err("a stranger's call was served");
+    assert!(
+        format!("{refused:#}").contains("reset"),
+        "not the refusal of a stranger's call: {refused:#}"
+    );
+    let hello = tokio::time::timeout(
+        wait,
+        icanhaz_client::applications::hello(
+            &local(),
+            (),
+            "proxy",
+            &bytes::Bytes::from_static(&[7; 32]),
+        ),
+    )
+    .await
+    .expect("answered");
+    assert!(
+        hello.is_ok(),
+        "the handshake is a stranger's too: {hello:?}"
+    );
+    // An origin: closed after the WebSocket handshake, nothing served.
+    assert!(
+        asked(page()).await.is_err(),
+        "an origin said by another account's socket was served"
+    );
+
+    // The kernel says "this user's": a local program and a page, as ever.
+    crate::serve::stand_in::set(port, PeerOwner::ThisUser);
+    assert!(asked(local()).await.expect("served").is_ok());
+    assert!(asked(page()).await.expect("served").is_ok());
+    daemon.stop().await;
+}

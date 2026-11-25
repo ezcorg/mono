@@ -506,9 +506,21 @@ export async function connect(opts: ConnectOptions): Promise<Transport> {
     const hasWt = typeof (globalThis as { WebTransport?: unknown }).WebTransport !== "undefined";
     const wantWt = opts.prefer !== "websocket" && !!opts.wt && hasWt;
     if (wantWt) {
+        let wt: Transport | undefined;
         try {
-            return await WebTransportTransport.connect(opts.wt!, opts.certHashes);
+            wt = await WebTransportTransport.connect(opts.wt!, opts.certHashes);
+            // A session that opens is not yet a session that is served: a daemon
+            // that cannot place this browser's QUIC socket (one bound and not
+            // connected, as Firefox's is) refuses it, and an older daemon did so
+            // only after answering the CONNECT. So the first call is made here,
+            // and a session that does not answer it is dropped for the WebSocket.
+            await Promise.race([
+                invoke(wt, BROKER_INSTANCE, "identity", []),
+                new Promise((_, reject) => setTimeout(() => reject(new Error("the WebTransport session did not answer")), 5000)),
+            ]);
+            return wt;
         } catch (e) {
+            try { wt?.close(); } catch { /* already gone */ }
             if (opts.prefer === "webtransport") throw e;
             // otherwise fall through to the WebSocket fallback
         }

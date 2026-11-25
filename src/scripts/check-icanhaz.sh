@@ -18,8 +18,9 @@ src/apps/icanhaz/scripts/build-wasm.sh
 cargo test --package icanhaz-host --package icanhaz-broker --package ezcap --package annotate-core --package icanhaz-client --lib
 # The tests of another account on the loopback ports (docs/agent-2026-11-13/loopback.md, fault (a)) act as that
 # account, which needs root; without it they assert nothing about it and pass. Each says which it did in this file
-# (`root_test` in host/tests/configuration_daemon.rs), and the two counts are the gate's last line, so a green run
-# as an ordinary user is not read as those tests passing.
+# (`root_test` in host/tests/configuration_daemon.rs); the two counts are printed last, and **the gate fails when
+# any was skipped**, so a run as an ordinary user is not read as those tests passing. Where root cannot be had (CI
+# as an ordinary user), say so: ICANHAZ_ALLOW_ROOT_SKIP=1 lets the skips through, still counted.
 mkdir -p target
 ICANHAZ_ROOT_TESTS_REPORT=$PWD/target/root-tests.report
 export ICANHAZ_ROOT_TESTS_REPORT
@@ -30,4 +31,10 @@ export ICANHAZ_ROOT_TESTS_REPORT
 # real `icanhazd` (modes.md, "A remote daemon, over iroh"), and the operator's grants from the command line
 # (grants.md, "Mission 7: the command line") (the same package set, so cel-cpp is not rebuilt).
 cargo test --package icanhaz-host --package icanhaz-broker --package ezcap --package annotate-core --package icanhaz-client --test configuration_daemon --test provided_daemon --test membrane --test remote_daemon --test grants_daemon
-echo "ROOT_TESTS: $(grep -c '^ran ' "$ICANHAZ_ROOT_TESTS_REPORT" || true) ran as another account, $(grep -c '^skipped ' "$ICANHAZ_ROOT_TESTS_REPORT" || true) skipped for want of root"
+ran=$(grep -c '^ran ' "$ICANHAZ_ROOT_TESTS_REPORT" || true)
+skipped=$(grep -c '^skipped ' "$ICANHAZ_ROOT_TESTS_REPORT" || true)
+echo "ROOT_TESTS: $ran ran as another account, $skipped skipped for want of root"
+if [ "$skipped" -gt 0 ] && [ "${ICANHAZ_ALLOW_ROOT_SKIP:-0}" != 1 ]; then
+  echo "check-icanhaz.sh: $skipped tests of another account were skipped (they need root): run as root, or set ICANHAZ_ALLOW_ROOT_SKIP=1 to let that through" >&2
+  exit 1
+fi
