@@ -3437,3 +3437,53 @@ Store busy (`store-busy`), found while fixing:
   its fence is a plain transaction of this replica (an "own" act). It
   changes an attribute only; whether that should name or taint a share
   part was not examined.
+
+## Mission 11, A (found on the way)
+
+- The real eznote window opens a note scrolled: the first heading
+  stands half under the title row at launch (Xvfb with openbox and the
+  headless sway alike, on the base's binary too; `A2-eznote-*`). The
+  browser harness does not show it. Not looked into.
+- Under the headless sway the app needs GNOME's desktop schemas
+  (`GSETTINGS_SCHEMA_DIR` at `gsettings-desktop-schemas`): without
+  `org.gnome.desktop.interface` GTK on Wayland drew the page with every
+  font at WebKit's minimum size and no side panel. Mission 9's `case.sh`
+  pointed at a `schemas` directory that was not kept.
+- No pointer or key reaches the app under the headless sway, so the
+  settings page cannot be opened there: its real-window shots are
+  Xvfb's (`client`, `plain`). `system` was not shot in the real window.
+- A menu's rows are still a 1.3 line of 13px (16.9px, rows of 30.9px):
+  the half-leading Chromium floors there puts a row's label about a
+  pixel over its middle, as it did in the side panel's rows (fixed in
+  A6 with whole 17px lines). The menus were outside A6's sweep.
+- The outline's top-level entries are weight 600 at rest and when
+  current alike (`.ezco-mde-sidebar-link[data-level="1"]`): a level's
+  weight, not a state's, so A5 left it; in a note with one H1 the
+  outline's first row is the only bold thing in the side panel.
+- The block menu mixes two icon families since A3 and A4: the folds and
+  their rows are the selection menu's drawn icons, its other rows
+  characters (`"`, `!`, `❝`, `▸`, `✕`).
+- A mark's or Quote's "on" state in the selection menu is " ✓" added to
+  the label's text, not `aria-checked`; the folds' rows are
+  `menuitemradio`s with the menus' check element. Two ways to say
+  "checked" in one menu.
+- With the tabs in the side panel the toolbar's field is clipped away at
+  rest but keeps its value (the path): a reader of the accessibility
+  tree is still told the note's name in the bar.
+- The palette's fold ("Turn nested list into…") replaces the list with
+  its kinds; it is not a second list beside the first, as a menu's fold
+  is. codeblock's toolbar has one list.
+- A pane's tabs and a code window's tabs are two looks now: the pane's
+  are boxes on the row's centre line (A6), a fence's still stand on its
+  bar's floor, the shown one joined to the code.
+- eznote's macOS `trafficLightPosition` is `y: 19` by arithmetic from
+  the old line's 22; not seen on a Mac.
+- The tab's field still does not select its text when pressed (mission
+  10 noted it): pressed from the search pill, typing lands after the
+  path (`A2-bar-side-tabs-*-typed-after.png` shows "Orchard
+  plan.mdprune").
+- Two side panels stand side by side when the settings tab is shown
+  with the tabs in the panel: the tab list's column and the settings
+  sidebar, each with its hairline.
+- `A.mjs`'s menu clips run past the window's bottom edge where a menu
+  opens low in the note (the page's grey shows under it).
