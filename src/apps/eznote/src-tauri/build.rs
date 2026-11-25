@@ -45,7 +45,7 @@ fn main() {
             .plugin(
                 "terminal",
                 tauri_build::InlinedPlugin::new()
-                    .commands(&["open", "write", "resize", "close", "cwd"])
+                    .commands(&["open", "write", "resize", "close", "cwd", "secure"])
                     .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
             )
             // The icanhaz link (src/icanhaz.rs), the same way.

@@ -458,6 +458,75 @@ async fn cwd<R: Runtime>(
         .and_then(|dir| dir.into_os_string().into_string().ok()))
 }
 
+/// The name of the folder the editor keeps terminal records in, at a
+/// vault's root (the markdown editor's `HISTORY_DIR`).
+const HISTORY_DIR: &str = ".terminal";
+
+/// Make a vault's `.terminal` folder the user's alone: the folder `0700`,
+/// each record in it `0600`.
+///
+/// The records hold whatever a terminal printed, secrets included, and
+/// the fs plugin creates files with the process's umask (usually `0644`
+/// in a `0755` folder): readable by anyone who can reach the vault (a
+/// vault outside a private home, a shared mount). The page creates new
+/// ones with these modes itself; this tightens what is already there (a
+/// folder from an earlier build, a file a sync tool brought).
+///
+/// Refuses anything that is not a real directory named `.terminal`: the
+/// page names the path, and this must not be a way to change the mode of
+/// another folder, nor to follow a link out of the vault. A link inside
+/// the folder is left alone (never followed); the page refuses to write
+/// through one.
+#[cfg(unix)]
+fn secure_history(dir: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    if !dir.is_absolute() || dir.file_name().and_then(|name| name.to_str()) != Some(HISTORY_DIR) {
+        return Err(format!(
+            "while attempting to keep terminal records private: {} is not a vault's {HISTORY_DIR} folder",
+            dir.display()
+        ));
+    }
+    let meta = std::fs::symlink_metadata(dir)
+        .map_err(|e| format!("while attempting to look at {}: {e}", dir.display()))?;
+    if !meta.file_type().is_dir() {
+        return Err(format!(
+            "while attempting to keep terminal records private: {} is a link or a file, not a folder",
+            dir.display()
+        ));
+    }
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+        .map_err(|e| format!("while attempting to make {} private: {e}", dir.display()))?;
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("while attempting to list {}: {e}", dir.display()))?;
+    for entry in entries.flatten() {
+        // Regular files only, by the entry itself (a link is not followed).
+        if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            std::fs::set_permissions(entry.path(), std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| {
+                    format!(
+                        "while attempting to make {} private: {e}",
+                        entry.path().display()
+                    )
+                })?;
+        }
+    }
+    Ok(())
+}
+
+/// TODO: Windows has no modes; an ACL for the user alone would be the
+/// same promise there. Nothing is changed.
+#[cfg(not(unix))]
+fn secure_history(_dir: &std::path::Path) -> Result<(), String> {
+    Ok(())
+}
+
+/// See `secure_history`: asked by the page before it first writes a
+/// terminal record in a vault.
+#[tauri::command]
+async fn secure(dir: PathBuf) -> Result<(), String> {
+    secure_history(&dir)
+}
+
 // ==============================================================================
 // The plugin
 // ==============================================================================
@@ -466,7 +535,9 @@ async fn cwd<R: Runtime>(
 /// page or its window goes, and every session when the app exits.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("terminal")
-        .invoke_handler(tauri::generate_handler![open, write, resize, close, cwd])
+        .invoke_handler(tauri::generate_handler![
+            open, write, resize, close, cwd, secure
+        ])
         .setup(|app, _api| {
             app.manage(Sessions::default());
             Ok(())
@@ -680,6 +751,54 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(cwd_of(pid), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_records_folder_and_its_records_are_made_the_users_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &std::path::Path| {
+            std::fs::symlink_metadata(path)
+                .expect("the path was just made")
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        let scratch = Scratch::new("secure");
+        let dir = scratch.0.join(".terminal");
+        std::fs::create_dir_all(&dir).expect("the scratch directory is writable");
+        let record = dir.join("k3x9qa7b.log");
+        std::fs::write(&record, b"{}\nsecret").expect("the folder is writable");
+        // As an earlier build left them: readable by anyone.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
+            .expect("our own folder");
+        std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o644))
+            .expect("our own file");
+        // A link in the folder, to a file outside it: never followed.
+        let outside = scratch.0.join("plan.md");
+        std::fs::write(&outside, b"# Plan").expect("the scratch directory is writable");
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o644))
+            .expect("our own file");
+        std::os::unix::fs::symlink(&outside, dir.join("linked.log")).expect("links can be made");
+
+        secure_history(&dir).expect("a real .terminal folder");
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&record), 0o600);
+        assert_eq!(mode(&outside), 0o644);
+
+        // Not a way to change another folder's mode, by name or by a link.
+        let other = scratch.0.join("notes");
+        std::fs::create_dir_all(&other).expect("the scratch directory is writable");
+        std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755))
+            .expect("our own folder");
+        assert!(secure_history(&other).is_err());
+        assert_eq!(mode(&other), 0o755);
+        let vault = scratch.0.join("vault");
+        std::fs::create_dir_all(&vault).expect("the scratch directory is writable");
+        std::os::unix::fs::symlink(&other, vault.join(".terminal")).expect("links can be made");
+        assert!(secure_history(&vault.join(".terminal")).is_err());
+        assert_eq!(mode(&other), 0o755);
+        assert!(secure_history(std::path::Path::new(".terminal")).is_err());
     }
 
     #[test]

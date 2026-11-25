@@ -315,8 +315,12 @@ destroyed, or when the app quits.
 README's "History" and `docs/terminal-history.md` there). The screen and
 scrollback are written to a hidden file in the notes folder,
 `.terminal/<id>.log`, which the fence names (```` ```terminal
-.terminal/k3x9qa7b.log ````): secrets printed included, so ignore
-`.terminal/` if the folder is a git repository. Reopened, the block shows
+.terminal/k3x9qa7b.log ````): secrets printed included. The folder is
+made `0700` and its files `0600` (what was there before is tightened at
+the first write; `src/lib/tauri-vfs.ts`, the plugin's `secure`), a
+record is never written through a link, and the folder holds a
+`.gitignore` of `*`, so a `git add -A` in the notes folder leaves it
+out. A backup or a sync tool of the folder still carries it. Reopened, the block shows
 that record faded, with a rule saying when it is from, and starts no
 shell until you type in it; the new shell starts in the directory the
 last one was in. That directory is read from `/proc/<pid>/cwd` (the

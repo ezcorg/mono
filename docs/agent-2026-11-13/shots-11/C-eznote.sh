@@ -123,6 +123,8 @@ shoot() {
 say() {
   echo "  .terminal/: $(ls "$HOME/notes/.terminal" 2>/dev/null | tr '\n' ' ')"
   echo "  fence: $(grep -m1 '^```terminal' "$HOME/notes/release.md" || true)"
+  # The folder and its files are the user's alone (700, 600).
+  echo "  modes: $(cd "$HOME/notes" && stat -c '%a %n' .terminal .terminal/* .terminal/.gitignore 2>/dev/null | tr '\n' ';')"
 }
 # A line typed into whatever holds the focus, then Enter.
 line() {

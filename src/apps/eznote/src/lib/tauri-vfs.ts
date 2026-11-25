@@ -25,9 +25,11 @@ import {
     exists as fsExists,
     readDir as fsReadDir,
     stat as fsStat,
+    lstat as fsLstat,
     remove as fsRemove,
     watch as fsWatch,
 } from '@tauri-apps/plugin-fs'
+import { invoke } from '@tauri-apps/api/core'
 import { FileType, type VfsInterface, type WatchEvent } from '@joinezco/storage'
 import { watchEventsOf } from './watch-events'
 
@@ -44,13 +46,41 @@ export function createTauriVfs(base: string): VfsInterface {
         return rel ? `${base}/${rel}` : base
     }
 
+    // ---- The editor's terminal records (`.terminal/` at the vault's
+    // root: the markdown editor's terminal-history.ts). They hold whatever
+    // a terminal printed, secrets included, so here they are the user's
+    // alone: the folder `0700`, its files `0600` (the fs plugin would make
+    // them with the umask's, readable by anyone who can reach the vault),
+    // what an earlier build or a sync tool left there tightened once
+    // before the first write (the `terminal` plugin's `secure`, which also
+    // refuses a folder that is a link), and nothing written through a
+    // link: a vault that was cloned or synced can hold
+    // `.terminal/x.log -> ../plan.md`, and the write would land on the note.
+    const HISTORY = '.terminal'
+    const historyDir = `${base}/${HISTORY}`
+    const inHistory = (resolved: string) => resolved.startsWith(`${historyDir}/`)
+    const isLink = (resolved: string) => fsLstat(resolved).then((info) => info.isSymlink, () => false)
+    let secured: Promise<void> | null = null
+    const secure = () => (secured ??= invoke<void>('plugin:terminal|secure', { dir: historyDir }).catch((error) => {
+        // Asked again at the next write: the folder may not be there yet.
+        secured = null
+        throw error
+    }))
+
     return {
         async readFile(path) {
             return readTextFile(resolve(path))
         },
 
         async writeFile(path, data) {
-            await writeTextFile(resolve(path), data)
+            const to = resolve(path)
+            if (!inHistory(to)) {
+                await writeTextFile(to, data)
+                return
+            }
+            await secure()
+            if (await isLink(to)) throw new Error(`${path} is a link: a terminal record is never written through one`)
+            await writeTextFile(to, data, { mode: 0o600 })
         },
 
         async readBytes(path) {
@@ -66,7 +96,8 @@ export function createTauriVfs(base: string): VfsInterface {
         },
 
         async mkdir(path, options) {
-            await fsMkdir(resolve(path), { recursive: options.recursive })
+            const dir = resolve(path)
+            await fsMkdir(dir, dir === historyDir ? { recursive: options.recursive, mode: 0o700 } : { recursive: options.recursive })
         },
 
         async exists(path) {
@@ -91,7 +122,11 @@ export function createTauriVfs(base: string): VfsInterface {
 
         async stat(path) {
             try {
-                const info = await fsStat(resolve(path))
+                // A record is looked at as what it is, a link as a link (the
+                // editor takes only a file for a record); anything else as
+                // what it points at, as ever.
+                const at = resolve(path)
+                const info = inHistory(at) && (await isLink(at)) ? await fsLstat(at) : await fsStat(at)
                 const type = info.isDirectory
                     ? FileType.Directory
                     : info.isSymlink
