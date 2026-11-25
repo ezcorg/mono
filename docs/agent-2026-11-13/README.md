@@ -250,6 +250,43 @@ dialog is wired and was never driven; narrowing a grant in the tray was
 not shot; eznote was not shot at 700px and its dark shots are the menu
 and settings only.
 
+**The reviews of D's code, and where each finding went.** A fresh
+Fable critic read the code and mutated it (two musts, four shoulds, ten
+nits; 12 of 39 mutations lived:
+`/work/wt/briefs/m11-d-critique-findings.md`), and the host's Opus
+reviewer read it at `c9d06c64` (review 24, operator message m133,
+twelve findings and a table of the seven cases;
+`/work/handoff/review-24.md`). Its verdict: "Inside one window the
+one-host rule holds: nothing ever falls back from the daemon to
+Tauri's files, the local PTY or the browser store. Data safety and
+'the user is told' do not hold." Both went to D's builder, the host's
+F1, F2, F5 and F6 first as the operator asked (HF are the host's, C-F
+and N the critic's):
+
+| finding | what | commit | test failed first? |
+|---|---|---|---|
+| HF1, C-F1 | a save the host did not take was said nowhere: the note was marked saved when the save set out, a failure was only logged, "Choose the host again" dropped what was typed | `238d6d82`, `3d83fb3a`: a failed save leaves the note unsaved, a line over the note says so and stays, closing a tab or choosing the host again asks first | yes, 3 of 4 |
+| HF2, C-F2 | after the daemon was stopped and started again eznote's host stayed "ready" while every save failed | `953bff18`: a connection that ended is away for good in that window | yes (Rust on a real daemon; the SDK over fakes) |
+| HF5, N1 | a registration prompt nobody answered, or anything unexplained after the daemon was found, counted as "not there", so `auto` opened on the platform | `ee55079a`: no host, "nobody answered at the tray" (not remembered as a refusal); only a probe that finds nothing opens on the platform | yes for the unanswered cases |
+| HF6 | a revocation mid-session was not remembered: the next start with the daemon down took the local PTY | `126702e2`: remembered as a refusal (the refusal screen at the next start). **The line drawn**: a daemon simply gone at the next start, with no refusal on record, still lands on the platform under `auto` and says so (his "if no such connection is available") | yes |
+| HF3, C-F4 | eznote's own route (the relay and the pipe) was never run against a real daemon | `af3c4492`, `9d67e7bf`: served, passed over, refused, read-only, revoked, killed, restarted, and a socket that accepts and never answers (which hung `connect` for ever: the upgrade has two seconds now) | one hung first |
+| HF4 | a failure mid-session showed only inside the menu and the settings row | `5e5db33f`: a mark on the menu's button while the host is not ready (and HF1's line) | written with the code |
+| HF8 | a save in flight when the daemon died could leave new text with the old tail | `51653de0`: a hidden sibling, then a rename | yes |
+| HF9 | on a daemon the demo still offered "Clear vault" and "Import vault" over the daemon's whole root | `ca4a2d85` | no test |
+| HF12 | `exists` and `stat` read every daemon error as "not there" (a revocation looked like deleted notes) | `724f6828` | yes, a real daemon |
+| C-F3 | "Show icanhaz's own files instead" was one press with no root shown | `7b3cce11` | yes |
+| C-F5 | twelve mutations nothing caught | `6dea0ef3` | each re-run and caught, but for the page-request ones |
+| HF11, C-F6 | the gate's grep held one word in five kinds of file | `eea7de18`, `3dc14b06` | a planted dependency was caught |
+| N2, N3, N5, N6, N9 | waiting words true at each moment; no key made on a machine with no icanhaz; a provider's error is not a refusal; a read-only window asks read and watch only; the vault made inside `overHost` | `a9d1b6b0`, `3c9a7e5a`, `3802d8bf`, `ec2f1173`, `9e82417d` | N3, N5, N6 yes |
+| HF7 | the one-host rule is held in the page only: eznote's webview keeps the local PTY and the daemon's commands whatever host the window is on, and words its own prompts | **in the second round** (below) | |
+| HF10 | the page route trusts whatever listens on the remembered port | **in the second round**, over E's landing | |
+| HF11 (the move) | `icanhaz/web` still holds the editor-typed adapters | **in the second round** | |
+
+Left as SESSION.md lines: N4, N7, N8, N10 (the SDK with the daemon's
+client is 41 KB minified, 14.6 KB gzipped). After the round the gate
+ran 37 tests over fakes, 20 against a real `icanhazd`, 16 Rust and 9
+in the editor.
+
 ### C: the design, the decisions, and the gaps and gotchas
 
 **In the document, or a file beside it?** Both were weighed in the
