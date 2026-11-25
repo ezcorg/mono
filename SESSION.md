@@ -3764,3 +3764,21 @@ Store busy (`store-busy`), found while fixing:
   either design: codeblock's strip draws `:focus-visible` as `:hover`
   with `outline: none`. B added the accent's ring in the editor's
   scopes; a strip used outside the editor still has none.
+
+- (fix round 2) `eznote --new-window <note>` handed to a running eznote
+  opened no window: the single-instance plugin calls back on its bus
+  thread, opening a window read GTK's decoration layout there, and GTK
+  panics off its main thread (`gtk-0.18.2/src/auto/settings.rs:29: GTK
+  may only be used from the main thread`; the second process then never
+  exits). Seen under Xvfb with no desktop named and with
+  `EZNOTE_DECORATIONS=system` alike, so likely on any Linux desktop.
+  Fixed in C's second round (`decorations.rs`, `current_layout` asks on
+  the main thread) because it stood in the way of the two-windows run;
+  `scripts/test-cli.sh` was run after. Not looked for: other GTK calls
+  reached from that thread (`on_layout_change` is set up at start, on
+  the main thread).
+- (fix round 2) Tauri's fs scope refuses any operation at a path that is
+  a symlink whose target is relative (`forbidden path`): `exists`,
+  `rename` onto it, `remove`. Safe for terminal records; it also means
+  a linked note inside the vault cannot be renamed or deleted from the
+  app (`ext.md -> ../outside/x.md` in the CLI test's vault).

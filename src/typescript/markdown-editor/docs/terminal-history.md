@@ -276,10 +276,16 @@ sync tool). What the editor does about that:
 - The rule goes after the record's last row with text wherever its
   cursor was left, and every row above it is faded: a record cannot
   put rows under its own rule, or switch the fade off.
-- A record is written to `<record>.tmp` and renamed into place, so a
-  link standing at either name is replaced or removed, never written
-  through; a records' folder that is a link is refused where the
-  filesystem can say (eznote: on both sides).
+- A record is written to `<record>.tmp` and renamed into place, so
+  nothing is ever written *through* a link standing at either name; a
+  records' folder that is a link is refused where the filesystem can
+  say. What then happens to the link depends on the host. In a
+  browser's store there are no links. In eznote (run in the app, section
+  8) Tauri's fs scope refuses every operation at a name that is a link:
+  the note it points at is untouched, the link stays, that terminal is
+  not recorded, and it says "The terminal's history could not be
+  written: forbidden path: …". What was written beside the record is
+  removed again.
 - A directory from a record is confined by the host (section 4) and
   said in the rule.
 
@@ -288,20 +294,33 @@ sync tool). What the editor does about that:
 - **Two views of one note in one page** (two tabs, two panes): each has
   its own shell, as before. The first to mount with a shell **owns** the
   record and writes it; the other shows the record as it was when it
-  mounted and writes nothing (its rule says so). A view that can write
+  mounted and writes nothing while the owner lives (its rule says so).
+  One owner a record in each vault: two vaults in one page that hold
+  copies of a note (the demo's peers) each have their own. A view that can write
   nothing (no shell: a preview, a note only shown) never owns.
 - **A view never writes over history it has not seen.** Each write
-  reads the record's header first (compare and swap on `saved`): if the
-  record on disk is newer than the one this view last read or wrote,
-  and not its own doing, the view does not write, then or later, and
-  says once "Another view kept this terminal's history; this session is
-  not recorded". So when the writer closes, the other view does **not**
-  take over (its copy is older than what the writer recorded since);
-  and two windows of the app on one vault do not overwrite each other:
-  the first to write after both read keeps recording, the other stops.
-  Reopened, a view reads what is there and records on. The cost: that
-  view's session is not kept. TODO: read the newer record in above the
-  running session instead.
+  reads the record's header first (compare and swap on `saved`). A
+  record on disk newer than the one this view last read or wrote, and
+  not its own doing, is never overwritten. What the view does instead
+  depends on whether that record is settled:
+  - **It waited on a writer of this page that has gone** (the other tab
+    or pane closed): what that writer left is final, and this view
+    **records on from it**. Its record becomes the writer's whole
+    history, a rule, and this view's own session from its start. The
+    screen is not redrawn (the running session's modes and cursor would
+    not survive it); the status line says the earlier history is kept
+    above the session and shown when the note is reopened.
+  - **The record was there but not read**, because the setting was off
+    when the terminal was drawn and is turned on under it: the same,
+    with the old record above.
+  - **Anything else** is a writer this page knows nothing of (another
+    window of the app, another device through a sync tool), which may
+    still be writing. Joining its record at each of its writes would
+    copy each window's session into the other's over and over, so this
+    view **stops recording** and says once "Another view kept this
+    terminal's history; this session is not recorded". Reopened, it
+    reads what is there and records on. Run in the real app with two
+    windows: section 8.
 - **Two devices**: the vault's own sync never carries the file, so each
   keeps its own. Through an outside sync tool it is two windows, a sync
   delay apart.
@@ -323,6 +342,16 @@ sync tool). What the editor does about that:
   the record**; asked when the record is read, before the first write,
   and whenever the note is no longer the one it was asked for (so a
   copy opened with the setting off, and "Save as", are caught too).
+- **Two notes that name one record, and no telling which is the
+  original** (a note copied outside the editor, the original then
+  renamed: the record names a path that is gone). When the note a
+  record names is gone, the vault's notes are looked through for
+  another that names the record. None: a rename. One: the record is
+  neither's to write; each takes a record of its own at its first
+  write (the past they share, then its own session), and the shared
+  one is deleted when the last of them lets go. Whichever is opened
+  first, no session of one is in the other's history. The look is a
+  walk of the vault's Markdown files (5,000 at most), made only then.
 - **A copied block**: the link is not copied with a block (the attribute
   is not in the clipboard's HTML). A pasted terminal is a new one, and
   takes a record of its own. Two fences of one note naming one record
@@ -354,8 +383,9 @@ sync tool). What the editor does about that:
 - **A note deleted in the editor** (the file operations the file tree
   and the palette delete through): the records its fences name are
   deleted with it, read from the note's text first.
-- A record another note wrote and still names is never deleted by
-  these rules.
+- A record another note wrote and still names, or that any other note
+  of the vault names (looked for at each deletion), is never deleted
+  by these rules.
 - Anything else leaves an orphan (section 8), which "Delete all
   terminal history" reaches.
 
@@ -378,9 +408,14 @@ Ways the record can be wrong, stale, or missing:
 - **A crash or a kill** loses up to five seconds of output (the save
   interval), and the save on quit is best effort: a page that is torn
   down does not wait for an asynchronous write.
-- **A second view or window is not recorded** once another has written
-  newer history (section 6): its session is lost when it closes. It
-  says so once, in the status line, which is easy to miss.
+- **A second window of the app on the same note is not recorded** once
+  the other window has written newer history (section 6): its session
+  is lost when it closes. It says so once, in the status line, which is
+  easy to miss. (A second tab or pane in one window records on when the
+  first closes.)
+- **A view that recorded on from another's history does not show it**
+  until the note is reopened; its record is right, its screen is its
+  own session's.
 - **A partial write** can no longer truncate a good record (write
   beside, rename). A file whose header's `length` disagrees with its
   body is shown and its rule says `(incomplete)`. A header that does
@@ -399,8 +434,8 @@ Ways the record can be wrong, stale, or missing:
   program's output could be drawn faded.
 - **The setting off, then on**: the old record is shown again at the
   next opening, as stale as it was. A terminal already running when it
-  is turned on does not write over a record it never read: it stays
-  unrecorded until the note is reopened.
+  is turned on keeps the old record above its session (not on screen
+  until the note is reopened).
 - **"Clear history" in one view empties the other views' scrollback
   too**, their own session's included.
 
@@ -425,13 +460,6 @@ not: with "Save as you type" off, until you save); the losing link of
 two devices' namings. TODO: a sweep of `.terminal/` against the vault's
 notes.
 
-A copy made outside the editor whose original is renamed before either
-is opened: the record still names the old path, which is gone, so the
-copy is taken for the renamed note and writes the record (what it
-restored of it, plus its own session). The two part at the original's
-next write, when the record names it again. Nothing is deleted; the
-copy's first session is in the original's history.
-
 A cut block: a terminal cut and pasted (in the same note or another)
 comes back without its link, so without its history; the record is
 deleted 30 seconds after the cut. Moved by dragging, or brought back by
@@ -447,24 +475,41 @@ Costs taken on in the fix round: a record is parsed twice on restoring
 (1001 at most), drawn again after each resize. None measured on a slow
 machine.
 
-One writer per record is kept per page by the record's path alone, not
-by vault: two vaults in one page that hold copies of one note (the
-demo's `?peer=N`) share an owner, and one of them is not recorded.
+One writer per record is kept per page by the store and the path. The
+store is the filesystem object the host gave its editors (found under
+any wrapper that names what it wraps): a host that hands each editor an
+object of its own would get a writer per editor, and the compare and
+swap is then what keeps them apart.
 
 eznote keeps running when its window is closed (the window hides). The
 page hears that it is hidden and writes its records then; there is no
 "quit" it hears.
+
+Run once by hand in the real eznote window (Xvfb;
+`docs/agent-2026-11-13/shots-11/C-eznote-edges.sh`, which prints what it
+finds on disk):
+
+- **Two windows of the app on one vault, a shell in each on the same
+  terminal** (`eznote --new-window`, handed to the running app). The
+  second read the record, the first went on printing, the second then
+  started a session and printed: the record holds the first's later
+  output and none of the second's, and the second says "Another view
+  kept this terminal's history; this session is not recorded".
+- **`.terminal` a link to a folder outside the vault**: nothing is
+  written through it; the terminal says its history could not be
+  written.
+- **A record that is a link to a note**: the note is as it was; the
+  link is neither followed nor replaced (the scope refuses); said in
+  the window.
 
 Not tested: macOS and Windows (nothing here ran on either; the
 non-Linux `cwd_of` and the non-Unix `secure` are stubs); the record
 under an outside sync tool; Firefox (the suite ran in Chromium, the app
 in WebKitGTK); **a live session with two peers each holding a shell**
 (the adoption of a link is tested by dispatching the attribute change
-a peer's naming makes, not through live mode itself); two real windows
-of eznote on one vault (the test writes the record as the other window
-would); a vault with a real symlinked `.terminal` in the running app
-(the Rust test and the adapter's stand-in test hold each half);
-icanhaz's daemon (a scripted host of its shape is tested); the
+a peer's naming makes, not through live mode itself); a vault of thousands of
+notes (the walk for another note naming a record is capped, not
+timed); icanhaz's daemon (a scripted host of its shape is tested); the
 shell's pid forgotten at exit (needs a running app).
 
 Limits chosen: 1000 scrollback rows, 256 KB a record, 1 MB to be read

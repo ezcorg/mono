@@ -418,11 +418,31 @@ mod gtk_side {
     use gtk::prelude::*;
 
     /// GTK's decoration layout now, as `mode` draws it.
+    ///
+    /// GTK answers on its main thread alone, and panics elsewhere ("GTK may
+    /// only be used from the main thread"). The first window is opened
+    /// there; a second launch's is opened from the thread the
+    /// single-instance plugin hears the session bus on, where this read
+    /// took that thread down and no window opened. So off the main thread
+    /// the setting is asked for *on* it and waited for a moment; with no
+    /// answer (the main loop is busy, or gone) the layout is the default.
     pub fn current_layout(mode: Mode) -> Layout {
-        let setting = gtk::Settings::default()
-            .and_then(|settings| settings.gtk_decoration_layout())
-            .map(|layout| layout.to_string());
-        layout_for(mode, setting.as_deref(), layout_source())
+        fn read(mode: Mode) -> Layout {
+            let setting = gtk::Settings::default()
+                .and_then(|settings| settings.gtk_decoration_layout())
+                .map(|layout| layout.to_string());
+            layout_for(mode, setting.as_deref(), layout_source())
+        }
+        if gtk::is_initialized_main_thread() {
+            return read(mode);
+        }
+        let (answer, heard) = std::sync::mpsc::channel();
+        gtk::glib::MainContext::default().invoke(move || {
+            let _ = answer.send(read(mode));
+        });
+        heard
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap_or_else(|_| layout_or_default(None))
     }
 
     /// `f` called with the layout `mode` draws whenever GTK's changes.
