@@ -8,8 +8,12 @@
 # these start has the provider's key taken out of its environment.
 #
 # Needs the dev shell (cargo, node, pnpm), a Chromium for the editor's one
-# browser file (CHROMIUM_BIN), and `pnpm install` done. LINT=0 skips the
-# lint-only steps.
+# browser file (CHROMIUM_BIN), and `pnpm install` done: nothing else. What
+# it reads that is built, it builds itself, first: the `dist` of the
+# editor and of every workspace package under it (eznote and the SDK
+# resolve `@joinezco/markdown-editor` to its `dist`, not its source), then
+# the daemon and eznote's link further down. LINT=0 skips the lint-only
+# steps.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 LINT=${LINT:-1}
@@ -71,7 +75,7 @@ if [ -n "$editor_new" ]; then
 fi
 # The web client's library does not depend on the editor: its demos and
 # tests do (a dev dependency).
-if node -e 'process.exit("@joinezco/markdown-editor" in (require(process.argv[1]).dependencies ?? {}) ? 0 : 1)' \
+if ! node -e 'process.exit("@joinezco/markdown-editor" in (require(process.argv[1]).dependencies ?? {}) ? 1 : 0)' \
   "$PWD/src/apps/icanhaz/web/package.json"; then
   echo "check-icanhaz-sdk: the daemon's web client depends on the editor (only its demos and tests may)" >&2
   exit 1
@@ -81,6 +85,16 @@ fi
 if grep -rInE --include='Cargo.toml' --include='package.json' --exclude-dir=node_modules --exclude-dir=target \
   '(path *= *"[^"]*apps/(eznote|witmproxy)|"@joinezco/icanhaz-sdk"|"eznote")' src/apps/icanhaz; then
   echo "check-icanhaz-sdk: a manifest under icanhaz depends on an application" >&2
+  exit 1
+fi
+
+# The editor's `dist`, and under it its workspace dependencies' (storage,
+# the vault, codeblock, …), in dependency order: eznote's page and the SDK
+# are checked and tested against what the editor *built* exports. A stale
+# `dist` fails eznote's typecheck on names the source has had for a while
+# (`leaveSafely`), and a clean clone has none.
+if ! pnpm --filter '@joinezco/markdown-editor...' run build; then
+  echo "check-icanhaz-sdk: the editor's dist did not build: run \`pnpm install --frozen-lockfile\` at the root, then \`pnpm --filter '@joinezco/markdown-editor...' run build\`, and read its error" >&2
   exit 1
 fi
 
