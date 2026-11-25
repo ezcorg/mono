@@ -29,20 +29,18 @@ const BODY = '.ezco-mde-pane-body:not([hidden]) .ezco-mde-body'
 const mod = 'Control'
 
 const HEAD = '.ezco-mde-pane.is-focused > .ezco-mde-pane-head'
+/** The shown tab's bar in it (a head holds a bar per tab, the others hidden). */
+const BAR = `${HEAD} .ezco-mde-pane-bar:not([hidden])`
 
-/** Three tabs in the focused pane, `shown` the one shown (the middle). */
-async function threeTabs(page, shown = NOTE) {
-    for (const file of [PLAN, MAP, NOTE].filter((f) => f !== shown)) {
+/** Two more tabs after the one the scene opened, the last of them shown.
+ *  (Never a switch back to an earlier tab: after one, where "+" comes to
+ *  rest depends on when the strip measured, 43px apart from run to run.) */
+async function moreTabs(page, files) {
+    for (const file of files) {
         await page.evaluate((p) => window.workspace.open(p, { newTab: true }), file)
-        await page.waitForFunction((p) => window.editor?.storage.persistence?.options.filepath === p, file, { timeout: 30_000 })
+        await page.waitForFunction((p) => window.editor?.storage.persistence?.options.filepath === p && window.editor.getText().length > 0, file, { timeout: 30_000 })
     }
-    const tabs = await page.evaluate(() => window.workspace.focused().tabs.tabs().map((t) => ({ id: t.id, path: t.path })))
-    const first = tabs.find((t) => t.path === shown)
-    await page.evaluate((id) => window.workspace.focused().tabs.activate(id), first.id)
-    await page.waitForFunction((p) => window.editor?.storage.persistence?.options.filepath === p && window.editor.getText().length > 0, shown, { timeout: 30_000 })
-    // The strip measures its tabs again after a switch: "+" comes to
-    // rest a moment later.
-    await still(page, `${HEAD} .cm-toolbar-tab-add`)
+    await still(page, `${BAR} .cm-toolbar-tab-add`)
     await settle(page, 300)
 }
 
@@ -377,15 +375,16 @@ export const SCENES = [
     {
         name: 'bar',
         what: 'The title row and tab bar: three tabs, the shown one, one pointed at, the keyboard’s ring',
+        note: PLAN,
         async run(page, c, shoot) {
-            await threeTabs(page)
+            await moreTabs(page, [MAP, NOTE])
             const clip = () => ({ x: 0, y: 0, width: Math.min(c.width, 760), height: 96 })
             await rest(page)
             await shoot('', clip())
-            await page.locator(`${HEAD} .cm-toolbar-tab:not(.cm-toolbar-tab-add)`).first().hover()
+            await page.locator(`${BAR} .cm-toolbar-tab:not(.cm-toolbar-tab-add)`).first().hover()
             await settle(page, 250)
             await shoot('hover', clip())
-            await page.locator(`${HEAD} .ezco-mde-side-toggle`).first().focus()
+            await page.locator(`${HEAD} .ezco-mde-side-toggle:visible`).first().focus()
             await page.keyboard.press('Tab')
             await page.mouse.move(c.width - 3, 897)
             await settle(page, 250)
@@ -411,9 +410,9 @@ export const SCENES = [
         name: 'tabs-side',
         what: 'The tabs as a list in the side panel: the shown tab, a row pointed at, the search pill in the bar',
         narrow: false,
-        note: MAP,
+        note: PLAN,
         async run(page, c, shoot) {
-            await threeTabs(page, MAP)
+            await moreTabs(page, [NOTE, MAP])
             await page.evaluate(() => window.workspace.settings.set('layout.tabs', 'side'))
             await page.locator('.ezco-mde-side-tabs-row:visible').first().waitFor({ timeout: 10_000 })
             await rest(page)
@@ -448,7 +447,7 @@ export const SCENES = [
         note: MAP,
         async run(page, c, shoot) {
             await rest(page)
-            await page.locator(`${HEAD} .ezco-mde-side-toggle`).first().click()
+            await page.locator(`${HEAD} .ezco-mde-side-toggle:visible`).first().click()
             await page.locator('.ezco-mde-rail.is-peek').first().waitFor({ timeout: 8000 })
             await page.mouse.move(c.width - 3, 897)
             await settle(page, 400)

@@ -3597,3 +3597,8 @@ Store busy (`store-busy`), found while fixing:
 - `git checkout <commit> -- <paths>` stages what it checks out: a
   script that swaps a base tree's sources in for a comparison needs an
   index of its own (`GIT_INDEX_FILE`), or the next commit takes them.
+- Where "+" comes to rest in a pane's bar after a switch back to an
+  earlier tab is one of two places, 43px apart, from run to run (the
+  strip is as wide as its tabs in one, 43px wider in the other, on one
+  tree and one design): the strip's measuring races the switch. Seen at
+  1400px with three tabs, the first shown; never with the last shown.

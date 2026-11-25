@@ -16,18 +16,28 @@
  * (`before` or `after`: the end of each file's name.) The files go to
  * the repository's `tmp/eznote-shots/` (the test's server writes inside
  * the workspace only): copy them from there to the hand-off.
+ *
+ * Mission 11's item B takes the same rows in each of the chrome's two
+ * designs (`appearance.borders`): `VITE_EZNOTE_DESIGN=lines` or `none`
+ * in place of `VITE_EZNOTE_SHOTS`, the files then named
+ * `B-eznote-<row>-<design>-<theme>[-narrow|-menu].png`.
  */
 import { afterEach, describe, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "solid-js/web";
-import { createWorkspace, type Workspace } from "@joinezco/markdown-editor";
+import { applyBorders, createWorkspace, type Workspace } from "@joinezco/markdown-editor";
 import { memoryVfs } from "@joinezco/storage";
 import { Vault } from "@joinezco/vault";
 import { ABOUT, TitleRow, type DecorationMode, type Decorations } from "./lib/window-chrome";
 import "./App.css";
 
 const SUFFIX = (import.meta.env.VITE_EZNOTE_SHOTS as string | undefined) ?? "";
+/** Item B's pair: the design the rows are drawn in, named in the file. */
+const DESIGN = import.meta.env.VITE_EZNOTE_DESIGN as "lines" | "none" | undefined;
 const DIR = "../../../../tmp/eznote-shots";
+/** A shot's file: mission 10's name, or item B's with the design in it. */
+const file = (row: string, theme: string, state: string) =>
+  DESIGN ? `${DIR}/B-eznote-${row}-${DESIGN}-${theme}${state}.png` : `${DIR}/1-eznote-${row}-${theme}${state}-${SUFFIX}.png`;
 const UBUNTU: Decorations["layout"] = { start: [], end: ["minimize", "maximize", "close"] };
 const NO_ACTIONS = { minimize: () => {}, toggleMaximize: () => {}, close: () => {} };
 const frames = async (n: number) => {
@@ -38,10 +48,11 @@ let cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   document.documentElement.removeAttribute("data-theme");
+  applyBorders("lines");
   document.body.style.background = "";
 });
 
-(SUFFIX ? describe : describe.skip)("eznote's title row, shot", () => {
+(SUFFIX || DESIGN ? describe : describe.skip)("eznote's title row, shot", () => {
   const ROWS: [DecorationMode, string][] = [
     ["bare", "bare-and-system"],
     ["client", "client-and-plain"],
@@ -86,6 +97,7 @@ afterEach(() => {
         vault.close();
       });
       workspace.open("Orchard map.md", { newTab: true });
+      if (DESIGN) applyBorders(DESIGN);
       await frames(30);
       (document.activeElement as HTMLElement | null)?.blur?.();
       for (const theme of ["light", "dark"] as const) {
@@ -95,7 +107,7 @@ afterEach(() => {
           await page.viewport(width, 300);
           app.style.width = `${width}px`;
           await frames(12);
-          await page.screenshot({ path: `${DIR}/1-eznote-${name}-${theme}${width === 700 ? "-narrow" : ""}-${SUFFIX}.png` });
+          await page.screenshot({ path: file(name, theme, width === 700 ? "-narrow" : "") });
         }
         // The menu, opened from the row's button as a pointer opens it
         // (a row from before the item has no such button).
@@ -106,7 +118,7 @@ afterEach(() => {
         button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
         for (let i = 0; i < 120 && !document.querySelector(".ezco-mde-app-menu"); i++) await frames(1);
         await frames(12);
-        await page.screenshot({ path: `${DIR}/1-eznote-${name}-${theme}-menu-${SUFFIX}.png` });
+        await page.screenshot({ path: file(name, theme, "-menu") });
         button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
         // (Put away, the menu gives the focus to its button: not a state
         // of the row at rest, which the next theme's shots are of.)
