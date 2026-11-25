@@ -72,6 +72,11 @@ Prune the apple trees before the buds swell.
 
 Whip and tongue on the young stock.
 `
+/** A longer note for the outline's scenes: each part more than a window
+ *  tall, so any heading can be brought to the pane's top and be the
+ *  current one. */
+const PART = 'The work of the season, written out at length so that this part of the note is taller than the window it is read in. '.repeat(9)
+const LONG = `# Orchard plan\n\n${PART}\n\n## Winter\n\n${PART}\n\n## Summer\n\n${PART}\n\n### Grafting\n\n${PART}\n\n### Thinning\n\n${PART}\n\n## Autumn\n\n${PART}\n`
 const CODE = 'src/prune.ts'
 const MENU = '.ezco-mde-context-menu'
 const PAGE = '.ezco-mde-settings'
@@ -83,7 +88,7 @@ let failed = 0
 /** The demo at `width`, in `theme`: the workspace (`?tabs&nopeer`, the
  *  page mission 10's shots were taken on) unless `query` says otherwise,
  *  its header out of the picture, the scene's note shown. */
-async function open({ width = 1400, height = 700, theme = 'light', query = '?tabs&nopeer', scale = 1, tabs = 'top', panel = true, extraTabs = true } = {}) {
+async function open({ width = 1400, height = 700, theme = 'light', query = '?tabs&nopeer', scale = 1, tabs = 'top', panel = true, extraTabs = true, text = TEXT } = {}) {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, deviceScaleFactor: scale })
     const page = await context.newPage()
     page.on('pageerror', (e) => console.error('  page error:', e.message))
@@ -98,7 +103,7 @@ async function open({ width = 1400, height = 700, theme = 'light', query = '?tab
         await fs.mkdir('src', { recursive: true }).catch(() => {})
         await fs.writeFile(note, text)
         await fs.writeFile(code, 'export const prune = (tree: string) => `pruned ${tree}`\n')
-    }, [NOTE, TEXT, CODE])
+    }, [NOTE, text, CODE])
     if (workspace) {
         // Three tabs: the demo's note, the scene's (shown), a code file.
         await page.evaluate(async ([note, code, extra]) => {
@@ -421,6 +426,30 @@ try {
             await shoot(page, `A5-strip-${theme}`, await corner(page, 620, 56))
             return page
         })
+        // The outline's current entry is not bold for being current: its
+        // top-level entries (a note's H1) are the heavier face at rest too,
+        // a level's weight. Shown with an H2 and an H3 current beside the
+        // H1, which is then not current and still the heavier.
+        for (const [level, heading] of [['h2', 'Summer'], ['h3', 'Grafting']]) {
+            for (const tabs of ['top', 'side']) {
+                const name = `A5-outline-${level}-current-${theme}${tabs === 'side' ? '-side-tabs' : ''}`
+                await scene(name, async (keep) => {
+                    const page = keep(await open({ theme, scale: 2, height: 520, tabs, text: LONG, extraTabs: false }))
+                    await page.evaluate((heading) => {
+                        const body = [...document.querySelectorAll('.ezco-mde-pane-body')].find((b) => !b.hidden)
+                        const at = [...body.querySelectorAll('.ezco-mde-body :is(h1, h2, h3)')].find((h) => h.textContent === heading)
+                        body.scrollTop += at.getBoundingClientRect().top - body.getBoundingClientRect().top - 8
+                    }, heading)
+                    await page.waitForFunction((heading) => [...document.querySelectorAll('.ezco-mde-pane-body:not([hidden]) .ezco-mde-sidebar-link.is-active')].some((a) => a.textContent === heading), heading, { timeout: 8000 })
+                    await blur(page)
+                    const size = page.viewportSize()
+                    await page.mouse.move(size.width - 6, size.height - 6)
+                    await page.waitForTimeout(500)
+                    await shoot(page, name, await corner(page, 760, 330))
+                    return page
+                })
+            }
+        }
         await scene(`A5-settings-sidebar-${theme}`, async (keep) => {
             const page = keep(await open({ theme, scale: 2, height: 700 }))
             await page.evaluate(() => window.workspace.openSettings())
