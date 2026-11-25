@@ -4330,6 +4330,7 @@ dependencies = [
  "oci-client",
  "oci-wasm",
  "portable-pty",
+ "quickcheck",
  "reqwest 0.12.24",
  "serde",
  "serde_json",

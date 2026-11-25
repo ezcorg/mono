@@ -840,8 +840,10 @@ async fn a_loopback_caller_is_not_the_operator() {
 
 /// Access round 3, E8: the Unix socket's peer is checked. Another account
 /// on the socket (possible only if the operator loosened its mode, which
-/// this test does) is a local program, not the operator: it does not see a
-/// private component. And the client checks whose socket it dials: by
+/// this test does) is not the operator, and since mission 11 (E(a)) not
+/// "a local program" either: a stranger, with the application handshake
+/// and nothing else, so it lists no component at all, shared or private.
+/// And the client checks whose socket it dials: by
 /// default (the data directory's socket) one served by another uid is
 /// refused before anything is sent; named explicitly, it is dialled.
 ///
@@ -902,30 +904,42 @@ async fn the_sockets_peer_and_owner_are_checked() {
         }
         cmd.output().expect("setpriv runs")
     };
-    // Named explicitly, the other account dials the socket: as a local
-    // program, it does not see the private component.
+    // Named explicitly, the other account dials the socket and is
+    // connected, but as a stranger: the component store answers it
+    // nothing (the call is reset unanswered, as a remote anonymous
+    // caller's is).
     let out = as_nobody(&["capability", "list", "--daemon", &daemon.unix], false);
     assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+        !out.status.success(),
+        "another uid on the socket listed components: {}",
+        String::from_utf8_lossy(&out.stdout)
     );
     assert!(
         !String::from_utf8_lossy(&out.stdout).contains(&hash),
         "another uid on the socket is the operator"
     );
-    // Nor does it reach the operator interface (mission 7, item 3): the
-    // grants listing is refused, as over loopback TCP.
+    // Nor does it reach the operator interface (mission 7, item 3).
     let out = as_nobody(&["grants", "list", "--daemon", &daemon.unix], false);
     assert!(
         !out.status.success(),
         "another uid lists the operator's grants: {}",
         String::from_utf8_lossy(&out.stdout)
     );
+    // The same account over the TCP port, with the same program: its
+    // socket is not this user's, so it is the same stranger there (before
+    // mission 11 it was "a local program" and listed shared components).
+    let out = as_nobody(&["capability", "list", "--daemon", &daemon.url], false);
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("operator's"),
+        !out.status.success(),
+        "another uid on the TCP port listed components: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    // While this user's command line on that port still does.
+    let mine = cli(&daemon, &["capability", "list"]);
+    assert!(
+        mine.status.success(),
         "{}",
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(&mine.stderr)
     );
     // By default, a socket another uid serves is refused before anything
     // is sent.

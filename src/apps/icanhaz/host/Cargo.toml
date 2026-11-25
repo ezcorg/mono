@@ -88,6 +88,8 @@ tokio-websockets = { version = "0.13", default-features = false, features = ["cl
 # wit_value.rs tests: a dummy component generated from WIT is the decoder's
 # differential oracle (already in the graph through icanhaz-broker).
 wit-component = { version = "0.254", features = ["dummy-module"] }
+# serve.rs: who a listener admits, against the rule it replaced.
+quickcheck = { version = "1.1", default-features = false }
 
 # This crate does not inherit [workspace.lints]: that set denies
 # unwrap/expect/panic, which the daemon uses throughout. These two are the

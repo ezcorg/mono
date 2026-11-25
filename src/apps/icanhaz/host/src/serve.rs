@@ -25,6 +25,7 @@ use crate::component_serve::{
     Router,
 };
 use crate::components::{bindings as components, ComponentsProvider};
+use crate::peer_owner::PeerOwner;
 use crate::{AppSessions, AsOrigin, ReqCtx};
 use icanhaz_broker::applications::{bindings as applications, Applications};
 use icanhaz_broker::configuration_serve::{bindings as configuration, ConfigurationProvider};
@@ -653,13 +654,14 @@ fn a_socket_with_an_origin_is_never_an_application() {
 // ==============================================================================
 //
 // An anonymous caller (no origin, no peer key, no application session) is
-// one of three, decided at accept (`Locality`): the operator (the daemon's
-// Unix socket from its own uid; in-process), a local program (loopback TCP,
-// or the socket from another uid: a page's surface), or a remote caller
-// (anything else). A remote anonymous caller is refused on every interface;
-// the one thing it may do is start the application handshake, so a
-// registered application can establish a session over a remote socket and
-// be served as itself.
+// one of three, decided at accept (`admit`, which gives its `Locality`):
+// the operator (the daemon's Unix socket from its own uid; in-process), a
+// local program (loopback TCP from a socket this user owns: a page's
+// surface), or a stranger (anything else: another machine, and since
+// mission 11 another account on this one). A stranger is refused on every
+// interface; the one thing it may do is start the application handshake,
+// so a registered application can establish a session from anywhere and be
+// served as itself.
 
 /// Who an anonymous caller is, from what the transport knows (access round
 /// 3, the operator's decision, replacing the loopback part of C5):
@@ -667,11 +669,14 @@ fn a_socket_with_an_origin_is_never_an_application() {
 /// - `Operator`: in-process, or the daemon's `0600` Unix socket from a peer
 ///   whose uid is the daemon's own (`SO_PEERCRED`). Every right the store
 ///   and the broker give the local user.
-/// - `Loopback`: TCP from a loopback address, or the Unix socket from
-///   another uid (possible only if the operator loosened its mode). Any
-///   account on the machine, anything forwarded into loopback: a page's
+/// - `Loopback`: TCP or QUIC from a loopback address, from a socket the
+///   kernel says this user owns ([`crate::peer_owner`]; where it keeps no
+///   such record, any loopback peer, as before mission 11). A process of
+///   this user, anything this user forwards into loopback: a page's
 ///   surface, asking for grants behind consent as "a local program".
-/// - `Remote`: TCP from any other address: the application handshake and
+/// - `Remote`: a stranger. TCP from any other address, a loopback socket
+///   another account owns, the Unix socket from another uid (possible only
+///   if the operator loosened its mode): the application handshake and
 ///   nothing else.
 ///
 /// Only the daemon's own uid is the operator, not root's too: root can
@@ -684,22 +689,151 @@ pub enum Locality {
     Remote,
 }
 
-/// An accepted Unix-socket peer: the operator when its uid is the
-/// daemon's, else a loopback caller (fail closed: unreadable credentials
-/// are not the operator).
+/// Which listener a caller arrived on, with what that listener can know
+/// of who is at the other end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    /// The daemon's Unix socket; `same_uid` from the peer's credentials
+    /// (`SO_PEERCRED`).
+    Unix { same_uid: bool },
+    /// The WebSocket's TCP port. `owner` is the kernel's word on a
+    /// loopback peer's socket, and is not read for any other peer.
+    Tcp { loopback: bool, owner: PeerOwner },
+    /// The WebTransport port (QUIC), likewise.
+    WebTransport { loopback: bool, owner: PeerOwner },
+}
+
+/// Why [`admit`] turned a caller away before anything was served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// An `Origin` on a daemon that serves native clients only.
+    NoBrowsers,
+    /// An `Origin` said by a stranger: from another machine (E5), or from
+    /// a socket this user does not own (mission 11, E(a)).
+    OriginFromAStranger,
+    /// A stranger with no `Origin` where there is no application handshake
+    /// to give it (WebTransport): nothing it may call.
+    NothingToCall,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Refusal::NoBrowsers => "this daemon serves native clients only",
+            Refusal::OriginFromAStranger => {
+                "an origin claimed from another machine or by another account is not identity"
+            }
+            Refusal::NothingToCall => "anonymous, and not a program of this user",
+        })
+    }
+}
+
+/// **The one decision about who a caller is** (mission 11, E(a), replacing
+/// the checks each accept path made for itself): from what the transport
+/// saw (`via`), whether the handshake carried an `Origin`, and whether this
+/// daemon serves pages, the caller's [`Locality`] or a [`Refusal`]. Every
+/// listener's accept asks this and nothing else decides: the WebSocket over
+/// TCP and over the Unix socket ([`serve_ws_connection`]) and WebTransport
+/// ([`serve_webtransport_all`]). (iroh proves a key instead, and the
+/// in-memory transport names its embedder.)
+///
+/// What it holds to, in order:
+///
+/// 1. *Whose is the peer?* This user's when the kernel says so: the Unix
+///    socket's peer credentials, or the owner of a loopback peer's socket.
+///    A loopback peer on a platform that records no owner is taken as
+///    before (the note's residue). Everyone else is a stranger: another
+///    machine, another account.
+/// 2. *An `Origin` is a claim, true only of a browser this user runs.* So
+///    a stranger's is refused outright, and so is any on a daemon that
+///    serves no pages. Otherwise the caller is a page: never the operator,
+///    whatever socket it came in on.
+/// 3. *No `Origin`:* the operator on the daemon's own socket; a local
+///    program from a loopback socket of this user's; otherwise a stranger,
+///    which gets the application handshake (`anonymous_may_call`) where
+///    the transport has one.
+pub fn admit(via: Via, origin: bool, browsers: bool) -> Result<Locality, Refusal> {
+    /// Whose the peer is, by what its listener can know.
+    enum Peer {
+        /// On the daemon's `0600` socket, from its own uid.
+        OnTheSocket,
+        /// A loopback socket this user owns, or one nobody can place here.
+        Local,
+        Stranger,
+    }
+    let peer = match via {
+        Via::Unix { same_uid: true } => Peer::OnTheSocket,
+        Via::Unix { same_uid: false } => Peer::Stranger,
+        Via::Tcp { loopback, owner } | Via::WebTransport { loopback, owner } => {
+            match (loopback, owner) {
+                (false, _) | (true, PeerOwner::NotThisUser) => Peer::Stranger,
+                (true, PeerOwner::ThisUser | PeerOwner::Unattributable) => Peer::Local,
+            }
+        }
+    };
+    match (origin, peer) {
+        (true, _) if !browsers => Err(Refusal::NoBrowsers),
+        (true, Peer::Stranger) => Err(Refusal::OriginFromAStranger),
+        (true, Peer::OnTheSocket | Peer::Local) => Ok(Locality::Loopback),
+        (false, Peer::OnTheSocket) => Ok(Locality::Operator),
+        (false, Peer::Local) => Ok(Locality::Loopback),
+        (false, Peer::Stranger) => match via {
+            Via::WebTransport { .. } => Err(Refusal::NothingToCall),
+            Via::Unix { .. } | Via::Tcp { .. } => Ok(Locality::Remote),
+        },
+    }
+}
+
+/// What every invocation of a caller [`admit`] let in says about who it
+/// is: the origin its handshake carried, the application its socket
+/// proved (never both: `socket_app`), and its locality as the two flags
+/// the handlers read. The transports add what is theirs (a channel, a
+/// connection id, a reset). One function, so the property test judges the
+/// very context the listeners build.
+fn caller_context(locality: Locality, origin: Option<String>, app: Option<String>) -> ReqCtx {
+    ReqCtx {
+        origin,
+        app,
+        remote: locality == Locality::Remote,
+        operator: locality == Locality::Operator,
+        ..Default::default()
+    }
+}
+
+/// What the Unix socket knows of an accepted peer: whether its uid is the
+/// daemon's (fail closed: unreadable credentials are not this user's).
 #[cfg(unix)]
-fn unix_peer_locality(stream: &tokio::net::UnixStream) -> Locality {
-    match (stream.peer_cred(), icanhaz_client::own_uid()) {
-        (Ok(peer), Ok(own)) if peer.uid() == own => Locality::Operator,
+fn unix_peer(stream: &tokio::net::UnixStream) -> Via {
+    let same_uid = match (stream.peer_cred(), icanhaz_client::own_uid()) {
+        (Ok(peer), Ok(own)) if peer.uid() == own => true,
         (peer, own) => {
             tracing::info!(
                 peer = ?peer.map(|c| c.uid()).ok(),
                 own = ?own.ok(),
-                "a Unix-socket peer of another uid: served as a local program, not the operator"
+                "a Unix-socket peer of another uid: a stranger, not the operator"
             );
-            Locality::Loopback
+            false
         }
+    };
+    Via::Unix { same_uid }
+}
+
+/// What the TCP port knows of an accepted peer: whether it is on loopback
+/// and, if so, whose socket the kernel says it is. Asked at accept, while
+/// the peer's socket is certainly still open.
+fn tcp_peer(peer: SocketAddr, local: SocketAddr) -> Via {
+    let loopback = peer.ip().to_canonical().is_loopback();
+    let owner = if loopback {
+        crate::peer_owner::peer_owner(crate::peer_owner::Protocol::Tcp, peer, local)
+    } else {
+        // Not read for a peer off loopback (`admit`): its socket is not
+        // one of this machine's.
+        PeerOwner::NotThisUser
+    };
+    if loopback && owner == PeerOwner::NotThisUser {
+        tracing::info!(%peer, "a loopback peer whose socket is not this user's: a stranger");
     }
+    Via::Tcp { loopback, owner }
 }
 
 /// Whether `channel` (`icanhaz_client::session::Channel`'s text) is a
@@ -796,9 +930,6 @@ async fn serve_ws_mux<S>(
     if origin.is_none() {
         links.add_socket(conn_id, Arc::clone(&link));
     }
-    // Who the socket's peer is, as the accept decided (access round 3).
-    let remote = locality == Locality::Remote;
-    let operator = locality == Locality::Operator;
     // Invocations refused at their first frame (see `anonymous_may_call`).
     let mut refusals = 0usize;
     // Every invocation's task, owned by the socket: they end with it.
@@ -839,13 +970,14 @@ async fn serve_ws_mux<S>(
         // the first calls.
         let cx = ReqCtx {
             channel: Some(channel.clone()),
-            origin: origin.clone(),
-            peer: None,
             conn,
-            app: socket_app(origin.as_deref(), &sessions, conn_id),
-            remote,
-            operator,
             reset: Some(stream.reset_token()),
+            // Who the socket's peer is, as `admit` decided.
+            ..caller_context(
+                locality,
+                origin.clone(),
+                socket_app(origin.as_deref(), &sessions, conn_id),
+            )
         };
         // A remote anonymous caller gets the handshake and nothing else
         // (C5): the stream is reset unanswered, which its client reads as a
@@ -1039,9 +1171,9 @@ pub fn bind_unix(path: &std::path::Path) -> anyhow::Result<tokio::net::UnixListe
 /// One accepted stream, whichever listener it came from, with the
 /// connection as the handshake names it.
 enum Accepted {
-    Tcp(tokio::net::TcpStream, String),
+    Tcp(tokio::net::TcpStream, String, Via),
     #[cfg(unix)]
-    Unix(tokio::net::UnixStream, String, Locality),
+    Unix(tokio::net::UnixStream, String, Via),
 }
 
 impl WsListener {
@@ -1057,30 +1189,30 @@ impl WsListener {
                 }
                 // The client's address, then ours: what the client signs as
                 // its local and dialled address.
-                let channel = icanhaz_client::session::Channel::tcp(peer, stream.local_addr()?);
-                Ok(Accepted::Tcp(stream, channel))
+                let local = stream.local_addr()?;
+                let channel = icanhaz_client::session::Channel::tcp(peer, local);
+                Ok(Accepted::Tcp(stream, channel, tcp_peer(peer, local)))
             }
             #[cfg(unix)]
             WsListener::Unix { listener, path } => {
                 let (stream, _addr) = listener.accept().await?;
-                let locality = unix_peer_locality(&stream);
+                let via = unix_peer(&stream);
                 Ok(Accepted::Unix(
                     stream,
                     icanhaz_client::session::Channel::unix(path),
-                    locality,
+                    via,
                 ))
             }
         }
     }
 }
 
-/// The WebSocket handshake on one accepted stream, then its mux: an
-/// `Origin` (a browser page) is closed unanswered unless `access` serves
-/// browsers.
+/// The WebSocket handshake on one accepted stream, then its mux, for a
+/// caller [`admit`] lets in; anyone else is closed unanswered.
 async fn serve_ws_connection<S>(
     stream: S,
     channel: String,
-    locality: Locality,
+    via: Via,
     srv: Arc<wrpc_transport::Server<ReqCtx, MuxRx, MuxTx>>,
     handles: Arc<Handles>,
     access: WsAccess,
@@ -1096,31 +1228,22 @@ async fn serve_ws_connection<S>(
                 .get("origin")
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
-            if origin.is_some() && !access.browsers {
-                tracing::info!(
-                    ?origin,
-                    "browser refused: this daemon serves native clients only"
-                );
-                drop(ws);
-                return;
-            }
-            // Access round 3, E5: off loopback, an `Origin` header alone is
-            // not identity. A browser's claim is faithful only because a
-            // browser on this machine makes it; from another machine any
-            // client can send an approved origin's name and get a page's
-            // surface under it. Refused outright. (The brief allowed an
-            // option naming origins served off loopback, with the pairing
-            // secret required before anything but consent; the daemon has
-            // no per-socket pairing state to require it with, so that half
-            // is not built.)
-            if origin.is_some() && locality == Locality::Remote {
-                tracing::info!(
-                    ?origin,
-                    "browser refused: an origin claimed from another machine is not identity"
-                );
-                drop(ws);
-                return;
-            }
+            // Who this is, in the one place that decides (`admit`). An
+            // `Origin` header alone is not identity: a browser's claim is
+            // faithful only because a browser this user runs makes it. From
+            // another machine (access round 3, E5) or another account
+            // (mission 11, E(a)) any client can send an approved origin's
+            // name, so there it is refused outright. (E5's brief allowed
+            // an option naming origins served off loopback behind a
+            // pairing; not built.)
+            let locality = match admit(via, origin.is_some(), access.browsers) {
+                Ok(locality) => locality,
+                Err(refusal) => {
+                    tracing::info!(?origin, ?via, "refused: {refusal}");
+                    drop(ws);
+                    return;
+                }
+            };
             // One socket → many multiplexed invocations.
             serve_ws_mux(
                 ws,
@@ -1184,19 +1307,12 @@ pub async fn serve_websocket_all(
                         let access = access.clone();
                         connections.spawn(async move {
                             match stream {
-                                Accepted::Tcp(s, channel) => {
-                                    let locality = if channel_is_local(&channel) {
-                                        Locality::Loopback
-                                    } else {
-                                        Locality::Remote
-                                    };
-                                    serve_ws_connection(s, channel, locality, srv, handles, access)
-                                        .await
+                                Accepted::Tcp(s, channel, via) => {
+                                    serve_ws_connection(s, channel, via, srv, handles, access).await
                                 }
                                 #[cfg(unix)]
-                                Accepted::Unix(s, channel, locality) => {
-                                    serve_ws_connection(s, channel, locality, srv, handles, access)
-                                        .await
+                                Accepted::Unix(s, channel, via) => {
+                                    serve_ws_connection(s, channel, via, srv, handles, access).await
                                 }
                             }
                         });
@@ -1400,6 +1516,9 @@ pub async fn serve_webtransport_all(
             .with_bind_address(bind)
             .with_identity(identity)
             .keep_alive_interval(Some(Duration::from_secs(3)))
+            // A session is judged by the socket it was established from
+            // (`admit`): it does not then move to another address.
+            .allow_migration(false)
             .build(),
     )
     .context("failed to create WebTransport endpoint")?;
@@ -1440,36 +1559,41 @@ pub async fn serve_webtransport_all(
                         // One connection id per session; its streams share it.
                         let id = crate::next_connection();
                         conn_id = Some(id);
-                        let template = ReqCtx {
-                            channel: None,
-                            origin: origin.clone(),
-                            peer: None,
-                            conn: Some(id),
-                            app: None,
-                            remote: !conn.remote_address().ip().to_canonical().is_loopback(),
-                            // WebTransport runs no peer-credential check: never
-                            // the operator (access round 3).
-                            operator: false,
-                            reset: None,
+                        // Who this is, in the one place that decides
+                        // (`admit`): a stranger is refused whatever it
+                        // says, since WebTransport runs no application
+                        // handshake (C5) and an origin's name from another
+                        // machine or account is not identity (E5, E(a)).
+                        // This listener has no `browsers` switch: it is
+                        // bound for pages.
+                        let peer = conn.remote_address();
+                        let loopback = peer.ip().to_canonical().is_loopback();
+                        let via = Via::WebTransport {
+                            loopback,
+                            owner: if loopback {
+                                crate::peer_owner::peer_owner(
+                                    crate::peer_owner::Protocol::Udp,
+                                    peer,
+                                    bind,
+                                )
+                            } else {
+                                PeerOwner::NotThisUser
+                            },
                         };
-                        // C5: an anonymous caller from another machine is
-                        // refused. WebTransport runs no application
-                        // handshake, so there is nothing it may call.
-                        if !anonymous_may_call(&template, "", "") {
-                            tracing::info!(
-                                peer = %conn.remote_address(),
-                                "WebTransport refused: an anonymous caller from another machine"
-                            );
-                            anyhow::bail!("refused: anonymous and not local");
-                        }
-                        // E5: nor an origin claimed from another machine.
-                        if template.remote && template.origin.is_some() {
-                            tracing::info!(
-                                peer = %conn.remote_address(),
-                                "WebTransport refused: an origin claimed from another machine"
-                            );
-                            anyhow::bail!("refused: an origin claimed off loopback");
-                        }
+                        let locality = match admit(via, origin.is_some(), true) {
+                            Ok(locality) => locality,
+                            Err(refusal) => {
+                                tracing::info!(%peer, ?via, "WebTransport refused: {refusal}");
+                                anyhow::bail!("refused: {refusal}");
+                            }
+                        };
+                        // Never the operator (access round 3): `admit`
+                        // gives this listener no such locality. No
+                        // application either: there is no handshake here.
+                        let template = ReqCtx {
+                            conn: Some(id),
+                            ..caller_context(locality, origin.clone(), None)
+                        };
                         loop {
                             let (tx, rx) = conn.accept_bi().await.context("accept bidi stream")?;
                             srv.accept(template.clone(), tx, rx)
@@ -1584,6 +1708,297 @@ mod locality_tests {
         );
         assert_eq!(invocation_target(&frame[..10]), None, "a cut header");
         assert_eq!(invocation_target(&[1, 0, 0]), None, "another version");
+    }
+}
+
+/// [`admit`], against the rule it replaced and the invariant it is for
+/// (mission 11, E(a)): **no caller without this user's proof reaches a
+/// prompt or a grant as a native client**, and nobody gets more than the
+/// old rule gave.
+#[cfg(test)]
+mod admit_tests {
+    use super::*;
+    use quickcheck::{Arbitrary, Gen, QuickCheck};
+
+    /// A caller as a listener sees it at accept.
+    #[derive(Clone, Debug)]
+    struct Caller {
+        via: Via,
+        /// The handshake carried an `Origin`.
+        origin: bool,
+        /// The daemon serves pages.
+        browsers: bool,
+    }
+
+    /// What it then calls, and the application whose key it proved on the
+    /// socket, if it did (`applications.prove`).
+    #[derive(Clone, Debug)]
+    struct Call {
+        instance: String,
+        func: String,
+        session: Option<String>,
+    }
+
+    impl Arbitrary for Caller {
+        fn arbitrary(g: &mut Gen) -> Self {
+            let owner = *g
+                .choose(&[
+                    PeerOwner::ThisUser,
+                    PeerOwner::NotThisUser,
+                    PeerOwner::Unattributable,
+                ])
+                .expect("three owners");
+            let loopback = bool::arbitrary(g);
+            let via = *g
+                .choose(&[
+                    Via::Unix { same_uid: true },
+                    Via::Unix { same_uid: false },
+                    Via::Tcp { loopback, owner },
+                    Via::WebTransport { loopback, owner },
+                ])
+                .expect("four listeners");
+            Caller {
+                via,
+                origin: bool::arbitrary(g),
+                // The WebTransport listener has no `browsers` switch (it is
+                // bound for pages) and always says `true`: so does its
+                // caller here, as the old rule never read the switch there.
+                browsers: matches!(via, Via::WebTransport { .. }) || bool::arbitrary(g),
+            }
+        }
+    }
+
+    impl Arbitrary for Call {
+        fn arbitrary(g: &mut Gen) -> Self {
+            // The interfaces a daemon serves and the functions on them that
+            // lead to a prompt or a grant, the handshake's two, and noise.
+            let instances = [
+                "icanhaz:nocap/applications@0.1.0",
+                "icanhaz:nocap/broker@0.1.0",
+                "icanhaz:nocap/components@0.1.0",
+                "icanhaz:nocap/configuration@0.1.0",
+                "icanhaz:nocap/operator@0.1.0",
+                "icanhaz:nocap/terminal@0.1.0",
+                "icanhaz:nocap/applications@9.9.9",
+                "icanhaz:nocap/applications",
+                "",
+            ];
+            let funcs = [
+                "hello",
+                "prove",
+                "register",
+                "request",
+                "request-scoped",
+                "request-for",
+                "consent",
+                "redeem",
+                "granted",
+                "add",
+                "all",
+                "open",
+                "",
+            ];
+            let pick = |g: &mut Gen, known: &[&str]| {
+                if u8::arbitrary(g) % 8 == 0 {
+                    String::arbitrary(g)
+                } else {
+                    (*g.choose(known).expect("not empty")).to_string()
+                }
+            };
+            Call {
+                instance: pick(g, &instances),
+                func: pick(g, &funcs),
+                session: bool::arbitrary(g).then(|| pick(g, &["notes", "proxy", "icanhaz"])),
+            }
+        }
+    }
+
+    /// The rule as each accept path applied it before mission 11, kept as
+    /// the comparison: a loopback address was local whoever held the
+    /// socket, and so was any uid on the Unix socket.
+    fn before(c: &Caller) -> Result<Locality, ()> {
+        let locality = match c.via {
+            Via::Unix { same_uid: true } => Locality::Operator,
+            Via::Unix { same_uid: false } => Locality::Loopback,
+            Via::Tcp { loopback: true, .. } | Via::WebTransport { loopback: true, .. } => {
+                Locality::Loopback
+            }
+            Via::Tcp { .. } | Via::WebTransport { .. } => Locality::Remote,
+        };
+        let refused = match c.via {
+            // An anonymous or origin-bearing caller from another machine;
+            // the listener never read `browsers`.
+            Via::WebTransport { .. } => locality == Locality::Remote,
+            Via::Unix { .. } | Via::Tcp { .. } => {
+                c.origin && (!c.browsers || locality == Locality::Remote)
+            }
+        };
+        if refused {
+            Err(())
+        } else {
+            Ok(locality)
+        }
+    }
+
+    /// How much a caller is given: refused, a stranger, local, the operator.
+    fn rank<E>(standing: &Result<Locality, E>) -> u8 {
+        match standing {
+            Err(_) => 0,
+            Ok(Locality::Remote) => 1,
+            Ok(Locality::Loopback) => 2,
+            Ok(Locality::Operator) => 3,
+        }
+    }
+
+    /// The transport proved the peer is this user's process.
+    fn this_users(via: Via) -> bool {
+        matches!(
+            via,
+            Via::Unix { same_uid: true }
+                | Via::Tcp {
+                    loopback: true,
+                    owner: PeerOwner::ThisUser
+                }
+                | Via::WebTransport {
+                    loopback: true,
+                    owner: PeerOwner::ThisUser
+                }
+        )
+    }
+
+    /// A loopback peer where the kernel keeps no record of its owner: the
+    /// note's residue, judged as before.
+    fn unplaced(via: Via) -> bool {
+        matches!(
+            via,
+            Via::Tcp {
+                loopback: true,
+                owner: PeerOwner::Unattributable
+            } | Via::WebTransport {
+                loopback: true,
+                owner: PeerOwner::Unattributable
+            }
+        )
+    }
+
+    fn holds(caller: Caller, call: Call) -> bool {
+        let Caller {
+            via,
+            origin,
+            browsers,
+        } = caller.clone();
+        let now = admit(via, origin, browsers);
+        let was = before(&caller);
+
+        // Nothing is loosened: nobody is given more than before.
+        assert!(rank(&now) <= rank(&was), "{now:?} was {was:?}");
+        // Only the daemon's socket from its own uid, with no origin, is
+        // the operator.
+        if now == Ok(Locality::Operator) {
+            assert!(via == Via::Unix { same_uid: true } && !origin);
+        }
+        // A caller the transport placed elsewhere is never local: a page's
+        // name from it is refused, and without one it is a stranger.
+        if !this_users(via) && !unplaced(via) {
+            assert!(matches!(now, Err(_) | Ok(Locality::Remote)), "{now:?}");
+            if origin {
+                assert!(now.is_err(), "an origin from a stranger: {now:?}");
+            }
+        }
+        // This user loses nothing: its standing is what it was (a page on
+        // the socket was never the operator, whatever its locality said).
+        if this_users(via) || unplaced(via) {
+            let same = now.ok() == was.ok()
+                || (origin && was == Ok(Locality::Operator) && now == Ok(Locality::Loopback));
+            assert!(same, "{now:?} was {was:?}");
+        }
+
+        // And through to what it may call: the context every invocation of
+        // an admitted caller carries, judged as the mux judges it.
+        let Ok(locality) = now else { return true };
+        // A page's socket is never an application (`socket_app`).
+        let app = if origin { None } else { call.session.clone() };
+        let cx = ReqCtx {
+            conn: Some(1),
+            ..caller_context(locality, origin.then(|| "https://notes.example".into()), app)
+        };
+        let handshake = call.instance.starts_with("icanhaz:nocap/applications@")
+            && matches!(call.func.as_str(), "hello" | "prove");
+        let served = anonymous_may_call(&cx, &call.instance, &call.func);
+        let principal = crate::broker::principal_of(&cx);
+        let native = matches!(principal.kind, crate::broker::PrincipalKind::Peer);
+        // As a native client with no key proved ("a local program", or the
+        // operator), anything past the handshake needs this user's proof.
+        if native && served && !handshake {
+            assert!(
+                this_users(via) || unplaced(via),
+                "{} reaches {}#{}",
+                principal.id,
+                call.instance,
+                call.func
+            );
+        }
+        if cx.is_operator() {
+            assert!(via == Via::Unix { same_uid: true });
+        }
+        true
+    }
+
+    #[test]
+    fn no_caller_without_this_users_proof_is_local() {
+        QuickCheck::new()
+            .tests(5_000)
+            .quickcheck(holds as fn(Caller, Call) -> bool);
+    }
+
+    /// The table, case by case, for the reader (the property checks all of
+    /// it against the old rule).
+    #[test]
+    fn who_is_admitted_as_what() {
+        use Locality::{Loopback, Operator, Remote};
+        use PeerOwner::{NotThisUser, ThisUser, Unattributable};
+        let tcp = |loopback, owner| Via::Tcp { loopback, owner };
+        let wt = |loopback, owner| Via::WebTransport { loopback, owner };
+        let socket = |same_uid| Via::Unix { same_uid };
+        // No origin: a native client.
+        assert_eq!(admit(socket(true), false, true), Ok(Operator));
+        assert_eq!(admit(socket(false), false, true), Ok(Remote));
+        assert_eq!(admit(tcp(true, ThisUser), false, true), Ok(Loopback));
+        assert_eq!(admit(tcp(true, NotThisUser), false, true), Ok(Remote));
+        assert_eq!(admit(tcp(true, Unattributable), false, true), Ok(Loopback));
+        assert_eq!(admit(tcp(false, ThisUser), false, true), Ok(Remote));
+        assert_eq!(admit(wt(true, ThisUser), false, true), Ok(Loopback));
+        assert_eq!(
+            admit(wt(true, NotThisUser), false, true),
+            Err(Refusal::NothingToCall)
+        );
+        assert_eq!(
+            admit(wt(false, Unattributable), false, true),
+            Err(Refusal::NothingToCall)
+        );
+        // An origin: a page, from this user's browser only.
+        assert_eq!(admit(tcp(true, ThisUser), true, true), Ok(Loopback));
+        assert_eq!(admit(wt(true, ThisUser), true, true), Ok(Loopback));
+        assert_eq!(admit(socket(true), true, true), Ok(Loopback));
+        assert_eq!(admit(tcp(true, Unattributable), true, true), Ok(Loopback));
+        for stranger in [
+            tcp(true, NotThisUser),
+            tcp(false, ThisUser),
+            wt(true, NotThisUser),
+            wt(false, Unattributable),
+            socket(false),
+        ] {
+            assert_eq!(
+                admit(stranger, true, true),
+                Err(Refusal::OriginFromAStranger),
+                "{stranger:?}"
+            );
+        }
+        assert_eq!(
+            admit(tcp(true, ThisUser), true, false),
+            Err(Refusal::NoBrowsers)
+        );
+        assert_eq!(admit(socket(true), true, false), Err(Refusal::NoBrowsers));
     }
 }
 
