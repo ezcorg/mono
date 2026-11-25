@@ -80,6 +80,9 @@ const linesDesign: Record<string, string> = {
     '--ezco-mde-surface-overlay': 'var(--ezco-mde-context-menu-bg)',
     // A field or a quiet button, on whatever it stands on.
     '--ezco-mde-surface-field': 'var(--ezco-mde-context-menu-bg)',
+    // A field or button that was its hairline alone, with no ground of
+    // its own: clear here, the same fill as any field in `none`.
+    '--ezco-mde-surface-field-clear': 'transparent',
     // A frame set into the note (an embedded note, a player's card).
     '--ezco-mde-surface-inset': 'color-mix(in srgb, var(--ezco-mde-fg) 3.5%, transparent)',
     // A sheet to draw on inside its frame (the doodle's): the note's
@@ -145,6 +148,7 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-surface-raised': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-surface-overlay': 'var(--ezco-mde-flat-overlay)',
     '--ezco-mde-surface-field': 'var(--ezco-mde-flat-fill)',
+    '--ezco-mde-surface-field-clear': 'var(--ezco-mde-flat-fill)',
     '--ezco-mde-surface-inset': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-surface-sheet': 'var(--ezco-mde-flat-raised)',
     // The three a code window and a tab strip read, set here only (in
@@ -3759,7 +3763,7 @@ export const styleModule: StyleModule = new StyleModule({
         'font-size': '13px',
         border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '4px',
-        background: 'transparent',
+        background: 'var(--ezco-mde-surface-field-clear)',
         color: 'inherit',
         outline: 'none',
     },
@@ -6657,7 +6661,7 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '5px 10px',
         border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '5px',
-        background: 'transparent',
+        background: 'var(--ezco-mde-surface-field-clear)',
         color: 'inherit',
         'white-space': 'nowrap',
         cursor: 'pointer',
@@ -7360,7 +7364,7 @@ export const styleModule: StyleModule = new StyleModule({
         'font-family': 'var(--ezco-mde-chrome-font)',
         'font-size': '12px',
         color: 'var(--ezco-mde-context-menu-color)',
-        background: 'transparent',
+        background: 'var(--ezco-mde-surface-field-clear)',
         border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '4px',
         outline: 'none',
