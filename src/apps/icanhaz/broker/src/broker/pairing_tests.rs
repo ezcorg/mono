@@ -228,10 +228,15 @@ async fn a_proof_counts_once_here_from_its_origin_while_fresh() {
         ask(NOTES, notes.proof()).await,
         "a fresh proof of the paired key"
     );
-    // Not quite now, but within the window, either way.
+    // Not quite now, but within the window.
     let now = std::time::SystemTime::now();
     assert!(ask(NOTES, Some(notes.proof_at(now - Duration::from_secs(20)))).await);
-    assert!(ask(NOTES, Some(notes.proof_at(now + Duration::from_secs(20)))).await);
+    // Dated ahead: the page and the daemon read one clock, and a proof
+    // dated thirty seconds on would be good for sixty (host review 25, 8).
+    assert!(
+        !ask(NOTES, Some(notes.proof_at(now + Duration::from_secs(20)))).await,
+        "a proof dated ahead was taken"
+    );
 
     // Said twice: the second time it is nothing.
     let heard = notes.proof();
@@ -472,21 +477,33 @@ fn setting_the_clock_back_does_not_make_a_proof_fresh() {
     let noon = std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
     let old = notes.proof_at(noon);
     assert!(pairings
-        .proved(Some(&old), Some(NOTES), &identity, noon)
+        .proved(Some(&old), Some(NOTES), None, &identity, noon)
         .is_some());
     // An hour later the proof is long forgotten as used...
     let later = noon + Duration::from_secs(3600);
     assert!(pairings
-        .proved(Some(&notes.proof_at(later)), Some(NOTES), &identity, later)
+        .proved(
+            Some(&notes.proof_at(later)),
+            Some(NOTES),
+            None,
+            &identity,
+            later
+        )
         .is_some());
     assert_eq!(pairings.used.len(), 1, "only what could still be taken");
     // ...and the clock goes back to noon: it is not taken again, and
     // neither is a new proof that names noon.
     assert!(pairings
-        .proved(Some(&old), Some(NOTES), &identity, noon)
+        .proved(Some(&old), Some(NOTES), None, &identity, noon)
         .is_none());
     assert!(pairings
-        .proved(Some(&notes.proof_at(noon)), Some(NOTES), &identity, noon)
+        .proved(
+            Some(&notes.proof_at(noon)),
+            Some(NOTES),
+            None,
+            &identity,
+            noon
+        )
         .is_none());
 }
 
@@ -500,7 +517,13 @@ fn used_proofs_are_bounded() {
     let mut pairings = Pairings::empty();
     let now = std::time::SystemTime::now();
     assert!(pairings
-        .proved(Some(&notes.proof_at(now)), Some(NOTES), &identity, now)
+        .proved(
+            Some(&notes.proof_at(now)),
+            Some(NOTES),
+            None,
+            &identity,
+            now
+        )
         .is_some());
     // As many again as the table holds, all still fresh (written in
     // directly: signing four thousand proofs proves nothing more).
@@ -508,16 +531,32 @@ fn used_proofs_are_bounded() {
     for n in 1..MAX_USED_PROOFS {
         let mut nonce = [0u8; PROOF_NONCE];
         nonce[..8].copy_from_slice(&(n as u64).to_be_bytes());
-        pairings.used.insert((notes.key(), nonce), named);
+        // (Each from an origin of its own: one origin's share is smaller.)
+        pairings.used.insert(
+            (notes.key(), nonce),
+            (named, format!("https://{n}.example")),
+        );
     }
     assert!(pairings
-        .proved(Some(&notes.proof_at(now)), Some(NOTES), &identity, now)
+        .proved(
+            Some(&notes.proof_at(now)),
+            Some(NOTES),
+            None,
+            &identity,
+            now
+        )
         .is_none());
     assert_eq!(pairings.used.len(), MAX_USED_PROOFS);
     // A minute on they have aged out, and a proof is taken again.
     let later = now + Duration::from_secs(60);
     assert!(pairings
-        .proved(Some(&notes.proof_at(later)), Some(NOTES), &identity, later)
+        .proved(
+            Some(&notes.proof_at(later)),
+            Some(NOTES),
+            None,
+            &identity,
+            later
+        )
         .is_some());
     assert_eq!(pairings.used.len(), 1);
 }
@@ -559,7 +598,7 @@ struct Made {
     /// The origin it names.
     origin: usize,
     /// How far from now its time is, in seconds: well inside the window
-    /// or well outside it.
+    /// or well outside it (ahead of now is outside).
     off: i64,
 }
 
@@ -702,7 +741,8 @@ fn agrees(steps: Vec<Step>) -> bool {
             .filter(|(text, how)| {
                 how.daemon == step.daemon
                     && how.origin == step.origin
-                    && how.off.abs() < 30
+                    // Not older than the window, and not dated ahead.
+                    && (-30 < how.off && how.off <= 0)
                     && !world.used.contains(*text)
             })
             .map(|(text, how)| {
@@ -783,4 +823,156 @@ fn no_grant_without_consent_but_by_a_good_proof_of_a_remembered_key() {
     QuickCheck::new()
         .tests(300)
         .quickcheck(agrees as fn(Vec<Step>) -> bool);
+}
+
+// ==============================================================================
+// Host review 25
+// ==============================================================================
+
+/// Finding 1: an origin on a loopback port is whoever holds that port. The
+/// page's proof counts, and its approval is remembered, only while this
+/// user holds the origin's port; with another account's listener there, or
+/// nobody's, the request is asked like any unremembered page's. The
+/// holder is a stand-in here (the daemon suite binds the port as another
+/// account).
+#[tokio::test]
+async fn a_loopback_origins_proof_counts_only_while_this_user_holds_its_port() {
+    use crate::peer_owner::PortHolder;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    const DEV: &str = "http://localhost:5173";
+    static HOLDER: AtomicU8 = AtomicU8::new(0);
+    fn holder(port: u16) -> PortHolder {
+        assert_eq!(port, 5173, "asked about the origin's own port");
+        match HOLDER.load(Ordering::SeqCst) {
+            0 => PortHolder::ThisUser,
+            1 => PortHolder::NotThisUser,
+            _ => PortHolder::Unattributable,
+        }
+    }
+    let store = GrantStore::shared();
+    let pairings = Pairings::shared();
+    let attended = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone())
+        .with_port_holder(holder);
+    let unattended = BrokerProvider::new(store.clone(), Consent::AutoDeny, pairings.clone())
+        .with_port_holder(holder);
+    let dev = Page::new(&store, DEV);
+    let rides = |want: CapabilityKind| {
+        let (unattended, dev) = (&unattended, &dev);
+        async move {
+            unattended
+                .request(page(DEV), want, "again".to_string(), dev.proof())
+                .await
+                .expect("wrpc ok")
+                .is_ok()
+        }
+    };
+
+    // This user's server on the port: approved once, remembered, ridden.
+    let first = attended
+        .request(page(DEV), terminal(), "first".to_string(), dev.proof())
+        .await
+        .expect("wrpc ok")
+        .expect("approved");
+    assert_eq!(first.pairing.as_deref(), Some(PAIRED));
+    assert!(rides(terminal()).await);
+
+    // The port is another account's, or nobody's: the same key's proof is
+    // not taken, so nothing rides, and a new approval is remembered for
+    // nobody.
+    HOLDER.store(1, Ordering::SeqCst);
+    assert!(
+        !rides(terminal()).await,
+        "a remembered approval was ridden from a port this user does not hold"
+    );
+    let asked = attended
+        .request(page(DEV), jailed(true), "other".to_string(), dev.proof())
+        .await
+        .expect("wrpc ok")
+        .expect("approved");
+    assert_eq!(
+        asked.pairing, None,
+        "an approval was remembered for whoever holds the port"
+    );
+
+    // This user's server is back: what was remembered still is, and what
+    // was approved meanwhile was not.
+    HOLDER.store(0, Ordering::SeqCst);
+    assert!(rides(terminal()).await);
+    assert!(!rides(jailed(true)).await);
+    // Where the kernel keeps no record: as before the lookup existed.
+    HOLDER.store(2, Ordering::SeqCst);
+    assert!(rides(terminal()).await);
+
+    // An origin that is not a loopback port's is never asked about (the
+    // stand-in would refuse any other port).
+    HOLDER.store(1, Ordering::SeqCst);
+    let notes = Page::new(&store, NOTES);
+    let elsewhere = attended
+        .request(page(NOTES), terminal(), "first".to_string(), notes.proof())
+        .await
+        .expect("wrpc ok")
+        .expect("approved");
+    assert_eq!(elsewhere.pairing.as_deref(), Some(PAIRED));
+}
+
+/// Finding 6: one origin cannot fill the table of used proofs. Each origin
+/// has a share; past it that origin's proofs go unheard, and another
+/// origin's are taken as ever.
+#[test]
+fn one_origin_cannot_use_up_the_used_proofs() {
+    let store = GrantStore::shared();
+    let identity = store.lock().expect("store").identity();
+    let mut pairings = Pairings::empty();
+    let now = std::time::SystemTime::now();
+    // Throwaway keys, as an origin that wants the table full would make.
+    for n in 0..MAX_USED_PROOFS_PER_ORIGIN {
+        let proof = Page::new(&store, EVIL).proof_at(now);
+        assert!(
+            pairings
+                .proved(Some(&proof), Some(EVIL), None, &identity, now)
+                .is_some(),
+            "proof {n} of the origin's share"
+        );
+    }
+    let over = Page::new(&store, EVIL).proof_at(now);
+    assert!(pairings
+        .proved(Some(&over), Some(EVIL), None, &identity, now)
+        .is_none());
+    let notes = Page::new(&store, NOTES);
+    assert!(
+        pairings
+            .proved(
+                Some(&notes.proof_at(now)),
+                Some(NOTES),
+                None,
+                &identity,
+                now
+            )
+            .is_some(),
+        "one origin's flood stopped another's proof"
+    );
+}
+
+/// Finding 10: the file an older daemon left is removed whatever shape its
+/// rows have, as long as it is such a file at all (a JSON object, by
+/// secret): an older daemon would take its secrets up again.
+#[test]
+fn an_older_format_of_the_legacy_file_is_removed_too() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let older = dir.path().join("pairings.json");
+    std::fs::write(
+        &older,
+        r#"{"8e1ef7b1-b4d9-480f-9e48-5705d6e55da9": {"origin": "https://notes.example.com", "kinds": ["terminal"]}}"#,
+    )
+    .expect("write");
+    let _ = Pairings::load(older.clone());
+    assert!(
+        !older.exists(),
+        "bearer secrets in an older shape were left"
+    );
+    // A JSON array, or text, is not that file.
+    let list = dir.path().join("list.json");
+    std::fs::write(&list, r#"["https://notes.example.com"]"#).expect("write");
+    let _ = Pairings::load(list.clone());
+    assert!(list.exists());
 }

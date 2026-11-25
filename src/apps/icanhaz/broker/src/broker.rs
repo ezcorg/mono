@@ -3493,8 +3493,9 @@ pub struct Pairings {
     /// The approvals each page key holds, by the key's text.
     by_key: HashMap<String, Pairing>,
     /// The proofs already used, each until it is too old to be taken
-    /// again: `(page key, nonce)`, with the time the proof named.
-    used: HashMap<(String, [u8; PROOF_NONCE]), u64>,
+    /// again: `(page key, nonce)`, with the time the proof named and the
+    /// origin it came from (whose share of the table it counts against).
+    used: HashMap<(String, [u8; PROOF_NONCE]), (u64, String)>,
     /// The latest time a proof was judged at, in milliseconds since the
     /// epoch: the clock proofs are held to. It never goes back, so setting
     /// the machine's clock back does not make a used proof fresh again.
@@ -3511,11 +3512,16 @@ const PAIRING_KEYS: &str = "pairing-keys";
 /// The domain a page's pairing signature is made under.
 pub const PAIRING_DOMAIN: &[u8] = b"icanhaz-pairing-proof-v1";
 
-/// How far the time a proof names may be from the daemon's, either way.
-/// The page and the daemon read one clock (a page is served on loopback
-/// only), so this is how long a proof that never reached the daemon stays
-/// usable by whoever was sent it instead.
+/// How old the time a proof names may be by the daemon's clock. The page
+/// and the daemon read one clock (a page is served on loopback only), so
+/// this is how long a proof that never reached the daemon stays usable by
+/// whoever was sent it instead.
 pub const PROOF_WINDOW: Duration = Duration::from_secs(30);
+
+/// How far *ahead* of the daemon's clock a proof may be dated: nothing to
+/// speak of, since the two read one clock. A signer that could date a
+/// proof thirty seconds ahead had it for sixty (host review 25, finding 8).
+pub const PROOF_AHEAD: Duration = Duration::from_secs(2);
 
 /// The random bytes that make each proof its own.
 pub const PROOF_NONCE: usize = 16;
@@ -3525,6 +3531,14 @@ pub const PROOF_NONCE: usize = 16;
 /// proof is taken until some age out (the request is asked at the tray
 /// instead), so remembering them cannot grow the daemon.
 const MAX_USED_PROOFS: usize = 4096;
+
+/// How many of them one origin may hold. A proof by any key that verifies
+/// is remembered as used (a key is paired only later, at an approval, and
+/// its proof must not be good a second time then), so without a share an
+/// origin with throwaway keys filled the whole table and no other page's
+/// proof was taken until they aged out (host review 25, finding 6). A page
+/// asks a few times a minute; past its share its own proofs go unheard.
+const MAX_USED_PROOFS_PER_ORIGIN: usize = 64;
 
 /// What `grant.pairing` says when the approval was remembered for the key
 /// that asked. A marker, not a secret: saying it proves nothing.
@@ -3668,9 +3682,12 @@ impl Pairings {
         // Looked at before it is removed: the path is whatever
         // `ICANHAZ_PAIRINGS` names, and only a file that reads as what an
         // older daemon wrote there (its pairings, by secret) is that file.
-        let legacy = std::fs::read_to_string(&path)
-            .ok()
-            .map(|text| serde_json::from_str::<HashMap<String, Pairing>>(&text).is_ok());
+        // Any JSON object: an older daemon's file may not read as today's
+        // rows, and its keys are bearer secrets all the same (host review
+        // 25, finding 10). Anything else at the path is not that file.
+        let legacy = std::fs::read_to_string(&path).ok().map(|text| {
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text).is_ok()
+        });
         match legacy {
             Some(true) => match std::fs::remove_file(&path) {
                 Ok(()) => tracing::info!(
@@ -3698,13 +3715,36 @@ impl Pairings {
     /// there. The row an older daemon kept bearer secrets in
     /// (`broker/pairings`) is deleted, for the reason [`Pairings::load`]
     /// gives.
-    pub async fn restore(this: &Arc<Mutex<Self>>, store: &crate::store::Store) {
-        match store.state_delete("broker", "pairings").await {
-            Ok(true) => tracing::info!(
-                "removed the bearer pairings an older daemon stored: pages are asked again"
-            ),
-            Ok(false) => {}
-            Err(err) => tracing::warn!(?err, "could not remove an older daemon's pairings"),
+    ///
+    /// An error when that row cannot be deleted (tried three times): the
+    /// daemon does not start serving over bearer secrets it could not
+    /// remove, which an older daemon on the same store would take up again.
+    pub async fn restore(
+        this: &Arc<Mutex<Self>>,
+        store: &crate::store::Store,
+    ) -> anyhow::Result<()> {
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            match store.state_delete("broker", "pairings").await {
+                Ok(true) => {
+                    tracing::info!(
+                        "removed the bearer pairings an older daemon stored: pages are asked again"
+                    );
+                    break;
+                }
+                Ok(false) => break,
+                Err(err) if tries < 3 => {
+                    tracing::warn!(
+                        ?err,
+                        "could not remove an older daemon's pairings: trying again"
+                    );
+                }
+                Err(err) => {
+                    return Err(anyhow::Error::from(err)
+                        .context("remove the bearer pairings an older daemon stored"));
+                }
+            }
         }
         let mut by_key: HashMap<String, Pairing> = restore_json(store, PAIRING_KEYS, None).await;
         // Only what is a key can ever be proved; anything else is not kept.
@@ -3715,6 +3755,7 @@ impl Pairings {
             store: store.clone(),
             key: PAIRING_KEYS,
         };
+        Ok(())
     }
 
     /// Best-effort persist. Called after every mutation.
@@ -3737,7 +3778,17 @@ impl Pairings {
     ///   daemon, whoever heard it, is nothing here;
     /// - names the origin of the connection it arrived on (`origin`, from
     ///   the handshake, never from the request);
-    /// - is no older or newer than [`PROOF_WINDOW`] by this daemon's clock;
+    /// - comes from an origin somebody can be held to. An origin on a
+    ///   loopback port (`http://localhost:5173`) is whoever listens on
+    ///   that port now, and the page's key is whatever script that
+    ///   listener serves: `server` says who holds the port
+    ///   ([`crate::peer_owner::port_holder`]), and unless it is this user
+    ///   (every listener; or a platform with no record) no proof is taken
+    ///   (host review 25, finding 1). Not another account's listener, and
+    ///   not nobody's either: a page whose server has stopped is asked;
+    ///   `None` for an origin that is not a loopback port's;
+    /// - is no older than [`PROOF_WINDOW`] and dated no further ahead than
+    ///   [`PROOF_AHEAD`], by this daemon's clock;
     /// - carries a signature by the key it names;
     /// - was not presented before. It is used up here, whatever the
     ///   request then turns out to ask for.
@@ -3754,12 +3805,17 @@ impl Pairings {
         &mut self,
         presented: Option<&str>,
         origin: Option<&str>,
+        server: Option<crate::peer_owner::PortHolder>,
         identity: &ezcap::PublicKey,
         now: std::time::SystemTime,
     ) -> Option<String> {
         use base64::Engine as _;
         let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
         let (presented, origin) = (presented?, origin?);
+        if server == Some(crate::peer_owner::PortHolder::NotThisUser) {
+            tracing::info!(%origin, "a pairing from a loopback origin whose port this user does not hold: asking");
+            return None;
+        }
         let mut fields = presented.split('.');
         let (Some("v1"), Some(key), Some(at), Some(nonce), Some(signature), None) = (
             fields.next(),
@@ -3781,7 +3837,8 @@ impl Pairings {
         self.latest_ms = self.latest_ms.max(unix_ms(now));
         let now_ms = self.latest_ms;
         let window = u64::try_from(PROOF_WINDOW.as_millis()).unwrap_or(u64::MAX);
-        if now_ms.abs_diff(at_ms) > window {
+        let ahead = u64::try_from(PROOF_AHEAD.as_millis()).unwrap_or(0);
+        if at_ms.saturating_add(window) < now_ms || at_ms > now_ms.saturating_add(ahead) {
             tracing::info!(%origin, "a pairing proof outside its window was presented: asking");
             return None;
         }
@@ -3797,13 +3854,18 @@ impl Pairings {
         // Once. A used proof is remembered until it is too old to pass the
         // window above, so the table holds only what could still be taken.
         self.used
-            .retain(|_, named| named.saturating_add(window) >= now_ms);
+            .retain(|_, (named, _)| named.saturating_add(window) >= now_ms);
         let key = key.to_string();
-        if self.used.len() >= MAX_USED_PROOFS || self.used.contains_key(&(key.clone(), nonce)) {
+        let of_this_origin = self.used.values().filter(|(_, o)| o == origin).count();
+        if self.used.len() >= MAX_USED_PROOFS
+            || of_this_origin >= MAX_USED_PROOFS_PER_ORIGIN
+            || self.used.contains_key(&(key.clone(), nonce))
+        {
             tracing::info!(%origin, "a pairing proof was presented again (or too many at once): asking");
             return None;
         }
-        self.used.insert((key.clone(), nonce), at_ms);
+        self.used
+            .insert((key.clone(), nonce), (at_ms, origin.to_string()));
         Some(key)
     }
 
@@ -4108,6 +4170,10 @@ pub struct BrokerProvider {
     /// `request-for` ([`ServesHook`]). Shared by every clone, so the
     /// applications registry built on one clone answers for all of them.
     serves: Arc<Mutex<Option<ServesHook>>>,
+    /// Who holds a loopback TCP port: the kernel's listeners
+    /// ([`crate::peer_owner::port_holder`]), or a test's stand-in for them
+    /// ([`BrokerProvider::with_port_holder`]).
+    port_holder: fn(u16) -> crate::peer_owner::PortHolder,
 }
 
 /// Asked by `broker.request` and `request-scoped` for a `provided` kind
@@ -4173,6 +4239,7 @@ impl BrokerProvider {
             remote: None,
             components: None,
             serves: Arc::new(Mutex::new(None)),
+            port_holder: crate::peer_owner::port_holder,
         }
     }
 
@@ -4202,6 +4269,37 @@ impl BrokerProvider {
     pub fn with_hosts(mut self, hosts: Arc<Mutex<Hosts>>) -> Self {
         self.hosts = hosts;
         self
+    }
+
+    /// Answer "who holds this loopback port" with `holder` instead of the
+    /// kernel's socket table: for a test of what a loopback origin's
+    /// request is given under each answer, without another account to
+    /// bind the port.
+    pub fn with_port_holder(mut self, holder: fn(u16) -> crate::peer_owner::PortHolder) -> Self {
+        self.port_holder = holder;
+        self
+    }
+
+    /// Who serves the origin a request came from, when that origin is a
+    /// loopback port's (`http://localhost:5173`): what [`Pairings::proved`]
+    /// goes by for such an origin (host review 25, finding 1). `None` for
+    /// any other origin, and when nothing was presented (no proof, nothing
+    /// to ask the socket table about). Read on a blocking thread, at each
+    /// request: the port's holder changes while a page's socket lives.
+    async fn origin_server(
+        &self,
+        origin: Option<&str>,
+        pairing: Option<&str>,
+    ) -> Option<crate::peer_owner::PortHolder> {
+        pairing?;
+        let port = crate::peer_owner::loopback_origin_port(origin?)?;
+        let holder = self.port_holder;
+        // A lookup that did not finish vouches for nobody.
+        Some(
+            tokio::task::spawn_blocking(move || holder(port))
+                .await
+                .unwrap_or(crate::peer_owner::PortHolder::NotThisUser),
+        )
     }
 }
 
@@ -4649,6 +4747,7 @@ impl BrokerProvider {
         // place that says so is `Pairings::proved`). Asked once, after the
         // host gate, so an unapproved origin's proof is not even read.
         let identity = lock_store(&self.store).identity();
+        let server = self.origin_server(origin, pairing.as_deref()).await;
         let paired = self
             .pairings
             .lock()
@@ -4656,6 +4755,7 @@ impl BrokerProvider {
             .proved(
                 pairing.as_deref(),
                 origin,
+                server,
                 &identity,
                 std::time::SystemTime::now(),
             );
@@ -6769,7 +6869,9 @@ mod tests {
             .unwrap();
         let pairings = Pairings::load(legacy.clone());
         assert!(!legacy.exists(), "the legacy file is removed");
-        Pairings::restore(&pairings, &store).await;
+        Pairings::restore(&pairings, &store)
+            .await
+            .expect("restored");
         assert_eq!(
             store.state_get("broker", "pairings").await.unwrap(),
             None,
@@ -6796,7 +6898,7 @@ mod tests {
         // machine passed (the hosts' half failed once so).
         stored_with(&store, PAIRING_KEYS, "https://b.example").await;
         let fresh = Pairings::shared();
-        Pairings::restore(&fresh, &store).await;
+        Pairings::restore(&fresh, &store).await.expect("restored");
         assert!(fresh.lock().unwrap().check(
             &secret,
             "https://b.example",

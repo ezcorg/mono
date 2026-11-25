@@ -157,6 +157,138 @@ pub fn peer_owner(_protocol: Protocol, _peer: SocketAddr, _local: SocketAddr) ->
     PeerOwner::Unattributable
 }
 
+// ==============================================================================
+// Who holds a loopback port (host review 25, finding 1)
+// ==============================================================================
+//
+// An origin such as `http://localhost:5173` is not a name anyone owns: it
+// is whoever listens on that port now. A development server stops, another
+// account binds the port and serves its own script into the user's open
+// tab, and that script *is* the origin: the browser gives it the page's
+// storage and its pairing key. The socket to the daemon is the browser's,
+// this user's, so the owner of the peer says nothing about it. What does
+// is who holds the origin's port.
+
+/// The loopback TCP port an origin names, when its host is this machine's
+/// loopback: `localhost`, a name under `.localhost`, an address in
+/// `127.0.0.0/8`, `[::1]`. `None` for any other origin (and for one that
+/// does not read as `http(s)://host[:port]`): there the browser's word is
+/// all there is, as before.
+pub fn loopback_origin_port(origin: &str) -> Option<u16> {
+    let (scheme, authority) = origin.split_once("://")?;
+    let default = match scheme.to_ascii_lowercase().as_str() {
+        "http" => 80,
+        "https" => 443,
+        _ => return None,
+    };
+    let (host, port) = match authority.strip_prefix('[') {
+        // `[::1]` or `[::1]:5173`.
+        Some(bracketed) => {
+            let (host, rest) = bracketed.split_once(']')?;
+            (host, rest.strip_prefix(':'))
+        }
+        None => match authority.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    let port = match port {
+        Some(port) => port.parse().ok()?,
+        None if authority.ends_with(']') || !authority.contains(']') => default,
+        None => return None,
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let loopback = host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.to_canonical().is_loopback());
+    loopback.then_some(port)
+}
+
+/// Who holds a loopback TCP port, by the listeners on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortHolder {
+    /// Something listens there, and every listener is this user's.
+    ThisUser,
+    /// Another account listens there (alone, or beside this user), nobody
+    /// does, or the table could not be read. Fail closed: whoever serves
+    /// that port now is not known to be this user.
+    NotThisUser,
+    /// This platform keeps no record the daemon reads (anything but
+    /// Linux): judged as before the lookup existed.
+    Unattributable,
+}
+
+/// Who holds loopback TCP port `port`: every listener on it, at a loopback
+/// address or at every address, in both tables, read twice as
+/// [`peer_owner`] reads. Blocking, and as costly: ask from a blocking
+/// thread.
+#[cfg(target_os = "linux")]
+pub fn port_holder(port: u16) -> PortHolder {
+    let Ok(own) = icanhaz_client::own_uid() else {
+        return PortHolder::NotThisUser;
+    };
+    let overflow = std::fs::read_to_string("/proc/sys/kernel/overflowuid")
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok());
+    if overflow.is_none_or(|overflow| overflow == own) {
+        return PortHolder::NotThisUser;
+    }
+    let read = || {
+        tables(
+            std::path::Path::new("/proc/net/tcp"),
+            std::path::Path::new("/proc/net/tcp6"),
+        )
+        .map(|(v4, v6)| listeners(port, &v4, &v6))
+    };
+    match (read(), read()) {
+        (Some(first), Some(second)) => holder(own, &first, &second),
+        _ => PortHolder::NotThisUser,
+    }
+}
+
+/// No record to read here: see [`PortHolder::Unattributable`].
+#[cfg(not(target_os = "linux"))]
+pub fn port_holder(_port: u16) -> PortHolder {
+    PortHolder::Unattributable
+}
+
+/// The listeners on `port` (state `0A`) at a loopback address or at every
+/// address, in the two tables, sorted, each inode once.
+#[cfg(any(target_os = "linux", test))]
+fn listeners(port: u16, v4: &str, v6: &str) -> Vec<Socket> {
+    let mut found: Vec<Socket> = rows(v4, false)
+        .chain(rows(v6, true))
+        .filter(|row| {
+            let ip = row.local.ip().to_canonical();
+            // TCP_LISTEN.
+            row.state == 0x0A
+                && row.local.port() == port
+                && (ip.is_loopback() || ip.is_unspecified())
+        })
+        .map(|row| Socket {
+            uid: row.uid,
+            inode: row.inode,
+            live: true,
+        })
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The judgement on a port's listeners, from two readings: someone listens,
+/// the same sockets both times, each with an inode, and all this user's.
+#[cfg(any(target_os = "linux", test))]
+fn holder(own: u32, first: &[Socket], second: &[Socket]) -> PortHolder {
+    if first.is_empty() || first != second || first.iter().any(|s| s.inode == 0 || s.uid != own) {
+        PortHolder::NotThisUser
+    } else {
+        PortHolder::ThisUser
+    }
+}
+
 /// One socket as a `/proc/net` table lists it.
 #[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -201,7 +333,17 @@ fn sockets_of(
         .chain(rows(v6, true))
         .filter(|row| match protocol {
             Protocol::Tcp => canonical(row.local) == peer && canonical(row.remote) == local,
-            Protocol::Udp => row.local.port() == peer.port(),
+            // Every socket that could send from the peer's address: one
+            // bound to that very address, or to every address, on its port
+            // number. One bound to *another* address on that number (which
+            // any account can do beside a connected socket) cannot send as
+            // the peer and is nobody here: counting it let another account
+            // have this user's page refused (host review 25, 4).
+            Protocol::Udp => {
+                row.local.port() == peer.port()
+                    && (row.local.ip().to_canonical() == peer.ip()
+                        || row.local.ip().is_unspecified())
+            }
         })
         .map(|row| Socket {
             uid: row.uid,
@@ -642,11 +784,36 @@ mod tests {
                 "shared with uid {uid}"
             );
         }
+        // A socket on that port number at *another* address cannot send as
+        // the peer: it is nobody here, and cannot have this user's page
+        // refused (host review 25, 4). One bound to every address can.
+        for elsewhere in ["127.0.0.3:50000", "10.0.0.7:50000"] {
+            assert_eq!(
+                judged(
+                    peer,
+                    daemon,
+                    &[browser, (addr(elsewhere), none, "07", OTHER, 24)],
+                    &[]
+                ),
+                PeerOwner::ThisUser,
+                "{elsewhere} had the peer refused"
+            );
+        }
         assert_eq!(
             judged(
                 peer,
                 daemon,
-                &[browser, (addr("127.0.0.3:50000"), none, "07", OTHER, 24)],
+                &[browser],
+                &[(addr("[::1]:50000"), addr("[::]:0"), "07", OTHER, 24)]
+            ),
+            PeerOwner::ThisUser,
+            "[::1]:50000 had the peer refused"
+        );
+        assert_eq!(
+            judged(
+                peer,
+                daemon,
+                &[browser, (addr("0.0.0.0:50000"), none, "07", OTHER, 24)],
                 &[]
             ),
             PeerOwner::NotThisUser
@@ -674,6 +841,109 @@ mod tests {
             ),
             PeerOwner::NotThisUser
         );
+    }
+
+    #[test]
+    fn a_loopback_origin_names_its_port() {
+        for (origin, port) in [
+            ("http://localhost:5173", Some(5173)),
+            ("http://LOCALHOST:5173", Some(5173)),
+            ("http://localhost", Some(80)),
+            ("https://localhost", Some(443)),
+            ("http://notes.localhost:8080", Some(8080)),
+            ("http://localhost.:8080", Some(8080)),
+            ("http://127.0.0.1:7000", Some(7000)),
+            ("http://127.8.9.10:7000", Some(7000)),
+            ("http://[::1]:7000", Some(7000)),
+            ("http://[::1]", Some(80)),
+            ("http://[::ffff:127.0.0.1]:7000", Some(7000)),
+            // Not this machine's loopback, or not such an origin at all.
+            ("https://notes.example.com", None),
+            ("http://localhost.example.com:5173", None),
+            ("http://notlocalhost:5173", None),
+            ("http://10.0.0.1:5173", None),
+            ("http://[::2]:5173", None),
+            ("http://localhost:port", None),
+            ("http://localhost:99999", None),
+            ("tauri://localhost", None),
+            ("null", None),
+            ("", None),
+        ] {
+            assert_eq!(loopback_origin_port(origin), port, "{origin}");
+        }
+    }
+
+    /// Who holds a port: every listener on it at a loopback or wildcard
+    /// address must be this user's, and someone must be listening.
+    #[test]
+    fn a_port_is_this_users_when_every_listener_on_it_is() {
+        const ME: u32 = 1000;
+        const OTHER: u32 = 1001;
+        let none = addr("0.0.0.0:0");
+        let held = |v4: &[_], v6: &[_]| {
+            let found = listeners(5173, &table(v4), &table(v6));
+            holder(ME, &found, &found)
+        };
+        let mine = (addr("127.0.0.1:5173"), none, "0A", ME, 31);
+        assert_eq!(held(&[mine], &[]), PortHolder::ThisUser);
+        assert_eq!(
+            held(&[(addr("0.0.0.0:5173"), none, "0A", ME, 31)], &[]),
+            PortHolder::ThisUser
+        );
+        // Nobody listens: whoever served the origin is gone.
+        assert_eq!(held(&[], &[]), PortHolder::NotThisUser);
+        // A connection *to* the port is not a listener on it; nor is
+        // another port's, or one at an address that is not loopback.
+        assert_eq!(
+            held(
+                &[
+                    (
+                        addr("127.0.0.1:5173"),
+                        addr("127.0.0.1:40000"),
+                        "01",
+                        ME,
+                        32
+                    ),
+                    (addr("127.0.0.1:5174"), none, "0A", ME, 33),
+                    (addr("10.0.0.7:5173"), none, "0A", ME, 34),
+                ],
+                &[]
+            ),
+            PortHolder::NotThisUser
+        );
+        // Another account's listener, alone or beside this user's (on
+        // `[::1]`, which `localhost` also names), in either table.
+        assert_eq!(
+            held(&[(addr("127.0.0.1:5173"), none, "0A", OTHER, 35)], &[]),
+            PortHolder::NotThisUser
+        );
+        for theirs in ["[::1]:5173", "[::]:5173"] {
+            assert_eq!(
+                held(&[mine], &[(addr(theirs), addr("[::]:0"), "0A", OTHER, 36)]),
+                PortHolder::NotThisUser,
+                "{theirs}"
+            );
+        }
+        // A listener that changed between the readings is not vouched for.
+        let first = listeners(5173, &table(&[mine]), "");
+        let second = listeners(
+            5173,
+            &table(&[(addr("127.0.0.1:5173"), none, "0A", ME, 37)]),
+            "",
+        );
+        assert_eq!(holder(ME, &first, &second), PortHolder::NotThisUser);
+    }
+
+    /// Against the real table: a port this process listens on is this
+    /// user's; one nobody listens on is not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_port_this_process_listens_on_is_this_users() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        assert_eq!(port_holder(port), PortHolder::ThisUser);
+        drop(listener);
+        assert_eq!(port_holder(port), PortHolder::NotThisUser);
     }
 
     /// Against the real tables: a socket this process made is this user's,

@@ -649,7 +649,9 @@ pub async fn run(
     // Pairings and the hosts allowlist live in the store from here on (their
     // legacy JSON files are imported once, then removed).
     if let Some(store) = &store {
-        Pairings::restore(&pairings, store).await;
+        Pairings::restore(&pairings, store)
+            .await
+            .context("attach the pairings to the store")?;
         Hosts::restore(&hosts, store).await;
     }
 
