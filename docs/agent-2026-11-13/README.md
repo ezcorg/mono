@@ -2665,6 +2665,20 @@ repeated here):
 - **Whole suites were not rerun per item** (the window's budget): the
   final gates ran what the last section lists, and the whole scenario
   suite (831 Chromium scenarios) was not run on the final tip.
+- **The whole Chromium suite's floor of flaky cases grew by four
+  files** in the final pass's one whole run (1,620 passed, 12 failed):
+  beside the two `codeblock-shadow` (always) and the known one-offs,
+  `link-menu`, `palette`, `terminal-history` (this mission's) and
+  `live/presence` each failed one case that passes alone three times.
+  Not traced.
+- **The capture scripts can shoot a wrong state silently**: `A.mjs`
+  shoots the whole page when a scene misses its element, counts no
+  failure and has no deadline a scene (it hangs when its page reloads
+  under it). The sheet's generator names pairs whose sizes are far
+  apart; nothing catches a wrong state of the right size.
+- **C, in the real window**: the rule prints the shell's directory in
+  full (the home is not shortened to `~`); the key that starts a
+  session shows alone on a row.
 
 From mission 10 (the editor and eznote; each is said where it was
 found, in the mission's section above):

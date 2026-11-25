@@ -3897,3 +3897,13 @@ Store busy (`store-busy`), found while fixing:
   crash of the app's own; `windowquit` (the window manager's close)
   would end it as a person does. Under a load of 30 the same script
   once gave up waiting for the second start's window (60 s).
+- The final pass (2026-11-25): building the editor's dependencies
+  (`pnpm --filter "@joinezco/markdown-editor^..." run build`) runs
+  cargo itself (iroh-web's wasm crate, about 250 crates): it is not a
+  TypeScript-only step and can overlap another cargo build.
+- `B-census.mjs`'s count is not steady to the last line: the block's
+  mark in the gutter is counted 16 to 18 times from run to run (where
+  the caret happens to stand in a scene). Its JSON names no scene.
+- A subagent's harness refused to write a file named `findings.md`
+  under `/work/wt` ("report files"); it kept `steps.log` instead. A
+  brief should name a log, not a report.
