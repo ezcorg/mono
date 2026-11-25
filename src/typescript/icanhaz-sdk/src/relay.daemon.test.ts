@@ -204,6 +204,54 @@ describe('eznote under `auto`, on its own path', () => {
     })
 })
 
+describe('Revoked or killed under an eznote window', () => {
+    /** The handle of the one live grant whose line names `kind`. */
+    const handleOf = (d: TestDaemon, kind: string) => {
+        const line = d.icanhaz('grants', 'list').split('\n').find((each) => new RegExp(`^\\s+[0-9a-f]{16}\\s+${kind}\\b`).test(each))
+        if (!line) throw new Error(`no ${kind} grant`)
+        return line.trim().split(/\s+/)[0]!
+    }
+
+    it('the files revoked at the tray: refused, said, remembered for the next start', async () => {
+        const { d, notes, eznote } = await setup('auto', true)
+        const own = platform()
+        const choice = memoryChoice('auto')
+        const host = (await choose(eznote, notes, own, choice)).host!
+        await host.fs.writeFile('/note.md', 'before\n')
+        d.icanhaz('grants', 'revoke', handleOf(d, 'filesystem'))
+        await expect(host.fs.writeFile('/note.md', 'after\n')).rejects.toMatchObject({ outcome: 'refused' })
+        expect(host.state!().status).toBe('refused')
+        expect(readFileSync(join(notes, 'note.md'), 'utf8')).toBe('before\n')
+        // The tray quit, eznote started again: the refusal, not this
+        // computer's files and shell.
+        expect(choice.refused()).toContain('no longer good')
+        await d.kill()
+        const next = startRelay(d.dir, join(d.dir, 'eznote-keys'))
+        try {
+            expect(await choose(next, notes, own, choice)).toMatchObject({ host: null, why: 'refused' })
+        } finally {
+            next.stop()
+        }
+        expect(own.used.made).toBe(0)
+    })
+
+    it('the daemon killed: away, a running terminal told, nothing else steps in', async () => {
+        const { d, notes, eznote } = await setup('auto', true)
+        const own = platform()
+        const host = (await choose(eznote, notes, own)).host!
+        const shell = await host.terminal!.open({ cols: 80, rows: 24 })
+        const out = reading(shell)
+        shell.write('echo started\n')
+        await expect.poll(() => out.text, { timeout: 30_000 }).toContain('started')
+        await d.kill()
+        await expect.poll(() => out.exit, { timeout: 30_000 }).not.toBeNull()
+        expect(out.text).toContain('[the host ended this terminal')
+        await expect(host.fs.writeFile('/note.md', 'after\n')).rejects.toMatchObject({ outcome: 'away' })
+        expect(host.state!().status).toBe('away')
+        expect(own.used.made).toBe(0)
+    })
+})
+
 describe('The daemon stopped and started again under an eznote window', () => {
     it('the host is away from then on, and says so, though the daemon is there and the grant is good', async () => {
         const { d, notes, eznote } = await setup('auto', true)
