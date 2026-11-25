@@ -254,6 +254,16 @@ const scenes = {
       const at = await page.locator(DRAFT).boundingBox()
       await page.keyboard.press('Backspace')
       await page.waitForFunction((sel) => !document.querySelector(sel), DRAFT)
+      await page.waitForFunction(() => window.editor.view.hasFocus())
+      // The caret is back in the note, on the words: the editor then
+      // draws its active block's mark, the 2px line of the block menu's
+      // indicator at the paragraph's left, and its selection button.
+      // Neither is the composer's, and this picture is of what the
+      // composer leaves behind: so the caret is put down in a block
+      // below the picture (a click on a heading there) and the pointer
+      // parked in the title bar.
+      await page.locator('.ezco-mde-body h3').first().click()
+      await page.mouse.move(700, 30)
       await settle(page)
       const file = path.join(out, `2-composer-${theme}-closed-${suffix}.png`)
       await page.screenshot({ path: file, clip: { x: Math.max(0, at.x - 150), y: Math.max(0, at.y - 56), width: at.width + 182, height: at.height + 88 } })

@@ -296,16 +296,19 @@ no border of any colour on its button, and no accent outline while it
 is written in; a reply's or an edit's field takes a stronger neutral
 hairline then. The button stands over the field's bottom right corner
 and the text's last line stops short of it, so every other line has the
-field's whole width; where the last line has no room to spare (28px),
+field's whole width; where the last line has no room to spare (the
+button and 8px of air before its disc),
 its last word comes down beside the button. The new comment's is one row: the
 writer's disc in a column of its own at the field's top left (no name),
 then the field; a one-line comment is a one-line card, and a long one
 grows the field with the button staying at the card's bottom right. A
 reply is written in the reply field itself ("Reply…" in the face a
 reply is typed in, 32px while its text is one line). An edit is the
-comment's text in a field of the same make, Save inside it: the field
-stands out past the text on either side, so the text wraps as it did
-before the edit (but for that last word). The ways out of a composer:
+comment's text where it stands, in a soft fill (the menus' row fill, the
+reply field's corner, no hairline) on the content's own column, Save
+inside it at the bottom right: the text does not move as the edit starts
+and wraps as it did (but for that last word, so a comment whose one line
+was full becomes two). The ways out of a composer:
 
 | | a new comment | a reply | an edit |
 |---|---|---|---|

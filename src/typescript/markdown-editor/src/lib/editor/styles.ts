@@ -5630,9 +5630,19 @@ export const styleModule: StyleModule = new StyleModule({
     // keep clear, and its line break would put the room on a second
     // line. A last block that is no paragraph, a list or a code block,
     // gets the room under it instead.)
+    //
+    // How much room is a composer's to say (`--ezco-mde-comment-send-room`):
+    // the distance from the text's right edge to the disc's left edge,
+    // and 8px or more of air (the second reader: the text ran to 4px from
+    // the disc where the writer's disc keeps 8). 28px where the text has
+    // padding of its own at its end (a reply's field).
     '.ezco-mde-comment-input .ezco-mde-comment-text > p:last-child::after': {
         content: '"\\2060"',
-        'padding-inline-end': '28px',
+        'padding-inline-end': 'var(--ezco-mde-comment-send-room, 28px)',
+    },
+    // The new comment's card: its disc begins 22px from the text's edge.
+    '.ezco-mde-comment-message.is-composer .ezco-mde-comment-input': {
+        '--ezco-mde-comment-send-room': '32px',
     },
     '.ezco-mde-comment-input .ezco-mde-comment-text > p:last-child:has(> br.ProseMirror-trailingBreak)::after': {
         content: 'none',
@@ -5640,45 +5650,53 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-comment-input:has(> .ezco-mde-comment-text > :last-child:not(p))': {
         'padding-bottom': '26px',
     },
-    // ── A comment being edited (the fix round's 1) ──
-    // Its text in a field of the reply field's make (its hairline, corner
-    // and surface), the composer's button inside it at the bottom right:
-    // under the text on a row of its own, the check read as a stray badge
-    // beside text with no look of a field. The field stands 6px out past
-    // the text on either side (its 5px of padding and its hairline), so
-    // the text keeps its column and its lines.
+    // ── A comment being edited (the fix round's 1, the second reader's 1) ──
+    // The text does not move as the edit starts: same place, same lines
+    // (but for a last word with no room beside Save). So the box is drawn
+    // round the text where it stands: a soft fill (the menus' row fill),
+    // the reply field's corner, no hairline, its left and right edges the
+    // content column's (its right edge the reply field's, under it). Its
+    // room above and below the text is padding paid back by a negative
+    // margin, so nothing round it moves either. A bordered field with
+    // padding stood 6px out of the column on both sides and dropped the
+    // text 5px. Written in, it is the same box: the caret says so.
     '.ezco-mde-comment-message:not(.is-composer) > .ezco-mde-comment-bubble > .ezco-mde-comment-content.is-editing': {
         position: 'relative',
-        'box-sizing': 'border-box',
-        'min-height': '32px',
-        margin: '2px -6px 0',
-        border: '1px solid var(--ezco-mde-context-menu-border)',
+        margin: '-4px 0',
+        padding: '4px 0',
         'border-radius': '6px',
-        background: 'var(--ezco-mde-context-menu-bg)',
-        transition: 'border-color 120ms ease-out',
+        'background-color': 'var(--ezco-mde-context-menu-item-bg-hover)',
+        // Save's disc begins 26px from the text's edge (below).
+        '--ezco-mde-comment-send-room': '36px',
     },
     '.ezco-mde-comment-card .ezco-mde-comment-message:not(.is-composer) > .ezco-mde-comment-bubble > .ezco-mde-comment-content.is-editing > .ezco-mde-comment-input .ezco-mde-body.ezco-mde-comment-text': {
-        'box-sizing': 'border-box',
-        'min-height': '30px',
-        padding: '4px 5px',
+        'min-height': '24px',
+        padding: 0,
     },
-    // In a field (a reply's, an edit's) the button's disc is 5px inside
-    // the hairline at the right and at the bottom (its box 3px): one
-    // inset for both (the fix round's 10), and room for its focus ring,
-    // drawn a step in (2px, a pixel off the disc), to stand 2px clear of
-    // the hairline all round (the fix round's 3: it lay against it).
-    '.ezco-mde-comment-reply-field.is-composing > .ezco-mde-comment-send, .ezco-mde-comment-content.is-editing > .ezco-mde-comment-send': {
+    // In a box (a reply's field, an edit's fill) the button's disc is 6px
+    // inside the box's outer edge at the right and at the bottom: one
+    // inset for both (the fix round's 10), so an edit's disc stands right
+    // over the reply's. Its focus ring is drawn on the disc's own edge,
+    // so it stands 3px clear of a field's hairline all round (the second
+    // reader's 4: with a pixel's gap, ring, gap and hairline crowded).
+    '.ezco-mde-comment-reply-field.is-composing > .ezco-mde-comment-send': {
         position: 'absolute',
         right: '3px',
         bottom: '3px',
     },
-    '.ezco-mde-comment-reply-field.is-composing > .ezco-mde-comment-send:focus-visible, .ezco-mde-comment-content.is-editing > .ezco-mde-comment-send:focus-visible': {
-        'outline-offset': '-1px',
+    // (No hairline here: a pixel more, and on the last line's middle.)
+    '.ezco-mde-comment-content.is-editing > .ezco-mde-comment-send': {
+        position: 'absolute',
+        right: '4px',
+        bottom: '4px',
     },
-    // Written in, a field's hairline is stronger and still neutral (the
-    // ink at 35%, never the accent): with the blue border gone a focused
-    // field was the same as a resting one (the fix round's 7).
-    '.ezco-mde-comment-reply-field.is-composing:focus-within, .ezco-mde-comment-message:not(.is-composer) > .ezco-mde-comment-bubble > .ezco-mde-comment-content.is-editing:focus-within': {
+    '.ezco-mde-comment-reply-field.is-composing > .ezco-mde-comment-send:focus-visible, .ezco-mde-comment-content.is-editing > .ezco-mde-comment-send:focus-visible': {
+        'outline-offset': '-2px',
+    },
+    // Written in, a reply field's hairline is stronger and still neutral
+    // (the ink at 35%, never the accent): with the blue border gone a
+    // focused field was the same as a resting one (the fix round's 7).
+    '.ezco-mde-comment-reply-field.is-composing:focus-within': {
         'border-color': 'color-mix(in srgb, var(--ezco-mde-fg) 35%, transparent)',
     },
     // Floating (the default, or a column or panel with no room): over the

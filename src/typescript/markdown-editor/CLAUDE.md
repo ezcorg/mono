@@ -92,9 +92,10 @@ demo. So, for any change that shows:
   out of the flow over the field's bottom right corner with the text's
   last line kept clear of it by room glued to its last word, so no other
   line is shortened;
-  an edit is the text in a field of the reply field's make with Save
-  inside it, no foot; a field written in takes a stronger neutral
-  hairline; Escape puts a composer away with its draft kept, Backspace or
+  an edit is the text where it stands in a soft fill on the content's
+  column (padding paid back by negative margins: the text must not move
+  as the edit starts) with Save inside it, no foot, no hairline; a reply
+  field written in takes a stronger neutral hairline; Escape puts a composer away with its draft kept, Backspace or
   Delete in the *empty* field gives the draft up, an edit excepted, and
   a press outside the new comment's composer closes it, its text kept),
   a floating card stays under its text (the note scrolls for it),

@@ -250,16 +250,17 @@ scenarios.push({
         const editing = () => page.evaluate(() => {
             const bubble = document.querySelector('.ezco-mde-comment-bubble.is-editing')
             if (!bubble) return null
-            // (Save is inside the edit's field, the fix round's 1: no foot.)
+            // (Save is inside the edit's box, the fix round's 1: no foot. The
+            // box is a soft fill with no hairline, the second reader's 1.)
             const field = bubble.querySelector(':scope > .ezco-mde-comment-content.is-editing')
             const save = field?.querySelector(':scope > button')
             const f = field?.getBoundingClientRect()
             const b = save?.getBoundingClientRect()
-            return { inField: !!f && !!b && b.left >= f.left && b.right <= f.right && b.top >= f.top && b.bottom <= f.bottom, foot: !!bubble.querySelector('.ezco-mde-comment-foot'), border: field ? getComputedStyle(field).borderTopWidth : null, buttons: [...(field?.querySelectorAll(':scope > button') ?? [])].map((b) => [b.getAttribute('aria-label'), b.textContent, b.disabled]), cancel: [...bubble.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Cancel'), text: bubble.querySelector('.ezco-mde-comment-text')?.textContent ?? '' }
+            return { inField: !!f && !!b && b.left >= f.left && b.right <= f.right && b.top >= f.top && b.bottom <= f.bottom, foot: !!bubble.querySelector('.ezco-mde-comment-foot'), border: field ? getComputedStyle(field).borderTopWidth : null, fill: field ? getComputedStyle(field).backgroundColor : null, buttons: [...(field?.querySelectorAll(':scope > button') ?? [])].map((b) => [b.getAttribute('aria-label'), b.textContent, b.disabled]), cancel: [...bubble.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Cancel'), text: bubble.querySelector('.ezco-mde-comment-text')?.textContent ?? '' }
         })
         const edit = await editing()
         t.eq(edit.buttons, [['Save', '', false]], 'one icon button, named Save')
-        t.expect(edit.inField && !edit.foot && edit.border === '1px', `Save inside the edit's bordered field, no foot (${JSON.stringify(edit)})`)
+        t.expect(edit.inField && !edit.foot && edit.border === '0px' && edit.fill !== 'rgba(0, 0, 0, 0)', `Save inside the edit's box, a fill with no hairline; no foot (${JSON.stringify(edit)})`)
         t.expect(!edit.cancel, 'no Cancel')
         await t.shot(page, 'edit')
         await page.keyboard.press('Control+KeyA')

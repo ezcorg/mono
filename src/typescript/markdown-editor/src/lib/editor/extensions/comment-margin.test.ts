@@ -2362,7 +2362,7 @@ describe('The composers (mission 10, item 2)', () => {
         })
     }
 
-    it('the reply field: one face for "Reply…" and what is typed, and the button’s focus ring 2px clear of the field’s hairline', async () => {
+    it('the reply field: one face for "Reply…" and what is typed, and the button’s focus ring 3px clear of the field’s hairline', async () => {
         const { container, comments } = await open(900, 'float')
         const first = idOf(comments, 'First.')
         markOfIn(container, first).click()
@@ -2389,8 +2389,9 @@ describe('The composers (mission 10, item 2)', () => {
         const typed = text.querySelector('p') as HTMLElement
         expect([getComputedStyle(typed).fontFamily, getComputedStyle(typed).fontSize]).toEqual(face)
         expect(field.getBoundingClientRect().height).toBe(restBox.height)
-        // The button, reached by Tab: its ring round the disc with a gap,
-        // and clear of the field's hairline on every side.
+        // The button, reached by Tab: its ring on the disc's own edge,
+        // so it stands 3px clear of the field's hairline on every side
+        // (the second reader: ring, gap and border crowded at 2px).
         const post = tool(foot(), 'Reply')
         await userEvent.keyboard('{Tab}')
         await waitFor(() => document.activeElement === post && post.matches(':focus-visible'), 2000)
@@ -2400,16 +2401,16 @@ describe('The composers (mission 10, item 2)', () => {
         const b = post.getBoundingClientRect()
         const ring = { left: b.left - reach, right: b.right + reach, top: b.top - reach, bottom: b.bottom + reach }
         const disc = discOf(post)
-        // (Its inner edge a pixel off the disc.)
-        expect(b.left - parseFloat(s.outlineOffset) - disc.left).toBeLessThanOrEqual(-1)
+        // (Its inner edge on the disc's.)
+        expect(b.left - parseFloat(s.outlineOffset) - disc.left).toBe(0)
         const f = field.getBoundingClientRect()
         const line = parseFloat(getComputedStyle(field).borderTopWidth)
         const clear = [ring.top - (f.top + line), f.right - line - ring.right, f.bottom - line - ring.bottom]
-        for (const side of clear) expect(side).toBeGreaterThanOrEqual(2)
-        expect(ring.left).toBeGreaterThanOrEqual(f.left + line + 2)
+        for (const side of clear) expect(side).toBeGreaterThanOrEqual(3)
+        expect(ring.left).toBeGreaterThanOrEqual(f.left + line + 3)
     })
 
-    it('edits a comment in a field of the reply’s make, Save inside it at its bottom right; the text wraps as it did before the edit', async () => {
+    it('edits a comment where its text stands: a soft fill on the content’s column, Save inside it at its bottom right; the text does not move', async () => {
         const { editor, container, comments } = await open(1100, 'float')
         const second = idOf(comments, 'Second, a longer comment that wraps onto a few lines in the margin to take room.')
         const BODY = 'Mine to edit, and long enough to wrap onto a second and then a third line of the card, so the lines can be compared before and after.'
@@ -2420,47 +2421,76 @@ describe('The composers (mission 10, item 2)', () => {
         await waitFor(() => !!card(container, second) && !!messageOf(card(container, second), mine), 2000)
         const message = () => messageOf(card(container, second), mine)
         const bubble = () => message().querySelector(':scope > .ezco-mde-comment-bubble') as HTMLElement
-        const before = linesOf(bubble().querySelector('.ezco-mde-comment-body') as HTMLElement)
+        // (Heights from the bubble's top: the note may scroll for the edit.)
+        const fromBubble = (rows: { top: number; bottom: number; left: number; right: number }[]) => {
+            const top = bubble().getBoundingClientRect().top
+            return rows.map((row) => ({ ...row, top: row.top - top, bottom: row.bottom - top }))
+        }
+        const before = fromBubble(linesOf(bubble().querySelector('.ezco-mde-comment-body') as HTMLElement))
         expect(before.length).toBeGreaterThanOrEqual(3)
+        const bubbleHeight = bubble().getBoundingClientRect().height
+        const head = (bubble().querySelector(':scope > .ezco-mde-comment-head') as HTMLElement).getBoundingClientRect()
         await viaMenu(message(), 'Edit')
         await waitFor(() => document.activeElement === composerIn(message()), 2000)
-        // The same lines, each from the same left edge to the same right
-        // edge (the field stands out past the text; the text keeps its
-        // column). Only a last line with no room to spare for Save (28px)
+        // The text does not move as the edit starts (the second reader:
+        // it dropped 5px and its box stood 6px out of the column): every
+        // line from the same left edge, at the same height, to the same
+        // right edge. Only a last line with no room to spare for Save
         // differs: its last word comes down to a line beside Save.
-        const after = linesOf(composerIn(message())!)
-        const edges = (rows: { left: number; right: number }[]) => rows.map((row) => [Math.round(row.left * 2) / 2, Math.round(row.right * 2) / 2])
-        const column = composerIn(message())!.getBoundingClientRect().right - parseFloat(getComputedStyle(composerIn(message())!).paddingRight)
-        const roomy = column - before[before.length - 1].right >= 28
+        const after = fromBubble(linesOf(composerIn(message())!))
+        const half = (n: number) => Math.round(n * 2) / 2
+        const edges = (rows: { left: number; right: number; top: number }[]) => rows.map((row) => [half(row.left), half(row.right), half(row.top)])
+        const ROOM = 36
+        const column = composerIn(message())!.getBoundingClientRect().right
+        const roomy = column - before[before.length - 1].right >= ROOM
         if (roomy) expect(edges(after)).toEqual(edges(before))
         else {
             expect(edges(after.slice(0, before.length - 1))).toEqual(edges(before.slice(0, -1)))
             expect(after.length).toBe(before.length + 1)
+            expect([half(after[before.length - 1].left), half(after[before.length - 1].top)]).toEqual([half(before[before.length - 1].left), half(before[before.length - 1].top)])
             expect(after[after.length - 1].right - after[after.length - 1].left).toBeGreaterThan(8)
         }
-        // A field: the reply field's hairline and corner, on its surface.
+        // The box: a soft fill (the menus' row fill) with the reply
+        // field's corner and no hairline or outline of its own, drawn
+        // round the text where it stands: its left edge the content
+        // column's (the byline's), its right edge the column's, which is
+        // the reply field's under it.
         const field = bubble().querySelector(':scope > .ezco-mde-comment-content.is-editing') as HTMLElement
         const replyField = card(container, second).querySelector('.ezco-mde-comment-reply > .ezco-mde-comment-reply-field') as HTMLElement
-        expect(borders(field)).toEqual(['1px', '1px', '1px', '1px'])
+        expect(borders(field)).toEqual(['0px', '0px', '0px', '0px'])
+        expect(getComputedStyle(field).outlineStyle).toBe('none')
+        expect(getComputedStyle(field).boxShadow).toBe('none')
         expect(getComputedStyle(field).borderTopLeftRadius).toBe(getComputedStyle(replyField).borderTopLeftRadius)
-        expect(getComputedStyle(field).backgroundColor).toBe(getComputedStyle(replyField).backgroundColor)
-        // Written in: the neutral stronger hairline, never the accent.
-        await waitFor(() => getComputedStyle(field).borderTopColor === colourOf(field, 'color-mix(in srgb, var(--ezco-mde-fg) 35%, transparent)'), 2000)
-        expect(getComputedStyle(field).borderTopColor).not.toBe(colourOf(field, 'var(--ezco-mde-accent)'))
-        // Save: inside the field's box, at its bottom right, on the text's
-        // last line; no foot, no row of its own.
+        expect(getComputedStyle(field).backgroundColor).toBe(colourOf(field, 'var(--ezco-mde-context-menu-item-bg-hover)'))
+        expect(getComputedStyle(field).backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
+        const f = field.getBoundingClientRect()
+        expect(Math.abs(f.left - head.left)).toBeLessThanOrEqual(0.5)
+        expect(Math.abs(f.left - before[0].left)).toBeLessThanOrEqual(1)
+        expect(Math.abs(f.right - replyField.getBoundingClientRect().right)).toBeLessThanOrEqual(0.5)
+        // Its room above and below the text is taken from the gaps round
+        // it, not from the text's place: the bubble is no taller for it.
+        const lines = linesOf(composerIn(message())!)
+        expect(f.top).toBeLessThan(lines[0].top - 2)
+        expect(f.bottom).toBeGreaterThan(lines[lines.length - 1].bottom + 2)
+        if (roomy) expect(Math.abs(bubble().getBoundingClientRect().height - bubbleHeight)).toBeLessThanOrEqual(0.5)
+        // Written in, it is the same: the caret alone says so.
+        expect(document.activeElement).toBe(composerIn(message()))
+        expect(getComputedStyle(composerIn(message())!).outlineStyle).toBe('none')
+        // Save: inside the box, at its bottom right, on the text's last
+        // line; no foot, no row of its own.
         expect(bubble().querySelector('.ezco-mde-comment-foot')).toBeNull()
         const save = tool(bubble(), 'Save')
         expect(save.parentElement).toBe(field)
-        const f = field.getBoundingClientRect()
         const disc = discOf(save)
         expect(disc.left).toBeGreaterThanOrEqual(f.left)
         expect(disc.top).toBeGreaterThanOrEqual(f.top)
         // (To a hundredth of a pixel: Firefox lays the field out a hair
         // off the whole pixel.)
         const px = (n: number) => Math.round(n * 100) / 100
-        const inset = { right: px(f.right - 1 - disc.right), bottom: px(f.bottom - 1 - disc.bottom) }
-        expect(inset).toEqual({ right: 5, bottom: 5 })
+        const inset = { right: px(f.right - disc.right), bottom: px(f.bottom - disc.bottom) }
+        expect(inset).toEqual({ right: 6, bottom: 6 })
+        // The last line stops 8px short of it or more.
+        expect(disc.left - lines[lines.length - 1].right).toBeGreaterThanOrEqual(8)
         // No line of the text runs under it, and it has no line to
         // itself: the text's last line is beside it.
         // (A line's middle is its glyphs' box's: the engines differ in
@@ -2470,7 +2500,7 @@ describe('The composers (mission 10, item 2)', () => {
             const d = discOf(button)
             return last.right <= button.getBoundingClientRect().left && Math.abs((d.top + d.bottom) / 2 - (last.top + last.bottom) / 2) <= 2
         }
-        expect(besideLast(after, save)).toBe(true)
+        expect(besideLast(lines, save)).toBe(true)
         // A text of one line: Save beside it, on its line, the field one
         // row (32px) tall.
         await userEvent.keyboard(mod('a'))
@@ -2481,7 +2511,7 @@ describe('The composers (mission 10, item 2)', () => {
         expect(one.right).toBeLessThanOrEqual(beside.left)
         expect(Math.abs((beside.top + beside.bottom) / 2 - (one.top + one.bottom) / 2)).toBeLessThanOrEqual(2)
         expect(field.getBoundingClientRect().height).toBeLessThanOrEqual(34)
-        expect({ right: px(field.getBoundingClientRect().right - 1 - beside.right), bottom: px(field.getBoundingClientRect().bottom - 1 - beside.bottom) }).toEqual(inset)
+        expect({ right: px(field.getBoundingClientRect().right - beside.right), bottom: px(field.getBoundingClientRect().bottom - beside.bottom) }).toEqual(inset)
         // Typed on to the line's end: the word that no longer fits beside
         // Save comes down with it, so Save is never alone on a line.
         for (let i = 0; i < 40 && linesOf(composerIn(message())!).length === 1; i++) {
@@ -2493,7 +2523,8 @@ describe('The composers (mission 10, item 2)', () => {
         expect(wrapped.length).toBe(2)
         expect(wrapped[1].right - wrapped[1].left).toBeGreaterThan(8)
         expect(besideLast(wrapped, tool(bubble(), 'Save'))).toBe(true)
-        // One inset for the composers that are fields: the reply's too.
+        // One inset from the outer edge for the composers that are boxes:
+        // the reply's too (its disc stands right under the edit's).
         await userEvent.keyboard('{Escape}')
         await waitFor(() => !composerIn(message()), 2000)
         // (The card is drawn again at each press: asked for anew.)
@@ -2502,7 +2533,38 @@ describe('The composers (mission 10, item 2)', () => {
         await waitFor(() => !!top().querySelector(':scope > .ezco-mde-comment-reply .ezco-mde-comment-reply-field.is-composing button'), 2000)
         const rf = top().querySelector(':scope > .ezco-mde-comment-reply .ezco-mde-comment-reply-field.is-composing') as HTMLElement
         const rd = discOf(rf.querySelector('button') as HTMLElement)
-        expect({ right: px(rf.getBoundingClientRect().right - 1 - rd.right), bottom: px(rf.getBoundingClientRect().bottom - 1 - rd.bottom) }).toEqual(inset)
+        expect({ right: px(rf.getBoundingClientRect().right - rd.right), bottom: px(rf.getBoundingClientRect().bottom - rd.bottom) }).toEqual(inset)
+    })
+
+    it('stops the last line of a new comment 8px short of the send disc, however long it grows', async () => {
+        const made = await open(1100, 'float')
+        const { container } = made
+        const { field } = await compose(made, 'number 5')
+        const post = draftCard(container)!.querySelector('button') as HTMLButtonElement
+        // Typed to near the first line's end, then a one-letter word at a
+        // time across the end and well into the second line: at every
+        // width the last line ends 8px or more before the disc (the
+        // second reader measured 4), on the disc's own line.
+        await userEvent.keyboard('Words enough to come near the end')
+        const gaps: number[] = []
+        for (let i = 0; i < 60; i++) {
+            await userEvent.keyboard(i % 3 ? ' i' : ' l.')
+            await raf(1)
+            const rows = linesOf(field)
+            const last = rows[rows.length - 1]
+            const disc = discOf(post)
+            gaps.push(disc.left - last.right)
+            expect(Math.abs((disc.top + disc.bottom) / 2 - (last.top + last.bottom) / 2)).toBeLessThanOrEqual(2)
+        }
+        expect(linesOf(field).length).toBeGreaterThanOrEqual(2)
+        expect(Math.min(...gaps), `the least gap of ${gaps.length}`).toBeGreaterThanOrEqual(8)
+        // And no more is kept than that and a letter's width: the text
+        // comes as near the disc as 8px allows.
+        expect(Math.min(...gaps)).toBeLessThan(20)
+        // A line that is not the last has the field's whole width: it
+        // runs past where the disc begins.
+        const rows = linesOf(field)
+        expect(Math.max(...rows.slice(0, -1).map((row) => row.right))).toBeGreaterThan(discOf(post).left)
     })
 
     // ── The host's review (operator message m118) ──
