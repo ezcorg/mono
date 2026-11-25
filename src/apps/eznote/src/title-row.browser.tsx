@@ -234,7 +234,7 @@ describe("eznote's title row", () => {
     expect(parseFloat(pad(panes[1]).paddingRight)).toBe(8 + end);
   });
 
-  it("moves the window from the row's empty parts only: never from a tab, the field, \"+\" or the toggle; a double press maximizes", async () => {
+  it("moves the window from the row's empty parts only: never from a tab, the field, \"+\" or the menu's button; a double press maximizes", async () => {
     const { app, workspace } = await windowWith(900, [["a.md", "b.md"]], false);
     const calls: string[] = [];
     cleanups.push(windowHandles(app, { move: () => calls.push("move"), toggle: () => calls.push("toggle") }));
