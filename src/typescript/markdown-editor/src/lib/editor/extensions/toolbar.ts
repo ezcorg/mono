@@ -771,6 +771,36 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                         event.preventDefault()
                         event.stopPropagation()
                     })
+                    // Escape gives the focus back to where it was before
+                    // the field took it (the note, normally). The field
+                    // blurs itself on Escape, which left the focus on
+                    // nothing: the palette's key, and typing, then did
+                    // nothing until the note was pressed. What held the
+                    // focus is noted as the toolbar takes it; a blur to
+                    // nothing right after an Escape returns it there, or
+                    // to the note (its code view, for a file shown as
+                    // code) when that is gone.
+                    let before: HTMLElement | null = null
+                    let escaped = false
+                    core.dom.addEventListener('focusin', (event) => {
+                        const from = event.relatedTarget
+                        if (from instanceof HTMLElement && !core.dom.contains(from)) before = from
+                        else if (!from) before = null
+                    })
+                    core.dom.addEventListener('keydown', (event) => {
+                        escaped = event.key === 'Escape'
+                    }, true)
+                    core.dom.addEventListener('focusout', (event) => {
+                        if (!escaped || event.relatedTarget) return
+                        escaped = false
+                        queueMicrotask(() => {
+                            if (editor.isDestroyed || (document.activeElement && document.activeElement !== document.body)) return
+                            if (before?.isConnected && before.getClientRects().length) return before.focus()
+                            const code = persistenceOf(editor)?.codeView
+                            if (code) code.focus()
+                            else editor.view.focus()
+                        })
+                    })
                     cores.set(editor, core)
                     // Once the toolbar stands in its mount (below).
                     queueMicrotask(() => {

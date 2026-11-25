@@ -192,6 +192,40 @@ describe('The Commands hold actions, the `/` menu the insertions', () => {
         await isPlainPalette(container)
     })
 
+    // The final pass again: the palette's key, then Escape, left the focus
+    // on nothing (the field blurs), so the key, and typing, did nothing
+    // until the note was pressed.
+    it('Escape from the field gives the focus back to the note: the key again opens it, and typing after Escape goes into the note', async () => {
+        const { editor, container } = await open()
+        await focusNote(container)
+        await userEvent.keyboard(mod('p'))
+        await isPlainPalette(container)
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        expect(labels(container).length).toBe(0)
+        // The key again, at once.
+        await userEvent.keyboard(mod('p'))
+        await isPlainPalette(container)
+        // With something typed first, Escape still returns to the note,
+        // and what is typed next is the note's.
+        await userEvent.keyboard('anim')
+        await waitFor(() => labels(container).some((label) => label.includes('animals')), 3000)
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        const before = editor.getText()
+        await userEvent.keyboard('typed')
+        expect(editor.getText()).not.toBe(before)
+        expect(editor.getText()).toContain('typed')
+        // And the commands' key, Escape, the commands' key.
+        const commandsKey = () => userEvent.keyboard(mod(reservingBrowser() ? '{Alt>}p{/Alt}' : '{Shift>}p{/Shift}'))
+        await commandsKey()
+        await waitFor(() => input(container).placeholder === 'Commands', 2000)
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => editor.view.hasFocus(), 2000)
+        await commandsKey()
+        await waitFor(() => input(container).placeholder === 'Commands' && labels(container).includes('Save'), 2000)
+    })
+
     it('offers the file commands and the settings among the Commands, and folding', async () => {
         const { editor, container } = await open()
         await focusNote(container)
