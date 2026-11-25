@@ -181,7 +181,7 @@ describe('eznote under `auto`, on its own path', () => {
         expect(choice.refused()).toBe(chosen.detail)
     })
 
-    it('a daemon that accepts and never answers: found and not waited for, this computer, said', async () => {
+    it('a daemon that accepts and never answers: found and not waited for, and no host (it is there)', async () => {
         // A daemon ran here once (its identity is beside its socket);
         // what now holds the socket accepts and says nothing.
         const { d, notes, eznote } = await setup('auto', true)
@@ -194,12 +194,13 @@ describe('eznote under `auto`, on its own path', () => {
         const own = platform()
         const started = Date.now()
         const chosen = await choose(eznote, notes, own)
-        expect(chosen).toMatchObject({ on: 'platform', why: 'no-daemon' })
+        expect(chosen).toMatchObject({ host: null, why: 'unavailable' })
         expect(chosen.detail).toContain('icanhaz stopped answering at this start')
-        expect(chosen.host!.state!().detail).toBe(chosen.detail)
-        // The handshake's own bound, not a wait for ever.
+        expect(chosen.actions.map((a) => a.label)).toEqual(['Try again', 'Use this computer directly'])
+        // The upgrade's own bound, not a wait for ever; and this computer
+        // is not used behind a daemon that is there.
         expect(Date.now() - started).toBeLessThan(20_000)
-        expect(own.used.made).toBe(1)
+        expect(own.used.made).toBe(0)
     })
 })
 

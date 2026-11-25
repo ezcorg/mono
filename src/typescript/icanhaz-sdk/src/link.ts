@@ -31,10 +31,15 @@ export type Outcome = 'refused' | 'lacking' | 'away'
 
 export class HostError extends Error {
     readonly outcome: Outcome
-    constructor(outcome: Outcome, message: string) {
+    /** Nobody answered the daemon's question in time. Not a host (nobody
+     *  said yes), and not a refusal to remember (nobody said no): the next
+     *  start asks again. */
+    readonly unanswered: boolean
+    constructor(outcome: Outcome, message: string, more: { unanswered?: boolean } = {}) {
         super(message)
         this.name = 'HostError'
         this.outcome = outcome
+        this.unanswered = more.unanswered === true
     }
 }
 

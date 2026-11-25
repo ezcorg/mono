@@ -44,7 +44,13 @@ impl Daemon {
     /// for its ready line. Never the real model: the provider's key is
     /// taken out of its environment.
     async fn start(home: &Path, consent: &str) -> Daemon {
+        Daemon::start_with(home, consent, &[]).await
+    }
+
+    /// [`Daemon::start`], with more of the daemon's environment.
+    async fn start_with(home: &Path, consent: &str, more: &[(&str, &str)]) -> Daemon {
         let mut child = tokio::process::Command::new(icanhazd())
+            .envs(more.iter().copied())
             .env_remove("ICANHAZ_ANTHROPIC_API_KEY")
             .env_remove("ICANHAZ_DATA_DIR")
             // The home is the directory of the store (`icanhaz_client::home`).
@@ -362,6 +368,35 @@ async fn a_registration_declined_at_the_tray_is_a_refusal_and_asking_again_asks(
         .open_stream(&call("icanhaz:nocap/workspace@0.1.0", "open", "x"))
         .await;
     assert_eq!(refused.err().map(|f| f.outcome), Some("away"));
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn a_question_nobody_answers_is_not_a_refusal() {
+    // A daemon whose consent waits on a surface nobody is at.
+    let home = temp();
+    let daemon = Daemon::start_with(
+        home.path(),
+        "surface",
+        &[("ICANHAZ_APPROVE_BIND", "127.0.0.1:0")],
+    )
+    .await;
+    let link = daemon.link("keys").waiting_at_most(Duration::from_secs(2));
+    let started = Instant::now();
+    let unanswered = link.connect().await.expect_err("nobody answers");
+    // Its own outcome, in its own words, well before the broker's two
+    // minutes would have answered "rejected" for the person.
+    assert_eq!(unanswered.outcome, "unanswered");
+    assert!(
+        unanswered.message.contains("nobody answered at the tray"),
+        "{unanswered:?}"
+    );
+    assert!(!unanswered.message.contains("declined"), "{unanswered:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
+    );
     daemon.stop().await;
 }
 

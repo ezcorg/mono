@@ -20,7 +20,9 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..
 const TARGET = process.env.CARGO_TARGET_DIR ?? join(REPO, 'target')
 export const LINK = join(TARGET, 'debug', 'examples', 'icanhaz-link')
 
-type Failure = { outcome: Outcome; message: string }
+type Failure = { outcome: Outcome | 'unanswered'; message: string }
+/** The link's failure as the SDK's error (as `eznote/src/lib/icanhaz.ts` maps it). */
+const hostError = (failure: Failure) => (failure.outcome === 'unanswered' ? new HostError('refused', failure.message, { unanswered: true }) : new HostError(failure.outcome, failure.message))
 type Reply = { id: number; ok?: unknown; err?: Failure }
 type Event = { stream: number; bytes?: string; ended?: 'end' | 'error'; why?: string }
 type Handlers = Parameters<RelayPipe['open']>[1]
@@ -68,7 +70,7 @@ export function startRelay(home: string, keys: string): Relay {
     const request = <T>(op: string, args: Record<string, unknown> = {}, early?: (id: number) => void): Promise<T> =>
         new Promise((resolve, reject) => {
             const id = next++
-            waiting.set(id, (reply) => (reply.err ? reject(new HostError(reply.err.outcome, reply.err.message)) : resolve(reply.ok as T)))
+            waiting.set(id, (reply) => (reply.err ? reject(hostError(reply.err)) : resolve(reply.ok as T)))
             early?.(id)
             child.stdin!.write(`${JSON.stringify({ id, op, ...args })}\n`)
         })
@@ -80,7 +82,7 @@ export function startRelay(home: string, keys: string): Relay {
             const id = await new Promise<number>((resolve, reject) => {
                 const mine = next++
                 waiting.set(mine, (reply) => {
-                    if (reply.err) return reject(new HostError(reply.err.outcome, reply.err.message))
+                    if (reply.err) return reject(hostError(reply.err))
                     streams.set(reply.ok as number, on)
                     resolve(reply.ok as number)
                 })

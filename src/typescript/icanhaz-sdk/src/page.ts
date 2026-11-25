@@ -30,6 +30,10 @@ export interface PageLinkOptions {
     probeMs?: number
     /** The most tokens the model's grant may spend. */
     tokenBudget?: number
+    /** How long a question may wait on the person at the tray, in ms:
+     *  under the broker's own two minutes, after which it answers
+     *  "rejected" for them. */
+    consentMs?: number
     /** Who this is to the daemon, for the refusals' words: the page's
      *  origin unless given (a program that is no page has none). */
     asker?: string
@@ -146,12 +150,26 @@ export function pageLink(options: PageLinkOptions = {}): DaemonLink {
             // an approved address is not a blank cheque on the daemon's key.
             const allow = kind === 'model' ? `state.tokens < ${options.tokenBudget ?? 200_000}` : 'true'
             let reply
+            let waited: ReturnType<typeof setTimeout> | undefined
             try {
                 // No pairing presented, and the one a reply may carry is
-                // dropped: see the head of this file.
-                reply = await brokerRequestScoped(transport, want(kind, path, readOnly), { when: 'true', allow }, reason, undefined)
+                // dropped: see the head of this file. The wait ends before
+                // the broker's own (which answers "rejected" for a person
+                // who was never there): nobody answering is said as that.
+                const wait = options.consentMs ?? 110_000
+                reply = await Promise.race([
+                    brokerRequestScoped(transport, want(kind, path, readOnly), { when: 'true', allow }, reason, undefined),
+                    new Promise<never>((_, reject) => {
+                        waited = setTimeout(
+                            () => reject(new HostError('refused', `nobody answered at the tray: icanhaz asked about ${WHAT[kind]} for ${origin} and waited ${Math.round(wait / 1000)} s`, { unanswered: true })),
+                            wait,
+                        )
+                    }),
+                ])
             } catch (error) {
                 throw asHostError(error, WHAT[kind], origin)
+            } finally {
+                clearTimeout(waited)
             }
             if (reply.tag !== 'ok') throw denied(kind, reply.val, origin)
             return reply.val.token

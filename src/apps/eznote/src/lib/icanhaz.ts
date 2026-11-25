@@ -16,7 +16,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { HostError, relayTransport, type DaemonLink, type Outcome, type RelayPipe } from '@joinezco/icanhaz-sdk'
 
 /** What the Rust side rejects with (`Failure` there). */
-type Failure = { outcome: Outcome; message: string }
+type Failure = { outcome: Outcome | 'unanswered'; message: string }
 
 const isFailure = (value: unknown): value is Failure =>
     typeof value === 'object' && value !== null && 'outcome' in value && 'message' in value
@@ -25,7 +25,12 @@ const isFailure = (value: unknown): value is Failure =>
  *  side's own `Failure` (the IPC itself failing) is the daemon not
  *  reached. */
 const failed = (error: unknown): HostError =>
-    isFailure(error) ? new HostError(error.outcome, error.message) : new HostError('away', `eznote could not reach icanhaz (${String(error)})`)
+    !isFailure(error)
+        ? new HostError('away', `eznote could not reach icanhaz (${String(error)})`)
+        : // Nobody answered at the tray: no host, and not a refusal to remember.
+          error.outcome === 'unanswered'
+          ? new HostError('refused', error.message, { unanswered: true })
+          : new HostError(error.outcome, error.message)
 
 /** A raw channel message as it arrives (see `terminal.ts`). */
 function bytesOf(message: unknown): Uint8Array {

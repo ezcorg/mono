@@ -69,9 +69,12 @@ const REGISTER_REASON: &str = "eznote, the notes app: to keep its notes, termina
 /// at once. Past it the daemon is "found and not used", never waited for.
 pub const ANSWER_DEADLINE: Duration = Duration::from_secs(2);
 
-/// How long a grant may wait on the person at the tray. The page shows
-/// the way out meanwhile; this only bounds a prompt nobody will answer.
-const CONSENT_DEADLINE: Duration = Duration::from_secs(130);
+/// How long a question may wait on the person at the tray. Under the
+/// broker's own two minutes on purpose: past those the broker answers
+/// "rejected" for a person who was never there, which would be shown,
+/// and remembered, as a refusal. Ending the wait first, eznote can say
+/// what happened: nobody answered. The page shows the way out meanwhile.
+const CONSENT_WAIT: Duration = Duration::from_secs(110);
 
 /// The interfaces a host is made of, and so the only ones carried: files
 /// (`wasi:filesystem` on the root `filesystem.open` gives), their watch
@@ -90,7 +93,8 @@ const CARRIED: &[&str] = &[
 
 /// Why the daemon gave nothing, as the page's SDK names it: `refused` (it
 /// is there and said no), `lacking` (it is there and cannot), `away` (it
-/// does not answer, or must not be used).
+/// does not answer, or must not be used), `unanswered` (it asked its
+/// person, who did not answer in time).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Failure {
     pub outcome: &'static str,
@@ -108,6 +112,17 @@ impl Failure {
         Failure {
             outcome: "lacking",
             message: message.into(),
+        }
+    }
+    /// Nobody answered the daemon's question in time: not a host (nobody
+    /// said yes) and not a refusal (nobody said no).
+    fn unanswered(what: &str, waited: Duration) -> Self {
+        Failure {
+            outcome: "unanswered",
+            message: format!(
+                "nobody answered at the tray: icanhaz asked about {what} for eznote and waited {} s",
+                waited.as_secs()
+            ),
         }
     }
     fn away(message: impl Into<String>) -> Self {
@@ -259,6 +274,8 @@ pub struct Link {
     /// eznote's own directory for its key and the daemon's pin.
     keys: PathBuf,
     client: tokio::sync::Mutex<Option<Bound>>,
+    /// How long a question waits on the tray's person ([`CONSENT_WAIT`]).
+    consent_wait: Duration,
 }
 
 /// The session the windows share, and the socket it was proved on.
@@ -281,7 +298,15 @@ impl Link {
             home,
             keys,
             client: tokio::sync::Mutex::new(None),
+            consent_wait: CONSENT_WAIT,
         }
+    }
+
+    /// The same link, its questions waiting at most `wait` on the tray's
+    /// person (a test's seconds for the product's two minutes).
+    pub fn waiting_at_most(mut self, wait: Duration) -> Self {
+        self.consent_wait = wait;
+        self
     }
 
     fn socket(&self) -> PathBuf {
@@ -491,9 +516,19 @@ impl Link {
         }
         let client = MuxClient::authenticated(&url, session)
             .map_err(|err| Failure::away(format!("{err:#}")))?;
-        if let Err(err) = client.establish().await {
-            client.close().await;
-            return Err(session_failure(&err, &fingerprint, &pin_file));
+        // Bound: a session that is known proves itself in moments; one
+        // that registers waits on the tray's person, and no longer than
+        // a question may.
+        match tokio::time::timeout(self.consent_wait, client.establish()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                client.close().await;
+                return Err(session_failure(&err, &fingerprint, &pin_file));
+            }
+            Err(_) => {
+                client.close().await;
+                return Err(Failure::unanswered("registering eznote", self.consent_wait));
+            }
         }
         let sockets = client.sockets_opened();
         *slot = Some(Bound { client, sockets });
@@ -630,13 +665,12 @@ impl Link {
             allow: "true".to_string(),
         };
         let asked = applications::request_for(client, (), SUBJECT, &want, &scope, reason);
-        match Client::call(CONSENT_DEADLINE, asked).await {
+        match Client::call(self.consent_wait, asked).await {
             Ok(Ok(grant)) => Ok(grant.token),
             Ok(Err(denied)) => Err(denied_failure(kind, &denied)),
-            Err(icanhaz_client::CallError::Deadline(_)) => Err(Failure::refused(format!(
-                "nobody answered icanhaz's question about {} for eznote within {CONSENT_DEADLINE:?}",
-                what(kind)
-            ))),
+            Err(icanhaz_client::CallError::Deadline(_)) => {
+                Err(Failure::unanswered(what(kind), self.consent_wait))
+            }
             Err(err) => Err(Failure::away(format!("{err}"))),
         }
     }

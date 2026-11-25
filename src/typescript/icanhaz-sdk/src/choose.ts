@@ -230,7 +230,9 @@ export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
     } catch (error) {
         const failure = error instanceof HostError ? error : asHostError(error, 'the files', daemon.asker)
         if (failure.outcome === 'refused') {
-            choice.setRefused(failure.message)
+            // A question nobody answered is not an answer: shown, with
+            // the same two ways on, and asked again at the next start.
+            if (!failure.unanswered) choice.setRefused(failure.message)
             return none('refused', failure.message, [again('Ask again'), usePlatform], probeMs)
         }
         if (failure.outcome === 'lacking') {
@@ -240,10 +242,11 @@ export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
             if (chosen === 'auto') return onPlatform('lacking', failure.message, probeMs, true)
             return none('lacking', failure.message, [again('Try again'), usePlatform], probeMs)
         }
-        // It answered the probe and then went: as not there.
-        // (The failure's own sentence says which: it stopped answering,
-        // or it is not the daemon this shell first met.)
-        if (chosen === 'auto') return onPlatform('no-daemon', failure.message, probeMs, true)
+        // It answered the probe, and then something else happened (it
+        // stopped answering, it is not the daemon this shell first met,
+        // an error nobody named). That is not "no connection": a daemon
+        // is there. No host, said, with the two ways on; only a probe
+        // that finds nothing sends `auto` to the platform's host.
         return none('unavailable', failure.message, [again('Try again'), usePlatform], probeMs)
     }
 }

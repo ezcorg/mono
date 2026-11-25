@@ -269,6 +269,22 @@ describe('Choosing the one host', () => {
         expect(store.get()).toBe('icanhaz')
     })
 
+    it('a question nobody answered is said as that, and is not remembered as a refusal', async () => {
+        const fake = daemon()
+        fake.answer.files = () => {
+            throw new HostError('refused', 'nobody answered at the tray: icanhaz asked about the files for notes-app and waited 110 s', { unanswered: true })
+        }
+        const { options, own, store } = setup('auto', fake)
+        const chosen = await chooseHost(options)
+        // No host (nobody said yes), the platform's not used behind it…
+        expect(chosen).toMatchObject({ host: null, why: 'refused' })
+        expect(chosen.detail).toContain('nobody answered at the tray')
+        expect(chosen.detail).not.toContain('declined')
+        expect(own.made.count).toBe(0)
+        // …and the next start asks again, since nobody said no.
+        expect(store.refused()).toBeNull()
+    })
+
     it('the choice `platform` never probes', async () => {
         const fake = daemon()
         const { options } = setup('platform', fake)
@@ -302,6 +318,18 @@ describe('Choosing the one host', () => {
         const { options, own } = setup('icanhaz', fake)
         const chosen = await chooseHost(options)
         expect(chosen).toMatchObject({ host: null, on: null, why: 'lacking' })
+        expect(labels(chosen.actions)).toEqual(['Try again', 'Use this computer directly'])
+        expect(own.made.count).toBe(0)
+    })
+
+    it('`auto`: a daemon that answers the probe and then fails unexplained is no host, not the platform', async () => {
+        const fake = daemon()
+        fake.link.connect = async () => {
+            throw new Error('something nobody named')
+        }
+        const { options, own } = setup('auto', fake)
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ host: null, on: null, why: 'unavailable' })
         expect(labels(chosen.actions)).toEqual(['Try again', 'Use this computer directly'])
         expect(own.made.count).toBe(0)
     })
