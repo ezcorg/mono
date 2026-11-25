@@ -82,6 +82,10 @@ export interface DaemonLink {
      * A link with `files` is never asked `grant('files' | 'look')`.
      */
     files?(options: { tree: boolean; fresh: boolean; served?: (root: string | null) => void }): Promise<{ token: string; root: string }>
+    /** Which daemon this is, once that is proved (a page's pinned
+     *  identity, in the short form a person compares): said on the
+     *  host's line. */
+    proved?(): string | undefined
     /** Give a grant back (the glance at the root). */
     release?(token: string): Promise<void>
     /** Where `folder`, a directory of this machine, is under `root`, the

@@ -17,9 +17,13 @@
  *   address a link named.
  * - **No terminal** unless the shell turns it on, and then a jailed one.
  * - **The model is asked with a budget**, shown on the consent card.
+ * - **The daemon is held to the identity first met** when the shell gives
+ *   a place to remember it (`pin`): `pin.ts` says how it is proved, and
+ *   what a proof from a page cannot rule out.
  */
 import { brokerRequestScoped, connect, type CapabilityKind, type Denied, type Transport } from '@joinezco/icanhaz-web'
 import { asHostError, HostError, type DaemonLink, type GrantKind, type Probe } from './link'
+import { claimedIdentity, holdToPin, mismatch, shortIdentity, type DaemonPin } from './pin'
 
 export interface PageLinkOptions {
     /** The daemon's WebSocket; loopback only. */
@@ -37,6 +41,12 @@ export interface PageLinkOptions {
     /** Who this is to the daemon, for the refusals' words: the page's
      *  origin unless given (a program that is no page has none). */
     asker?: string
+    /** Where the identity of the daemon first met at `ws` is remembered
+     *  (beside the shell's remembered choice of it). Given, only a daemon
+     *  that proves that identity is used, and the first one met is
+     *  remembered once it has proved its own (`pin.ts`). Without it the
+     *  page uses whatever answers on the port. */
+    pin?: DaemonPin
 }
 
 /** The daemon's default WebSocket, where a tray listens. */
@@ -88,6 +98,10 @@ export function pageLink(options: PageLinkOptions = {}): DaemonLink {
     const origin = options.asker ?? (typeof location !== 'undefined' && location.origin !== 'null' ? location.origin : 'this program')
     const label = options.label ?? 'icanhaz on this computer'
     let transport: Transport | null = null
+    /** The connection whose answerer has proved the pinned identity. */
+    let proved: Transport | null = null
+    let identity: string | undefined
+    const where = { label, ws, audience: origin }
 
     const want = (kind: GrantKind, path: string, readOnly = false): CapabilityKind => {
         // What the editor uses of the files: it reads, writes, makes,
@@ -102,6 +116,15 @@ export function pageLink(options: PageLinkOptions = {}): DaemonLink {
     return {
         label,
         asker: origin,
+        // What a person can check before approving: which daemon this
+        // page will accept. (At a first meeting there is none yet: the
+        // one that answers is named in the request's refusal, below, and
+        // remembered once it has proved itself.)
+        async proof() {
+            const pinned = options.pin?.get()
+            return pinned ? `This page uses only the daemon it first met there, ${shortIdentity(pinned)}` : undefined
+        },
+        proved: () => (identity ? shortIdentity(identity) : undefined),
         async probe(): Promise<Probe> {
             if (!isLoopbackWs(ws)) return { there: false, untrusted: true, why: `${ws} is not an address on this computer: a page connects to icanhaz on loopback only` }
             // A socket that opens and stays open is a daemon that serves
@@ -142,6 +165,14 @@ export function pageLink(options: PageLinkOptions = {}): DaemonLink {
             // WebSocket only: the WebTransport listener needs a
             // certificate the page pins, which nothing hands it here.
             transport = await connect({ ws, prefer: 'websocket' })
+            // An answerer that names another daemon than the one this
+            // page met is refused before anything is asked of it. (One
+            // that names the same has proved nothing yet: `grant`.)
+            const pinned = options.pin?.get()
+            if (pinned) {
+                const claimed = await claimedIdentity(transport)
+                if (claimed && claimed !== pinned) throw mismatch(where, claimed, pinned)
+            }
             return transport
         },
         async grant(kind, reason, { path = '/', readOnly = false } = {}) {
@@ -171,7 +202,19 @@ export function pageLink(options: PageLinkOptions = {}): DaemonLink {
             } finally {
                 clearTimeout(waited)
             }
-            if (reply.tag !== 'ok') throw denied(kind, reply.val, origin)
+            if (reply.tag !== 'ok') {
+                const refusal = denied(kind, reply.val, origin)
+                // A page the tray has not met is told which daemon it
+                // would be approving the page at (its claim, unproved).
+                const claimed = reply.val.tag === 'not-authorized' && options.pin ? await claimedIdentity(transport) : null
+                throw claimed ? new HostError(refusal.outcome, `${refusal.message}. The daemon answering there says it is ${shortIdentity(claimed)}`) : refusal
+            }
+            // The first grant on a connection is what the answerer proves
+            // itself with: nothing is mounted, read or written before.
+            if (options.pin && proved !== transport) {
+                identity = await holdToPin(transport, reply.val.token, options.pin, where)
+                proved = transport
+            }
             return reply.val.token
         },
     }

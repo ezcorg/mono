@@ -730,7 +730,7 @@ function App() {
         say(
           'Show the files of icanhaz on this computer in this page?',
           local
-            ? `The page will connect to ${named} and ask icanhaz there, at its tray, for its files (and for a model the first time writing help is used). It then shows those files instead of this browser's. The tray must first know this page: under Hosts, approve ${window.location.origin}; that approves whatever is served at this address, and any program on this computer that claims it.`
+            ? `The page will connect to ${named} and ask icanhaz there, at its tray, for its files (and for a model the first time writing help is used). It then shows those files instead of this browser's. The tray must first know this page: under Hosts, approve ${window.location.origin}; that approves whatever is served at this address, and any program on this computer that claims it. The daemon that answers is remembered once it has proved its key, and named on the host's line; from then on this page uses no other at that address.`
             : `${named} is not an address on this computer. A page connects to icanhaz on this computer only.`,
           [
             ...(local
@@ -741,6 +741,9 @@ function App() {
                       kept.set('icanhaz');
                       kept.setRefused(null);
                       localStorage.setItem(`${HOST_KEY}.ws`, named);
+                      // Met anew, by this press: whichever daemon
+                      // proves itself there now is the one remembered.
+                      localStorage.removeItem(`${HOST_KEY}.daemon`);
                       window.location.replace(withoutHostFlags());
                     },
                   },
@@ -771,7 +774,17 @@ function App() {
             terminal: NO_SHELL ? undefined : standInShell(made.vault.fs),
           });
         },
-        daemon: pageLink({ ws }),
+        // The daemon first met at that address is remembered with the
+        // choice, and only one that proves it is that daemon is used: a
+        // program holding the port while the tray is down is not handed
+        // the notes (`icanhaz-sdk/src/pin.ts`).
+        daemon: pageLink({
+          ws,
+          pin: {
+            get: () => localStorage.getItem(`${HOST_KEY}.daemon`),
+            set: (identity) => localStorage.setItem(`${HOST_KEY}.daemon`, identity),
+          },
+        }),
         // A guest's page (a share link opened) is this browser's: its
         // vault is in memory, the link's note in it.
         choice: browserOnly ? memoryChoice('platform') : kept,

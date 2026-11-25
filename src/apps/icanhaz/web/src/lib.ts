@@ -10,7 +10,7 @@ export type { Bundle, Share, OpenedBundle, CertificateRoot } from "./share";
 // its bytes. (Adapters to a consumer's interfaces live with the consumer.)
 export { connect, Failed, NoReply, Refused, Unreachable, WebSocketTransport } from "./wrpc";
 export type { ConnectOptions, Duplex, Transport } from "./wrpc";
-export { requestScoped as brokerRequestScoped } from "./generated/broker";
+export { requestScoped as brokerRequestScoped, certify as brokerCertify, identity as brokerIdentity } from "./generated/broker";
 export type { CapabilityKind, Denied } from "./generated/broker";
 export { filesystemAlive, wrpcFilesystem } from "./vfs";
 export { openTerminal } from "./terminal";

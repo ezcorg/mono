@@ -14,6 +14,7 @@ export { isHostChoice, memoryChoice, storedChoice, type ChoiceStore, type HostCh
 export { daemonHost, overTransport, type DaemonFunctions, type DaemonHostOptions } from './daemon-host'
 export { asHostError, HostError, type DaemonLink, type GrantKind, type Outcome, type Probe } from './link'
 export { DEFAULT_WS, denied, isLoopbackWs, pageLink, type PageLinkOptions } from './page'
+export { certificateProves, shortIdentity, type DaemonPin } from './pin'
 export { platformHost, type PlatformParts } from './platform'
 export { relayTransport, type RelayPipe, type RelayStream } from './relay'
 export { hostScreen } from './screen'

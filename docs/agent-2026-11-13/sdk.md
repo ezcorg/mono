@@ -636,12 +636,49 @@ approval is worth:
   and a fingerprint. Approved, that account is `eznote` and the real
   one is refused. eznote's waiting screen shows its fingerprint to
   match, and "the name is held by another key" is told from "refused".
+- **(e) Whatever holds the port while the tray is down** (host review
+  24, HF10). A page that remembered "use icanhaz" would connect to it
+  and hand it the note's writes. The demo now remembers, with its
+  choice, the identity of the daemon it first met (`pageLink`'s `pin`),
+  and uses only a daemon that **proves** that identity:
+  - an answerer that names another identity is refused at connect,
+    before anything is asked of it (no host, with both identities in
+    the words);
+  - one that names the same must prove it before a file is mounted,
+    read or written. `broker.identity()` is an unsigned answer and a
+    squatter copies it, and a page is refused the signed handshake an
+    application gets (`applications.hello` answers `not-authorized` to
+    a connection with an `Origin`). What a page can have the daemon
+    sign is a certificate over a grant it holds, with a clause of the
+    page's own in it (`broker.certify`). So the page certifies the grant
+    it was just given, for its own origin, for a minute, with a fresh
+    nonce in the clause, checks in the page (Web Crypto, Ed25519) that
+    the root is signed by the remembered key and carries the nonce, and
+    drops the certificate. No key, no proof; an old certificate has
+    another nonce;
+  - the first daemon met is remembered only after it proved its own
+    claim, and is named on the host's line ("the daemon is zh5p9atY…");
+    the tray's refusal of a page it has not met names the daemon
+    answering. Meeting another on purpose is the demo's question again
+    (`?host=icanhaz`, "Connect to icanhaz"), which forgets the old one.
+
+  **What it does not stop**: a program that holds the port and relays to
+  the real daemon while that one runs somewhere else. Its certificate is
+  genuine, and nothing a page can see names the connection (the
+  application's handshake signs the socket's address pair; there is no
+  such call for a page). Consent is then still the real tray's, for the
+  real daemon's files, and the relay reads what passes. Closing that
+  needs a call for pages signed over the connection, in the daemon. A
+  browser without Ed25519 in Web Crypto cannot check and is given no
+  daemon (`lacking`, said).
 - **A remote peer**: nothing. **A plugin**: nothing.
 
-(a) is the listener's nature and (b), (d) are faults in the daemon as it
-stood. They are not this item's to fix: both are in `SESSION.md` with
-file and line, and are being fixed in the daemon this mission by another
-builder. The SDK's defaults stay as they are whatever is fixed.
+(a) is the listener's nature and (b), (d) were faults in the daemon as
+it stood; both were fixed there this mission by builder E (on Linux a
+loopback connection from another account is a stranger; a pairing is a
+key the page proves, and no bearer secret is taken or kept). The SDK's
+defaults stay as they were all the same: no pairing is asked for or
+presented on the page's route, and no terminal unless turned on.
 
 Tests hold what can be shown: a page whose origin is not approved gets
 no prompt and no grant (with the host list seeded, since `icanhazd` is
@@ -854,8 +891,9 @@ daemon under a browser.
 - **HF7**: done (see "Who enforces it" and the security statement, which
   says what a note's script can still do). Left: the stored choice is
   the page's, and Tauri's fs scope stays with a window on the daemon.
-- **HF10**: the page route pins no daemon identity: with the demo's
-  choice remembered, it talks to whatever holds the port.
+- **HF10**: done, with a proof and not only a remembered answer (the
+  security statement, (e)); a relay to a running daemon is not stopped,
+  and that needs the daemon.
 - **HF11**: done (see "Where it lives"). The web client's demos and
   four of its browser tests still build an editor; they are named in
   the gate.

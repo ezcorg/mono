@@ -3593,6 +3593,13 @@ Store busy (`store-busy`), found while fixing:
   in the page can write another and reload, and the next page lands on
   that host (whole, and said on the host's line). A choice kept by the
   Rust side and changed through a native question would close it.
+- A page cannot ask the daemon to prove who it is: `applications.hello`
+  (signed over the connection) is refused to a connection with an
+  `Origin`, and `broker.identity()` is unsigned. The SDK's page route
+  uses `broker.certify` on a grant with a nonce in the clause as its
+  challenge, which proves the key but not the connection: a relay to a
+  running daemon passes. A `broker.prove(nonce)` for pages, signed over
+  the nonce and the connection's address pair, would close it.
 - WebKit reports a page load's start while the page that is going can
   still run script and send commands: any per-page state reset at
   `PageLoadEvent::Started` can be claimed by the old page. eznote's
