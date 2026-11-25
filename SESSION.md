@@ -3387,3 +3387,13 @@ Store busy (`store-busy`), found while fixing:
   current heading with the tabs in the bar, a menu's chosen row.
 - `AGENTS.md` at the repository's root is untracked (it was at the
   mission's start; left as found).
+- The scenario `tabs-2-accept-a-tab-is-kept` is marked `open` and
+  passes in both engines (the final pass): the marker can go.
+- Ctrl+Enter on the field's "Create new file" row opens the file in
+  the same tab, not a new one (the final pass; older than mission 10).
+- Whole Chromium runs on the final tip failed 3, 3, 4, 5 and (loaded)
+  6 and 7 cases: always the two `codeblock-shadow` and a
+  `live/components` fence case, plus one-offs that pass alone
+  (`history` "opens by its key", `own-line-keys` "two players",
+  `callout` "draws the kind's icon", `emoji-picker` "opens a searchable
+  grid"). `live/components -t fence` alone failed 1 run in 3.
