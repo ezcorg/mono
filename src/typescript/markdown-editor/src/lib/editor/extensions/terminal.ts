@@ -311,6 +311,20 @@ const MARK_ROOM = 4
 const MODES_OFF = '\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?1016l\x1b[?2004l\x1b[?1l\x1b[?6l\x1b[?7h\x1b[4l\x1b(B\x1b)B\x0f\x1b>\x1b[?25h\x1b[0m\x1b7\x1b[r\x1b8'
 
 /**
+ * What puts a terminal's cursor on the row after its last row that holds
+ * text, with that row and those under it erased: where a rule goes (the
+ * screen's first row when the screen is blank; a line feed from the last
+ * row with text otherwise, which scrolls at the bottom).
+ */
+function afterLastRow(terminal: import('@xterm/xterm').Terminal): string {
+    const buffer = terminal.buffer.normal
+    let last = buffer.length - 1
+    while (last >= 0 && !(buffer.getLine(last)?.translateToString(true) ?? '').trim()) last--
+    const row = Math.max(last - buffer.baseY, -1)
+    return `\x1b[0m${row < 0 ? '\x1b[H' : `\x1b[${row + 1};1H\r\n`}\x1b[J`
+}
+
+/**
  * A record's body with nothing in it but what a screen holds: text, its
  * colours, and where the cursor is.
  *
@@ -327,12 +341,18 @@ const MODES_OFF = '\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?100
  *
  * The cost is parsing a record twice (256 KB at most).
  */
-async function sanitised(record: TerminalRecord, Terminal: typeof import('@xterm/xterm').Terminal, SerializeAddon: typeof import('@xterm/addon-serialize').SerializeAddon): Promise<string> {
+async function sanitised(record: TerminalRecord, Terminal: typeof import('@xterm/xterm').Terminal, SerializeAddon: typeof import('@xterm/addon-serialize').SerializeAddon, rule?: string): Promise<string> {
     const scratch = new Terminal({ cols: record.cols, rows: record.rows, scrollback: HISTORY_SCROLLBACK, allowProposedApi: true })
     try {
         const serializer = new SerializeAddon()
         scratch.loadAddon(serializer)
         await new Promise<void>((done) => scratch.write(record.body, done))
+        // With `rule`: ended by it, as a restored record is on screen (for
+        // a view that records on from a record it does not show).
+        if (rule !== undefined) {
+            if (scratch.buffer.active.type === 'alternate') await new Promise<void>((done) => scratch.write('\x1b[?1049l', done))
+            await new Promise<void>((done) => scratch.write(`${afterLastRow(scratch)}\x1b[2m${rule}\x1b[0m`, done))
+        }
         return serializer.serialize({ excludeAltBuffer: true, excludeModes: true })
     } finally {
         scratch.dispose()
@@ -419,6 +439,14 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
     const saveMaxWait = options.timing?.maxWait ?? HISTORY_SAVE_MAX_WAIT
     let everCut = false
     let saves = 0
+    // This view records on from a record it does not show (another view's,
+    // which wrote after this one was drawn; one the setting hid): that
+    // record and its rule, serialised, under which every snapshot puts
+    // this view's own session. And where that session starts in the
+    // buffer, with what was last serialised of it.
+    let joined: string | null = null
+    let ownStart: import('@xterm/xterm').IMarker | null = null
+    let ownLast = ''
     let lastCwd: string | undefined
     // The note's folder as the host names it (where a session given no
     // directory starts), from the record or from the first such session.
@@ -505,10 +533,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         // feed from the last row with text otherwise, which scrolls at the
         // bottom), and what the row and those under it hold is erased
         // before the rule is written.
-        let last = buffer.length - 1
-        while (last >= 0 && !(buffer.getLine(last)?.translateToString(true) ?? '').trim()) last--
-        const row = Math.max(last - buffer.baseY, -1)
-        await written(`\x1b[0m${row < 0 ? '\x1b[H' : `\x1b[${row + 1};1H\r\n`}\x1b[J`)
+        await written(afterLastRow(term))
         if (!term) return
         rule = term.registerMarker(0)
         restoreUpTo(buffer.baseY + buffer.cursorY)
@@ -526,6 +551,23 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
     const snapshot = (cwd?: string): TerminalSnapshot => {
         const shown = term!
         const normal = shown.buffer.normal
+        if (joined !== null) {
+            // This view's own session alone, from its first row (the whole
+            // buffer once that row has scrolled out of it), after the
+            // record it joined. A range is serialised from the buffer on
+            // show: while a full-screen program holds the other one, what
+            // was last taken stands.
+            const from = ownStart && !ownStart.isDisposed ? ownStart.line : 0
+            if (shown.buffer.active.type === 'normal') ownLast = serializer!.serialize({ range: { start: from, end: normal.length - 1 }, excludeModes: true })
+            let body = `${joined}\r\n${ownLast}`
+            let cut = everCut
+            // Over the cap, the oldest goes first: the record that was joined.
+            if (bytesOf(body) > HISTORY_MAX_BYTES) {
+                body = `\x1b[2m${CUT_MARK}\x1b[0m\r\n${ownLast}`
+                cut = true
+            }
+            return { cols: shown.cols, rows: shown.rows, ...(cwd ? { cwd } : {}), ...(folder ? { folder } : {}), cut, alt: shown.buffer.active.type === 'alternate', body }
+        }
         const serialise = (rows: number) => serializer!.serialize({ scrollback: rows, excludeAltBuffer: true, excludeModes: true })
         let cut = everCut || normal.length >= HISTORY_SCROLLBACK + shown.rows
         let scrollback = Math.max(0, normal.length - shown.rows)
@@ -670,6 +712,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
             if (where) lastCwd = where
             await drawRule('running', where)
             await written('\r\n')
+            ownStart = shown.registerMarker(0)
             // Taken down, or its record cleared, while the rule was drawn.
             if (destroyed) {
                 opened.close()
@@ -713,6 +756,8 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         dirty = false
         everCut = false
         record = null
+        joined = null
+        ownLast = ''
         unfade()
         restoreUpTo(0)
         rule?.dispose()
@@ -737,6 +782,17 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         term.clear()
     }
     history?.onCleared(() => void dropRecord().catch(failed))
+    // Asked by the history when a newer record than this view holds is
+    // found where it would write, and may be joined (terminal-history.ts).
+    history?.onNewer(async (newer) => {
+        if (!term || !serializer || destroyed) return null
+        const [{ Terminal }, , { SerializeAddon }] = await loadXterm()
+        const prefix = await sanitised(newer, Terminal, SerializeAddon, ruleOf(newer, 'running', true))
+        if (!term || destroyed) return null
+        joined = prefix
+        everCut = newer.cut
+        return snapshot(lastCwd)
+    })
 
     void (async () => {
         const loaded = history ? await history.load(!!terminal).catch(() => null) : null

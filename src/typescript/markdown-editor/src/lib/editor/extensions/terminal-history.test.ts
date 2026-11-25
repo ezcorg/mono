@@ -541,7 +541,7 @@ describe('Terminal history', () => {
         expect((await a.vault.paths()).some((p) => p.startsWith(HISTORY_DIR))).toBe(false)
     })
 
-    it('lets one of two views of a note write the record, and the other never over history it has not seen', async () => {
+    it('lets one of two views of a note write the record, and the other record on from the writer\'s history once the writer is gone', async () => {
         const one = scriptedHost()
         const a = await open({ 'release.md': NOTE }, one.host)
         const path = await ran(a, one.sessions, 'first view\r\n$ ')
@@ -564,20 +564,28 @@ describe('Terminal history', () => {
         expect((await records(a.fs)).length).toBe(1)
 
         // The first view closed. The second holds the record as it was
-        // when it opened: written now, its copy would take the first
-        // view's later history with it. It does not write, and says so.
+        // when it opened: written as it stands, its copy would take the
+        // first view's later history with it. It records on from what the
+        // first view left instead: that history, a rule, its own session.
         a.editor.destroy()
         await waitFor(async () => parseRecord(await a.fs.readFile(path))!.body.includes('first again'), 3000)
-        const kept = await a.fs.readFile(path)
         two.sessions[0].print('still here\r\n$ ')
-        await waitFor(() => terminals(b.editor)[0].recorded === false, 8000)
-        await waitFor(() => (b.editor.storage as any).testing.state().toolbar?.status === 'Another view kept this terminal’s history; this session is not recorded', 3000)
-        expect(await b.fs.readFile(path)).toBe(kept)
-        expect(terminals(b.editor)[0].saves).toBe(0)
-        // Nor when it is closed in its turn.
+        await waitFor(async () => parseRecord(await b.fs.readFile(path))!.body.includes('still here'), 12000)
+        expect(terminals(b.editor)[0].recorded).toBe(true)
         b.editor.destroy()
-        await new Promise((r) => setTimeout(r, 400))
-        expect(await b.fs.readFile(path)).toBe(kept)
+        await new Promise((r) => setTimeout(r, 300))
+        // Reopened: the first view's whole history, then the second's session from its start, nothing twice.
+        const c = await reopen(a, scriptedHost().host)
+        await waitFor(() => terminals(c.editor)[0]?.session === 'waiting', 5000)
+        const lines = terminals(c.editor)[0].lines
+        const at = (text: string) => lines.findIndex((line) => line.includes(text))
+        expect(at('first view')).toBe(0)
+        expect(at('first again')).toBeGreaterThan(at('first view'))
+        expect(at('second view')).toBeGreaterThan(at('first again'))
+        expect(at('still here')).toBeGreaterThan(at('second view'))
+        for (const text of ['first view', 'first again', 'second view', 'still here']) expect(lines.filter((line) => line.includes(text)).length).toBe(1)
+        // A rule stands between the two views' parts.
+        expect(lines.slice(at('first again'), at('second view')).some((line) => line.startsWith('── restored from'))).toBe(true)
     })
 
     it('never overwrites a record another window wrote since this view last read or wrote it', async () => {
@@ -1485,6 +1493,37 @@ describe('Terminal history, after the critique', () => {
         // The copy deleted too: no note names the record any more, and it goes.
         await ops.remove('copy.md')
         expect(await o.fs.exists(path)).toBe(false)
+    })
+
+    it('takes up a record it never read when the setting is turned on under a running terminal: the old history, a rule, the session from its start', async () => {
+        const { files, path } = stored('from before it was turned off\r\n$ ')
+        const plain = await openVault({ ...files, 'plain.md': 'A note.' }, { path: 'plain.md', autoSave: true })
+        await settingsOf(plain.editor)!.ready
+        await settingsOf(plain.editor)!.set('terminal.history', false)
+        plain.editor.destroy()
+        // Opened with the setting off: the record is not read or shown, a shell at once.
+        const { host, sessions } = scriptedHost()
+        const a = await open({}, host, { vault: plain.vault, path: 'note.md' })
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        sessions[0].print('printed while it was off\r\n$ ')
+        await waitFor(() => terminals(a.editor)[0].lines.includes('$ printed while it was off'), 3000)
+        // Turned on. What the terminal prints next is recorded, under the history that was there.
+        await settingsOf(a.editor)!.set('terminal.history', true)
+        sessions[0].print('printed once it was on\r\n$ ')
+        await waitFor(async () => parseRecord(await a.fs.readFile(path))!.body.includes('printed once it was on'), 12000)
+        expect(terminals(a.editor)[0].recorded).toBe(true)
+        expect(linkOf(getMarkdownContent(a.editor))).toBe(path)
+        a.editor.destroy()
+        await new Promise((r) => setTimeout(r, 300))
+        const b = await reopen(a, scriptedHost().host)
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        const lines = terminals(b.editor)[0].lines
+        const at = (text: string) => lines.findIndex((line) => line.includes(text))
+        expect(at('from before it was turned off')).toBe(0)
+        expect(at('printed while it was off')).toBeGreaterThan(0)
+        expect(at('printed once it was on')).toBeGreaterThan(at('printed while it was off'))
+        expect(lines.slice(0, at('printed while it was off')).some((line) => line.startsWith('── restored from'))).toBe(true)
+        await settingsOf(b.editor)?.config?.unset('terminal.history', 'device').catch(() => {})
     })
 
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {

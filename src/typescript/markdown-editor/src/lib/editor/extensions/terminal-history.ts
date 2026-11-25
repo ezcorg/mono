@@ -318,6 +318,13 @@ export interface TerminalHistory {
     /** Be told when another view cleared this record: drop what is shown
      *  of it. */
     onCleared(listener: () => void): void
+    /**
+     * How this view records on from a record newer than the one it holds,
+     * where that is safe (`write`): given the newer record, the snapshot
+     * to store in its place (that record, a rule, this view's own session
+     * from its start), or null if it cannot make one.
+     */
+    onNewer(join: (newer: TerminalRecord) => Promise<TerminalSnapshot | null>): void
     /** False once this view was told it may not write: a newer record
      *  that is not its own was found where it would have written. */
     recording(): boolean
@@ -380,6 +387,12 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
     let judged: string | undefined
     // The view is gone.
     let released = false
+    // This view was kept from writing by another view of the page; the
+    // record was there but not read (the setting was off when this view
+    // was drawn); and how the terminal joins a newer record (`onNewer`).
+    let waited = false
+    let unread = false
+    let joining: ((newer: TerminalRecord) => Promise<TerminalSnapshot | null>) | null = null
     // Writes that failed one after another, and when the next may be tried.
     let failures = 0
     let notBefore = 0
@@ -456,7 +469,10 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
         }
         const path = link()
         if (!path) return false
-        if (!claim(recordKey(fs, path), who)) return false
+        if (!claim(recordKey(fs, path), who)) {
+            waited = true
+            return false
+        }
         // Compare and swap, on the header's `saved`. This view's buffer is
         // the record as it last read or wrote it, plus its own session. A
         // record on disk that is newer than that, and not this view's
@@ -469,10 +485,28 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
         // can go on recording instead.
         const there = await readRecord(fs, path)
         if (there && there.saved !== known && (!known || there.saved > known)) {
-            unrecorded = true
-            release(who)
-            options.say?.('Another view kept this terminal’s history; this session is not recorded')
-            return false
+            // Two cases in which the newer record is settled, and this
+            // view can record on from it (`joining`): it waited for a
+            // writer of this page that has now gone (what that writer
+            // left is final), or the record was there all along and the
+            // setting was off when this view was drawn (it never read
+            // it). The terminal then gives a snapshot of that record, a
+            // rule, and its own session from its start.
+            // Anything else is a writer this page knows nothing of
+            // (another window, another device), which may still be
+            // writing: joining its record each time it writes would copy
+            // each window's session into the other's again and again. So
+            // there this view stops, and says so.
+            const joined = (waited || unread) && joining ? await joining(there).catch(() => null) : null
+            if (!joined) {
+                unrecorded = true
+                release(who)
+                options.say?.('Another view kept this terminal’s history; this session is not recorded')
+                return false
+            }
+            snapshot = joined
+            waited = unread = false
+            options.say?.('This terminal’s earlier history is kept above this session (shown when the note is reopened)')
         }
         const saved = new Date().toISOString()
         try {
@@ -516,6 +550,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             const fs = options.fs()
             const path = linked()
             watch()
+            if (fs && path && !options.enabled()) unread = true
             if (!fs || !path || !options.enabled()) return null
             const record = await readRecord(fs, path)
             if (!record) return null
@@ -523,7 +558,9 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             judged = options.note()
             foreign = await anothersRecord(fs, path, record, judged)
             // A copy owns nothing of the original's: it will write its own.
-            return { record, owner: foreign || !writer ? true : claim(recordKey(fs, path), who) }
+            const owner = foreign || !writer ? true : claim(recordKey(fs, path), who)
+            if (!owner) waited = true
+            return { record, owner }
         },
         save(snapshot) {
             queued = snapshot
@@ -568,6 +605,9 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
         },
         onCleared(heard) {
             listener = heard
+        },
+        onNewer(join) {
+            joining = join
         },
         recording: () => !unrecorded,
         mayWrite() {
