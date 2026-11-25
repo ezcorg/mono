@@ -475,6 +475,11 @@ describe("eznote's title row", () => {
     if (toggle && toggle.getClientRects().length) parts.push(["the side panel's button", toggle]);
     [...b.querySelectorAll(".cm-toolbar-tab:not(.cm-toolbar-tab-add), .cm-toolbar-input-container")].forEach((tab, i) => parts.push([`tab ${i + 1}`, tab]));
     parts.push(['"+"', b.querySelector(".cm-toolbar-tab-add")!]);
+    // Its mark's own box (a drawing, so its box is its ink): the button's
+    // box was on the line while the face's "+" in it stood 1 to 2px high.
+    const mark = b.querySelector(".cm-toolbar-tab-add > svg");
+    if (!mark) out.push(`${where}: "+" has no drawn mark to measure`);
+    else parts.push(['the mark of "+"', mark]);
     for (const [what, part] of parts) {
       const t = part.getBoundingClientRect();
       if (!t.height) continue;

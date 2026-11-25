@@ -371,7 +371,12 @@ export class TabStrip {
         const add = document.createElement("button");
         add.type = "button";
         add.className = "cm-toolbar-tab cm-toolbar-tab-add";
-        add.textContent = "+";
+        // Drawn, not the face's "+": a plus sign's ink stands on the
+        // face's math axis, over the middle of its line, so a button
+        // centred in a row showed its mark 1 to 2px high (which no layout
+        // measure sees: the character's box was on the line). A drawing's
+        // box is its ink.
+        add.innerHTML = PLUS_GLYPH;
         add.title = "Open a file in a new tab";
         add.setAttribute("aria-label", "Open a file in a new tab");
         add.addEventListener("mousedown", (e) => e.preventDefault());
@@ -437,6 +442,9 @@ function naturalWidth(inner: HTMLElement): number {
 
 /** `parent`'s children made `children`, moving only what is out of place
  *  (an `append` of a node already in place is a removal and an insertion). */
+/** "+": two strokes in a 16px box, in the current colour. */
+const PLUS_GLYPH = '<svg class="cm-toolbar-tab-add-glyph" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+
 function place(parent: HTMLElement, children: HTMLElement[]) {
     children.forEach((child, i) => {
         if (parent.children[i] !== child) parent.insertBefore(child, parent.children[i] ?? null);
@@ -611,9 +619,13 @@ export function tabStripStyles(S: string, panel: string, { gutter }: { gutter: b
             background: 'transparent',
             'border-radius': '6px',
             'margin-bottom': '1px',
-            // The code's size, not the bar's: the same glyph in a pane's bar
-            // (13px type) as in a code window's.
-            'font-size': 'calc(var(--cm-font-size, 16px) * 1.15)',
+            // (Its mark is a 16px drawing: the same in a pane's bar as in
+            // a code window's, whatever the type's size.)
+            'justify-content': 'center',
+        },
+        [`${S} .cm-toolbar-tab.cm-toolbar-tab-add > .cm-toolbar-tab-add-glyph`]: {
+            display: 'block',
+            flex: 'none',
         },
         [`${S} .cm-toolbar-tab.cm-toolbar-tab-add:hover`]: {
             background: 'var(--cm-tab-tint, color-mix(in srgb, var(--cm-foreground, currentColor) 6%, var(--cm-background, transparent)))',

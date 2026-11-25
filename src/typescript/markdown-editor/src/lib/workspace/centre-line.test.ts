@@ -138,6 +138,11 @@ function headParts(pane: WorkspacePane): [string, Rect | null][] {
         parts.push(['the shown tab’s name', { top, bottom, height: bottom - top }])
     }
     add('"+"', b.querySelector('.cm-toolbar-tab-add'))
+    // Its mark's own box (a drawing: its box is its ink). The reader of
+    // mission 11's shots saw the "+" 2.25px over the line while this test
+    // passed on the button's box: the mark was the face's character then,
+    // whose ink is not its line's middle.
+    add('the mark of "+"', b.querySelector('.cm-toolbar-tab-add > svg'))
     const pill = b.querySelector<HTMLElement>('.ezco-mde-bar-search')
     add('the search pill', pill)
     if (drawn(pill)) {
@@ -168,6 +173,14 @@ describe('Mission 11, A6: the top row’s controls are vertically centred', () =
                         for (const width of [900, 700, 480]) {
                             element.style.width = `${width}px`
                             await frames(6)
+                            // At rest after a switch of tabs and back (each
+                            // tab has a bar, and a "+", of its own).
+                            const shown = pane.tabs.active()!.id
+                            pane.tabs.activate(pane.tabs.tabs()[0].id)
+                            await frames(3)
+                            pane.tabs.activate(shown)
+                            await waitFor(() => pane.tabs.active()?.id === shown && !!bar(pane)?.querySelector('.cm-toolbar-tab-add'), 3000)
+                            await frames(6)
                             const row = inner(head)
                             const parts = headParts(pane)
                             for (const [what] of parts) seen.add(what)
@@ -180,7 +193,7 @@ describe('Mission 11, A6: the top row’s controls are vertically centred', () =
             }
             expect(found.join('\n')).toBe('')
             // What was measured: the button, three tabs (one the field), "+".
-            for (const what of ['the side panel’s button', 'tab 1', 'tab 1’s name', 'tab 2', 'the shown tab', 'the shown tab’s name', '"+"']) expect([...seen]).toContain(what)
+            for (const what of ['the side panel’s button', 'tab 1', 'tab 1’s name', 'tab 2', 'the shown tab', 'the shown tab’s name', '"+"', 'the mark of "+"']) expect([...seen]).toContain(what)
             // The row: 35px with its hairline in a window, 37px on its own.
             element.style.width = '900px'
             await frames(4)
