@@ -119,6 +119,16 @@ stop_eznote() {
   sleep 1
 }
 
+# The keyboard to eznote's window: with no window manager a press on a
+# window does not move the keyboard's focus from the one that had it.
+focus_eznote() {
+  local window
+  for window in $(xdotool search --pid "$eznote_pid" 2> /dev/null); do
+    if xdotool getwindowgeometry "$window" | grep -q 'Geometry: 900x680'; then xdotool windowfocus "$window"; fi
+  done
+  sleep 0.5
+}
+
 # One picture of each program, and one of both side by side.
 shot_tray() { import -window root -crop "520x640+$TRAY_X+0" +repage "$out/D-tray-$1.png"; }
 shot_eznote() { import -window root -crop 900x680+0+0 +repage "$out/D-eznote-$1.png"; }
@@ -213,10 +223,14 @@ tab grants
 click $((TRAY_X + 459)) 264 2
 shot_tray grants-files-revoked
 # A save is what finds out.
+focus_eznote
 click 600 375 0.6
 xdotool type --delay 30 " and a map"
-sleep 4
-click 767 20
+sleep 5
+shot_eznote files-revoked-light-window
+click 767 20 0.8
+xdotool mousemove 300 640
+sleep 0.8
 shot_eznote menu-light-files-revoked
 xdotool key Escape
 stop_eznote

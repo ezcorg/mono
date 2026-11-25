@@ -134,7 +134,9 @@ stop_eznote() {
 # manager moves it): every place below is in its coordinates.
 shot() { import -window root -crop 900x680+0+0 +repage "$out/D-eznote-$1-$suffix.png"; }
 click() { xdotool mousemove "$1" "$2" click 1; sleep "${3:-1.2}"; }
-menu() { click 767 20; }
+# (The pointer is taken off the button after: its tooltip would stand
+# over the menu.)
+menu() { click 767 20 0.8; xdotool mousemove 300 640; sleep 0.8; }
 escape() { xdotool key Escape; sleep 0.6; }
 # The theme's segments in the open menu: sun, moon, auto.
 theme() {

@@ -3311,10 +3311,15 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-app-menu .ezco-mde-context-menu-item': {
         'white-space': 'nowrap',
     },
-    // A note is a sentence (the host's word on what happened to it) and
-    // must not set the menu's width: it takes none of its own and wraps
-    // inside the width the rows give.
+    // A note is a short line, kept whole like a row's words. One that is
+    // a sentence (the host's word on what happened to it) must not set
+    // the menu's width: it takes none of its own and wraps inside the
+    // width the rows and the lines give.
     '.ezco-mde-app-menu .ezco-mde-context-menu-note': {
+        'white-space': 'nowrap',
+    },
+    '.ezco-mde-app-menu .ezco-mde-context-menu-note--wrap': {
+        'white-space': 'normal',
         width: 0,
         'min-width': '100%',
         'box-sizing': 'border-box',

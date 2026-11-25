@@ -72,6 +72,9 @@ export interface ContextMenuChoice {
 export interface ContextMenuNote {
     type: 'note'
     text: string
+    /** A sentence: it wraps inside the menu's width instead of setting
+     *  it (a short line, the default, never wraps). */
+    wrap?: boolean
 }
 
 export type ContextMenuEntry = ContextMenuItem | ContextMenuSeparator | ContextMenuChoice | ContextMenuNote
@@ -230,7 +233,7 @@ export class ContextMenu {
             }
             if (isNote(entry)) {
                 const note = document.createElement('div')
-                note.className = 'ezco-mde-context-menu-note'
+                note.className = entry.wrap ? 'ezco-mde-context-menu-note ezco-mde-context-menu-note--wrap' : 'ezco-mde-context-menu-note'
                 note.textContent = entry.text
                 root.appendChild(note)
                 return

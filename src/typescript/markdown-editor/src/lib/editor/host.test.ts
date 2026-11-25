@@ -116,7 +116,7 @@ describe('One host for everything', () => {
         // Its line stays short (a menu's rows do not wrap); the sentence
         // stands under it, inside the menu's width.
         expect(notes()).toContain('Host: icanhaz on this computer (refused)')
-        expect(notes().some((note) => note?.startsWith('icanhaz revoked the files'))).toBe(true)
+        expect(notes().some((note) => note?.startsWith('Icanhaz revoked the files'))).toBe(true)
         // The sentence did not widen the menu past its rows.
         expect(document.querySelector('.ezco-mde-app-menu')!.getBoundingClientRect().width).toBeLessThan(400)
         const menuBox = document.querySelector('.ezco-mde-app-menu')!.getBoundingClientRect()
