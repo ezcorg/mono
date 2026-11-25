@@ -981,7 +981,24 @@ describe('A host that went away, in both designs', () => {
 
             for (const choice of ['lines', 'none'] as const) {
                 applyBorders(choice)
+                // The keyboard is on the question's first button, as it is
+                // when the question opens (a key first: a focus set by
+                // script counts as the keyboard's only after one).
+                const buttons = [...asking()!.querySelectorAll<HTMLElement>('button')]
+                await userEvent.keyboard('{Shift}')
+                buttons[0].focus()
                 await frames(3)
+                // In both designs: a ring on the focused button, and one
+                // filled primary, the action that loses nothing.
+                const first = getComputedStyle(buttons[0])
+                expect(buttons[0].textContent).toBe('Copy this note’s text')
+                expect(first.outlineStyle !== 'none' && parseFloat(first.outlineWidth) >= 2, `${choice}: the ring`).toBe(true)
+                const accentNow = colour(token('accent'))
+                const filled = buttons.filter((b) => { const c = parse(getComputedStyle(b).backgroundColor); return c.a === 1 && Math.abs(c.r - accentNow.r) < 2 && Math.abs(c.b - accentNow.b) < 2 })
+                expect(filled).toEqual([buttons[0]])
+                // The others are told from the box they stand on.
+                const under = parse(getComputedStyle(asking()!).backgroundColor)
+                if (choice === 'none') expect(Math.abs(lightness(over(parse(getComputedStyle(buttons[1]).backgroundColor), under)) - lightness(under))).toBeGreaterThanOrEqual(4)
                 const box = getComputedStyle(asking()!)
                 if (choice === 'lines') {
                     // The question's box is a menu's: its surface, its hairline.
@@ -1002,6 +1019,7 @@ describe('A host that went away, in both designs', () => {
                     await frames(2)
                     await page.screenshot({ path: `${SHOTS}/B-host-notice-${choice}-${theme}.png` })
                     question.style.display = ''
+                    buttons[0].focus()
                 }
             }
             applyBorders('lines')

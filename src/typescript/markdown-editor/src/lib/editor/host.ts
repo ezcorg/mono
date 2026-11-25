@@ -200,7 +200,7 @@ export function askBeforeLosing(editor: Editor, options: { proceed: () => void; 
         row.appendChild(b)
         return b
     }
-    const copy = button('Copy this note’s text', () => void navigator.clipboard?.writeText(textOf(editor)).catch(() => {}))
+    const copy = button('Copy this note’s text', () => void navigator.clipboard?.writeText(textOf(editor)).catch(() => {}), 'is-primary')
     button(options.verb, () => {
         close()
         options.proceed()

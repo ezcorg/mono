@@ -152,6 +152,10 @@ const linesDesign: Record<string, string> = {
     '--ezco-mde-surface-overlay': 'var(--ezco-mde-context-menu-bg)',
     // A field or a quiet button, on whatever it stands on.
     '--ezco-mde-surface-field': 'var(--ezco-mde-context-menu-bg)',
+    // A control on a card (the settings page's selects, fields, buttons
+    // and keycaps): as a field; in `none` white on the card's tint in
+    // light, as the chosen segment is, where a fill was grey on grey.
+    '--ezco-mde-surface-control': 'var(--ezco-mde-context-menu-bg)',
     // A field or button that was its hairline alone, with no ground of
     // its own: clear here, the same fill as any field in `none`.
     '--ezco-mde-surface-field-clear': 'transparent',
@@ -225,6 +229,7 @@ const flatLight: Record<string, string> = {
     // Ink over whatever the field stands on, so it steps from a bar as
     // it does from the note or a card.
     '--ezco-mde-flat-fill': 'rgba(0, 0, 0, 0.075)',
+    '--ezco-mde-flat-control': '#ffffff',
     '--ezco-mde-flat-elevation': '0 14px 36px rgba(0, 0, 0, 0.16), 0 3px 10px rgba(0, 0, 0, 0.10), 0 0 3px rgba(0, 0, 0, 0.10)',
 }
 const flatDark: Record<string, string> = {
@@ -252,6 +257,7 @@ const flatDark: Record<string, string> = {
     '--ezco-mde-flat-chosen': 'rgba(255, 255, 255, 0.2)',
     '--ezco-mde-flat-drawer': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-flat-fill': 'rgba(255, 255, 255, 0.08)',
+    '--ezco-mde-flat-control': 'rgba(255, 255, 255, 0.08)',
     '--ezco-mde-flat-elevation': '0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.4)',
 }
 
@@ -319,6 +325,7 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-surface-raised': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-surface-overlay': 'var(--ezco-mde-flat-overlay)',
     '--ezco-mde-surface-field': 'var(--ezco-mde-flat-fill)',
+    '--ezco-mde-surface-control': 'var(--ezco-mde-flat-control)',
     '--ezco-mde-surface-field-clear': 'var(--ezco-mde-flat-fill)',
     '--ezco-mde-surface-inset': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-surface-sheet': 'var(--ezco-mde-flat-sheet)',
@@ -3628,7 +3635,7 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '0 26px 0 8px',
         border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '6px',
-        background: 'var(--ezco-mde-surface-field)',
+        background: 'var(--ezco-mde-surface-control)',
         color: 'var(--ezco-mde-context-menu-color)',
         font: 'inherit',
         'line-height': '22px',
@@ -3651,7 +3658,7 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '0 8px',
         border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '6px',
-        background: 'var(--ezco-mde-surface-field)',
+        background: 'var(--ezco-mde-surface-control)',
         color: 'var(--ezco-mde-context-menu-color)',
         font: 'inherit',
         outline: 'none',
@@ -3691,7 +3698,7 @@ export const styleModule: StyleModule = new StyleModule({
         padding: '0 10px',
         border: '1px solid var(--ezco-mde-line-field)',
         'border-radius': '6px',
-        background: 'var(--ezco-mde-surface-field)',
+        background: 'var(--ezco-mde-surface-control)',
         color: 'var(--ezco-mde-context-menu-color)',
         font: 'inherit',
         'white-space': 'nowrap',
@@ -3719,7 +3726,7 @@ export const styleModule: StyleModule = new StyleModule({
         border: '1px solid var(--ezco-mde-line-field)',
         'border-bottom-width': '2px',
         'border-radius': '5px',
-        background: 'var(--ezco-mde-surface-field)',
+        background: 'var(--ezco-mde-surface-control)',
         color: 'var(--ezco-mde-context-menu-color)',
         'font-family': 'inherit',
         'font-size': '12px',
@@ -5615,6 +5622,18 @@ export const styleModule: StyleModule = new StyleModule({
         border: '1px solid var(--ezco-mde-line-overlay)',
         'border-radius': '8px',
         'box-shadow': 'var(--ezco-mde-elevation-overlay)',
+    },
+    // Its buttons stand on the overlay, not on a card: the field's fill
+    // (a card's white control would be white on white). The one that
+    // loses nothing, focused when the question opens, is the filled
+    // accent button, as on the host's screen; in both designs.
+    '.ezco-mde-host-ask-box .ezco-mde-settings-button': {
+        background: 'var(--ezco-mde-surface-field)',
+    },
+    '.ezco-mde-host-ask-box .ezco-mde-settings-button.is-primary': {
+        background: 'var(--ezco-mde-accent)',
+        'border-color': 'transparent',
+        color: 'var(--ezco-mde-accent-fg)',
     },
     '.ezco-mde-host-ask-title': {
         'font-weight': 600,
