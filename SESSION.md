@@ -3786,6 +3786,18 @@ Store busy (`store-busy`), found while fixing:
   fulfils from a route cannot open one; a page served from loopback can.
 - (fix round) The `surface` consent page also shows "Approve &
   remember" for a request that proved no key.
+- (fix 5) `check-icanhaz.sh` failed once in
+  `a_real_daemon_answers_configuration_only_to_sessions_and_grants`: a
+  local program's first call was reset, i.e. the daemon took this
+  user's own loopback socket for a stranger's. Not reproduced. The
+  lookup now counts a row the table shows twice as one socket; whether
+  that was the cause is not known.
+- (fix 5) Firefox 155's QUIC socket is bound and not connected, so on
+  Linux its pages get no WebTransport from the daemon (they use the
+  WebSocket).
+- (fix 5) The tray's "remember this site" box is also off for an
+  application's and a local program's prompts, where it never did
+  anything; the line beside it speaks of pages.
 
 - The host's screen (`@joinezco/icanhaz-sdk`, `screen.ts`) reads
   `--ezco-mde-text`, `--ezco-mde-muted`, `--ezco-mde-accent-contrast`
@@ -3836,3 +3848,4 @@ Store busy (`store-busy`), found while fixing:
 - (fix 5) The tray's "remember this site" box is also off for an
   application's and a local program's prompts, where it never did
   anything; the line beside it speaks of pages.
+
