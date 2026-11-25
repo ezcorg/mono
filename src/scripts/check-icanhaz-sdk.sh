@@ -14,16 +14,32 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 LINT=${LINT:-1}
 
-# icanhaz names neither eznote nor any other application: an application
-# is a name a program registers, never one the daemon's source knows. Held
-# on source files (prose and build files may say what is built beside
-# them); the tray's Cargo.toml and the web client's vite config name the
-# sibling app whose build they share, as they did before this check.
-if named=$(grep -rIl --include='*.rs' --include='*.ts' --include='*.tsx' --include='*.wit' --include='*.mjs' \
-  --exclude-dir=node_modules --exclude-dir=target --exclude-dir=dist --exclude=vite.config.ts \
-  -i 'eznote' src/apps/icanhaz); then
-  echo "check-icanhaz-sdk: icanhaz's source names an application (eznote):" >&2
+# icanhaz names neither eznote nor any other application, and depends on
+# nothing built on it: an application is a name a program registers, never
+# one the daemon's source or its manifests know. Held on what is compiled
+# or resolved (sources, manifests, pages), not on prose. Two kinds of line
+# are there by design and named here:
+# - `web/vite.config.ts` and `app/src-tauri/Cargo.toml` each say, in a
+#   comment, that a setting mirrors the sibling app's;
+# - `web/src/lib.ts` and `web/src/wrpc.ts` name the SDK in a comment, as
+#   the user of what they export (the `relay` transport kind).
+named=$(grep -rInE --include='*.rs' --include='*.ts' --include='*.tsx' --include='*.js' --include='*.mjs' \
+  --include='*.wit' --include='*.html' --include='*.json' --include='Cargo.toml' \
+  --exclude-dir=node_modules --exclude-dir=target --exclude-dir=dist \
+  -i 'eznote|icanhaz-sdk' src/apps/icanhaz |
+  grep -vE '^src/apps/icanhaz/web/vite\.config\.ts:[0-9]+:\s*//' |
+  grep -vE '^src/apps/icanhaz/app/src-tauri/Cargo\.toml:[0-9]+:\s*#' |
+  grep -vE '^src/apps/icanhaz/web/src/(lib|wrpc)\.ts:[0-9]+:\s*(//|/?\*)' || true)
+if [ -n "$named" ]; then
+  echo "check-icanhaz-sdk: icanhaz names an application or the SDK built on it:" >&2
   echo "$named" >&2
+  exit 1
+fi
+# No manifest under icanhaz depends on anything outside it but the shared
+# libraries: never on an application's crate or package.
+if grep -rInE --include='Cargo.toml' --include='package.json' --exclude-dir=node_modules --exclude-dir=target \
+  '(path *= *"[^"]*apps/(eznote|witmproxy)|"@joinezco/icanhaz-sdk"|"eznote")' src/apps/icanhaz; then
+  echo "check-icanhaz-sdk: a manifest under icanhaz depends on an application" >&2
   exit 1
 fi
 
