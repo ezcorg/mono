@@ -642,7 +642,19 @@ pub fn second_launch<R: Runtime>(app: &AppHandle<R>, argv: Vec<String>, cwd: Str
     }
     match cli::resolve(&args, &ctx) {
         Ok(launch) => {
-            if let Err(e) = open(app, launch) {
+            // On the main thread: the single-instance plugin calls this
+            // from its D-Bus thread on Linux, and `open` builds a window
+            // and (in the `plain` and `client` modes) asks GTK for its
+            // controls' layout, which GTK answers on the main thread
+            // only. Off it the D-Bus thread panicked and the second
+            // launch opened nothing.
+            let handle = app.clone();
+            let queued = app.run_on_main_thread(move || {
+                if let Err(e) = open(&handle, launch) {
+                    eprintln!("eznote: running app: cannot open the window: {e}");
+                }
+            });
+            if let Err(e) = queued {
                 eprintln!("eznote: running app: cannot open the window: {e}");
             }
         }
