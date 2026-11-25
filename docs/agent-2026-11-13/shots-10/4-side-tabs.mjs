@@ -45,7 +45,10 @@ try {
    *  picture; `tabs` is the place the tabs are asked to be in. */
   const open = async (width, height, theme, tabs = 'top') => {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
-    await page.goto(`${base}/?tabs`, { waitUntil: 'domcontentloaded' })
+    // (`nopeer`: the page the befores were taken on. Since item 5 the
+    // plain workspace shares by default, which gives the note an id line
+    // and the bar a share indicator.)
+    await page.goto(`${base}/?tabs&nopeer`, { waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => !!window.editor && window.editor.getText().length > 0, null, { timeout: 20000 })
     await page.locator(TOGGLE).first().waitFor({ timeout: 10000 })
     await page.waitForTimeout(700)
