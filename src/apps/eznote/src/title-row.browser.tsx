@@ -44,7 +44,7 @@ afterEach(() => {
  *  (`mac`: the lights' room at the start; `decorations`: Linux's mode and
  *  GTK's layout, the controls drawn only where App.tsx draws them), a
  *  workspace with `tabs` open in one pane, or two side by side. */
-async function windowWith(width: number, panes: string[][], mac: boolean, decorations?: Decorations, text?: string, settings = false) {
+async function windowWith(width: number, panes: string[][], mac: boolean, decorations?: Decorations, text?: string, settings = false, panels = false) {
   const files: Record<string, string> = {};
   for (const set of panes) for (const name of set) files[name] = `# ${name}\n${text ?? ""}`;
   const vault = await Vault.open(memoryVfs(files), { watch: false });
@@ -79,7 +79,15 @@ async function windowWith(width: number, panes: string[][], mac: boolean, decora
     // With `settings`, the editors keep theirs in the vault (the app's
     // menu's theme, the settings page); without, as the layout cases need
     // nothing of them.
-    editor: () => ({ fs: { fs: vault.fs, autoSave: false }, search: vault.search, files: vault.files, ...(settings ? {} : { settings: false as const }) }),
+    // With `panels`, the side panel App.tsx gives every editor (the
+    // outline, the file tree), and so its button at the row's start.
+    editor: () => ({
+      fs: { fs: vault.fs, autoSave: false },
+      search: vault.search,
+      files: vault.files,
+      ...(settings ? {} : { settings: false as const }),
+      ...(panels ? { sidebar: {}, fileTree: {} } : {}),
+    }),
   });
   made = workspace;
   cleanups.push(() => {
@@ -494,6 +502,63 @@ describe("eznote's title row", () => {
         await cdp().send("Emulation.clearDeviceMetricsOverride");
       }
       expect(found).toEqual([]);
+    });
+  }
+
+  // m11 A1: the side panel's button has one position in the row. The
+  // maintainer saw it step sideways as the panel was shown with the tabs
+  // listed in it. Its box is measured to the hundredth of a pixel in every
+  // state of the panel and the tabs, in each decoration mode and on macOS.
+  // A mode may put it elsewhere than another does (the lights' room, or
+  // window controls GTK's layout puts at the row's start, come before it):
+  // the position is one per mode.
+  const AT_START: Decorations["layout"] = { start: ["close", "minimize", "maximize"], end: [] };
+  const ROWS: [string, boolean, Decorations | undefined][] = [
+    ["`client`", false, { mode: "client", layout: UBUNTU }],
+    ["`client` with its controls at the row's start", false, { mode: "client", layout: AT_START }],
+    ["`plain`", false, { mode: "plain", layout: UBUNTU }],
+    ["`bare`", false, { mode: "bare", layout: UBUNTU }],
+    ["`system`", false, { mode: "system", layout: UBUNTU }],
+    ["macOS", true, undefined],
+  ];
+  for (const [name, mac, decorations] of ROWS) {
+    it(`keeps the side panel's button in one place in ${name}: the panel shown or hidden, the tabs in the bar or in the panel, the drawer closed or open`, async () => {
+      const { app, workspace } = await windowWith(1100, [["a.md", "b.md"]], mac, decorations, "\n## One\n\ntext\n\n## Two\n\nmore\n", true, true);
+      const pane = workspace.panes()[0].element;
+      const toggle = () => bar(pane)!.querySelector<HTMLElement>(".ezco-mde-side-toggle")!;
+      await until(() => !!bar(pane)?.querySelector(".ezco-mde-side-toggle") && !!pane.querySelector(".ezco-mde-pane-body:not([hidden]) .ezco-mde-rail .ezco-mde-sidebar a"), 10000);
+      const at = async () => {
+        await still(app);
+        const r = toggle().getBoundingClientRect();
+        return [r.left, r.top, r.width, r.height].map((n) => Math.round(n * 100) / 100);
+      };
+      const listed = () => pane.classList.contains("is-side-tabs");
+      const railShown = () => {
+        const rail = pane.querySelector<HTMLElement>(".ezco-mde-pane-body:not([hidden]) .ezco-mde-rail");
+        return !!rail && getComputedStyle(rail).display !== "none";
+      };
+      const stood = await at();
+      expect(stood.slice(2)).toEqual([28, 22]);
+      const states: Record<string, number[]> = {};
+      await workspace.settings.set("layout.tabs", "side");
+      await until(listed, 5000);
+      states["tabs in the panel, panel shown"] = await at();
+      await workspace.settings.set("layout.sidePanel", false);
+      await until(() => !listed() && !railShown(), 5000);
+      states["tabs in the panel, panel hidden"] = await at();
+      await workspace.settings.set("layout.tabs", "top");
+      states["tabs in the bar, panel hidden"] = await at();
+      await workspace.settings.set("layout.sidePanel", true);
+      await until(railShown, 5000);
+      states["tabs in the bar, panel shown"] = await at();
+      // Under 720px the panel is a drawer over the note.
+      app.style.width = "700px";
+      await until(() => !railShown(), 5000);
+      states["700px, the drawer closed"] = await at();
+      toggle().click();
+      await until(railShown, 5000);
+      states["700px, the drawer open"] = await at();
+      for (const [state, box] of Object.entries(states)) expect([state, box]).toEqual([state, stood]);
     });
   }
 

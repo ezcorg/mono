@@ -2028,8 +2028,18 @@ export const styleModule: StyleModule = new StyleModule({
     // The side panel's button at the head's start, on the tab names' line
     // (their centre is 15px above the head's bottom edge; the button is
     // 22px tall: 4px over the edge).
+    //
+    // One place in every state (mission 11, A1): mission 10's fix round
+    // moved it 4px in only while the tabs were listed in the panel (to
+    // put its glyph on the list's icons' centre line), so it stepped
+    // sideways whenever the panel was shown or hidden with the tabs
+    // there, and the maintainer saw it. The 4px are the bar's own now,
+    // with the tabs in the bar too: the glyph is on that line (26px from
+    // the pane's edge, where a bar begins at it) whether the list is
+    // drawn or not, and nothing about the panel or the tabs moves it.
     [`${PANE_HEAD} > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
         'align-self': 'flex-end',
+        'margin-inline-start': '4px',
         // (The head's 1px floor line is under its content box. A pixel
         // over the names' own centre line reads level with their letters,
         // which sit high in their boxes.)
@@ -2084,8 +2094,9 @@ export const styleModule: StyleModule = new StyleModule({
     },
     [`${SIDE_BAR} > .ezco-mde-bar-search, ${SIDE_BAR} > .cm-toolbar-panel.ezco-mde-toolbar.ezco-mde-tabbar`]: {
         position: 'absolute',
-        // 48px at each end: the head's 8px, the 28px button, its gap.
-        'inset-inline-start': 'clamp(calc(48px + var(--ezco-mde-head-inset-start, 0px)), calc(50% - var(--part-width) / 2), calc(100% - 48px - var(--ezco-mde-head-inset-end, 0px) - var(--part-width)))',
+        // 52px at each end: the head's 8px, the button's 4px and its 28px,
+        // 12px clear of it.
+        'inset-inline-start': 'clamp(calc(52px + var(--ezco-mde-head-inset-start, 0px)), calc(50% - var(--part-width) / 2), calc(100% - 52px - var(--ezco-mde-head-inset-end, 0px) - var(--part-width)))',
         width: 'var(--part-width)',
     },
     [`${SIDE_BAR} > .ezco-mde-bar-search`]: {
@@ -2201,7 +2212,7 @@ export const styleModule: StyleModule = new StyleModule({
     '@container ezco-mde-head (max-width: 520px)': {
         [SIDE_BAR]: {
             '--ezco-mde-bar-search-width': '28px',
-            '--ezco-mde-bar-field-width': 'min(320px, 100cqi - 96px)',
+            '--ezco-mde-bar-field-width': 'min(320px, 100cqi - 104px)',
         },
         [`${SIDE_BAR} > .ezco-mde-bar-search`]: {
             height: '20px',
@@ -2229,11 +2240,6 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde-workspace .ezco-mde-pane.is-side-tabs .ezco-mde-content::after': {
         'margin-inline-start': 'auto',
-    },
-    // (Mission 10's fix round, 7: the bar's start slot begins 4px in,
-    // which puts the button's glyph on the list's icons' centre line.)
-    [`.ezco-mde-workspace .ezco-mde-pane.is-side-tabs > .ezco-mde-pane-head > .ezco-mde-pane-bar > .ezco-mde-chrome-start`]: {
-        'margin-inline-start': '4px',
     },
     '.ezco-mde-workspace .ezco-mde-pane-body': {
         'container-type': 'inline-size',

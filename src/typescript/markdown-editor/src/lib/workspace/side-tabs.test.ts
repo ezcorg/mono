@@ -902,6 +902,96 @@ describe('Tabs in the side panel: the bar (mission 11, A2)', () => {
     })
 })
 
+// ==============================================================================
+// Mission 11, A1: the side panel's button has one position
+// ==============================================================================
+//
+// The maintainer: "The 'Show side panel' icon should not shift when it is
+// enabled or disabled (it currently moves to the side slightly when the
+// panel appears and 'Show tabs in side panel' is enabled, compared to
+// when the panel is disabled)." Its box, to the pixel, in every state of
+// the panel and the tabs.
+describe('The side panel’s button (mission 11, A1)', () => {
+    const toggle = (pane: WorkspacePane) => bar(pane)!.querySelector<HTMLElement>('.ezco-mde-side-toggle')!
+    /** The panel shown or hidden by its button, the bar drawn again. */
+    const press = async (pane: WorkspacePane, strip: number | null) => {
+        await userEvent.click(toggle(pane))
+        if (strip !== null) await waitFor(() => stripTabs(pane).length === strip, 3000)
+        await frames(2)
+    }
+    const place = async (pane: WorkspacePane, where: 'top' | 'side', strip: number) => {
+        expect(setTabsPlacement(pane.editor, where)).toBe(true)
+        await waitFor(() => tabsPlacement(pane.editor) === where && stripTabs(pane).length === strip, 3000)
+        await frames(2)
+    }
+
+    it('one box in a pane with room: the panel shown or hidden, the tabs in the bar or in the panel, whichever tab is shown', async () => {
+        const { workspace, pane } = await open({ side: false })
+        await openTab(workspace, pane, 'code.ts')
+        // The tabs in the bar, the panel shown: where the button stands.
+        const stood = box(toggle(pane))
+        expect(stood.slice(2)).toEqual([28, 22])
+        const states: Record<string, number[]> = {}
+        // The tabs in the panel (the state he saw it move in).
+        await place(pane, 'side', 0)
+        states['tabs side, panel shown'] = box(toggle(pane))
+        // Each tab has a bar and a button of its own: a note's, a code file's.
+        await userEvent.click(rows(pane)[0])
+        await waitFor(() => pane.tabs.active()?.path === 'a.md', 3000)
+        await frames(2)
+        states['tabs side, panel shown, another tab'] = box(toggle(pane))
+        // The panel hidden: the strip is back.
+        await press(pane, 3)
+        states['tabs side, panel hidden'] = box(toggle(pane))
+        await place(pane, 'top', 3)
+        states['tabs top, panel hidden'] = box(toggle(pane))
+        await press(pane, 3)
+        states['tabs top, panel shown'] = box(toggle(pane))
+        for (const [state, at] of Object.entries(states)) expect([state, at]).toEqual([state, stood])
+    })
+
+    it('one box in a pane under 720px: the drawer closed and open, the wish `top` and `side`', async () => {
+        const { pane } = await open({ side: false, width: 700 })
+        const stood = box(toggle(pane))
+        const states: Record<string, number[]> = {}
+        await press(pane, null)
+        await waitFor(() => rail(pane).classList.contains('is-peek'), 3000)
+        states['drawer open'] = box(toggle(pane))
+        await press(pane, null)
+        await waitFor(() => !rail(pane).classList.contains('is-peek'), 3000)
+        expect(setTabsPlacement(pane.editor, 'side')).toBe(true)
+        await waitFor(() => tabsPlacement(pane.editor) === 'side', 3000)
+        await frames(2)
+        states['wish side, drawer closed'] = box(toggle(pane))
+        await press(pane, null)
+        await waitFor(() => rail(pane).classList.contains('is-peek'), 3000)
+        states['wish side, drawer open'] = box(toggle(pane))
+        for (const [state, at] of Object.entries(states)) expect([state, at]).toEqual([state, stood])
+    })
+
+    it('one box a pane in a split: the first pane’s where it stood before the split, the second’s the same in every state', async () => {
+        const { workspace, pane } = await open({ side: false, width: 1800 })
+        const stood = box(toggle(pane))
+        const second = workspace.split('row', pane)
+        await waitFor(() => !!bar(second)?.querySelector('.ezco-mde-side-toggle') && second.editor.getText().length >= 0, 5000)
+        await userEvent.keyboard('{Escape}')
+        await frames(4)
+        // (Each pane 900px: both keep a side panel beside the note.)
+        expect(pane.element.getBoundingClientRect().width).toBeGreaterThan(720)
+        const stoodSecond = box(toggle(second))
+        const states: Record<string, number[][]> = { 'split, tabs top': [box(toggle(pane)), stoodSecond] }
+        expect(setTabsPlacement(pane.editor, 'side')).toBe(true)
+        await waitFor(() => pane.element.classList.contains('is-side-tabs') && second.element.classList.contains('is-side-tabs'), 5000)
+        await frames(2)
+        states['split, tabs side'] = [box(toggle(pane)), box(toggle(second))]
+        await press(pane, null)
+        await waitFor(() => !pane.element.classList.contains('is-side-tabs') && !second.element.classList.contains('is-side-tabs'), 5000)
+        await frames(2)
+        states['split, tabs side, panel hidden'] = [box(toggle(pane)), box(toggle(second))]
+        for (const [state, at] of Object.entries(states)) expect([state, at]).toEqual([state, [stood, stoodSecond]])
+    })
+})
+
 describe('Tabs in the side panel: the fix round', () => {
     for (const theme of ['light', 'dark'] as const) {
         it(`the shown tab is the strong mark and the outline’s current heading the quiet one; every name reads at 4.5:1 or better (${theme})`, async () => {
