@@ -80,7 +80,9 @@ writes or deletes at another file.
 
 - Line 1: JSON. `ezco-terminal` is the format's version, `saved` when,
   `cols`/`rows` the size it was serialised at, `cwd` the shell's working
-  directory as the host reported it (left out when it cannot say), `cut`
+  directory as the host reported it (left out when it cannot say),
+  `folder` the note's folder as the host names it (so the rule can say
+  when `cwd` is somewhere else), `cut`
   whether older output was dropped, `alt` whether a full-screen program
   was on the alternate screen, `note` the note that wrote it (how a copy
   is told from a rename), `length` the body's length in UTF-16 units (how
@@ -117,8 +119,9 @@ drawn, as in any terminal after a resize.
 **When it is written**: when the shell exits; when the block or the
 editor goes; one second after output stops, and at least every five
 seconds while it keeps coming; when the page is hidden. Never per byte.
-Each write is the whole record (no append), so a reader never sees half
-of two states. Only output makes a write: a record that is restored and
+Each write is the whole record (no append), written beside the record
+(`<record>.tmp`) and renamed over it, so a reader never sees half of two
+states and a write cut short leaves the old record whole. Only output makes a write: a record that is restored and
 never typed under is left as it was.
 
 The setting is waited for before the record is read (settings are a file,
@@ -134,7 +137,9 @@ was, if the host could say and the directory still exists (section 4).
 **Marked as a record.** The restored rows are faded (an overlay per row,
 the terminal's surface at part strength, so colours stay but nothing
 reads as fresh output), and a dim rule in the terminal's own face ends
-them:
+them, on the row after the record's last row with text (wherever its
+cursor was left: a session saved with a list drawn under its line keeps
+those rows, above the rule):
 
     ── restored from 25 Nov, 06:12 · press a key to start a new session ──
 
@@ -176,9 +181,11 @@ other terminals, and replaying commands is not ours to do. One gap
 follows: bash writes its history on exit, and a shell killed with its
 block may not write it.
 
-**Restoring runs nothing.** The record is written into xterm before any
-session is connected, and what xterm answers to queries in it (a crafted
-record's device-status request) is dropped, never typed into a shell.
+**Restoring runs nothing.** The record's body goes through a terminal
+that is never drawn or listened to and comes out as a screen only (text,
+colours, the cursor's place); that is written into xterm before any
+session is connected, and what xterm answers to anything in it is
+dropped, never typed into a shell (section 5).
 
 ## 4. Hosts
 
@@ -192,15 +199,25 @@ Two optional members, for a host that can say where its shell is:
 - `hostCwd` is that answer, handed back at the next `open`. It is the
   host's own path (absolute on disk), unlike `cwd`, which stays the
   note's folder as a vault path. It comes from a file: a host treats it
-  as it treats `cwd`, a wish from the page, and starts there only if it
-  is a directory, else at `cwd`.
+  as it treats `cwd`, a wish from the page, and starts there only where
+  it would let the page choose, else at `cwd`.
+- **The rule says where**: a record's directory can be any on the disk,
+  so when it is not the note's folder (the header keeps that too, as
+  `folder`, from a session started with no directory) the rule names it:
+  `press a key to start a new session in ~/src/api`, and once a shell
+  runs, where the host says it is (`the session below is new · in
+  ~/notes`: the directory may be gone, or refused). Home is written `~`
+  by the usual places; the editor does not know the host's.
 
 - **eznote (PTY)**: `cwd` is `/proc/<pid>/cwd` of the shell on Linux.
-  TODO macOS (`proc_pidinfo`) and Windows: no cwd there yet; the shell
-  starts in the note's folder.
+  A record's directory is taken only if it is absolute, a directory,
+  and (links resolved) inside the vault's folder or the user's home;
+  anything else starts in the note's folder. A session answers only the
+  window that opened it. TODO macOS (`proc_pidinfo`) and Windows: no
+  cwd there yet; the shell starts in the note's folder.
 - **icanhaz-web**: unchanged. It has no `cwd()` and ignores `cwd` and
   `hostCwd`; it gets the stored screen and scrollback for free, since
-  those are the editor's.
+  those are the editor's. A scripted host of its shape is tested.
 - **No shell** (no `terminal` option, or a note only shown): a stored
   record is shown read-only, its rule ending `· no shell is linked
   here`; no record, the "how to link one" message as before.
@@ -208,7 +225,7 @@ Two optional members, for a host that can say where its shell is:
   `echo`, `ls`, `cd`, `pwd`, `colours`, `seq`, `clear`, `exit`), so the
   storing can be tried without a PTY; `?noshell` turns it off.
 
-## 5. Secrets
+## 5. Secrets, and a record from elsewhere
 
 Everything a terminal prints is in the record: `cat .env`, a token in a
 URL, a command typed with a password in it (echoed). A password typed at
@@ -218,38 +235,94 @@ a prompt that does not echo is not.
   the version log and its history panel, replication between devices.
   All refuse hidden paths. The note carries only the link word.
 - **Carried**: an export of the vault (the archive takes hidden files),
-  a git commit of the vault folder (ignore `.terminal/`), any outside
-  sync or backup of the folder (Dropbox, iCloud, Syncthing).
-- The header's `cwd` is a path on the host (it names the user).
+  any outside sync or backup of the folder (Dropbox, iCloud, Syncthing).
+- **Git**: the editor writes `.terminal/.gitignore` holding `*` beside
+  the records (whenever it is missing), so `git add -A` in a vault
+  leaves the folder out. To commit records on purpose, change what the
+  file says; deleted, it comes back at the next write.
+- **On disk, eznote**: the folder is `0700` and its files `0600`; what
+  an earlier build left is tightened at the first write. Windows:
+  nothing is changed (a TODO). A browser's store has no modes.
+- The header's `cwd` and `folder` are paths on the host (they name the
+  user).
 
 **The setting** is `terminal.history`, **on by default**. On, because it
 was asked for and a terminal that forgets is the surprise; because the
-record stays inside the replica by construction; and because it is the
-exposure a terminal emulator's own session restore and the shell's
-history file already are. The settings page says plainly that what a
-terminal prints is written to a file in the vault. **Off**: nothing is
-written, no fence is given a link, existing records are not shown and
-are left where they are until cleared.
+editor sends the record nowhere; and because it is the exposure a
+terminal emulator's own session restore and the shell's history file
+already are. The settings page says where the output goes, what carries
+it, and how many records the vault keeps, with **Delete all terminal
+history** under the switch (every record, orphans too; the terminals
+drawn drop what they show). **Off**: nothing is written, no fence is
+given a link, existing records are not shown and are left where they
+are until cleared or deleted there. The host's reviewer advised
+against on by default until the fixes of this round; whether it stays
+on is the maintainer's to say.
+
+**A record is a file, and a file can be anyone's** (a cloned vault, a
+sync tool). What the editor does about that:
+
+- Only a link shaped `.terminal/<name>.log` is followed (section 1).
+- A record is stat'ed before it is read: over 1 MB, or a link, it is
+  not read.
+- Its body never reaches the terminal the reader types in. It is
+  written into a terminal that is never drawn or listened to, and that
+  terminal's screen is serialised again, modes left out: only text,
+  colours and the cursor's place go on. Titles, links, character sets,
+  focus and mouse reporting, and whatever else a sequence can switch,
+  stay behind.
+- Under a record, only the reader's own key, paste or composed text
+  starts a shell; nothing the terminal sends of itself does.
+- The rule goes after the record's last row with text wherever its
+  cursor was left, and every row above it is faded: a record cannot
+  put rows under its own rule, or switch the fade off.
+- A record is written to `<record>.tmp` and renamed into place, so a
+  link standing at either name is replaced or removed, never written
+  through; a records' folder that is a link is refused where the
+  filesystem can say (eznote: on both sides).
+- A directory from a record is confined by the host (section 4) and
+  said in the rule.
 
 ## 6. Two views, two devices, a copy
 
 - **Two views of one note in one page** (two tabs, two panes): each has
-  its own shell, as before. The first to mount **owns** the record and
-  writes it; the other shows the record as it was when it mounted and
-  writes nothing (its rule says so). When the owner goes, the other
-  takes over at its next write. A view that can write nothing (no shell:
-  a preview, a note only shown) never owns.
-- **Two windows or devices**: no coordination. Each write is a whole
-  record; the last writer wins. The vault's own sync never carries the
-  file, so two devices each keep their own.
+  its own shell, as before. The first to mount with a shell **owns** the
+  record and writes it; the other shows the record as it was when it
+  mounted and writes nothing (its rule says so). A view that can write
+  nothing (no shell: a preview, a note only shown) never owns.
+- **A view never writes over history it has not seen.** Each write
+  reads the record's header first (compare and swap on `saved`): if the
+  record on disk is newer than the one this view last read or wrote,
+  and not its own doing, the view does not write, then or later, and
+  says once "Another view kept this terminal's history; this session is
+  not recorded". So when the writer closes, the other view does **not**
+  take over (its copy is older than what the writer recorded since);
+  and two windows of the app on one vault do not overwrite each other:
+  the first to write after both read keeps recording, the other stops.
+  Reopened, a view reads what is there and records on. The cost: that
+  view's session is not kept. TODO: read the newer record in above the
+  running session instead.
+- **Two devices**: the vault's own sync never carries the file, so each
+  keeps its own. Through an outside sync tool it is two windows, a sync
+  delay apart.
 - **A live note**: every peer's terminal is its own host's shell. A peer
-  neither sees nor writes another's record.
-- **A renamed or moved note**: the link is a vault path; nothing changes.
-- **A copied note**: the copy shows the original's record, and at its
-  session's first output takes a record of its own (its fence's link is
-  rewritten). It never writes or deletes the original's. Told by the
-  header's `note`: another note's path that still exists is a copy; one
-  that is gone is a rename.
+  neither sees nor writes another's record. The link is an attribute of
+  the fence that live mode carries like any other: a peer (or another
+  pane's editor) that names the fence first gives the others their
+  link. A view that has not yet written a record adopts it and keeps
+  its shell; one that has already written under another link is made
+  again (its shell ends), since its record is no longer the fence's.
+- **A renamed or moved note**: the link is a vault path; nothing changes,
+  and the shell goes on. With no link (the setting off) the view knows
+  a rename by the editor's own rename having just been made; another
+  note loaded in its place ends the shell.
+- **A copied note**: the copy shows the original's record, and takes a
+  record of its own before its first write (its fence's link is
+  rewritten). It never writes or deletes the original's. A copy is a
+  note whose record names another note that exists **and still names
+  the record**; asked when the record is read, before the first write,
+  and whenever the note is no longer the one it was asked for (so a
+  copy opened with the setting off, and "Save as", are caught too).
 - **A copied block**: the link is not copied with a block (the attribute
   is not in the clipboard's HTML). A pasted terminal is a new one, and
   takes a record of its own. Two fences of one note naming one record
@@ -258,15 +331,22 @@ are left where they are until cleared.
 ## 7. Clearing, and orphans
 
 - **Clear history** (the block's menu, which `keys.blockMenu` opens,
-  and the terminal's field dropdown): deletes the record, empties the
-  scrollback and the screen but for the line the prompt is on (xterm's
-  `clear`), keeps the running session, and says "Terminal history
-  cleared" in the toolbar's status line. The link stays; what is printed
-  from then on is recorded again (if the setting is on). Cleared before
-  a session was started under the record, the block is a terminal with
-  no record: its shell starts. Cleared where no shell is linked, it
-  shows how to link one. In a copy that has not yet taken its own
-  record, it unlinks the copy and leaves the original's file.
+  and the terminal's field dropdown): empties the scrollback and the
+  screen but for the line the prompt is on (xterm's `clear`), then
+  deletes the record, whichever view asks; keeps the running session;
+  and says what it did in the toolbar's status line ("Terminal history
+  cleared"; for a copy with no record of its own yet, "Cleared here;
+  the record is another note's, and was kept"; or that it could not be
+  deleted). Every other view of that record in the page drops its
+  restored rows and scrollback too, and a write under way is dropped,
+  so nothing writes the cleared screen back. The link stays; what is
+  printed from then on is recorded again (if the setting is on).
+  Cleared before a session was started under the record, the block is
+  a terminal with no record: its shell starts. Cleared where no shell
+  is linked, it shows how to link one.
+- **Delete all terminal history** (the settings page, under the
+  switch): every record in the vault, orphans included; the row says
+  how many are kept and how many were deleted.
 - **A block removed from the note**: its record is deleted 30 seconds
   later, or when the note is closed, unless the block is back (an undo,
   a paste). After that an undo brings back the block without its
@@ -274,9 +354,10 @@ are left where they are until cleared.
 - **A note deleted in the editor** (the file operations the file tree
   and the palette delete through): the records its fences name are
   deleted with it, read from the note's text first.
-- A record another note wrote, while that note exists, is never deleted
-  by these rules.
-- Anything else leaves an orphan (section 8).
+- A record another note wrote and still names is never deleted by
+  these rules.
+- Anything else leaves an orphan (section 8), which "Delete all
+  terminal history" reaches.
 
 ## 8. Gaps and gotchas
 
@@ -285,19 +366,29 @@ Not restored:
 - The process, its environment, jobs, and anything typed but not run.
 - A full-screen program's screen (the rule says one was open).
 - Terminal modes a program left on (mouse, bracketed paste): on purpose.
-- The working directory on macOS and Windows, and through icanhaz.
+- The working directory on macOS and Windows, and through icanhaz; on
+  Linux, a directory outside the vault and the home (`/srv`, `/tmp`,
+  another volume): the shell starts in the note's folder.
+- The directory is the **login shell's**: a nested shell, `ssh` or
+  `tmux` inside it is not seen.
 - Output older than 1000 rows or 256 KB.
 
-Ways the record can be wrong or stale:
+Ways the record can be wrong, stale, or missing:
 
 - **A crash or a kill** loses up to five seconds of output (the save
   interval), and the save on quit is best effort: a page that is torn
   down does not wait for an asynchronous write.
-- **A partial write**: the header's `length` disagrees with the body;
-  what is there is shown and the rule says `(incomplete)`. A header that
-  does not parse, another format version, a size no terminal has, or a
-  file over 1 MB: nothing is restored, the next write replaces the file.
-- **Two windows on one vault**: last writer wins, whole records.
+- **A second view or window is not recorded** once another has written
+  newer history (section 6): its session is lost when it closes. It
+  says so once, in the status line, which is easy to miss.
+- **A partial write** can no longer truncate a good record (write
+  beside, rename). A file whose header's `length` disagrees with its
+  body is shown and its rule says `(incomplete)`. A header that does
+  not parse, another format version, a size no terminal has, a link,
+  or a file over 1 MB: nothing is restored, the next write replaces it.
+- **A write that fails** (a full disk, a read-only folder) is said once
+  in the status line and tried again after 5 s, 10 s, 20 s… up to a
+  minute; the old record stands meanwhile.
 - **A resize** reflows soft-wrapped lines only.
 - **The working directory** is the last one seen at a save: a `cd`
   right before `exit` can be missed.
@@ -306,18 +397,40 @@ Ways the record can be wrong or stale:
   homes the cursor or erases the display. Less common ways of moving
   into old rows (scroll regions, reverse index) are not caught: such a
   program's output could be drawn faded.
-- **The setting off, then on**: the old record is shown again, as stale
-  as it was.
+- **The setting off, then on**: the old record is shown again at the
+  next opening, as stale as it was. A terminal already running when it
+  is turned on does not write over a record it never read: it stays
+  unrecorded until the note is reopened.
+- **"Clear history" in one view empties the other views' scrollback
+  too**, their own session's included.
+
+**The automatic edit.** Opening a note that holds a bare
+```` ```terminal ```` fence, and letting its shell print, writes the link
+into the note and saves it: nobody typed, and the note changed (a git
+diff from reading a note). Two devices that each open the same note
+with an unnamed fence each name it; the version log then has two edits
+of one line to merge, and one link wins (the other device's record is
+an orphan, and its view, if it had written, is made again). A copy and
+a "Save as" rewrite their link the same way.
 
 What can leak where: section 5.
 
-Orphan records (never deleted): a note deleted outside the editor or by
-another tool; a folder deleted with notes in it (only a note's own
-deletion reads its fences); a block deleted right before the app is killed; a note
-saved by an old editor (the link dropped); a note closed or killed
-between a terminal's first output and the note's next save (the record
-is written, the link is not: with "Save as you type" off, until you
-save). TODO: a sweep of `.terminal/` against the vault's notes.
+Orphan records (deleted only by "Delete all terminal history"): a note
+deleted outside the editor or by another tool; a folder deleted with
+notes in it (only a note's own deletion reads its fences); a block
+deleted right before the app is killed; a note saved by an old editor
+(the link dropped); a note closed or killed between a terminal's first
+output and the note's next save (the record is written, the link is
+not: with "Save as you type" off, until you save); the losing link of
+two devices' namings. TODO: a sweep of `.terminal/` against the vault's
+notes.
+
+A copy made outside the editor whose original is renamed before either
+is opened: the record still names the old path, which is gone, so the
+copy is taken for the renamed note and writes the record (what it
+restored of it, plus its own session). The two part at the original's
+next write, when the record names it again. Nothing is deleted; the
+copy's first session is in the original's history.
 
 A cut block: a terminal cut and pasted (in the same note or another)
 comes back without its link, so without its history; the record is
@@ -328,22 +441,34 @@ The record grows a rule per session: each restore that is typed under
 leaves its `── restored from … ──` line in the history. They are not
 collapsed.
 
-The fade is 1001 xterm decorations at most (one per restored row), drawn
-again after each resize. Not measured on a slow machine.
+Costs taken on in the fix round: a record is parsed twice on restoring
+(the throwaway terminal); each write first reads the record on disk
+(256 KB at most); the fade is one xterm decoration per restored row
+(1001 at most), drawn again after each resize. None measured on a slow
+machine.
+
+One writer per record is kept per page by the record's path alone, not
+by vault: two vaults in one page that hold copies of one note (the
+demo's `?peer=N`) share an owner, and one of them is not recorded.
 
 eznote keeps running when its window is closed (the window hides). The
 page hears that it is hidden and writes its records then; there is no
 "quit" it hears.
 
-Not tested: macOS and Windows PTYs (nothing here ran on either, and the
-macOS branch of `cwd_of` is a stub that was never compiled); the record
+Not tested: macOS and Windows (nothing here ran on either; the
+non-Linux `cwd_of` and the non-Unix `secure` are stubs); the record
 under an outside sync tool; Firefox (the suite ran in Chromium, the app
-in WebKitGTK); the 30-second timer itself (the tests close the note, which
-runs the same deletion at once); a live session with two peers each
-holding a shell (the rule follows from hidden paths, and from the link
-being an attribute live mode carries as any other; no scenario runs
-it); icanhaz's daemon (a scripted host of its shape is tested).
+in WebKitGTK); **a live session with two peers each holding a shell**
+(the adoption of a link is tested by dispatching the attribute change
+a peer's naming makes, not through live mode itself); two real windows
+of eznote on one vault (the test writes the record as the other window
+would); a vault with a real symlinked `.terminal` in the running app
+(the Rust test and the adapter's stand-in test hold each half);
+icanhaz's daemon (a scripted host of its shape is tested); the
+shell's pid forgotten at exit (needs a running app).
 
-Limits chosen: 1000 scrollback rows, 256 KB, a save 1 s after output
-stops and at most 5 s apart, 30 s before a removed block's record goes,
-ids of 8 characters.
+Limits chosen: 1000 scrollback rows, 256 KB a record, 1 MB to be read
+at all, a save 1 s after output stops and at most 5 s apart, a failed
+write tried again after 5 s doubling to 60 s, 30 s before a removed
+block's record goes, ids of 8 characters, half a second for a host to
+say where its shell is.

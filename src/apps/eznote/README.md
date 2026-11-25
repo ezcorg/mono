@@ -323,12 +323,15 @@ record is never written through a link, and the folder holds a
 out. A backup or a sync tool of the folder still carries it. Reopened, the block shows
 that record faded, with a rule saying when it is from, and starts no
 shell until you type in it; the new shell starts in the directory the
-last one was in. That directory is read from `/proc/<pid>/cwd` (the
+last one was in, if that is inside the notes folder or your home
+(anything else, or a directory that is gone: the note's folder; the
+rule says where). That directory is read from `/proc/<pid>/cwd` (the
 plugin's `cwd` command), so **on Linux only**: on macOS and Windows the
 new shell starts in the note's folder (a TODO in `terminal.rs`). A block
 with no record starts its shell when it is drawn, as before. *Clear
 history* in the block's menu deletes the record; the setting *Keep
-terminal history* (Settings, Notes) turns the keeping off. The record is
+terminal history* (Settings, Notes) turns the keeping off, and *Delete
+all terminal history* under it deletes every record in the folder. The record is
 written a second after output stops, when the shell exits and when the
 window is hidden; an app killed outright can lose the last five seconds.
 

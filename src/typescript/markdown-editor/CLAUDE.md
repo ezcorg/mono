@@ -535,7 +535,17 @@ demo. So, for any change that shows:
   taken down): what the last write needs is cached (`terminalWhere`).
   A restored record is written into xterm *before* `open()` and before
   `listening` is set, so what xterm answers to queries in a record is
-  dropped. Its rows are faded by one xterm decoration per row (a
+  dropped; its body goes through a throwaway terminal first
+  (`sanitised`), and only the reader's own input (`asked`, heard in the
+  capture phase: xterm's listener on its textarea sends the key at
+  once) starts a shell. ProseMirror reuses the view of a fence *equal*
+  to the old one without calling `update`: the note's path rides on
+  terminal fences as a node decoration (`noteDecorations`) so the view
+  hears a load. xterm forgets the markers of a row it erases: the
+  fade's extent is a marker on the record's *last* row. A write is a
+  compare and swap on the header's `saved` and goes to `<record>.tmp`
+  then `rename`; `userEvent.click(element)` on a terminal finds it by
+  its text, which changes: tests press with `commands.pointerStroke`. Its rows are faded by one xterm decoration per row (a
   proposed API: `allowProposedApi`), drawn again after a resize; a
   decoration is shown only while its own first row is on screen, so one
   tall decoration vanishes when scrolled. Tests read a terminal through

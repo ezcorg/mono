@@ -3422,10 +3422,13 @@ Store busy (`store-busy`), found while fixing:
   stays light under Xvfb); the app's own copy in `localStorage` seems
   to win. Not looked into: C's eznote shots are light only.
 - A terminal's view is reused by ProseMirror for another note's
-  unnamed terminal fence on a load (same attributes): before mission 11
-  the shell of note A kept running in note B's block. Now such a view
-  is made again when the note's path changes; a named fence is told by
-  its link.
+  unnamed terminal fence on a load: a node *equal* to the old one keeps
+  its view with no `update` call at all, so before mission 11 the shell
+  of note A kept running in note B's block. (This entry first said the
+  first build fixed it by comparing the note's path in `update`; it did
+  not, `update` was never called. Fixed in the fix round: the note's
+  path rides on terminal fences as a decoration.) Other node views that
+  keep state per note and compare in `update` may have the same hole.
 - `xterm.js` 5.5 `registerDecoration` needs `allowProposedApi`, and
   shows a decoration only while the decoration's own first row is on
   screen (a tall one vanishes when its top scrolls out).
@@ -3607,3 +3610,20 @@ Store busy (`store-busy`), found while fixing:
   viewport, not of the panel; `--ezco-mde-rail-height` has not been
   measured yet when the case is the file's first. In the file's own
   order it passes.
+
+- (fix round) One writer per terminal record is kept per page by the
+  record's path alone: two vaults in one page holding copies of a note
+  (`?peer=N`) share an owner. Keying by the vault's files needs an
+  identity each editor's wrapped filesystem does not expose; not done.
+- (fix round) The settings page is drawn again on events that are not a
+  setting's (a row's own message was lost until it was kept outside the
+  row: `deletedRecords`).
+- (fix round) Two live peers each naming one unnamed terminal fence in
+  the same moment: by reading, the CRDT keeps one link, the other
+  peer's view adopts it if it has not written yet, else is made again
+  (its shell ends) and its first record is an orphan. No scenario runs
+  it.
+- (fix round) `eznote`'s terminal commands took any session id from any
+  window; they check the asking webview now. The fs plugin's scope is
+  the other half (not looked at here): whether a link out of the vault
+  is refused by the scope itself was not tried in the running app.

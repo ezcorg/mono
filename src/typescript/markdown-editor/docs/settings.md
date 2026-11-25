@@ -335,12 +335,14 @@ came in mission 11).
   and their output, secrets included) is written to a hidden file in
   the vault**, `.terminal/<id>.log`, named by the block's fence. The
   file is in no share, live session, version or replication of the
-  note; it is in an export of the vault and in the vault's folder (git,
-  a sync tool, a backup). Read at each use, so it takes effect at once.
-  Off: nothing is written, no fence is given a link, and records
+  note; it is in an export of the vault and in the vault's folder (a
+  sync tool, a backup); git is told to ignore the folder
+  (`.terminal/.gitignore`). Read at each use, so it takes effect at
+  once. Off: nothing is written, no fence is given a link, and records
   already there are not shown and stay where they are until cleared
-  (the block's menu, *Clear history*) or the setting is turned on
-  again. On by default because a terminal that forgets was the surprise
+  (the block's menu, *Clear history*), deleted (the page's row says how
+  many the vault keeps, with *Delete all terminal history* under the
+  switch, on or off), or the setting is turned on again. On by default because a terminal that forgets was the surprise
   reported, and the record does not leave the replica through the
   editor; the page's row says where the output goes. The design:
   [terminal-history.md](terminal-history.md).

@@ -605,21 +605,27 @@ and its gaps: [docs/terminal-history.md](docs/terminal-history.md)).
   the screen and at most 256 KB. Nothing a terminal prints is in the
   note. A hidden path is in no share, live session, version or
   replication; it is in an export of the vault and in the folder on
-  disk.
+  disk (a backup, a sync tool). Git is told to ignore it
+  (`.terminal/.gitignore`, written with the folder).
 - **Reopened**: the record is drawn faded and ended by a dim rule
   (`── restored from 25 Nov, 06:12 · press a key to start a new session
-  ──`). No shell runs until a key is typed in the terminal; that key
-  starts one (where the last was, if the host says and the directory
-  still exists) and is typed into it. A terminal with no record starts
-  its shell at once, as before.
+  ──`). No shell runs until a key is typed in the terminal (a press
+  alone starts nothing); that key starts one (where the last was, if the
+  host says and allows the directory: the rule names it when it is not
+  the note's folder) and is typed into it. A terminal with no record
+  starts its shell at once, as before. A record is a file and may come
+  from anywhere: it reaches the terminal only as a screen (text,
+  colours), never as the sequences it holds.
 - **Not restored**: the process, its environment and jobs, a full-screen
   program's screen (the rule says one was open). The shell's own history
   file is the shell's; nothing is passed to it.
 - **No shell** (no `terminal` option, or a note only shown): a stored
   record is shown read-only, its rule ending "no shell is linked here".
 - **Clear history**: the block's menu (and the terminal's field
-  dropdown) deletes the record and empties the scrollback; the session
-  goes on. A block removed from the note has its record deleted 30
+  dropdown) deletes the record and empties the scrollback, in every
+  view of it; the session goes on. **Delete all terminal history**, on
+  the settings page under the switch, deletes every record in the
+  vault and says how many there were. A block removed from the note has its record deleted 30
   seconds later or when the note is closed; a note deleted in the editor
   takes its records with it.
 - **The setting** `terminal.history` (on): off, nothing is written or
@@ -629,8 +635,12 @@ and its gaps: [docs/terminal-history.md](docs/terminal-history.md)).
   `hostCwd`: eznote does on Linux; icanhaz-web has neither and starts
   where its daemon chooses.
 - **Two views** of one note each run a shell; the first to open writes
-  the record, the other does not until the first is gone. Two windows
-  or devices are not coordinated (the last writer wins).
+  the record. A view (or another window) never writes over a record
+  newer than the one it last read or wrote: it stops recording and says
+  so, rather than replace history it has not seen.
+- **A host's windows** (`terminalHistory: { pause, maxWait, orphanGrace
+  }`, milliseconds): when a record is written and how long one outlives
+  its block. The defaults are the design's.
 
 ## Models
 
