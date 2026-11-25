@@ -835,12 +835,17 @@ fn unix_peer(stream: &tokio::net::UnixStream) -> Via {
 }
 
 /// What the TCP port knows of an accepted peer: whether it is on loopback
-/// and, if so, whose socket the kernel says it is. Asked at accept, while
-/// the peer's socket is certainly still open.
-fn tcp_peer(peer: SocketAddr, local: SocketAddr) -> Via {
+/// and, if so, whose socket the kernel says it is.
+///
+/// Asked from the connection's own task, on a blocking thread, before its
+/// handshake is answered, and never from the accept loop (mission 11, E
+/// fix 3): the lookup reads the machine's socket tables, which cost what
+/// the machine's socket count costs, and one connection's must not hold up
+/// accepting the next.
+async fn tcp_peer(peer: SocketAddr, local: SocketAddr) -> Via {
     let loopback = peer.ip().to_canonical().is_loopback();
     let owner = if loopback {
-        crate::peer_owner::peer_owner(crate::peer_owner::Protocol::Tcp, peer, local)
+        owner_of(crate::peer_owner::Protocol::Tcp, peer, local).await
     } else {
         // Not read for a peer off loopback (`admit`): its socket is not
         // one of this machine's.
@@ -850,6 +855,18 @@ fn tcp_peer(peer: SocketAddr, local: SocketAddr) -> Via {
         tracing::info!(%peer, "a loopback peer whose socket is not this user's: a stranger");
     }
     Via::Tcp { loopback, owner }
+}
+
+/// [`crate::peer_owner::peer_owner`] on a blocking thread. A lookup that
+/// did not finish places nobody.
+async fn owner_of(
+    protocol: crate::peer_owner::Protocol,
+    peer: SocketAddr,
+    local: SocketAddr,
+) -> PeerOwner {
+    tokio::task::spawn_blocking(move || crate::peer_owner::peer_owner(protocol, peer, local))
+        .await
+        .unwrap_or(PeerOwner::NotThisUser)
 }
 
 /// Whether `channel` (`icanhaz_client::session::Channel`'s text) is a
@@ -1189,7 +1206,9 @@ pub fn bind_unix(path: &std::path::Path) -> anyhow::Result<tokio::net::UnixListe
 /// One accepted stream, whichever listener it came from, with the
 /// connection as the handshake names it.
 enum Accepted {
-    Tcp(tokio::net::TcpStream, String, Via),
+    /// The stream, its channel's name, and the two addresses whose owner
+    /// lookup the connection's task makes ([`tcp_peer`]).
+    Tcp(tokio::net::TcpStream, String, SocketAddr, SocketAddr),
     #[cfg(unix)]
     Unix(tokio::net::UnixStream, String, Via),
 }
@@ -1209,7 +1228,7 @@ impl WsListener {
                 // its local and dialled address.
                 let local = stream.local_addr()?;
                 let channel = icanhaz_client::session::Channel::tcp(peer, local);
-                Ok(Accepted::Tcp(stream, channel, tcp_peer(peer, local)))
+                Ok(Accepted::Tcp(stream, channel, peer, local))
             }
             #[cfg(unix)]
             WsListener::Unix { listener, path } => {
@@ -1330,7 +1349,8 @@ pub async fn serve_websocket_all(
                         let access = access.clone();
                         connections.spawn(async move {
                             match stream {
-                                Accepted::Tcp(s, channel, via) => {
+                                Accepted::Tcp(s, channel, peer, local) => {
+                                    let via = tcp_peer(peer, local).await;
                                     serve_ws_connection(s, channel, via, srv, handles, access).await
                                 }
                                 #[cfg(unix)]
@@ -1594,11 +1614,7 @@ pub async fn serve_webtransport_all(
                         let via = Via::WebTransport {
                             loopback,
                             owner: if loopback {
-                                crate::peer_owner::peer_owner(
-                                    crate::peer_owner::Protocol::Udp,
-                                    peer,
-                                    bind,
-                                )
+                                owner_of(crate::peer_owner::Protocol::Udp, peer, bind).await
                             } else {
                                 PeerOwner::NotThisUser
                             },
