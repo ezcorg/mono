@@ -24,6 +24,9 @@ import { open as watchOpen, watcherWatch } from "./generated/watch";
 import { drop as dropResource } from "./generated/resources";
 import { FileType, type VfsInterface } from "@joinezco/storage";
 
+/** `wasi:filesystem` error codes that mean the path is not there. */
+const ABSENT = new Set(["no-entry", "not-directory"]);
+
 const td = new TextDecoder();
 const te = new TextEncoder();
 
@@ -252,14 +255,24 @@ export async function wrpcFilesystem(t: Transport, grant: string): Promise<VfsIn
             }
         },
 
+        // "Not there" is one answer the daemon gives by name (`no-entry`,
+        // or a folder on the way that is a file). Anything else (access
+        // refused: the grant revoked) is thrown: a caller that read every
+        // failure as "not there" would take a revocation for the files
+        // having been deleted.
         async exists(path) {
             const r = await fs.descriptorStatAt(t, root, {}, rel(path));
-            return r.tag === "ok";
+            if (r.tag === "ok") return true;
+            if (ABSENT.has(String(r.val))) return false;
+            throw new Error(`stat ${path}: ${r.val}`);
         },
 
         async stat(path) {
             const r = await fs.descriptorStatAt(t, root, {}, rel(path));
-            if (r.tag !== "ok") return null;
+            if (r.tag !== "ok") {
+                if (ABSENT.has(String(r.val))) return null;
+                throw new Error(`stat ${path}: ${r.val}`);
+            }
             const s = r.val;
             return {
                 name: path,

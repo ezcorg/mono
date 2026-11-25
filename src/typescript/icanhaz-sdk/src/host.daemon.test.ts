@@ -140,6 +140,9 @@ describe('Consent given', () => {
         expect(before).toMatch(/filesystem/)
         expect(before).not.toMatch(/terminal|inference/)
 
+        // A note that is not there is simply not there.
+        expect(await host.fs.exists('/missing.md')).toBe(false)
+        expect(await host.fs.stat('/missing/deeper.md')).toBeNull()
         // A file read, and a save that lands on the daemon's disk.
         expect(await host.fs.readFile('/hello.md')).toBe('# On the daemon’s disk\n')
         await host.fs.writeFile('/saved.md', 'saved through icanhaz\n')
@@ -309,6 +312,10 @@ describe('Revoked mid-session', () => {
         // The files' grant is revoked: the next save fails, says why, and
         // nothing was written by any other way.
         d.icanhaz('grants', 'revoke', grantHandle(d, 'filesystem'))
+        // Asking whether the note is there is refused too: a revocation
+        // is not read as "the notes were deleted".
+        await expect(host.fs.exists('/note.md')).rejects.toMatchObject({ outcome: 'refused' })
+        await expect(host.fs.stat('/note.md')).rejects.toMatchObject({ outcome: 'refused' })
         await expect(host.fs.writeFile('/note.md', 'after\n')).rejects.toMatchObject({ outcome: 'refused' })
         expect(host.state!()).toMatchObject({ status: 'refused' })
         expect(host.state!().detail).toContain('no longer good')
