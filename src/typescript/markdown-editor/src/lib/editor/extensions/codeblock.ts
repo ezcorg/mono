@@ -11,6 +11,7 @@ import { basicSetup, codeblock, collab, setCodeSuggestions, setPeerCarets, curre
 import { codeTabsAt, keepApartFromCodeAbove, refreshCodeTabs } from './code-tabs';
 import { innerDrawings, NAMED_HERE } from './code-inner';
 import { clearTerminalHistory, CLEAR_HISTORY_ICON, isTerminal, mountTerminal, TERMINAL_ICON, TERMINAL_LANGUAGE, type MountedTerminal, type TerminalHost } from './terminal';
+import { showToolbarStatus } from './toolbar';
 import { HISTORY_ORPHAN_GRACE, isHistoryPath, removeHistories, terminalHistory } from './terminal-history';
 import { settingsOf } from '../settings';
 import { cleanDoodle, DOODLE_LANGUAGE, isDoodle, mountDoodle, type MountedDoodle } from './doodle';
@@ -1622,6 +1623,9 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 },
                 enabled: () => !!terminalWhere().fs && terminalWhere().on,
                 ready: () => settingsOf(editor)?.ready,
+                say: (text) => {
+                    if (!editor.isDestroyed) showToolbarStatus(editor, text);
+                },
             });
             if (terminalBlock) {
                 dom.setAttribute('data-terminal', '');

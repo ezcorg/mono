@@ -140,6 +140,9 @@ export interface TerminalState {
     restored: number
     /** Records written by this view since it was mounted. */
     saves: number
+    /** False once this view was told it may not write its record (a newer
+     *  one, not its own, was found on disk). */
+    recorded: boolean
     /** Output not yet written to the record. */
     unsaved: boolean
 }
@@ -822,7 +825,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
                 for (let i = 0; i < buffer.length; i++) lines.push((buffer.getLine(i)?.translateToString(true) ?? '').trimEnd())
                 while (lines.length && !lines[lines.length - 1]) lines.pop()
             }
-            return { session, cols: term?.cols ?? 0, rows: term?.rows ?? 0, lines, restored: boundary && !boundary.isDisposed ? boundary.line : 0, saves, unsaved: dirty || asking }
+            return { session, cols: term?.cols ?? 0, rows: term?.rows ?? 0, lines, restored: boundary && !boundary.isDisposed ? boundary.line : 0, saves, recorded: history?.recording() ?? true, unsaved: dirty || asking }
         },
     }
     mounted.set(host, self)

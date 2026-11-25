@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect } from 'vitest'
 import { commands, userEvent } from '@vitest/browser/context'
-import { isHidden, type FileOperations, type VfsInterface } from '@joinezco/storage'
+import { isHidden, memoryVfs, type FileOperations, type VfsInterface } from '@joinezco/storage'
 import { shareClosure } from '@joinezco/vault'
 import type { TerminalHandle, TerminalHost, TerminalState } from './terminal'
 import { clearTerminalHistory, TERMINAL_ROWS } from './terminal'
 import { SECTIONS } from './settings-page'
-import { listHistories, removeAllHistories, CUT_MARK, encodeRecord, HISTORY_DIR, HISTORY_MAX_BYTES, HISTORY_SCROLLBACK, historyPathsIn, isHistoryPath, parseRecord } from './terminal-history'
+import { terminalHistory, listHistories, removeAllHistories, CUT_MARK, encodeRecord, HISTORY_DIR, HISTORY_MAX_BYTES, HISTORY_SCROLLBACK, historyPathsIn, isHistoryPath, parseRecord } from './terminal-history'
 import { getMarkdownContent, menuItem, trackEditors, waitFor } from '../../../test/utils'
 import { settingsOf, type MarkdownEditor } from '..'
 
@@ -534,7 +534,7 @@ describe('Terminal history', () => {
         expect((await a.vault.paths()).some((p) => p.startsWith(HISTORY_DIR))).toBe(false)
     })
 
-    it('lets one of two views of a note write the record, and the other once the first is gone', async () => {
+    it('lets one of two views of a note write the record, and the other never over history it has not seen', async () => {
         const one = scriptedHost()
         const a = await open({ 'release.md': NOTE }, one.host)
         const path = await ran(a, one.sessions, 'first view\r\n$ ')
@@ -552,17 +552,53 @@ describe('Terminal history', () => {
         one.sessions[0].print('first again\r\n$ ')
         await waitFor(async () => parseRecord(await a.fs.readFile(path))!.body.includes('first again'), 8000)
         // The second view wrote nothing, however long it had.
-        await waitFor(() => !terminals(b.editor)[0].unsaved, 8000)
         expect(terminals(b.editor)[0].saves).toBe(0)
         expect(parseRecord(await a.fs.readFile(path))!.body).not.toContain('second view')
         expect((await records(a.fs)).length).toBe(1)
 
-        // The first view closed: the second is the writer from its next output.
+        // The first view closed. The second holds the record as it was
+        // when it opened: written now, its copy would take the first
+        // view's later history with it. It does not write, and says so.
         a.editor.destroy()
         await waitFor(async () => parseRecord(await a.fs.readFile(path))!.body.includes('first again'), 3000)
+        const kept = await a.fs.readFile(path)
         two.sessions[0].print('still here\r\n$ ')
-        await waitFor(async () => parseRecord(await b.fs.readFile(path))!.body.includes('still here'), 8000)
-        expect(terminals(b.editor)[0].saves).toBeGreaterThan(0)
+        await waitFor(() => terminals(b.editor)[0].recorded === false, 8000)
+        await waitFor(() => (b.editor.storage as any).testing.state().toolbar?.status === 'Another view kept this terminal’s history; this session is not recorded', 3000)
+        expect(await b.fs.readFile(path)).toBe(kept)
+        expect(terminals(b.editor)[0].saves).toBe(0)
+        // Nor when it is closed in its turn.
+        b.editor.destroy()
+        await new Promise((r) => setTimeout(r, 400))
+        expect(await b.fs.readFile(path)).toBe(kept)
+    })
+
+    it('never overwrites a record another window wrote since this view last read or wrote it', async () => {
+        const { host, sessions } = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, host)
+        const path = await ran(a, sessions, 'this window\r\n$ ')
+        expect(terminals(a.editor)[0].recorded).toBe(true)
+        // Another window of the app (a page of its own: nothing in this
+        // one knows of it) writes the record, an hour of history later.
+        const theirs = encodeRecord({ cols: 80, rows: 16, cut: false, alt: false, body: 'the other window, an hour on\r\n$ ' }, new Date(Date.now() + 3_600_000).toISOString(), 'release.md')
+        await a.fs.writeFile(path, theirs)
+        sessions[0].print('more here\r\n$ ')
+        await waitFor(() => terminals(a.editor)[0].recorded === false, 8000)
+        expect(await a.fs.readFile(path)).toBe(theirs)
+        a.editor.destroy()
+        await new Promise((r) => setTimeout(r, 400))
+        expect(await a.fs.readFile(path)).toBe(theirs)
+        // Reopened, the view reads what is there and records on from it.
+        const again = scriptedHost()
+        const b = await reopen(a, again.host)
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        expect(terminals(b.editor)[0].lines[0]).toBe('the other window, an hour on')
+        await press(b.container)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => again.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
+        again.sessions[0].print('and on\r\n$ ')
+        await waitFor(async () => parseRecord(await b.fs.readFile(path))!.body.includes('and on'), 8000)
+        expect(parseRecord(await b.fs.readFile(path))!.body).toContain('the other window, an hour on')
     })
 
     it('shows a stored record read-only where no shell is linked, and says so', async () => {
@@ -966,6 +1002,35 @@ describe('Terminal history, after the critique', () => {
         sessions[0].print('fresh\r\n$ ')
         await waitFor(async () => (await a.fs.exists(path)) && parseRecord(await a.fs.readFile(path))!.body.includes('fresh'), 8000)
         expect(parseRecord(await a.fs.readFile(path))!.body).not.toContain('hunter2')
+    })
+
+    it('does not claim the record for a view that is gone when a write was queued behind another as it went', async () => {
+        // The binding alone, over a filesystem slow to write: a write in
+        // flight, a second queued behind it (the shell's exit), the view
+        // taken down, and a new view of the same fence (an undo).
+        const files = memoryVfs({ 'note.md': NOTE })
+        let slow = true
+        const fs: VfsInterface = { ...files, writeFile: async (path, data) => {
+            if (slow && path.endsWith('.log')) await new Promise((r) => setTimeout(r, 150))
+            return files.writeFile(path, data)
+        } }
+        const path = `${HISTORY_DIR}/queued01.log`
+        const binding = () => terminalHistory({ fs: () => fs, note: () => 'note.md', path: () => path, name: () => false, enabled: () => true })
+        const snapshot = (body: string) => ({ cols: 80, rows: 16, cut: false, alt: false, body })
+        const gone = binding()
+        const first = gone.save(snapshot('first'))
+        // (On its way to the disk before the second is asked for.)
+        await new Promise((r) => setTimeout(r, 30))
+        const second = gone.save(snapshot('second'))
+        gone.release()
+        const next = binding()
+        expect(await first).toBe(true)
+        expect(await second).toBe(false)
+        slow = false
+        // The new view is the record's writer, and writes.
+        expect((await next.load())?.owner).toBe(true)
+        expect(await next.save(snapshot('the new view'))).toBe(true)
+        expect(parseRecord(await fs.readFile(path))!.body).toBe('the new view')
     })
 
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {

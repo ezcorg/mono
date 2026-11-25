@@ -173,6 +173,17 @@ export function parseRecord(text: string): TerminalRecord | null {
     }
 }
 
+/** The record at `path`, read: null when there is none, or what is there
+ *  is not one. */
+async function readRecord(fs: VfsInterface, path: string): Promise<TerminalRecord | null> {
+    try {
+        if (!(await fs.exists(path))) return null
+        return parseRecord(await fs.readFile(path))
+    } catch {
+        return null
+    }
+}
+
 /** A body's weight as the cap counts it. */
 export const bytesOf = (body: string) => new TextEncoder().encode(body).length
 
@@ -265,6 +276,9 @@ export interface TerminalHistory {
     /** Be told when another view cleared this record: drop what is shown
      *  of it. */
     onCleared(listener: () => void): void
+    /** False once this view was told it may not write: a newer record
+     *  that is not its own was found where it would have written. */
+    recording(): boolean
     /** This view is going: another may write the record. */
     release(): void
 }
@@ -281,6 +295,9 @@ export interface TerminalHistoryOptions {
     name(path: string): boolean
     /** The setting `terminal.history`. */
     enabled(): boolean
+    /** Say a line to the reader (the toolbar's status line): what the
+     *  history did that they did not ask for. */
+    say?(text: string): void
     /** Resolves once `enabled` can be believed (the settings are read from
      *  a file, a moment after the editor is made). */
     ready?(): Promise<unknown> | undefined
@@ -296,6 +313,14 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
     // Writes, one after another; `queued` is the newest snapshot waiting.
     let writing: Promise<boolean> = Promise.resolve(false)
     let queued: TerminalSnapshot | null = null
+    // When the record this view last read or wrote says it was written
+    // (its header's `saved`); null when it has read and written none.
+    let known: string | null = null
+    // A newer record that is not this view's was found on disk: this view
+    // writes no more (`write`).
+    let unrecorded = false
+    // The view is gone.
+    let released = false
 
     const linked = () => {
         const path = options.path()
@@ -310,6 +335,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
     const forgotten = () => {
         listener?.()
         queued = null
+        known = null
         const path = linked()
         const fs = options.fs()
         void writing
@@ -343,12 +369,35 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
     }
 
     async function write(snapshot: TerminalSnapshot): Promise<boolean> {
+        // Gone (a write queued behind another as the view was taken down
+        // would otherwise claim the record for a view that is no more, and
+        // nothing would ever release it), or told it may not write.
+        if (released || unrecorded) return false
         const fs = options.fs()
         const path = link()
         if (!fs || !path) return false
         if (!claim(path, who)) return false
+        // Compare and swap, on the header's `saved`. This view's buffer is
+        // the record as it last read or wrote it, plus its own session. A
+        // record on disk that is newer than that, and not this view's
+        // doing, holds history this view has never seen: another view of
+        // the page that was the writer until it closed, another window of
+        // the app, another device through a sync tool. Written over, that
+        // history is gone. So this view does not write, from here on, and
+        // says so once; reopened, it reads what is there and records on.
+        // TODO: read the newer record in above this view's session, so it
+        // can go on recording instead.
+        const there = await readRecord(fs, path)
+        if (there && there.saved !== known && (!known || there.saved > known)) {
+            unrecorded = true
+            release(who)
+            options.say?.('Another view kept this terminal’s history; this session is not recorded')
+            return false
+        }
         await ensureFolder(fs)
-        await fs.writeFile(path, encodeRecord(snapshot, new Date().toISOString(), options.note()))
+        const saved = new Date().toISOString()
+        await fs.writeFile(path, encodeRecord(snapshot, saved, options.note()))
+        known = saved
         return true
     }
 
@@ -364,15 +413,9 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
             const path = linked()
             watch()
             if (!fs || !path || !options.enabled()) return null
-            let text: string
-            try {
-                if (!(await fs.exists(path))) return null
-                text = await fs.readFile(path)
-            } catch {
-                return null
-            }
-            const record = parseRecord(text)
+            const record = await readRecord(fs, path)
             if (!record) return null
+            known = record.saved
             foreign = await anothersRecord(fs, path, record, options.note())
             // A copy owns nothing of the original's: it will write its own.
             return { record, owner: foreign || !writer ? true : claim(path, who) }
@@ -394,6 +437,7 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
         },
         async clear() {
             queued = null
+            known = null
             await writing.catch(() => false)
             const fs = options.fs()
             const path = linked()
@@ -420,7 +464,9 @@ export function terminalHistory(options: TerminalHistoryOptions): TerminalHistor
         onCleared(heard) {
             listener = heard
         },
+        recording: () => !unrecorded,
         release() {
+            released = true
             release(who)
             for (const [, views] of viewers) views.delete(who)
             listener = null
