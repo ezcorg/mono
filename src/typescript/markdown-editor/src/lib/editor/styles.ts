@@ -4566,9 +4566,14 @@ export const styleModule: StyleModule = new StyleModule({
         color: 'var(--ezco-mde-fg)',
         background: 'var(--ezco-mde-context-menu-item-bg-hover)',
     },
-    // Top-level headings read a touch stronger than nested ones.
+    // Top-level headings read a touch stronger than nested ones: by their
+    // ink (and their place at the list's edge), not by a heavier face.
+    // They were 600 (the one rule to put back: `'font-weight': 600`
+    // here). A note's one H1 is the outline's first row and is current
+    // whenever the note is at its top, so the weight read as "the
+    // selected row is bold" right under the tab list, which mission 11's
+    // A5 took out of every state (the lead's decision, A fix 2).
     '.ezco-mde-sidebar-link[data-level="1"]': {
-        'font-weight': 600,
         color: 'var(--ezco-mde-fg)',
     },
     // Current section — solid accent fill (the scrolled-to anchor stays blue

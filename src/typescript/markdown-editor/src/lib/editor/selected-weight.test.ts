@@ -111,6 +111,19 @@ const STATES: State[] = [
         chosen: `${BAR} .cm-toolbar-input`,
     },
     {
+        // (The outline's top-level entries were 600 at rest and when
+        // current alike, a level's weight: the bold row at the top of
+        // every note, under the tab list, read as a selected thing in
+        // bold. The lead's decision, A fix 2: the level is told by its
+        // indent and ink, not by its weight.)
+        what: 'the outline: a note’s H1, current (the note at its top), against a heading of another level',
+        make: async () => {
+            await waitFor(() => !!first(`${SHOWN} .ezco-mde-sidebar-link[data-level="1"].is-active`), 5000)
+        },
+        rest: `${SHOWN} .ezco-mde-sidebar-link[data-level="2"]:not(.is-active)`,
+        chosen: `${SHOWN} .ezco-mde-sidebar-link[data-level="1"].is-active`,
+    },
+    {
         what: 'the outline: the current heading against another of its level',
         make: async ({ pane }) => {
             // The third part brought to the top of the pane: its entry lit.
@@ -120,6 +133,12 @@ const STATES: State[] = [
         },
         rest: `${SHOWN} .ezco-mde-sidebar-link[data-level="2"]:not(.is-active)`,
         chosen: `${SHOWN} .ezco-mde-sidebar-link[data-level="2"].is-active`,
+    },
+    {
+        what: 'the outline: a note’s H1 at rest against a heading of another level',
+        make: async () => {},
+        rest: `${SHOWN} .ezco-mde-sidebar-link[data-level="2"]:not(.is-active)`,
+        chosen: `${SHOWN} .ezco-mde-sidebar-link[data-level="1"]:not(.is-active)`,
     },
     {
         what: 'the file tree: the open file against another file',
