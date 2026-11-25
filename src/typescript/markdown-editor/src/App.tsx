@@ -100,6 +100,8 @@ const STORAGE: BackendChoice | undefined = isBackendChoice(STORAGE_FLAG) ? STORA
 const HOST_KEY = 'ezco-demo-host';
 const HOST_FLAG = new URLSearchParams(window.location.search).get('host');
 const WS_FLAG = new URLSearchParams(window.location.search).get('ws');
+/** The choice of a daemon, made once for the page (see its use). */
+let daemonChoice: ReturnType<typeof chooseHost> | null = null;
 /** The page's address without the host's parameters (after a press). */
 function withoutHostFlags(): string {
   const url = new URL(window.location.href);
@@ -729,7 +731,8 @@ function App() {
         return null;
       }
       let made: ReturnType<typeof openVault> | null = null;
-      const chosen = await chooseHost({
+      const browserOnly = HOST_FLAG === 'browser' || !!SHARING?.join;
+      const choose = () => chooseHost({
         // This browser: the demo's own vault, opened as it always was.
         platform: () => {
           made = openVault(side?.device, (progress) => {
@@ -742,7 +745,7 @@ function App() {
         daemon: pageLink({ ws }),
         // A guest's page (a share link opened) is this browser's: its
         // vault is in memory, the link's note in it.
-        choice: HOST_FLAG === 'browser' || SHARING?.join ? memoryChoice('platform') : kept,
+        choice: browserOnly ? memoryChoice('platform') : kept,
         fallback: 'platform',
         platformName: 'this browser',
         restart: unsavedGuard(
@@ -753,10 +756,15 @@ function App() {
           },
         ),
         waiting: say,
-        // A page's grants are short (the daemon's default); a terminal is
+        // A page's grants lapse (the tray's person chooses how long, an
+        // hour unless changed; no approval is remembered); a terminal is
         // off unless turned on here, and then a jailed shell.
-        daemonOptions: { terminals: localStorage.getItem(`${HOST_KEY}.terminals`) === '1', lasting: 'for ten minutes, then asked again' },
+        daemonOptions: { terminals: localStorage.getItem(`${HOST_KEY}.terminals`) === '1', lasting: 'for as long as you allow here, then asked again' },
       });
+      // On the daemon the choice is made once for the page: React's
+      // development mode runs this effect twice, and two choices would be
+      // two questions at the tray for one page.
+      const chosen = await (!browserOnly && kept.get() === 'icanhaz' ? (daemonChoice ??= choose()) : choose());
       Object.assign(window as unknown as Record<string, unknown>, { demoHost: { on: chosen.on, why: chosen.why, detail: chosen.detail } });
       if (!chosen.host) {
         say('This page has no host for its notes', chosen.detail, chosen.actions);

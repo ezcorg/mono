@@ -332,7 +332,9 @@ What the daemon offers a web origin, unchanged by this work:
   request from a new origin is `not-authorized`, with no prompt, and the
   origin appears under Hosts as seen; the user approves it there.
 - **Consent**: then each grant is asked at the tray, held by the origin,
-  for ten minutes (`GRANT_TTL`, 600 s).
+  for as long as its person chooses on the card (an hour unless
+  changed; a headless daemon's automatic consent gives `GRANT_TTL`,
+  ten minutes).
 
 What the SDK's page route does with it:
 
@@ -342,8 +344,9 @@ What the SDK's page route does with it:
   any program on this computer that claims it";
 - **it stores and presents no pairing secret**: a remembered approval is
   a secret one program on the port could collect and replay. Each grant
-  is asked; a files' grant that lapses (ten minutes) makes the next save
-  fail and say so, and "Choose the host again" asks again;
+  is asked; a files' grant that lapses (after the hour, or what was
+  chosen) makes the next save fail and say so, and "Choose the host
+  again" asks again;
 - **loopback only**: `ws=` is refused unless `ws://` to `127.0.0.1`,
   `localhost` or `[::1]`, and a link's `ws=` is shown and used only on a
   press in the page;
@@ -434,8 +437,8 @@ the grants, each narrowed or revoked there; Hosts lists `eznote` with
 its fingerprint and "Remove".
 
 A page: its origin under Hosts (approved by the user), then files and
-the model held by the origin, asked at the same moments, for ten
-minutes each.
+the model held by the origin, asked at the same moments, each for as
+long as the card's "expires" says (an hour unless changed).
 
 ## From what is seen to what is said
 
@@ -478,7 +481,7 @@ which is wrong for it; only a daemon configured that way shows it.
 | the application or the files are refused at start | no host: the refusal screen ("Ask again", "Use this computer directly") | | |
 | the function's grant is refused | (above) | the block says "icanhaz refused a terminal for eznote: …"; running it again asks again | the panel says the same for the model; the next action asks again |
 | revoked mid-session | the next read or save fails with "not saved: … no longer good"; the host's line and row say it, with "Choose the host again"; edits stay in the window | the session ends as a shell's exit does (the daemon closes its output; the block cannot be told why); the next block finds the grant refused and says so, the one after asks | the answer ends with the refusal; the next action asks |
-| a page's grant lapses (ten minutes) | as revoked: the next save fails and says so; "Choose the host again" asks again | | |
+| a page's grant lapses (an hour at a tray, unless its person chose otherwise) | as revoked: the next save fails and says so; "Choose the host again" asks again | | |
 | the daemon dies mid-session | the next call fails with "icanhaz is not answering"; the host's line says it | its shell was the daemon's child: the block gets "[the host ended this terminal]" and an exit | the answer ends with an error |
 | the daemon comes back | **nothing by itself**: the window stays without until "Choose the host again" reloads it | | |
 
@@ -620,10 +623,12 @@ The attack's findings (`m11-d-attack-findings.md`), each answered.
    daemon's coarse mapping is a line in `SESSION.md`.
 10. **Taken.** No transparent reconnect: "the daemon comes back" has its
     row and says nothing happens by itself. A page's grant lapsing has
-    its row: ten minutes (`GRANT_TTL`, read from the code and seen in
-    `icanhaz grants list`: "lapses in 599s"), not the hour the first
-    draft said; it is asked again by "Choose the host again", not before
-    the lapse. "Choose the host again" with unsaved edits asks first and
+    its row. The period, measured: at the real tray the card's "expires"
+    decides, an hour unless changed (its Grants tab then says "expires
+    in 60m"); under a headless daemon's automatic consent it is
+    `GRANT_TTL`, ten minutes (`icanhaz grants list`: "lapses in 599s").
+    It is asked again by "Choose the host again", not before the lapse.
+    "Choose the host again" with unsaved edits asks first and
     offers the note's text.
 11. **Taken.** The pipe reads each stream's first bytes and carries a
     host's seven interfaces only; a Rust test tries the other five.
