@@ -66,6 +66,7 @@ import { Live, shortKey, type LiveHostOptions } from './live/live';
 import { SyncStatus } from './live/status';
 import { UserCss } from './extensions/user-css';
 import { Testing } from './testing';
+import { SteadyTop } from './extensions/steady-top';
 import { AutomergeSchema } from './live/automerge-adapter';
 import { liveCommands } from './live/commands';
 import { paletteCommands } from './commands/palette';
@@ -556,6 +557,9 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
         ...(services.fs ? [UserCss.configure({ subscribe: services.subscribe })] : []),
         // The test surface (`editor.storage.testing`, testing.ts): read-only.
         Testing,
+        // A note at its top stays there under a load and its id's line,
+        // where the view stands in for scroll anchoring (WebKit).
+        SteadyTop,
         // The reader's settings, over the editor's own (read where each
         // choice is made). First: what follows may read them as it is made.
         ...(options.settings !== false
