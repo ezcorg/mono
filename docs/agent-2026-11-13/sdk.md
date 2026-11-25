@@ -475,26 +475,45 @@ which is wrong for it; only a daemon configured that way shows it.
 
 ## Refused, revoked, gone
 
-| what happens | files | a terminal | a prose action |
-|---|---|---|---|
-| no daemon at start (`auto`) | the platform's host for everything, as before this work; nothing asked | | |
-| the application or the files are refused at start | no host: the refusal screen ("Ask again", "Use this computer directly") | | |
-| the function's grant is refused | (above) | the block says "icanhaz refused a terminal for eznote: …"; running it again asks again | the panel says the same for the model; the next action asks again |
-| revoked mid-session | the next read or save fails with "not saved: … no longer good"; the host's line and row say it, with "Choose the host again"; edits stay in the window | the session ends as a shell's exit does (the daemon closes its output; the block cannot be told why); the next block finds the grant refused and says so, the one after asks | the answer ends with the refusal; the next action asks |
-| a page's grant lapses (an hour at a tray, unless its person chose otherwise) | as revoked: the next save fails and says so; "Choose the host again" asks again | | |
-| the daemon dies mid-session | the next call fails with "icanhaz is not answering"; the host's line says it | its shell was the daemon's child: the block gets "[the host ended this terminal]" and an exit | the answer ends with an error |
-| the daemon comes back | **nothing by itself**: the window stays without until "Choose the host again" reloads it | | |
+| what happens | what the window does |
+|---|---|
+| no daemon at start (`auto`) | the platform's host for everything, as before this work; nothing asked. If the start before was on the daemon, the host's line says so |
+| a daemon is found and then fails unexplained (it stops answering, it is another daemon than the one first met, an error nobody named) | **no host** (`unavailable`), said, with "Try again" and "Use this computer directly". Only a probe that finds nothing sends `auto` to the platform |
+| the application or the files are refused at start | no host: the refusal screen; remembered |
+| a prompt nobody answers (110 s, under the broker's two minutes) | no host: "nobody answered at the tray"; **not** remembered as a refusal, the next start asks again |
+| a terminal or the model declined when first asked | the block (the panel) says "icanhaz refused …"; asked again at its next use; not remembered |
+| revoked mid-session (the files, or a terminal or the model the daemon had given) | the function stops and says so; **remembered as a refusal**, so the next start shows the refusal screen whether or not the daemon is up |
+| a page's grant lapses (an hour at a tray, unless its person chose otherwise) | as revoked |
+| the daemon dies mid-session | files: "icanhaz is not answering"; a terminal: "[the host ended this terminal]"; the model: an error |
+| the daemon is stopped and started again | eznote: **away for good** ("its connection to icanhaz ended"), though the daemon is there and the grant is good; a page: refused (its grant did not outlive the daemon) |
+| the daemon comes back | nothing by itself: the window stays without until "Choose the host again" reloads it |
+| a model's provider fails | "The model failed: …"; the session and its grant are kept, nothing asked again |
 
-The last row is the simple thing, on purpose (finding 10): the daemon
-forgets every handle of a dead connection, the files' root and the
-vault's watch among them. Mending that under a vault that is being read
-is work, not a retry; a window whose host went away stays so until a
-person starts it again. "Choose the host again" reloads the window, and
-with edits the host never took it asks first and offers the note's text
-to the clipboard.
+**Told, not only on request.** While its host is not ready, or a save
+has failed, every editor shows **a line over the note that stays**
+("Not saved: …", the host's actions, "Copy this note's text"), the tab
+keeps its unsaved mark (a failed save no longer leaves a note marked
+saved), and the menu's button carries a dot. Closing a tab, closing a
+window that really closes, or "Choose the host again" with words the
+host did not take **asks first** (the editor's own question, with the
+note's text for the clipboard).
 
-A refusal is never cached past the next explicit act. Nothing asks in a
-loop. The platform's host steps in for none of these.
+**The line drawn** (review 24, F6): a refusal or a revocation is
+remembered and never routed around; a daemon that is simply gone at the
+next start, with no refusal on record, lands on the platform under
+`auto`, said on the host's line. That is his "if no such connection is
+available".
+
+No transparent reconnect, on purpose: the daemon forgets every handle of
+a dead connection, the files' root and the vault's watch among them.
+Mending that under a vault that is being read is work, not a retry.
+eznote's link remembers which socket its session was proved on and
+answers "away" once the client has dialled another; the daemon's host
+also asks, when a file call fails and the grant stands, whether what it
+mounted still answers.
+
+**A save is whole or not at all**: a note is written to a hidden file
+beside it and renamed over it on the daemon's disk.
 
 ## The security statement
 
@@ -738,13 +757,38 @@ remote host; Windows (no Unix socket: the platform's host); a `cwd` for
 terminals and a files' grant over a named directory (`next.md`).
 
 **Tests.** `check-icanhaz-sdk.sh` runs: the SDK over fakes (the
-chooser's cases, the relay, the page route's words: 23), the SDK
-against a real `icanhazd` (9: no daemon three ways, consent given, a
-terminal's history, denied, a page not known, revoked, killed), eznote's
-link against a real `icanhazd` (10: the probe's three ends, registration
-and grants held, declined, a name held by another key, another daemon at
-the socket, the pipe's filter), the editor's host file (9), and the
-grep. The page route's cases run in Node with the `Origin` put on the
-socket by hand; the strict host list with no prompt is the tray's, held
-here by seeding `icanhazd`'s list. What only the real tray shows (its
-prompts, its Hosts tab) is in the pictures, not in a test.
+chooser, the daemon's host mid-session, the relay, the page route's
+words); the SDK against a real `icanhazd` on a page's route (no daemon,
+consent given with a sandboxed terminal and no pairing kept, a
+terminal's history, a read-only glance, denied, a page not known,
+revoked, killed and started again where it stood, started again with
+nothing asked between); **eznote's own path** against a real `icanhazd`
+(`examples/icanhaz-link.rs` runs the Rust link over a pipe, the app's
+`relayTransport` over it: `auto` with the notes served, passed over,
+refused, a window that only reads, a socket that never answers, the
+daemon started again under the window); eznote's link in Rust (the
+probe's ends, the socket's owner and its peer as root, registration and
+grants held, a question nobody answers, declined, a name held by another
+key, another daemon at the socket, the pipe's filter, a connection that
+ended); the editor's host files; and the grep. The counts are the
+gate's own output, in the record. What only the real tray shows (its
+prompts, its Hosts tab) is in the pictures, not in a test; the editor's
+line over the note is tested with a host that goes (a fake), not with a
+daemon under a browser.
+
+**Unfinished, from the host's review 24 and the critic.**
+
+- **HF7**: the one-host rule is enforced in the page only. eznote's
+  webview keeps the local PTY's commands while on the daemon and the
+  icanhaz plugin's while on the platform; the grant's kind, path and
+  reason come from the page. Fixing each window's host in Rust at
+  launch was not reached.
+- **HF10**: the page route pins no daemon identity: with the demo's
+  choice remembered, it talks to whatever holds the port.
+- **HF11**: `icanhaz/web` still holds the editor-typed adapters
+  (`editorInference`, `icanhazTerminal`) and depends on the editor; the
+  gate's grep holds `eznote` and the SDK's name, not `markdown-editor`.
+- **N4, N7, N8, N10**: left as they are, a line each in `SESSION.md`.
+- The pictures in the hand-off were taken before this round: the line
+  over the note, the button's dot and the question before closing are
+  not in them.

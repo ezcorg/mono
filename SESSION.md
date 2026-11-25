@@ -3563,6 +3563,32 @@ Store busy (`store-busy`), found while fixing:
   and the socket): 2,000 notes take over ten seconds. One call that
   reads a file whole, or the vault's first walk in parallel, would mend
   it.
+- (D's fix round; left as they are.) **N4**: eznote's pipe takes any
+  stream id on `write`, `end` and `close`: one eznote window can write
+  on another's stream. All eznote's own pages. **N7**: a grant narrowed
+  at the tray no longer has every right `covers` wants, so eznote asks
+  for the files again at each start. **N8**: the demo keeps its choice
+  in `localStorage`; another server on that port could set it, and the
+  next load connects with no press (to loopback only; consent is still
+  at the tray). **N10**: the SDK with the daemon's client is 41 KB
+  minified (14.6 KB gzipped) in a shell that never meets a daemon; a
+  dynamic import after the probe would drop it (a TODO).
+- A failed save left a note marked saved: `dirty` was cleared when a
+  save set out and never put back (`filesystem.ts`), for any
+  filesystem, not only a host's. Fixed in D's fix round (F1).
+- The WebSocket upgrade under `icanhaz-client`'s session has no bound of
+  its own: a socket that accepts and says nothing holds `establish` for
+  ever. eznote asks for the upgrade first, within two seconds.
+- `icanhazd` asked to stop (SIGTERM) with an application's session
+  attached did not exit within a minute in a test; the harness kills it
+  after three seconds.
+- The broker answers `user-rejected` for a prompt nobody answered in
+  two minutes: a client cannot tell that from a person saying no unless
+  it ends its own wait first.
+- HF7, HF10, HF11 of the host's review 24 are not done (see the record's
+  Unfinished): the window's host is not fixed in Rust, the page route
+  pins no daemon identity, and `icanhaz/web` still holds the
+  editor-typed adapters.
 
 ## Mission 11, B (found on the way)
 
