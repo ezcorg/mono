@@ -26,10 +26,12 @@ export interface RelayStream {
 export interface RelayPipe {
     /** Open a stream with its first bytes, which name the interface the
      *  call is on: the shell's side reads them and carries only the
-     *  interfaces a host is made of. `bytes` hears what the daemon sends,
+     *  interfaces a host is made of. With `end`, they are the whole call
+     *  (one trip to the shell's side, not three, for the many small calls
+     *  a file read is). `bytes` hears what the daemon sends,
      *  `end` that it is done, `error` that the stream (or the daemon) is
      *  gone. */
-    open(first: Uint8Array, on: { bytes(bytes: Uint8Array): void; end(): void; error(error: Error): void }): Promise<RelayStream>
+    open(first: Uint8Array, on: { bytes(bytes: Uint8Array): void; end(): void; error(error: Error): void }, options?: { end?: boolean }): Promise<RelayStream>
     /** The shell is closing. */
     close?(): void
 }
@@ -68,21 +70,24 @@ export function relayTransport(pipe: RelayPipe): Transport {
         exchange(frame) {
             return new Promise<Uint8Array>((resolve, reject) => {
                 const chunks: Uint8Array[] = []
-                const out = ordered({
-                    bytes: (bytes) => void chunks.push(bytes),
-                    end() {
-                        const whole = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0))
-                        let at = 0
-                        for (const chunk of chunks) {
-                            whole.set(chunk, at)
-                            at += chunk.length
-                        }
-                        resolve(whole)
+                const failed = (error: unknown) => reject(error instanceof Error ? error : new Unreachable(String(error)))
+                pipe.open(
+                    frame,
+                    {
+                        bytes: (bytes) => void chunks.push(bytes),
+                        end() {
+                            const whole = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0))
+                            let at = 0
+                            for (const chunk of chunks) {
+                                whole.set(chunk, at)
+                                at += chunk.length
+                            }
+                            resolve(whole)
+                        },
+                        error: failed,
                     },
-                    error: reject,
-                })
-                out.write(frame)
-                out.end()
+                    { end: true },
+                ).catch(failed)
             })
         },
         // A streaming call: bytes both ways until either side is done.

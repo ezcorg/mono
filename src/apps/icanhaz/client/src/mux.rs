@@ -438,6 +438,20 @@ impl MuxClient {
         Ok(self.conn().await.context("open a socket")?.channel)
     }
 
+    /// A raw stream on the open socket (opening and proving one if there
+    /// is none): for a program that carries another wRPC client's bytes
+    /// to the daemon as itself, each of that client's calls on a stream of
+    /// its own (a native shell relaying its page's calls). What goes on
+    /// the stream is the caller's to check: the daemon takes it as this
+    /// client's, under its session if it has one.
+    pub async fn open_stream(&self) -> anyhow::Result<crate::wire::Stream> {
+        let conn = self.conn().await.context("reach the daemon")?;
+        conn.shared
+            .link
+            .open()
+            .context("open a stream on the daemon's websocket")
+    }
+
     /// The session this client proves on every socket, if any.
     pub fn session(&self) -> Option<&Session> {
         self.inner.session.as_deref()

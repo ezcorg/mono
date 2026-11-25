@@ -158,7 +158,8 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
     try {
         filesGrant = await grant('files', path)
         files = await functions.mount(filesGrant)
-        root = await functions.root(filesGrant)
+        // As a person writes a folder: no slash at its end.
+        root = (await functions.root(filesGrant)).replace(/(.)\/+$/, '$1')
     } catch (error) {
         forget('files')
         throw asHostError(error, 'the files', link.asker)

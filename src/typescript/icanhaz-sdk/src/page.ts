@@ -30,6 +30,9 @@ export interface PageLinkOptions {
     probeMs?: number
     /** The most tokens the model's grant may spend. */
     tokenBudget?: number
+    /** Who this is to the daemon, for the refusals' words: the page's
+     *  origin unless given (a program that is no page has none). */
+    asker?: string
 }
 
 /** The daemon's default WebSocket, where a tray listens. */
@@ -78,7 +81,7 @@ export function denied(kind: GrantKind, denial: Denied, asker: string): HostErro
 
 export function pageLink(options: PageLinkOptions = {}): DaemonLink {
     const ws = options.ws ?? DEFAULT_WS
-    const origin = typeof location !== 'undefined' && location.origin !== 'null' ? location.origin : 'this program'
+    const origin = options.asker ?? (typeof location !== 'undefined' && location.origin !== 'null' ? location.origin : 'this program')
     const label = options.label ?? 'icanhaz on this computer'
     let transport: Transport | null = null
 
