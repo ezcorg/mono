@@ -774,7 +774,8 @@ function blockAt(editor: MarkdownEditor): number {
     })
     return found
 }
-const fadedRows = (c: HTMLElement) => c.querySelectorAll('.xterm-decoration.ezco-mde-terminal-restored').length
+/** The rows drawn faded now (xterm keeps a scrolled-out row's overlay in the page, not displayed). */
+const fadedRows = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('.xterm-decoration.ezco-mde-terminal-restored')].filter((row) => getComputedStyle(row).display !== 'none').length
 
 /**
  * The fresh critic's findings (mission 11, C's fix round): each case is
@@ -1275,6 +1276,129 @@ describe('Terminal history, after the critique', () => {
         await new Promise((r) => setTimeout(r, 500))
         expect(ops.filter((op) => op.startsWith(`write ${HISTORY_DIR}/`))).toEqual([])
         expect(parseRecord(await fs.readFile(path))!.body).not.toContain('third')
+    })
+
+    it('deletes a removed block\'s record once the grace is over with the note still open, and not if an undo brings the block back first', async () => {
+        const { host, sessions } = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, host, { terminalHistory: { orphanGrace: 500 } })
+        const path = await ran(a, sessions, 'kept?\r\n$ ')
+        const remove = () => {
+            const at = blockAt(a.editor)
+            a.editor.chain().focus().deleteRange({ from: at, to: at + a.editor.state.doc.nodeAt(at)!.nodeSize }).run()
+        }
+        // Removed, and back by an undo inside the grace: still there well after the grace would have ended.
+        remove()
+        await waitFor(() => windows(a.container).length === 0, 3000)
+        await new Promise((r) => setTimeout(r, 150))
+        a.editor.commands.undo()
+        await waitFor(() => windows(a.container).length === 1, 3000)
+        await new Promise((r) => setTimeout(r, 900))
+        expect(await a.fs.exists(path)).toBe(true)
+        // Removed and left removed: gone when the grace is over, the note still open.
+        remove()
+        await waitFor(() => windows(a.container).length === 0, 3000)
+        expect(await a.fs.exists(path)).toBe(true)
+        await waitFor(async () => !(await a.fs.exists(path)), 3000)
+        expect(a.editor.isDestroyed).toBe(false)
+    })
+
+    it('says a record whose write was cut short is incomplete, and shows what is there', async () => {
+        const { files, path } = stored('all of it was here\r\nand this row was n')
+        // The header promises more than the file holds.
+        files[path] = files[path].replace(/"length":\d+/, '"length":4096')
+        const a = await open(files, scriptedHost().host)
+        await waitFor(() => terminals(a.editor)[0]?.session === 'waiting', 5000)
+        expect(terminals(a.editor)[0].lines.slice(0, 2)).toEqual(['all of it was here', 'and this row was n'])
+        expect(ruleIn(terminals(a.editor)[0].lines)).toMatch(/^──restoredfrom.+\(incomplete\)·pressakey/)
+        // A whole one says no such thing.
+        a.editor.destroy()
+        const whole = await open(stored('all of it\r\n$ ').files, scriptedHost().host)
+        await waitFor(() => terminals(whole.editor)[0]?.session === 'waiting', 5000)
+        expect(ruleIn(terminals(whole.editor)[0].lines)).not.toContain('incomplete')
+    })
+
+    it('takes the fade off the rows a program repaints from the top (Ctrl+L, top), and keeps it on those scrolled out of its reach', async () => {
+        // A record longer than the screen: some rows in the scrollback, some on screen.
+        const rows = Array.from({ length: 24 }, (_, i) => `old ${i + 1}`)
+        const { host, sessions } = scriptedHost()
+        const a = await open(stored(`${rows.join('\r\n')}\r\n$ `).files, host)
+        await waitFor(() => terminals(a.editor)[0]?.session === 'waiting', 5000)
+        const restored = terminals(a.editor)[0].restored
+        expect(restored).toBe(25)
+        await press(a.container)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0].session === 'running', 5000)
+        // The program homes the cursor and erases the screen, then prints.
+        sessions[0].print('\x1b[H\x1b[2Jfresh output\r\n$ ')
+        await waitFor(() => terminals(a.editor)[0].lines.includes('fresh output'), 3000)
+        const after = terminals(a.editor)[0]
+        // Only rows above the screen are still the record's: none on screen is drawn faded.
+        expect(after.restored).toBeLessThan(restored)
+        expect(after.restored).toBe(after.lines.indexOf('fresh output'))
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+        expect(fadedRows(a.container)).toBe(0)
+    })
+
+    it('writes the record while output keeps coming, not only once it stops', async () => {
+        const { host, sessions } = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, host, { terminalHistory: { pause: 600, maxWait: 1200 } })
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        // A line every 100 ms for three seconds: never a pause of 600 ms.
+        let n = 0
+        const steady = setInterval(() => sessions[0].print(`tick ${++n}\r\n`), 100)
+        try {
+            await waitFor(() => terminals(a.editor)[0].saves > 0, 2500)
+            // Written while it was still printing.
+            expect(n).toBeLessThan(25)
+        } finally {
+            clearInterval(steady)
+        }
+    })
+
+    it('waits for the settings before it reads a record: one turned off is not shown by a terminal drawn before they were read', async () => {
+        // The binding alone: the setting reads as its default (on) until the settings have come.
+        const { files, path } = stored('printed before it was turned off\r\n$ ')
+        const fs = memoryVfs(files)
+        let on = true
+        const settings = new Promise<void>((read) => setTimeout(() => {
+            on = false
+            read()
+        }, 80))
+        const history = terminalHistory({ fs: () => fs, note: () => 'note.md', path: () => path, name: () => false, enabled: () => on, ready: () => settings })
+        expect(await history.load()).toBe(null)
+        expect(await history.save({ cols: 80, rows: 16, cut: false, alt: false, body: 'x' })).toBe(false)
+        expect(await fs.readFile(path)).toBe(files[path])
+    })
+
+    it('follows no link that climbs out of the records\' folder, however a note spells it: nothing read, written or deleted there', async () => {
+        const NOTES = {
+            'deep/a.md': NOTE.replace('```terminal', '```terminal ../x.log'),
+            'deep/b.md': NOTE.replace('```terminal', '```terminal .terminal/../../x.log'),
+            'deep/c.md': NOTE.replace('```terminal', '```terminal .terminal/../plan.md'),
+        }
+        const sentinels = { 'x.log': 'not a record: a file of the vault\n', 'deep/x.log': 'nor this\n', 'plan.md': '# Plan\n', '.terminal/x.log': encodeRecord({ cols: 80, rows: 16, cut: false, alt: false, body: 'someone else\'s record\r\n' }, '2026-11-20T10:00:00.000Z', 'elsewhere.md') }
+        let vault: Opened | null = null
+        for (const note of Object.keys(NOTES)) {
+            const { host, sessions } = scriptedHost()
+            const a: Opened = vault ? await open({}, host, { vault: vault.vault, path: note }) : await open({ ...NOTES, ...sentinels }, host, { path: note })
+            vault ??= a
+            // Nothing is shown of any file the word could mean: a shell at once.
+            await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+            expect(terminals(a.editor)[0].restored).toBe(0)
+            sessions[0].print('output\r\n$ ')
+            await waitFor(() => terminals(a.editor)[0].saves > 0, 8000)
+            // The fence took a link of its own, the word kept after it as written.
+            const fence = /```terminal (\S+) (\S+)/.exec(getMarkdownContent(a.editor))!
+            expect(isHistoryPath(fence[1])).toBe(true)
+            expect(fence[2]).toBe(/```terminal (\S+)/.exec(NOTES[note as keyof typeof NOTES])![1])
+            // Cleared, its block removed, the note closed: every deletion there is.
+            await clearTerminalHistory(a.editor, blockAt(a.editor))
+            const at = blockAt(a.editor)
+            a.editor.chain().focus().deleteRange({ from: at, to: at + a.editor.state.doc.nodeAt(at)!.nodeSize }).run()
+            a.editor.destroy()
+            await new Promise((r) => setTimeout(r, 300))
+            for (const [path, text] of Object.entries(sentinels)) expect(await a.fs.readFile(path)).toBe(text)
+        }
     })
 
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {

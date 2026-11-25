@@ -389,7 +389,19 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
     // The rule's first row, and the first row that is not the record's
     // (the same row until a program moves into the record's rows).
     let rule: import('@xterm/xterm').IMarker | null = null
-    let boundary: import('@xterm/xterm').IMarker | null = null
+    // Kept as a marker on the record's *last* row, not on the first row
+    // after it: xterm forgets the markers of a row it erases, and the row
+    // after the record is the first a program erases (Ctrl+L). `restored()`
+    // is how many rows from the top are the record's.
+    let edge: import('@xterm/xterm').IMarker | null = null
+    const restored = () => (edge && !edge.isDisposed ? edge.line + 1 : 0)
+    const restoreUpTo = (rows: number) => {
+        edge?.dispose()
+        edge = null
+        if (!term || rows <= 0) return
+        const buffer = term.buffer.normal
+        edge = term.registerMarker(rows - 1 - (buffer.baseY + buffer.cursorY))
+    }
     let fades: { decoration: import('@xterm/xterm').IDecoration; marker: import('@xterm/xterm').IMarker }[] = []
 
     // ---- Writing the record.
@@ -438,10 +450,11 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         // are drawn again when it leaves (`onBufferChange`).
         if (!term || term.buffer.active.type !== 'normal') return
         unfade()
-        if (!boundary || boundary.isDisposed) return
+        const rows = restored()
+        if (!rows) return
         const buffer = term.buffer.normal
         const cursor = buffer.baseY + buffer.cursorY
-        for (let line = 0; line < boundary.line; line++) {
+        for (let line = 0; line < rows; line++) {
             const marker = term.registerMarker(line - cursor)
             const decoration = term.registerDecoration({ marker, x: 0, width: term.cols, layer: 'top' })
             if (!decoration) {
@@ -458,12 +471,11 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
     // screen, Ctrl+L, would otherwise print fresh output faded.)
     // TODO: scroll regions and reverse index also reach old rows; not caught.
     const retire = (line: number) => {
-        if (!term || !boundary || boundary.isDisposed || term.buffer.active.type !== 'normal' || line >= boundary.line) return
+        if (!term || term.buffer.active.type !== 'normal' || line >= restored()) return
         const buffer = term.buffer.normal
         const from = Math.max(line, buffer.baseY)
         unfade(from)
-        boundary.dispose()
-        boundary = term.registerMarker(from - (buffer.baseY + buffer.cursorY))
+        restoreUpTo(from)
     }
 
     // --------------------------------------------------------------------------
@@ -499,7 +511,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         await written(`\x1b[0m${row < 0 ? '\x1b[H' : `\x1b[${row + 1};1H\r\n`}\x1b[J`)
         if (!term) return
         rule = term.registerMarker(0)
-        boundary = term.registerMarker(0)
+        restoreUpTo(buffer.baseY + buffer.cursorY)
         await written(text)
     }
 
@@ -702,9 +714,9 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         everCut = false
         record = null
         unfade()
-        boundary?.dispose()
+        restoreUpTo(0)
         rule?.dispose()
-        boundary = rule = null
+        rule = null
         if (!term || destroyed) return
         if (session === 'none') {
             // Nothing left to show, and no shell: how to link one.
@@ -900,7 +912,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
                 for (let i = 0; i < buffer.length; i++) lines.push((buffer.getLine(i)?.translateToString(true) ?? '').trimEnd())
                 while (lines.length && !lines[lines.length - 1]) lines.pop()
             }
-            return { session, cols: term?.cols ?? 0, rows: term?.rows ?? 0, lines, restored: boundary && !boundary.isDisposed ? boundary.line : 0, saves, recorded: history?.recording() ?? true, unsaved: dirty }
+            return { session, cols: term?.cols ?? 0, rows: term?.rows ?? 0, lines, restored: restored(), saves, recorded: history?.recording() ?? true, unsaved: dirty }
         },
     }
     mounted.set(host, self)
