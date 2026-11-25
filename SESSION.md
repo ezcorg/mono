@@ -3798,6 +3798,22 @@ Store busy (`store-busy`), found while fixing:
 - (fix 5) The tray's "remember this site" box is also off for an
   application's and a local program's prompts, where it never did
   anything; the line beside it speaks of pages.
+- (host review 25) The consent page's owner rule is a second copy of
+  the ports' (`approve.rs`, `this_users`): `serve::admit` lives in the
+  host crate, above the broker's, so the page cannot call it.
+- (host review 25) A stranger's share of streams (eight) and the
+  handshake's deadline (ten seconds) have no test of their own.
+- (host review 25) `check-icanhaz.sh` now fails for an ordinary user
+  unless `ICANHAZ_ALLOW_ROOT_SKIP=1`; CI's workflow sets it. Anyone
+  running the gate by hand as themselves meets the failure first.
+- (host review 25) A page at a loopback origin whose development
+  server is published from a container (root's listener) is never
+  remembered: the daemon cannot tell that listener from another
+  account's.
+- (host review 25) The tray's line beside the greyed "remember" box
+  says "only a page that proves its pairing key is remembered"; for a
+  loopback origin whose port this user does not hold, the page did
+  prove a key and the reason is the port.
 
 - The host's screen (`@joinezco/icanhaz-sdk`, `screen.ts`) reads
   `--ezco-mde-text`, `--ezco-mde-muted`, `--ezco-mde-accent-contrast`
