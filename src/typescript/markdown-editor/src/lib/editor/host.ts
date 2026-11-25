@@ -289,7 +289,7 @@ export const HostExtension = Extension.create<{ host: EditorHost | null }, { hos
             if (!unsaved) failure = null
             const gone = state.status !== 'ready'
             if (!gone && !failure) {
-                dom.hidden = true
+                show(false)
                 return
             }
             const why = (gone ? state.detail : failure) ?? (state.status === 'away' ? `${host.label} is not answering` : `${host.label} refused`)
@@ -312,7 +312,18 @@ export const HostExtension = Extension.create<{ host: EditorHost | null }, { hos
                     button('Copy this note’s text', () => void navigator.clipboard?.writeText(textOf(editor)).catch(() => {})),
                 )
             }
-            dom.hidden = false
+            show(true)
+        }
+        /** The line shown or taken away. It moves the note under it, so
+         *  whatever places things by the blocks' boxes (the gutter's
+         *  glyphs) is asked to place them again: an empty transaction, a
+         *  frame later, once on each change. */
+        const show = (shown: boolean) => {
+            if (dom.hidden === !shown) return
+            dom.hidden = !shown
+            requestAnimationFrame(() => {
+                if (!editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta('addToHistory', false))
+            })
         }
         const unsubscribe = host.subscribe?.(draw)
         persisted(editor)?.watchUnsaved?.(draw)
