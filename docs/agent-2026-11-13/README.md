@@ -95,6 +95,149 @@ whole in `m11-d-m123.md`). Each visual item is seen first as a picture:
 
 | # | what | commit | how to try it | state |
 |---|---|---|---|---|
+| C | **The terminal's history survives.** A terminal block's screen and scrollback are kept in **a hidden file the fence names**, ```` ```terminal .terminal/k3x9qa7b.log ```` (the info string's second word, as a doodle names its SVG): a one-line JSON header (format version, when saved, columns and rows, the working directory, whether it was cut, whether a full-screen program was open, the note that wrote it, the body's length) and then the serialised normal buffer (`@xterm/addon-serialize`: text, colours, row by row). Nothing a terminal prints is ever in the note. On reopening, the block draws the record **faded, ended by a dim rule** (`── restored from 25 Nov, 06:12 · press a key to start a new session ──`), at its recorded size reflowed to the block's width; **no shell starts until a key is typed** in it, and the new shell starts in the last working directory where the host can say it (eznote on Linux). **Clear history** is in the block's menu and the terminal's field. The setting **`terminal.history`** (on by default; on the settings page under Notes, with a line that says output, secrets included, is written to a file in the vault) turns the storing off. Built for eznote's PTY host and the demo, which gets **a labelled stand-in shell** (`help`, `echo`, `ls`, `cd`, `pwd`, `colours`, `seq`, `clear`, `exit`; `?noshell` turns it off) since it had no shell at all; an editor with no shell shows a stored record read-only. | `eccaacbc` (the design note, first), `9920bd7e` (storing, restoring, the setting, clearing), `1736d282`, `57666b29`, `044f6167` (tests), `54c9755e` (eznote), `5f91084c`, `378b2c48` (the demo's shell), `5cd74a75`, `1abe6e33` (fixes), `c249cfef`, `52a284a2` (docs), `ab78b1e7` | the demo (`pnpm dev` in `src/typescript/markdown-editor`): a note with a ```` ```terminal ```` fence (the slash command "Terminal"), type `ls`, `colours`, `seq 1500`, reload the page, press a key in the terminal; `?noshell` shows the record read-only; the block's menu, "Clear history". eznote: `dev docs/agent-2026-11-13/shots-11/C-eznote.sh target/release/eznote --suffix after --out <dir>` (it runs commands, closes the window, ends the process, starts again: the new shell's `pwd` is the old directory). `vitest run src/lib/editor/extensions/terminal-history.test.ts src/demo/shell.test.ts`; `cargo test terminal` in `src/apps/eznote/src-tauri`; the shots: `node docs/agent-2026-11-13/shots-11/C-terminal.mjs --base … --suffix after --out <dir>`; the design of record: `src/typescript/markdown-editor/docs/terminal-history.md` | landed; Fable-built; 16 + 3 browser tests and 4 Rust (2 new); **no test was written before its code**: each is held by a mutation instead (20 in the editor, 1 in Rust, all caught; three tests that first passed on broken code were strengthened); `typecheck` clean; eznote `tsc` clean, `test:all` 3 + 27; whole Chromium run 6 failed of 1,669 (the two `codeblock-shadow`, three one-offs that pass alone, one flake in its own test, fixed after). A fresh code critique follows (below, when it lands) |
+
+<!-- m11-after-table -->
+
+### C: the design, the decisions, and the gaps and gotchas
+
+**In the document, or a file beside it?** Both were weighed in the
+note (`src/typescript/markdown-editor/docs/terminal-history.md`,
+section 1) against size, secrets, control sequences, diff noise, two
+editors and hosts without a shell. **A sidecar the fence names was
+taken**: in the note's body every save would rewrite the terminal's
+output, every share, live session, version, export and git commit of
+the note would carry whatever was printed (a `cat .env`), escape bytes
+would sit in Markdown, and the version log would three-way-merge two
+devices' screens. The sidecar is a **hidden path at the vault's root**
+(`.terminal/<8 characters>.log`), and hidden paths are already outside
+everything that leaves a replica through the editor (the version log, a
+share, replication, live mode's fence files, the file tree, search): so
+"never sent with a share" is the existing rule, not a new exclusion.
+**A serialised screen, not the raw stream**: the raw stream grows
+without bound, replays every frame of every progress bar and every mode
+switch into a terminal with no program behind it, and can only be cut
+mid-sequence; the serialised buffer is what the reader saw last,
+bounded by the scrollback.
+
+**Decisions** (the builder's, from the lead's leans; each would be
+taken back on a word, and the first two are questions 41 and 42):
+
+1. **A restored block starts no shell until a key is typed** (and that
+   key goes to the new shell). A note reopened with ten terminals shows
+   ten records and runs nothing nobody asked for. A block with no
+   record starts at once, as before.
+2. **`terminal.history` is on by default.** He asked for it; the
+   record stays inside the replica by construction; it is the exposure
+   a terminal's own session restore and the shell's history file
+   already are. The settings page says plainly what is written where.
+   Off: nothing is written or shown, and existing records stay until
+   cleared.
+3. **The link is untrusted**: only a second word shaped
+   `.terminal/<1-64 of A-Za-z0-9_->.log` is followed; anything else is
+   kept as written and ignored, so a note cannot aim the terminal's
+   writes or deletes at another file. The editor writes the link into
+   the fence at a session's first output (one automatic edit a
+   terminal, outside the undo history).
+4. **Caps**: 1000 scrollback rows and 256 KB; the oldest end is cut,
+   marked in the header and by a first dim row.
+5. **Writes**: one second after output stops, at most five seconds
+   apart while it comes, on exit, when the block or the editor goes,
+   when the page is hidden. Whole records, never appended.
+6. **Two views of one note**: each has its own shell; the first with a
+   shell owns and writes the record, the other writes nothing until
+   the first is gone. Two windows or devices: last writer wins.
+7. **A renamed or moved note**: nothing changes (the link is a vault
+   path). **A copy** shows the original's record and takes one of its
+   own at its first output (told by the header's `note`).
+8. **Clear history** deletes the record and empties the scrollback;
+   the running session and its screen stay. A block removed from the
+   note loses its record 30 seconds later or when the note closes
+   (an undo within that brings both back); a note deleted in the
+   editor takes its records with it.
+9. **A full-screen program** (vim, less): the normal buffer is stored,
+   the alternate screen is not; if one was open at the last save the
+   rule says so.
+10. **The shell's own history file** is the shell's: arrow-up in the
+    new shell comes from it, not from this record; this record holds
+    output, which that file never does. Nothing is passed to the shell
+    (no `HISTFILE`, no replayed commands).
+11. **Hosts**: two optional members, `TerminalHandle.cwd()` and
+    `open({ hostCwd })`. eznote answers from `/proc/<pid>/cwd`
+    (Linux). A host with neither (icanhaz-web's `icanhazTerminal`)
+    gets the screen and scrollback for free, since those are the
+    editor's: held by a test with a scripted host of that shape (the
+    operator's addition, answer `m11-start`).
+12. **An old editor** reads the fence as a plain terminal and drops
+    the link word when it saves the note: no harm to the note, an
+    orphan record.
+
+What the builder took from other apps: Terminal.app (restored text, a
+dated line, a new shell under it; processes are not revived), VS Code
+(the serialise addon, a capped scrollback, the working directory
+revived), iTerm2 (restoring is the default, with a switch).
+
+**Gaps and gotchas** (his words asked for these; section 8 of the note
+has the same list and is kept true to the code):
+
+*Not restored.* The process, its environment, its jobs, anything typed
+but not run. A full-screen program's screen. Terminal modes a program
+left on (on purpose). **The working directory on macOS and Windows**
+(the macOS branch is a stub that was never compiled; shells there start
+in the note's folder) and through icanhaz. Output older than 1000 rows
+or 256 KB.
+
+*Ways the record can be wrong or stale.*
+
+- **A crash or a kill loses up to five seconds of output**, and the
+  save on quit is best effort: a page being torn down does not wait for
+  an asynchronous write. eznote hides its window on close and stays
+  resident, so there is no "quit" the page hears; it writes when
+  hidden.
+- **A partial write** is shown as far as it goes and the rule says
+  `(incomplete)`; a header that does not parse, another format
+  version, an impossible size or a file over 1 MB restores nothing and
+  the next write replaces the file.
+- **Two windows on one vault**: last writer wins, whole records.
+- **A resize** reflows soft-wrapped lines only; a table a program laid
+  out for the old width stays as drawn.
+- **The working directory** is the last one seen at a save: a `cd`
+  right before `exit` can be missed.
+- **A program that repaints the normal screen** (`top`, Ctrl+L) has
+  the fade taken off the rows it reaches; scroll regions and reverse
+  index are not caught, so such a program's output could be drawn
+  faded.
+- **The setting off, then on**: the old record is shown again, as
+  stale as it was.
+- The record gains one `── restored from … ──` line a session; they
+  are not collapsed. A narrow terminal wraps the rule.
+
+*What can leak where.* Everything a terminal prints is in the record
+(`cat .env`, a token in a URL, a password typed in a command; a
+password typed at a prompt that does not echo is not), and the header
+holds the working directory, which names the user. **Not carried** by
+the editor: a share of the note, a live session, the version log,
+replication. **Carried**: an export of the vault, a git commit of the
+vault's folder (ignore `.terminal/`), any outside sync or backup of the
+folder.
+
+*Orphan records* (never deleted; there is no sweep, a TODO): a note or
+folder deleted outside the editor; a folder deleted in it; a block
+deleted right before the app is killed; a note saved by an old editor;
+a note closed between a terminal's first output and the note's next
+save (with "Save as you type" off, until you save). A terminal **cut
+and pasted** loses its history (dragged, or undone, it keeps it).
+
+*Not tested.* macOS and Windows PTYs; the record under an outside sync
+tool; Firefox (the suite ran in Chromium, the app in WebKitGTK); the
+30-second timer itself (the tests close the note, which runs the same
+deletion at once); a live session with two peers each holding a shell;
+icanhaz's daemon behind it (a scripted host of its shape is; D's row
+says what was run through the real one); the scenario suite (no
+scenario uses a terminal). eznote's shots are light only (writing the
+dark theme into the vault's settings before the first start did not
+take), and its "before" shots used `/work/mono/target/release/eznote`,
+a binary builder A built from the base at 05:34Z.
 
 ## Mission 10 (2026-11-24): the maintainer looked at the editor
 
