@@ -348,6 +348,7 @@ const noneDesign: Record<string, string> = {
     // ground, a tab's list is a menu, and the list's rule is space.
     '--ezco-mde-surface-code': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-surface-code-tab': 'transparent',
+    '--ezco-mde-surface-code-page': 'var(--ezco-mde-flat-ground)',
     '--ezco-mde-surface-dropdown': 'var(--ezco-mde-flat-overlay)',
     '--ezco-mde-line-code': 'transparent',
     '--ezco-mde-elevation-overlay': 'var(--ezco-mde-flat-elevation)',
@@ -1740,6 +1741,16 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .cm-editor[data-fence] > .cm-panels, .ezco-mde .ezco-mde-body .cm-editor[data-fence] > .cm-panels .cm-toolbar-panel, .ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-scroller, .ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-terminal, .ezco-mde .ezco-mde-body .cm-editor[data-fence] > .ezco-mde-doodle': {
         '--cm-background': 'var(--ezco-mde-surface-code, var(--ezco-mde-cb-theme-bg))',
         '--cm-gutter-background': 'var(--ezco-mde-surface-code, var(--ezco-mde-cb-theme-gutter))',
+    },
+    // A file shown as code is its tab's whole page: on the note's own
+    // ground where the design gives one (`none` lifts dark's, and the
+    // code theme's `#1e1e1e` page was then a shade under the window's
+    // and under its own tab), else the code theme's, as before.
+    '.ezco-mde.ezco-mde--code-file .ezco-mde-code-host > .cm-editor': {
+        background: 'var(--ezco-mde-surface-code-page, var(--cm-background))',
+    },
+    '.ezco-mde.ezco-mde--code-file .ezco-mde-code-host > .cm-editor .cm-gutters': {
+        background: 'var(--ezco-mde-surface-code-page, var(--cm-gutter-background))',
     },
     '.ezco-mde .ezco-mde-body .cm-editor[data-fence] .cm-scroller': {
         background: 'var(--cm-background)',
