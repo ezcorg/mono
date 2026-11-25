@@ -836,6 +836,84 @@ pass's (below). The whole scenario suite (831 Chromium scenarios) was
 not run on the final tip: the groups each item touched were, by its
 builder (the rows above say which).
 
+### Mission 11: the final pass
+
+A fresh Fable agent, which built none of this, cloned the branch to
+another path at `2faa003f` (20:56Z on 25 November) and followed this
+section literally (`/work/wt/briefs/m11-final-pass.md` is its brief;
+`/work/wt/m11-final/steps.log` its notes as it went: its harness
+refused it a separate findings file, so the log is the record of what
+it did). **This table is filled as it reports; rows marked "running"
+were not finished when this was written.**
+
+| what | result |
+|---|---|
+| the clean clone's submodules | as mission 10 found: wRPC's pin is on no branch GitHub serves (`submodule update --init --recursive` exits 128 there); `git -C src/rust/wrpc fetch origin 8a625245…`, then `fetch /work/handoff/wrpc.bundle HEAD:refs/heads/mission6`, `submodule update src/rust/wrpc`, the update again, and `submodule update --force` on the three TypeScript submodules |
+| `src/scripts/check-release.sh --no-bundle` (all four programs) from the clean clone | **passed** (exit 0, 35 minutes, 21:33Z), the tree clean after |
+| `src/scripts/check-icanhaz-sdk.sh`, `src/scripts/check-icanhaz.sh` from the clean clone, as root | running |
+| markdown-editor `pnpm typecheck`; `pnpm test:node` | clean; 20 passed |
+| the whole Chromium suite, once | **1,620 passed, 12 failed**, 7 expected fails: the two `codeblock-shadow` (always), and ten one-offs in `callout`, `code-tabs` (2), `embed-keys`, `emoji-picker`, `link-menu`, `palette`, `terminal-history`, `link-preview`, `live/presence`; each failed file rerun alone three times: all pass but `codeblock-shadow`'s two, and `embed-keys`, where another case failed once in three. Four of the files are not on the known list of flaky ones (`link-menu`, `palette`, `terminal-history`, `live/presence`) |
+| every "how to try it" cell of A1 to A7, B, C and the demo part of D, by real keys and clicks | each **works as written**, but for the lines below |
+| the named test commands | side-tabs 40; selection-menu and block-actions 68; selected-weight 3; centre-line 5; settings-page 21; borderless 23; terminal-history and the demo's shell 52: all pass |
+| the capture scripts into a scratch directory | exit 0; 126 of 152 of A's and C's pictures byte-identical to the hand-off's, the rest by the rule's time (C) or a few pixels |
+| the contact sheet | 783 of 783 images load from `file://` and from `python3 -m http.server`; eleven sections; all 176 of B's pairs are `lines` beside borderless of one scene; captions match names; 15 opened, labels true but for the two below; the four real-window pictures checked are real windows |
+| the record against the tree | the commit ids checked exist and are ancestors of the tip and hold what their rows say; B's L* numbers match the computed colours; C's caps and modes are as written; the files and briefs the section names exist |
+
+**What it found not as written, and where each went:**
+
+1. **A fault, older than the mission**: the commands' key pressed a
+   second time right after a palette command had run opened the *file*
+   field with the note's name unselected (typing gave "test.mdlines").
+   The palette's two keys were heard only with the focus in the note.
+   Fixed in `ad9ab965` (the toolbar hears them, a workspace hears them
+   from wherever it has the focus or on nothing, and a name left in
+   the field is selected); the test failed first.
+2. **A fault, older by the code's reading**: the palette's key, then
+   Escape, left the focus on nothing; the key then did nothing, nor
+   did typing, until the note was pressed. Fixed in `84ef9ed5` (Escape
+   gives the focus back where it was); the test failed first. Still
+   so: a single editor with no workspace and the focus on nothing
+   hears the palette's keys only in the note and its toolbar.
+3. **The demo painted its theme late**: Dark chosen, a reload showed a
+   white window at 0.9 s and the dark one at 1.25 s, though B's row
+   said the designs' first paint was "as with the theme" (true of
+   eznote alone). Fixed by the lead in `01fb1342`: the demo keeps a
+   copy of the theme for its first frame (checked by hand: `data-theme`
+   is `dark` at DOMContentLoaded after a reload).
+4. **Two pictures did not show what their names said**
+   (`A2-bar-side-tabs-{light,dark}-by-key-after.png`: the resting
+   pill, not the field opened by its key: the scene pressed the key in
+   the same turn as a focus that lands a frame later). The scene is
+   its own now and both are retaken (`f14e36a8`).
+5. **One picture was the whole window with no list open**
+   (`A5-field-list-light-after.png`): a scene of `A.mjs` that misses
+   its element shoots the whole page and counts no failure. Retaken;
+   the sheet's generator now names every pair whose sizes are far
+   apart (`f6582e2a`). The capture can still shoot a wrong state
+   silently under load: a retake is to be read with that list.
+6. Record lines corrected (`13b4363b`): A4's cell named
+   `src/lib/editor/palette.test.ts` (it is under `extensions/`; as
+   written vitest ran the other file alone and exited 0); C's row said
+   43 tests where there are 49; a bare `vitest` is not on the dev
+   shell's path (what the cells mean is now said once above the
+   table); `D-demo.mjs`'s header named a script that is a `.sh`.
+7. Smaller, left: there is no "split" command in the palette (Ctrl+\
+   splits); once "Connect" was pressed on the demo the remembered
+   address is tried at the next load and a later link's `ws=` is not
+   shown (as designed: the press is what is remembered); the pairs
+   `B-side-panel-*-{focus,hover}` have different crops in the two
+   designs (the panel is docked full-height in `none`); a gate that
+   rebuilds codeblock's `dist` under a running dev server reloads the
+   page under a capture, which then hangs (`A.mjs` has no deadline a
+   scene).
+
+**The gates ran on `2faa003f`**; the fixes of 1 to 5 landed after
+(`01fb1342` to `f6582e2a`: the demo's page, the toolbar and the
+workspace's keys, capture scripts and the record). On the tip the lead
+ran typecheck, the five suites those files share (96 passed) and
+eznote's `tsc` and `test:all` (7 + 37); the pass re-tries its finds on
+the tip after its gates end.
+
 <!-- m11-final-pass -->
 
 ## Mission 10 (2026-11-24): the maintainer looked at the editor
