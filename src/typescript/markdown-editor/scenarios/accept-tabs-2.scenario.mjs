@@ -583,7 +583,8 @@ export const scenarios = [
             // The menu's last line in the demo (mission 10, M5): what a
             // person reads, not a package's name.
             await single.locator('.ezco-mde-app-menu-button').click()
-            const about = await single.locator('.ezco-mde-app-menu .ezco-mde-context-menu-note').textContent()
+            // (Its last line: the host's line stands over it, mission 11 D.)
+            const about = await single.locator('.ezco-mde-app-menu .ezco-mde-context-menu-note').last().textContent()
             t.expect(/^Markdown editor demo \d+\.\d+\.\d+$/.test(about ?? ''), `the menu's last line names the demo and its build (${about})`)
             await single.keyboard.press('Escape')
             await single.locator('.ezco-mde-app-menu').waitFor({ state: 'detached', timeout: 5000 })
