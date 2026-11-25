@@ -108,6 +108,39 @@ whole in `m11-d-m123.md`). Each visual item is seen first as a picture:
 
 <!-- m11-after-table -->
 
+### A: the fresh reader, and its fix round
+
+One fresh reader, shown only the shots (about 150 of 291 read; its
+answer is `/work/wt/briefs/m11-reader-A.md`, the lead's decision on
+each finding `m11-a-fix1.md`): every item is visibly done, A6
+"mostly"; "better than the befores … a person with taste would be
+mildly pleased, not delighted … Nothing is ugly; a few things look
+unfinished." It measured A1 (the icon's centre identical in every
+after: 214,52 in the demo; `client` 32,22, `plain` 27,17, `bare` 28,19
+in the real window) and A7 (the first row 4px under the bar, was 32;
+one ground for sidebar, page, editor and side panel). Asked which of
+the two bars to ship: **the pill, not the empty bar** ("the empty bar
+… reads as something missing").
+
+| # | finding | went |
+|---|---|---|
+| 1 (must) | the new-tab "+" stood 2.25px over the row's centre line in the demo, 1px in `bare` | fixed, `c10cd12f`. **Why A6's test had passed**: the button's box was on the line; its mark was the face's "+" character, whose ink sits above the middle of its line by an amount that depends on the face. The mark is a drawing in a 16px box now, in every strip, and the centre-line tests measure the mark's own box, after a tab switch and back |
+| 2 (must) | the outline's current row "Orchard plan" is bold right under the tab he complained about: "he will read it as A5 not done" | **the outline's H1 entries lose their 600**, `432625b6`: the lead's decision, agreed by the operator (answer `m11-outline-h1`); it goes beyond his word, one rule puts it back, question 45 |
+| 3 | the pill's hover invisible; a press showed the name unselected, so typing appended to it; two faces | fixed, `fe722f62`: a hover step; a press selects the whole name; one face. Under 720px of bar the pill says "Search" alone (the builder's) |
+| 4 | with the bold gone the settings' chosen section was a 6% grey, a hover's strength | `00183847`: the side panels' selected row (the accent tint with the bar; as a pill the tint alone) |
+| 5 | the block menu had two icon sets (the new folds drawn, the rest typed glyphs) | `15fd7c27`: every row drawn. **This goes past mission 10's "the block menu untouched"** (m114, said of that mission's item 6); taken because A3 and A4 put the drawn icons there |
+| 6 | the side panel's two rules differed (one inset, one full-bleed, unequal gaps, one over nothing) | `3ac69d0f`: one hairline, inset as the rows, 8px over and under, drawn only where something follows |
+| 7, 8, 9 | the check in two places; no "Text" checked for a paragraph; the palette's kinds one generic icon | `f61e2250`, `9bc114e4`, `7e136f19`: one check column in every menu, a fold opens on its current row; "Text" checked; the kinds' own icons |
+| 12 | every real-window shot showed the first heading half under the title row | **it was the app, and only in WebKit**, `858827c3`: ProseMirror stands in for scroll anchoring where CSS `overflow-anchor` does not exist and had no exception for a scroller at its top, so the note's load moved it down 103px (and the `id:` line 33px more). A scroller at its top now stays there across a change that asks for no scroll. He will have seen this on every start |
+| 10 | at 700px a flipped submenu stands past the window's edge | not changed: the submenu is kept inside the viewport, which in eznote is the window; in the demo the "window" is a drawing 20px inside the page |
+| 11 | the single editor's button and the workspace's are at different places | not changed: two hosts, each steady |
+
+After the round: the surface's 22 files 394 passed; eznote 3 + 37;
+`check-release.sh --only eznote --no-bundle` passed at the tip; every A
+after retaken (demo 122, real window 30). One scenario
+(`tabs-2-title-bar-with-the-tabs`) failed for item D's new line in the
+menu and went to D's round.
+
 ### D: his question, the design, its attack, and what is not built
 
 **"Why did neither prompt for access?"** Neither program ever connected
