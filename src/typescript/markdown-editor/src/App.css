@@ -97,8 +97,13 @@
   height: 40px;
   padding: 0 14px;
   /* A neutral translucent overlay reads as a subtle titlebar on both light
-     and dark window surfaces. */
-  background: rgba(127, 127, 127, 0.08);
+     and dark window surfaces. In the editor's borderless design
+     (`data-borders="none"`) the library names the one tint its own bars
+     and side panel are drawn in, for a host's bar to join them
+     (`--ezco-mde-surface-host-bar`, set in that design only): the bar
+     was a third tint beside the panel's, and in dark lighter than the
+     note while the panel was darker. */
+  background: var(--ezco-mde-surface-host-bar, rgba(127, 127, 127, 0.08));
 }
 
 .mac-lights {

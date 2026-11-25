@@ -215,6 +215,10 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-line-row': 'transparent',
     // (`--ezco-mde-line-strong` is not here: it is the same line in both.)
     '--ezco-mde-surface-sunken': 'var(--ezco-mde-flat-sunken)',
+    // For a host's own bar (a title bar it draws itself): the chrome's
+    // one tint, so its bar and the editor's side panel are one shell.
+    // Set here only: in `lines` a host's bar is the host's.
+    '--ezco-mde-surface-host-bar': 'var(--ezco-mde-flat-sunken)',
     '--ezco-mde-surface-panel': 'var(--ezco-mde-flat-sunken)',
     '--ezco-mde-panel-dock': 'auto',
     '--ezco-mde-panel-height': 'var(--ezco-mde-rail-height, 100vh)',
