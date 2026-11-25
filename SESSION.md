@@ -3680,3 +3680,55 @@ Store busy (`store-busy`), found while fixing:
 - With "Text" marked in a paragraph's heading fold and a fold opening on
   its marked row, the first level is one ↓ from where the fold opens
   (the list goes round), not the row it opens on.
+
+## Mission 11, E (found on the way)
+
+- The web client's browser suite could not start on the base: its
+  global setup ran `icanhaz capability publish` over `ws://`, which
+  access round 3 made the operator's (fixed: over the publisher's
+  socket). No gate runs that suite, so nothing noticed.
+- The same setup runs `cargo build --bin icanhazd --bin icanhaz` from
+  the repository root, which on this machine resolves one crate's
+  features and rebuilds cel-cpp. Run here with a `cargo` shim that
+  skips `build` (the binaries built with the whole crate set).
+- `pnpm typecheck` in `src/apps/icanhaz/web` needs the editor's `dist`
+  (`pnpm build` in `src/typescript/markdown-editor`) and says only
+  "Cannot find module" without it.
+- Nothing drives the daemon's WebTransport listener: no Rust test did
+  (one does now, with the `wtransport` client), and no browser test
+  passes `wt:` to `connect`.
+- `ICANHAZ_BROWSERS=0` does not reach the WebTransport listener: when
+  bound it serves a session with an `Origin` regardless.
+- The WebTransport accept answers the CONNECT (`req.accept()`) before it
+  decides who the caller is, so a refused caller sees a session open and
+  then close, not a refusal.
+- The tray's consent prompt offers "remember" for every page; it now
+  takes effect only for a request that carried a pairing proof, and the
+  prompt cannot tell the person which kind it is looking at.
+- An approval's budget account is still keyed by origin, want and scope
+  whenever the person chose "remember", also for a request that proved
+  no key: a page of an older client that is approved again continues
+  the counters of its earlier approval.
+- `cargo add --dev libc` moved the lockfile's `libc` from 0.2.186 to
+  0.2.191 (a rebuild of everything); the edge was added by hand.
+- The tray cannot turn its TCP listeners off: `ICANHAZ_WS_BIND=none`
+  is `icanhazd`'s; the tray would try to bind an address called `none`
+  (and panics on `ICANHAZ_WT_BIND=none`). On a machine where a loopback
+  peer cannot be placed (macOS) that leaves no way to run the tray
+  without the two ports.
+- The web client keeps one key per daemon identity it has met and
+  never forgets one: a listener that names a new identity at every
+  request grows the origin's IndexedDB by a key each time.
+- A daemon restarted inside a proof's thirty seconds has forgotten
+  which proofs it took: one used just before the restart would be
+  taken once more (from the page's origin only).
+- `/proc/net/tcp` reads an orphaned socket (closed by its process, not
+  yet gone) as `uid 0, inode 0`: anything that reads owners there must
+  not take that for root's.
+- `Hosts` still imports its legacy JSON file; `Pairings::load` now only
+  removes one. A daemon with no store (no data directory, no database)
+  keeps pairings in memory, where it wrote the dotfile before.
+- `docs/agent-2026-11-13/grants.md`'s table "Who may call what, by
+  transport" (host review, before access round 3) still says anonymous
+  local callers may `register`; the round-3 table under it is the
+  current one, and now carries a paragraph for mission 11.

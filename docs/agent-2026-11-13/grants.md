@@ -341,7 +341,8 @@ What each can do now that it could not before; the tests assert "nothing".
   `broker.granted` lists only what its own principal *kind and id* hold.
   Squatting on the daemon's port gets it a public key and a failed
   `hello`. It can make the daemon prompt for a registration under a new
-  name, as it can already prompt for any grant.
+  name, as it can already prompt for any grant. (Mission 11: no longer,
+  when it is another account's process. `loopback.md`.)
 - **A hostile remote peer or browser origin**: a context with an origin
   or a peer key never binds a session.
 - **A hostile application** (registered, then malicious) holds only
@@ -925,6 +926,18 @@ and refuses another uid's socket unless the address was named explicitly.
 | `configuration-editor.*` | the bearer of a `configuration` grant (unchanged) |
 | `applications.hello` / `prove` / `register` | anyone not remote; a remote anonymous caller only `hello` and `prove` |
 | WebTransport, iroh | never the operator |
+
+**Mission 11 (item E): who is "loopback".** The table stands, with two
+words redefined (`loopback.md`). *Loopback* is a loopback TCP or
+WebTransport peer **whose socket this user owns**, by the kernel's
+record (Linux); *remote* is everyone else, another account on this
+machine and the socket from another uid included. So `register` and a
+"local program"'s grant requests no longer reach consent from another
+account, and an `Origin` said by one is refused as E5 refuses it from
+another machine. The decision is one function, `serve::admit`. Where
+the kernel keeps no such record (macOS, Windows) a loopback peer is
+taken as this table says. And a page's pairing is no longer a secret it
+presents but a key it proves (`Pairings::proved`).
 
 **E5, an `Origin` skipped the non-loopback refusal.** Off loopback, an
 `Origin` claim alone is not identity: a WebSocket handshake that carries

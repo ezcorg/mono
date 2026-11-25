@@ -1273,3 +1273,14 @@ boundary, as the design says.
   of a revocation, so a plugin all of whose grants were revoked there is
   asked again.
 
+## Mission 11: who a `ws://` daemon on loopback answers
+
+`--plugins-icanhaz ws://127.0.0.1:<port>` and `icanhaz --daemon ws://…`
+reach the daemon's TCP port. Since item E of mission 11 the daemon asks
+the kernel whose socket each loopback connection comes from
+(`loopback.md`): witm and the command line run by the daemon's own user
+are "a local program" as before, and register, ask and list as before.
+Run by another account they are strangers: the handshake of an
+application the daemon already knows still works (`hello`, `prove`),
+and nothing else does, `register` included. `auto`, `child` and `unix:`
+go by the socket and are unchanged. Off Linux nothing changes.

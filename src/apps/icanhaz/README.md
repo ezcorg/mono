@@ -354,20 +354,52 @@ Operator rights (every component in the store, `remove`, `publish`,
 `unpublish`, visibility, the operator's own grants) exist only in the tray
 (in-process) and on the daemon's `0600` Unix socket, `icanhazd.sock` in its
 data directory, from the daemon's own account: the daemon reads the peer's
-credentials on accept. An anonymous program on loopback TCP (another
-account on this machine, anything forwarded into loopback, or the socket
-from another uid) has a page's surface: it may ask for grants behind
-consent, named "a local program" in the prompt, and sees only shared
-components. An anonymous caller from another machine gets the application
-handshake and nothing else. Applications are identified by their session,
-wherever they connect.
+credentials on accept. An anonymous program on loopback TCP **that this
+user runs** has a page's surface: it may ask for grants behind consent,
+named "a local program" in the prompt, and sees only shared components.
+A stranger (an anonymous caller from another machine, another account on
+this one, the socket from another uid) gets the application handshake
+and nothing else. Applications are identified by their session, wherever
+they connect.
+
+**Whose a loopback connection is.** A loopback port is open to every
+account on the machine, so the daemon asks the kernel who owns the
+socket at the other end of each loopback TCP connection and WebTransport
+session (Linux: `/proc/net/tcp`, `/proc/net/udp`). Only a socket this
+user's process made is local. Another account's is a stranger's: with an
+`Origin` it is closed unanswered (a page's name said by another account
+is not that page, as from another machine), without one it has the
+handshake only, so it cannot register an application or raise a prompt.
+What this does not cover, plainly:
+
+- a process of this user's can say any origin and is that page (it can
+  read the daemon's store too);
+- whatever this user runs that forwards into loopback (`ssh -L`, a port
+  proxy) makes the far end this user;
+- **macOS and Windows keep no record the daemon reads**: there a
+  loopback peer is taken as before, another account included. On a
+  shared Mac, run `icanhazd` with neither port bound
+  (`ICANHAZ_WS_BIND=none`, `ICANHAZ_WT_BIND=none`) and use the socket,
+  which serves no pages. The tray always binds both;
+- on Linux without `/proc`, every loopback TCP peer is a stranger.
+
+**Pages and remembered approvals.** A browser sets `Origin` and page
+script cannot change it; pages are approved by origin under Hosts. An
+approval a person chooses to remember is kept for a **key** the page
+holds for this daemon, never a secret string: the page signs this
+daemon's identity, its origin and the time, and the daemon takes that
+signature once, within thirty seconds. Something else listening on the
+port learns nothing it can use later or elsewhere. A secret an older
+daemon stored is dropped at start; a page that still sends one is asked
+at the tray like any other. (`docs/agent-2026-11-13/loopback.md` has
+both designs and what remains.)
 
 The `icanhaz` command line talks to the socket by default (it finds it in
 `$ICANHAZ_DATA_DIR`, else `~/.icanhaz`, as it finds `identity.pub`). It
 checks the socket's peer credentials before sending anything and refuses
 a socket another account serves, unless named with `--daemon unix:…`.
-`--daemon ws://127.0.0.1:7777` still works, with a local program's
-rights; an operator-only call over it says to use the socket.
+`--daemon ws://127.0.0.1:7777` still works for this user, with a local
+program's rights; an operator-only call over it says to use the socket.
 
 ### Grants and applications from the command line
 

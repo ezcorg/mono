@@ -177,6 +177,31 @@ repository root), not here.
 
 ## Small and known
 
+- **Whose a loopback peer is, off Linux.** The daemon reads the owner of
+  a loopback peer's socket from `/proc/net/tcp` and `/proc/net/udp`
+  (`host/src/peer_owner.rs`; `docs/agent-2026-11-13/loopback.md`). macOS
+  and Windows have no such file, so there another account on the machine
+  is still taken for the user on the TCP and WebTransport ports: it can
+  say an approved page's origin, and reach the tray with `register`.
+  macOS has the fact in `sysctl net.inet.tcp.pcblist_n`
+  (`xsocket_n.so_uid`); Windows in `GetExtendedTcpTable`. On Linux,
+  `sock_diag` would answer by exact lookup instead of reading every row.
+- **A page's pairing: what is left.** The proof a page presents does not
+  name the capability it is asking for, so within its thirty seconds it
+  stands for anything already remembered for its key. A daemon-signed
+  challenge would let a page present nothing at all to something that is
+  not its daemon (today such a listener gets one signature it cannot
+  use). Plain `ws://` is not an authenticated channel: a process of this
+  user's that holds the port while the daemon answers elsewhere can
+  carry a page's session across and read its tokens.
+- **The tray's "remember" for a page that proves no key.** The prompt
+  offers it for every page; it takes effect only when the request
+  carried a proof (the web client of mission 11 on). For an older client
+  it does nothing and the prompt does not say so.
+- **`ICANHAZ_BROWSERS=0` does not reach WebTransport.** The switch
+  closes the WebSocket to pages; the WebTransport listener, when bound,
+  serves them regardless.
+
 - witmproxy recovery (mission 7, fix round C), left open for time: the
   transparent proxy does not carry CONNECT scope errors into the
   connection; the rewritten-context breaker test needs a new adversarial
