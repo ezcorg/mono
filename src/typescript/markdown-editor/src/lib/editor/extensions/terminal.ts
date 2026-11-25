@@ -277,10 +277,12 @@ function ruleOf(record: TerminalRecord, tail: keyof typeof RULE_TAILS, owner: bo
  * switched off, so the new session starts in a terminal as a shell expects
  * one. Our own records set no modes (`excludeModes`), but a record is a
  * file, and a file can be anyone's: mouse reporting, bracketed paste,
- * application cursor keys, a hidden cursor, a scroll region (set between a
- * saved and a restored cursor, since setting it homes the cursor).
+ * application cursor keys, origin mode (rows would be counted from a
+ * scroll region's top when the rule is placed), a hidden cursor, a scroll
+ * region (set between a saved and a restored cursor, since setting it
+ * homes the cursor).
  */
-const MODES_OFF = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[?25h\x1b[0m\x1b7\x1b[r\x1b8'
+const MODES_OFF = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[?6l\x1b[?25h\x1b[0m\x1b7\x1b[r\x1b8'
 
 // ==============================================================================
 // The terminal
@@ -413,7 +415,20 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
             await written(`${up > 0 ? `\x1b[${up}A` : ''}\r\x1b[J${text}`)
             return
         }
-        await written(`\x1b[0m${buffer.cursorX ? '\r\n' : ''}`)
+        // The first rule goes on the row after the record's last row that
+        // holds text, wherever the record left its cursor: a session saved
+        // with its cursor stepped back up (a list drawn under the line), or
+        // a record made to home it, would otherwise have the rule written
+        // over a row of its text, the rows under it left unfaded as if
+        // fresh, and erased when a session starts. So the cursor is put
+        // there (the screen's first row when the screen is blank; a line
+        // feed from the last row with text otherwise, which scrolls at the
+        // bottom), and what the row and those under it hold is erased
+        // before the rule is written.
+        let last = buffer.length - 1
+        while (last >= 0 && !(buffer.getLine(last)?.translateToString(true) ?? '').trim()) last--
+        const row = Math.max(last - buffer.baseY, -1)
+        await written(`\x1b[0m${row < 0 ? '\x1b[H' : `\x1b[${row + 1};1H\r\n`}\x1b[J`)
         if (!term) return
         rule = term.registerMarker(0)
         boundary = term.registerMarker(0)

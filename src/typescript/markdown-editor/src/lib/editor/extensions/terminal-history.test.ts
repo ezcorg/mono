@@ -676,3 +676,69 @@ describe('Terminal history', () => {
         expect(await b.fs.exists(other)).toBe(false)
     })
 })
+
+/** A vault holding `note.md`, whose terminal fence names a record with `body`. */
+function stored(body: string, header: { note?: string; saved?: string } = {}) {
+    const path = `${HISTORY_DIR}/stored01.log`
+    return {
+        path,
+        files: {
+            'note.md': NOTE.replace('```terminal', `\`\`\`terminal ${path}`),
+            [path]: encodeRecord({ cols: 80, rows: 16, cut: false, alt: false, body }, header.saved ?? '2026-11-20T10:00:00.000Z', header.note ?? 'note.md'),
+        },
+    }
+}
+const fadedRows = (c: HTMLElement) => c.querySelectorAll('.xterm-decoration.ezco-mde-terminal-restored').length
+
+/**
+ * The fresh critic's findings (mission 11, C's fix round): each case is
+ * the probe that showed one, and failed before its fix.
+ */
+describe('Terminal history, after the critique', () => {
+    it('ends a record with the rule after its last row wherever its cursor was left, fades all of it, and erases none of it when a session starts', async () => {
+        // An honest session: five rows, then the cursor stepped back up
+        // three (a completion list drawn under the line, a progress
+        // display saved mid-run).
+        const first = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, first.host)
+        await waitFor(() => first.sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        first.sessions[0].print('one\r\ntwo\r\nthree\r\nfour\r\nfive\x1b[3A')
+        await waitFor(() => terminals(a.editor)[0].saves > 0 && !terminals(a.editor)[0].unsaved, 8000)
+        await waitFor(async () => !!linkOf(await a.fs.readFile('release.md')), 5000)
+        a.editor.destroy()
+        const second = scriptedHost()
+        const b = await reopen(a, second.host)
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        const rows = ['$ one', 'two', 'three', 'four', 'five']
+        expect(terminals(b.editor)[0].lines.slice(0, 5)).toEqual(rows)
+        expect(terminals(b.editor)[0].lines[5]).toMatch(/^── restored from .+ press a key/)
+        expect(terminals(b.editor)[0].lines.length).toBe(6)
+        expect(terminals(b.editor)[0].restored).toBe(5)
+        await waitFor(() => fadedRows(b.container) === 5, 3000)
+        // The first key: the record's rows all still there, the prompt under the rule.
+        await press(b.container)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0].lines.at(-1) === '$', 5000)
+        expect(terminals(b.editor)[0].lines.slice(0, 5)).toEqual(rows)
+        expect(terminals(b.editor)[0].lines[5]).toMatch(/^── restored from .+ the session below is new ──$/)
+        expect(terminals(b.editor)[0].lines.length).toBe(7)
+    })
+
+    it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {
+        const ten = Array.from({ length: 10 }, (_, i) => `forged row ${i + 1}`)
+        const { files } = stored(`${ten.join('\r\n')}\x1b[H`)
+        const { host, sessions } = scriptedHost()
+        const a = await open(files, host)
+        await waitFor(() => terminals(a.editor)[0]?.session === 'waiting', 5000)
+        expect(terminals(a.editor)[0].lines.slice(0, 10)).toEqual(ten)
+        expect(terminals(a.editor)[0].lines[10]).toMatch(/^── restored from .+ press a key/)
+        expect(terminals(a.editor)[0].restored).toBe(10)
+        await waitFor(() => fadedRows(a.container) === 10, 3000)
+        // A longer row under where the rule would have gone leaves no tail after it.
+        await press(a.container)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0].lines.at(-1) === '$', 5000)
+        expect(terminals(a.editor)[0].lines.slice(0, 10)).toEqual(ten)
+        expect(terminals(a.editor)[0].lines.length).toBe(12)
+    })
+})
