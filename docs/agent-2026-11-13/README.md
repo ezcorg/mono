@@ -850,7 +850,8 @@ were not finished when this was written.**
 |---|---|
 | the clean clone's submodules | as mission 10 found: wRPC's pin is on no branch GitHub serves (`submodule update --init --recursive` exits 128 there); `git -C src/rust/wrpc fetch origin 8a625245…`, then `fetch /work/handoff/wrpc.bundle HEAD:refs/heads/mission6`, `submodule update src/rust/wrpc`, the update again, and `submodule update --force` on the three TypeScript submodules |
 | `src/scripts/check-release.sh --no-bundle` (all four programs) from the clean clone | **passed** (exit 0, 35 minutes, 21:33Z), the tree clean after |
-| `src/scripts/check-icanhaz-sdk.sh`, `src/scripts/check-icanhaz.sh` from the clean clone, as root | running |
+| `src/scripts/check-icanhaz-sdk.sh` from the clean clone | **passed** (exit 0, 21:45Z; 47 over fakes, 23 against a real `icanhazd`, 30 Rust, 15 in the editor), the tree clean after; it built what it needed by itself |
+| `src/scripts/check-icanhaz.sh` from the clean clone, as root | **passed** (exit 0, 21:51Z), the tree clean after |
 | markdown-editor `pnpm typecheck`; `pnpm test:node` | clean; 20 passed |
 | the whole Chromium suite, once | **1,620 passed, 12 failed**, 7 expected fails: the two `codeblock-shadow` (always), and ten one-offs in `callout`, `code-tabs` (2), `embed-keys`, `emoji-picker`, `link-menu`, `palette`, `terminal-history`, `link-preview`, `live/presence`; each failed file rerun alone three times: all pass but `codeblock-shadow`'s two, and `embed-keys`, where another case failed once in three. Four of the files are not on the known list of flaky ones (`link-menu`, `palette`, `terminal-history`, `live/presence`) |
 | every "how to try it" cell of A1 to A7, B, C and the demo part of D, by real keys and clicks | each **works as written**, but for the lines below |
@@ -897,7 +898,14 @@ were not finished when this was written.**
    43 tests where there are 49; a bare `vitest` is not on the dev
    shell's path (what the cells mean is now said once above the
    table); `D-demo.mjs`'s header named a script that is a `.sh`.
-7. Smaller, left: there is no "split" command in the palette (Ctrl+\
+7. **A fault in D, on his own path**: eznote that once met a daemon
+   rooted elsewhere (a default tray) never found that daemon again
+   when it was restarted with its root above the notes: it stayed
+   "platform (lacking)" with no question asked, because the first
+   root was remembered and a remembered root that lacks the notes was
+   never looked at again (only "Look for icanhaz again" did). With D's
+   builder as this is written; the row below says where it ended.
+8. Smaller, left: there is no "split" command in the palette (Ctrl+\
    splits); once "Connect" was pressed on the demo the remembered
    address is tried at the next load and a later link's `ws=` is not
    shown (as designed: the press is what is remembered); the pairs
