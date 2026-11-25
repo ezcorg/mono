@@ -3402,3 +3402,38 @@ Store busy (`store-busy`), found while fixing:
   `codeblock-shadow`, and one-offs in `history` ("opens by its key"),
   `embed-keys` (one, then two cases) and `code-tabs`. The suite has a
   floor of flaky cases that mission 9's "3 failed" did not show.
+
+## Mission 11, C (found on the way)
+
+- eznote, WebKitGTK: on a note's first open the gutter's glyph for the
+  block after a terminal is not placed again when the terminal's box
+  takes its height (the `ResizeObserver` on the note's element did not
+  bring an icon pass). On the base the last paragraph's mark is simply
+  missing in that state (`C-eznote-reopened-before.png`). The terminal
+  now nudges with an empty transaction; any other block that grows
+  after load without a transaction (an image, a player) may show the
+  same. Not seen in Chromium.
+- eznote's main window hides on close and the app stays resident
+  (`lib.rs`, `CloseRequested`): there is no quit the page hears, so
+  nothing can be flushed "on quit" but by `visibilitychange`. A real
+  quit (the session ending, a kill) tears the page down mid-write.
+- `appearance.theme: dark` written to `.settings/global.yaml` of a
+  fresh vault before eznote's first start is not applied (the window
+  stays light under Xvfb); the app's own copy in `localStorage` seems
+  to win. Not looked into: C's eznote shots are light only.
+- A terminal's view is reused by ProseMirror for another note's
+  unnamed terminal fence on a load (same attributes): before mission 11
+  the shell of note A kept running in note B's block. Now such a view
+  is made again when the note's path changes; a named fence is told by
+  its link.
+- `xterm.js` 5.5 `registerDecoration` needs `allowProposedApi`, and
+  shows a decoration only while the decoration's own first row is on
+  screen (a tall one vanishes when its top scrolls out).
+- xterm's `translateToString(true)` trims only cells never written: a
+  prompt's trailing space stays.
+- The settings page's layout test counted the Notes section's cards
+  (3): any new card there moves it.
+- Live mode and coverage (`live/coverage.ts`): the terminal's naming of
+  its fence is a plain transaction of this replica (an "own" act). It
+  changes an attribute only; whether that should name or taint a share
+  part was not examined.

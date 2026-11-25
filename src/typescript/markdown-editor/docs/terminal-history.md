@@ -23,6 +23,9 @@ scrollback** under a one-line header:
 
 - The info string's second word is the link (the doodle's pattern). The
   note holds that one word; nothing a terminal prints is ever in the note.
+  The editor writes the word into the fence at a session's first output
+  (one automatic edit of the note per terminal, outside the undo
+  history), so the note is saved with it long before the block goes.
 - The file is a **hidden path at the vault's root** (`.terminal/<id>.log`,
   `<id>` eight random characters of `a-z0-9`). Hidden paths are already
   outside everything that leaves this replica through the editor
@@ -46,7 +49,7 @@ scrollback** under a one-line header:
 | Two editors | Live mode would send every byte printed to every peer as an edit of the note | The record is local to a replica; one writer per page (section 6) |
 | No-shell hosts | The body is there to show | The record is read from the file and shown read-only |
 | A renamed, moved note | Follows for free | Follows: the link is a vault path, not relative to the note |
-| A copied note | Each copy has its own | The copy takes a record of its own at its first save (section 6) |
+| A copied note | Each copy has its own | The copy takes a record of its own at its first output (section 6) |
 | Orphans | None | Possible; rules in section 7 |
 
 The fence's body stays what it was before (kept verbatim, never shown,
@@ -55,7 +58,8 @@ never written by the terminal).
 `isTerminal()` is unchanged: language `terminal` and no `file` attribute.
 The link is a separate attribute (`history`), so a named terminal fence is
 still a terminal and codeblock never opens the record as a fence's file
-(which would put its text in the note).
+(which would put its text in the note). Words after the link are kept as
+written.
 
 **An old editor** (before this change) reads ```` ```terminal .terminal/x.log ````
 as a plain terminal (markdown-it gives it the first word only), starts a
@@ -114,7 +118,12 @@ drawn, as in any terminal after a resize.
 editor goes; one second after output stops, and at least every five
 seconds while it keeps coming; when the page is hidden. Never per byte.
 Each write is the whole record (no append), so a reader never sees half
-of two states.
+of two states. Only output makes a write: a record that is restored and
+never typed under is left as it was.
+
+The setting is waited for before the record is read (settings are a file,
+read a moment after the editor is made), so a terminal drawn at start-up
+does not write a record its reader had turned off.
 
 ## 3. What is repopulated, and what cannot be
 
@@ -134,15 +143,20 @@ and, once a session runs:
     ── restored from 25 Nov, 06:12 · the session below is new ──
 
 The rule is text in the buffer, so it stays in the next record: each
-session's boundary remains in the history.
+session's boundary remains in the history. Where no shell can run it
+ends `· no shell is linked here`, or, in a note that is only shown,
+`· this note is only shown: no shell runs here`.
 
 **The new shell starts on the first key or press in the terminal, not
 when the note opens.** A reopened note with ten terminals shows ten
 records and starts no process. A shell is a process with the user's
 rights, and opening a note to read it should run nothing nobody asked
-for. The key that starts the shell is also typed into it. A terminal with
-no record (new, cleared, the setting off) starts at once, as before.
-This is a decision the maintainer may want the other way.
+for. The key that starts the shell is also typed into it (the tty echoes
+it before the shell's prompt, as type-ahead does in any terminal). A
+press alone starts nothing, so text of the record can be selected and
+copied. A terminal with no record (new, cleared, the setting off) starts
+at once, as before. This is a decision the maintainer may want the
+other way.
 
 **Cannot be**: the process, its environment and variables, running and
 background jobs, anything a program held in memory, an `ssh` session.
@@ -231,24 +245,36 @@ are left where they are until cleared.
   neither sees nor writes another's record.
 - **A renamed or moved note**: the link is a vault path; nothing changes.
 - **A copied note**: the copy shows the original's record, and at its
-  first write takes a record of its own (its fence's link is rewritten).
-  It never writes or deletes the original's. Told by the header's `note`:
-  another note's path that still exists is a copy; one that is gone is a
-  rename.
+  session's first output takes a record of its own (its fence's link is
+  rewritten). It never writes or deletes the original's. Told by the
+  header's `note`: another note's path that still exists is a copy; one
+  that is gone is a rename.
+- **A copied block**: the link is not copied with a block (the attribute
+  is not in the clipboard's HTML). A pasted terminal is a new one, and
+  takes a record of its own. Two fences of one note naming one record
+  (Markdown pasted as text) are two views of it: the first drawn writes.
 
 ## 7. Clearing, and orphans
 
-- **Clear history** (the block's menu, and the terminal's field
-  dropdown): deletes the record, empties the scrollback and the restored
-  rows, keeps the running session and its screen, and says "Terminal
-  history cleared" in the status line. The link stays; what is printed
-  from then on is recorded again (if the setting is on).
+- **Clear history** (the block's menu, which `keys.blockMenu` opens,
+  and the terminal's field dropdown): deletes the record, empties the
+  scrollback and the screen but for the line the prompt is on (xterm's
+  `clear`), keeps the running session, and says "Terminal history
+  cleared" in the toolbar's status line. The link stays; what is printed
+  from then on is recorded again (if the setting is on). Cleared before
+  a session was started under the record, the block is a terminal with
+  no record: its shell starts. Cleared where no shell is linked, it
+  shows how to link one. In a copy that has not yet taken its own
+  record, it unlinks the copy and leaves the original's file.
 - **A block removed from the note**: its record is deleted 30 seconds
   later, or when the note is closed, unless the block is back (an undo,
   a paste). After that an undo brings back the block without its
   history.
-- **A note deleted in the editor** (the file tree's Delete): the records
-  its fences name are deleted with it.
+- **A note deleted in the editor** (the file operations the file tree
+  and the palette delete through): the records its fences name are
+  deleted with it, read from the note's text first.
+- A record another note wrote, while that note exists, is never deleted
+  by these rules.
 - Anything else leaves an orphan (section 8).
 
 ## 8. Gaps and gotchas
@@ -285,16 +311,35 @@ What can leak where: section 5.
 
 Orphan records (never deleted): a note deleted outside the editor or by
 another tool; a block deleted right before the app is killed; a note
-saved by an old editor (the link dropped); a copy's original deleted
-before the copy wrote. TODO: a sweep of `.terminal/` against the vault's
-notes.
+saved by an old editor (the link dropped); a note closed or killed
+between a terminal's first output and the note's next save (the record
+is written, the link is not: with "Save as you type" off, until you
+save). TODO: a sweep of `.terminal/` against the vault's notes.
 
-A cut or copied block: a block cut from one note and pasted into another
-keeps its link, but the first note deletes the record 30 seconds after
-the cut; the pasted block then starts empty.
+A cut block: a terminal cut and pasted (in the same note or another)
+comes back without its link, so without its history; the record is
+deleted 30 seconds after the cut. Moved by dragging, or brought back by
+an undo, it keeps it.
 
-Not tested: macOS and Windows PTYs (nothing here ran on either); the
-record under an outside sync tool; Firefox by hand.
+The record grows a rule per session: each restore that is typed under
+leaves its `── restored from … ──` line in the history. They are not
+collapsed.
+
+The fade is 1001 xterm decorations at most (one per restored row), drawn
+again after each resize. Not measured on a slow machine.
+
+eznote keeps running when its window is closed (the window hides). The
+page hears that it is hidden and writes its records then; there is no
+"quit" it hears.
+
+Not tested: macOS and Windows PTYs (nothing here ran on either, and the
+macOS branch of `cwd_of` is a stub that was never compiled); the record
+under an outside sync tool; Firefox (the suite ran in Chromium, the app
+in WebKitGTK); the 30-second timer itself (the tests close the note, which
+runs the same deletion at once); a live session with two peers each
+holding a shell (the rule follows from hidden paths, and from the link
+being an attribute live mode carries as any other; no scenario runs
+it); icanhaz's daemon (a scripted host of its shape is tested).
 
 Limits chosen: 1000 scrollback rows, 256 KB, a save 1 s after output
 stops and at most 5 s apart, 30 s before a removed block's record goes,
