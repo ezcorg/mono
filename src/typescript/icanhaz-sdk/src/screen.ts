@@ -19,7 +19,7 @@ const CSS = `
 .ezco-host-screen-detail { margin: 0; color: var(--ezco-mde-muted, GrayText); overflow-wrap: anywhere; }
 .ezco-host-screen-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .ezco-host-screen button { font: inherit; color: inherit; padding: 4px 12px; border-radius: 6px; cursor: pointer;
-  border: 1px solid var(--ezco-mde-border, color-mix(in srgb, currentColor 25%, transparent)); background: transparent; }
+  border: 1px solid var(--ezco-mde-line-field, color-mix(in srgb, currentColor 25%, transparent)); background: var(--ezco-mde-surface-field-clear, transparent); }
 .ezco-host-screen button:first-child { background: var(--ezco-mde-accent, Highlight); border-color: transparent; color: var(--ezco-mde-accent-contrast, HighlightText); }
 .ezco-host-screen button:focus-visible { outline: 2px solid var(--ezco-mde-accent, Highlight); outline-offset: 2px; }
 `
