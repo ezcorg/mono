@@ -103,7 +103,7 @@ whole in `m11-d-m123.md`). Each visual item is seen first as a picture:
 | A6 | **The top row's controls are vertically centred** (the operator's reading of "the eznote panel": the title row; the side panel's rows and the settings page were measured too, in case he meant another). *Before*, against the row's middle: the tabs 3px low (6px of air over them, none under: they stood on the floor), the shown tab 2.5, the side panel's button 2, "+" 2, the menu, the window controls and the lights 3 (10 over, 4 under: question 23), in every mode. *After*, all 0: the tabs are 26px boxes (4 and 4 in the 35px row), the pill 24, the button and "+" 22, the menu and the controls 20, the names on one line; the row keeps its height. **The decision and its cost**: the tabs are boxes on the centre line, not full-height: they keep their tint, hairline and names but no longer stand on the floor, and the shown tab is no longer joined to the note; a code window's tabs inside a note are as they were, so the two strips now differ. **The sweep** found and fixed: names in the side panel's tab list, "New tab" and the file tree 0.95 to 1px high (a 16.9px line whose half-leading Chromium floors: whole 17px lines now); the outline's rows 0.8px high in rows 27.59px tall (28px now); a settings card's control 9 to 18px over the middle of a row with a hint (centred in the row now: mission 10's reader's S7). Already within half a pixel: every icon, the settings sidebar's tiles and labels. | `352d2d1b`, `bdaae1e8`, `deaa2549` | the demo (`pnpm dev` in `src/typescript/markdown-editor`, then `/?tabs&nopeer`): look at the row; in `src/apps/eznote`: `CHROMIUM_BIN=/work/bin/pw-chromium pnpm test:all` (the centre-line measure in every decoration mode, both themes, 900, 700 and 480px, two fonts, four scales); `vitest run src/lib/workspace/centre-line.test.ts`; the real window: `docs/agent-2026-11-13/shots-11/eznote.sh target/release/eznote <dir> after`; the shots: `CHROMIUM_BIN=/work/bin/pw-chromium node docs/agent-2026-11-13/shots-11/A.mjs --base http://127.0.0.1:5173 --out <dir> --suffix after --only A6` | landed; all five centre-line cases failed first; four mutations caught; eight tab scenarios updated for the new boxes. **Not seen**: macOS's `trafficLightPosition` moved from y 22 to 19 by arithmetic; in the demo the menu's button is 3px higher in the workspace than in the single editor (a 35px row against a 40px bar); menu rows keep a 16.9px line (menus were outside the sweep) |
 | A7 | **The settings page's stray row and its surfaces.** *What the row was*: 32px of top padding on the page's sidebar, put there by mission 10 to level its first section with the pane's title: more than a row of nothing over the first row, where every other side panel begins 4px under its top. The sidebar begins there now. **The surfaces are the app's own**: the page paints no ground (it had a tint in light, `--ezco-mde-settings-ground`, gone) and stands on the note's; the sidebar is a side panel like the tab list's and the outline's (the note's surface, their hairline, their width, their 8px insets, their 28px rows). White cards on white are solved in the cards: the ink at 3% inside the menus' hairline, the only fill on the page. **The coloured icon tiles stay**: looked at on the new surface in both themes, they still read as the sections' marks. | `d4ac8d4c` | the demo (`pnpm dev` in `src/typescript/markdown-editor`, then `/?tabs&nopeer`): Ctrl+, ; compare the sidebar with a note's side panel; `vitest run src/lib/editor/extensions/settings-page.test.ts`; the shots: `CHROMIUM_BIN=/work/bin/pw-chromium node docs/agent-2026-11-13/shots-11/A.mjs --base http://127.0.0.1:5173 --out <dir> --suffix after --only A7` | landed; four cases failed first (the page's and the sidebar's painted grounds against a real note and its panel, the hairline, the width, the first row's offset); two mutations caught. **Not seen**: the settings page in the real window under headless sway (no input reaches the app there); it is shot in `client` and `plain` under Xvfb |
 | B | **A borderless design, behind a setting.** `appearance.borders`: **`lines`** (today's look, the default: which is the default is his to choose, question 40) or **`none`**. On the settings page (Appearance, "Borders": Lines / Borderless), in the palette ("Use borderless design"), in the schema and `docs/settings.md`; the hosts paint the first frame from their own copy, as with the theme. **Tokens and one switch**: `[data-borders="none"]` at the root is one block of custom properties and nothing else (a test holds that no selector naming the switch declares anything but custom properties); components read `--ezco-mde-line-*` (eight roles and `-strong`), `--ezco-mde-surface-{sunken,raised,overlay,field}` and `--ezco-mde-elevation-*`, the same rule in both designs. **First whole pass landed; two fresh readers and their fix rounds follow, and this row is rewritten when they are in.** | `12a5c143` (the token mapping, no visual change), `82d516f7` (the setting), `6f2ccff3` (eznote), `b89a04ea`, `322561ce` (the window's parts; the docked side panel; dark's steps), `1c6711c8` and the note `src/typescript/markdown-editor/docs/borderless.md` | the demo: Ctrl+, , Appearance, "Borders", Borderless; or the palette, "Use borderless design". `vitest run src/lib/editor/borderless.test.ts`; `CHROMIUM_BIN=/work/bin/pw-chromium node docs/agent-2026-11-13/shots-11/B.mjs --base http://127.0.0.1:5173/ --out <dir>`; the census: `node docs/agent-2026-11-13/shots-11/B-census.mjs --base http://127.0.0.1:5173/` | first pass landed behind the setting (`lines` unchanged: 126 of 150 pictures byte-identical to the base's, the rest the settings page's new row and run-to-run noise); readers reading |
-| C | **The terminal's history survives.** A terminal block's screen and scrollback are kept in **a hidden file the fence names**, ```` ```terminal .terminal/k3x9qa7b.log ```` (the info string's second word, as a doodle names its SVG): a one-line JSON header (format version, when saved, columns and rows, the working directory, whether it was cut, whether a full-screen program was open, the note that wrote it, the body's length) and then the serialised normal buffer (`@xterm/addon-serialize`: text, colours, row by row). Nothing a terminal prints is ever in the note. On reopening, the block draws the record **faded, ended by a dim rule** (`── restored from 25 Nov, 06:12 · press a key to start a new session ──`), at its recorded size reflowed to the block's width; **no shell starts until a key is typed** in it, and the new shell starts in the last working directory where the host can say it (eznote on Linux). **Clear history** is in the block's menu and the terminal's field. The setting **`terminal.history`** (on by default; on the settings page under Notes, with a line that says output, secrets included, is written to a file in the vault) turns the storing off. Built for eznote's PTY host and the demo, which gets **a labelled stand-in shell** (`help`, `echo`, `ls`, `cd`, `pwd`, `colours`, `seq`, `clear`, `exit`; `?noshell` turns it off) since it had no shell at all; an editor with no shell shows a stored record read-only. | `eccaacbc` (the design note, first), `9920bd7e` (storing, restoring, the setting, clearing), `1736d282`, `57666b29`, `044f6167` (tests), `54c9755e` (eznote), `5f91084c`, `378b2c48` (the demo's shell), `5cd74a75`, `1abe6e33` (fixes), `c249cfef`, `52a284a2` (docs), `ab78b1e7` | the demo (`pnpm dev` in `src/typescript/markdown-editor`): a note with a ```` ```terminal ```` fence (the slash command "Terminal"), type `ls`, `colours`, `seq 1500`, reload the page, press a key in the terminal; `?noshell` shows the record read-only; the block's menu, "Clear history". eznote: `dev docs/agent-2026-11-13/shots-11/C-eznote.sh target/release/eznote --suffix after --out <dir>` (it runs commands, closes the window, ends the process, starts again: the new shell's `pwd` is the old directory). `vitest run src/lib/editor/extensions/terminal-history.test.ts src/demo/shell.test.ts`; `cargo test terminal` in `src/apps/eznote/src-tauri`; the shots: `node docs/agent-2026-11-13/shots-11/C-terminal.mjs --base … --suffix after --out <dir>`; the design of record: `src/typescript/markdown-editor/docs/terminal-history.md` | landed; Fable-built; 16 + 3 browser tests and 4 Rust (2 new); **no test was written before its code**: each is held by a mutation instead (20 in the editor, 1 in Rust, all caught; three tests that first passed on broken code were strengthened); `typecheck` clean; eznote `tsc` clean, `test:all` 3 + 27; whole Chromium run 6 failed of 1,669 (the two `codeblock-shadow`, three one-offs that pass alone, one flake in its own test, fixed after). A fresh code critique follows (below, when it lands) |
+| C | **The terminal's history survives.** A terminal block's screen and scrollback are kept in **a hidden file the fence names**, ```` ```terminal .terminal/k3x9qa7b.log ```` (the info string's second word, as a doodle names its SVG): a one-line JSON header (format version, when saved, columns and rows, the working directory, whether it was cut, whether a full-screen program was open, the note that wrote it, the body's length) and then the serialised normal buffer (`@xterm/addon-serialize`: text, colours, row by row). Nothing a terminal prints is ever in the note. On reopening, the block draws the record **faded, ended by a dim rule** (`── restored from 25 Nov, 06:12 · press a key to start a new session ──`), at its recorded size reflowed to the block's width; **no shell starts until a key is typed** in it, and the new shell starts in the last working directory where the host can say it (eznote on Linux). **Clear history** is in the block's menu and the terminal's field. The setting **`terminal.history`** (on by default; on the settings page under Notes, with a line that says output, secrets included, is written to a file in the vault) turns the storing off. Built for eznote's PTY host and the demo, which gets **a labelled stand-in shell** (`help`, `echo`, `ls`, `cd`, `pwd`, `colours`, `seq`, `clear`, `exit`; `?noshell` turns it off) since it had no shell at all; an editor with no shell shows a stored record read-only. | `eccaacbc` (the design note, first), `9920bd7e` (storing, restoring, the setting, clearing), `1736d282`, `57666b29`, `044f6167` (tests), `54c9755e` (eznote), `5f91084c`, `378b2c48` (the demo's shell), `5cd74a75`, `1abe6e33` (fixes), `c249cfef`, `52a284a2` (docs), `ab78b1e7` | the demo (`pnpm dev` in `src/typescript/markdown-editor`): a note with a ```` ```terminal ```` fence (the slash command "Terminal"), type `ls`, `colours`, `seq 1500`, reload the page, press a key in the terminal; `?noshell` shows the record read-only; the block's menu, "Clear history". eznote: `dev docs/agent-2026-11-13/shots-11/C-eznote.sh target/release/eznote --suffix after --out <dir>` (it runs commands, closes the window, ends the process, starts again: the new shell's `pwd` is the old directory). `vitest run src/lib/editor/extensions/terminal-history.test.ts src/demo/shell.test.ts`; `cargo test terminal` in `src/apps/eznote/src-tauri`; the shots: `node docs/agent-2026-11-13/shots-11/C-terminal.mjs --base … --suffix after --out <dir>`; the design of record: `src/typescript/markdown-editor/docs/terminal-history.md` | landed; Fable-built; 16 + 3 browser tests and 4 Rust (2 new); **no test was written before its code**: each is held by a mutation instead (20 in the editor, 1 in Rust, all caught; three tests that first passed on broken code were strengthened); `typecheck` clean; eznote `tsc` clean, `test:all` 3 + 27; whole Chromium run 6 failed of 1,669 (the two `codeblock-shadow`, three one-offs that pass alone, one flake in its own test, fixed after). **A fresh critique and the host's review 23 followed; their fix round is landed** (21 commits, `82ae298b`..`95a189a7`; the table under "The reviews of C" below): `terminal-history.test.ts` is 43 tests now, 36 mutations each failing one; eznote `test:all` 7 + 33; by hand in the release eznote: `.terminal` `700`, the record and `.gitignore` `600`, the rule naming the directory |
 | D | **`icanhaz-sdk`: the editor on one host, icanhaz when it is there** (as he corrected it through the operator, m123: in the editor, the demo from the browser too, one host for everything). **The editor** (`@joinezco/markdown-editor`) gets the interface and the rule: an `EditorHost` gives the files, the terminals and the model together (`host` on `createEditor`); `fs`, `terminal` or `inference` given beside it throws; the menu's foot and the settings page say which host the window is on. **`@joinezco/icanhaz-sdk`** (new, `src/typescript/icanhaz-sdk`) holds the one place that decides, `chooseHost` (one host or none, never parts; the outcome as data: `chosen`, `no-daemon`, `refused`, `lacking`, `unavailable`), and the implementations: a daemon as a host (over `@joinezco/icanhaz-web`, the daemon's browser client, which is imported, not copied), the page's route, a relay transport, and `platformHost`, which wraps what a shell already has. **eznote** is one host of it: its Rust side is an *application* named `eznote` on the daemon's `0600` socket (a key made on first use, the daemon's identity pinned), relaying seven capability interfaces to its page; at each start it looks for the daemon (`auto`): the tray asks to register it while the window waits showing the same key fingerprint and "Use this computer directly"; with consent **the prose actions work in eznote for the first time** (through `inference`), terminals run on the daemon's `terminal` capability, and the notes are read and written through `filesystem`. **In `auto` a local daemon is chosen only if its root contains the notes' own folder**, so the notes are the same directory on either host; a daemon rooted elsewhere (a default tray serves a demo tree under the temp directory) is passed over and the host line says why. **The demo** connects when told: `?host=icanhaz` and a press; the page says which address to approve under Hosts in the tray; then its files are the daemon's. **Without a daemon everything is as before** (the probe is one `stat`: 1 to 15 ms). **Refused** is never the platform's host by itself: the window has no host and shows who refused, "Ask again" and "Use this computer directly"; **revoked or the daemon killed mid-session**: the function stops and says so, nothing steps in. icanhaz's source names no application (the gate greps). | `881ac357` (the design note, alone), `7f643df6` (after its attack, each of 20 findings answered); the editor `d08fa4d3`, `afb0e3d5`, `0117d1fc`; the web client `de9fd8f4`; the SDK `9eba4e9e`, `b0eaf30c`, `9d1c4faf`; eznote `b4a6881c`, `c0d40bec`, `285652f5`, `49478df2`; the demo `deec5a77`, `0003b362`, `7353e4bd`, `459609c0`; docs `019ab7d7`, `33e9b2f0`, `d239942b` | `CHROMIUM_BIN=/work/bin/pw-chromium src/scripts/check-icanhaz-sdk.sh` (the SDK over fakes, then against a real `icanhazd` in a temporary home with the echo model; eznote's link from Rust; the editor's refusal of a mix; the grep). By hand: `pnpm --dir src/apps/eznote build && cargo build -p eznote --features tauri/custom-protocol`, the same for `icanhaz-app` in `src/apps/icanhaz/app`; start the tray with `ICANHAZ_ROOT=<the folder above the notes>`, then `eznote --verbose` (it prints the host line and what the start cost). The demo: `pnpm dev`, then `/?host=icanhaz&ws=ws://127.0.0.1:<the tray's port>` and the press. The capture scripts: `docs/agent-2026-11-13/shots-11/D-eznote.sh`, `D-tray.sh`, `D-demo.mjs`, `D-demo-tray.mjs`. The design of record: [sdk.md](sdk.md) | landed; Fable-built from a design a fresh Fable agent attacked first; 23 tests over fakes, 9 against a real `icanhazd` (no daemon three ways, consent given, a terminal's history through the host's files, denied, a page not known, revoked, killed), 10 Rust, 9 in the editor (6 of 7 written first failed first; the SDK's and Rust's were written with or after the code); 13 mutations, all caught; `check-icanhaz.sh` passed; eznote `test:all` 3 + 33. **No live model call was made.** A fresh code critique and the fifth builder's daemon fixes (E) follow |
 
 <!-- m11-after-table -->
@@ -263,13 +263,24 @@ taken back on a word, and the first two are questions 41 and 42):
    apart while it comes, on exit, when the block or the editor goes,
    when the page is hidden. Whole records, never appended.
 6. **Two views of one note**: each has its own shell; the first with a
-   shell owns and writes the record, the other writes nothing until
-   the first is gone. Two windows or devices: last writer wins.
+   shell owns and writes the record. **A second view never takes
+   over** (the fix round; it used to, and wrote its stale copy over
+   the newer history): when the writer closes, the other stops
+   recording and says once "Another view kept this terminal's history;
+   this session is not recorded". Every write first compares the
+   record on disk with the last one this view read or wrote, so two
+   windows on one vault no longer overwrite each other in turn either:
+   the later one stays unrecorded and says so.
 7. **A renamed or moved note**: nothing changes (the link is a vault
    path). **A copy** shows the original's record and takes one of its
    own at its first output (told by the header's `note`).
-8. **Clear history** deletes the record and empties the scrollback;
-   the running session and its screen stay. A block removed from the
+8. **Clear history** deletes the record and empties the scrollback,
+   from whichever view it is asked in, in every view of that record
+   (their own sessions' rows included), and says what it did; the
+   running session and its screen stay. **"Delete all terminal
+   history"** is on the settings page's row, with the count of records
+   in the vault (orphans included), and is offered when the setting is
+   turned off. A block removed from the
    note loses its record 30 seconds later or when the note closes
    (an undo within that brings both back); a note deleted in the
    editor takes its records with it.
@@ -282,7 +293,10 @@ taken back on a word, and the first two are questions 41 and 42):
     (no `HISTFILE`, no replayed commands).
 11. **Hosts**: two optional members, `TerminalHandle.cwd()` and
     `open({ hostCwd })`. eznote answers from `/proc/<pid>/cwd`
-    (Linux). A host with neither (icanhaz-web's `icanhazTerminal`)
+    (Linux), and starts a restored shell in the recorded directory
+    only if it is absolute, a directory, and inside the vault's folder
+    or the user's home (else the note's folder); the rule names the
+    directory when it is not the note's (`· in ~/src/api`). A host with neither (icanhaz-web's `icanhazTerminal`)
     gets the screen and scrollback for free, since those are the
     editor's: held by a test with a scripted host of that shape (the
     operator's addition, answer `m11-start`).
@@ -316,7 +330,23 @@ or 256 KB.
   `(incomplete)`; a header that does not parse, another format
   version, an impossible size or a file over 1 MB restores nothing and
   the next write replaces the file.
-- **Two windows on one vault**: last writer wins, whole records.
+- **Two windows on one vault**: the first to write keeps the record;
+  the other's session is not recorded, and says so. (A TODO: reload
+  the newer record above the running session.)
+- **A terminal already running when the setting is turned on** stays
+  unrecorded until its note is reopened, if a record it never read
+  exists.
+- **A shell that was in `/srv`, `/tmp` or another volume** restarts in
+  the note's folder (eznote takes a recorded directory only inside the
+  vault or the home). The directory is the login shell's: a nested
+  shell, `ssh` or `tmux` is not seen.
+- **A note copied outside the editor whose original is then renamed**
+  before either is opened: the copy is taken for the rename and writes
+  the record; they part at the original's next write, and the copy's
+  first session stays in the original's history.
+- **Opening a note with a bare ```` ```terminal ```` fence and letting
+  it print edits and saves the note** (the link word): a git diff from
+  reading a note.
 - **A resize** reflows soft-wrapped lines only; a table a program laid
   out for the old width stays as drawn.
 - **The working directory** is the last one seen at a save: a `cd`
@@ -335,9 +365,16 @@ or 256 KB.
 password typed at a prompt that does not echo is not), and the header
 holds the working directory, which names the user. **Not carried** by
 the editor: a share of the note, a live session, the version log,
-replication. **Carried**: an export of the vault, a git commit of the
-vault's folder (ignore `.terminal/`), any outside sync or backup of the
-folder.
+replication. **Kept out of git** by a `.terminal/.gitignore` holding
+`*`, which the editor writes when it makes the folder. **Carried**: an
+export of the vault, any outside sync or backup of the folder
+(Syncthing, Dropbox, a desktop backup). In eznote the folder is `0700`
+and each record `0600`, written beside itself and moved into place,
+never through a symbolic link. A record read back reaches the terminal
+only as a screen: it is first drawn into a throwaway terminal and
+serialised again, so modes, titles and links a crafted record carries
+are dropped, and only the reader's own key, paste or press starts a
+shell.
 
 *Orphan records* (never deleted; there is no sweep, a TODO): a note or
 folder deleted outside the editor; a folder deleted in it; a block
@@ -356,6 +393,48 @@ scenario uses a terminal). eznote's shots are light only (writing the
 dark theme into the vault's settings before the first start did not
 take), and its "before" shots used `/work/mono/target/release/eznote`,
 a binary builder A built from the base at 05:34Z.
+
+**The reviews of C, and where each finding went.** A fresh Fable
+critic read the code against the note (one must, four should, six
+mutations no test caught: `/work/wt/briefs/m11-c-critique-findings.md`),
+and the host's Opus reviewer read it at `044f6167` (review 23, operator
+message m131, twelve findings; its verdict: "Don't ship it on by
+default yet"; `/work/handoff/review-23.md`). Both went into one fix
+round by C's builder, the host's findings 2 and 3 first as the operator
+asked, one commit a finding, each with a test (C1 to C8 are the
+critic's, H1 to H12 the host's):
+
+| finding | what | commit | test failed first? |
+|---|---|---|---|
+| C1, H11 | a record whose cursor was not on its last row (a session saved after a cursor-up, or a crafted `ESC[H`) was restored with the rule in the wrong row, the rows under it unfaded, and they were erased on the first key | `82ae298b` | yes, both probes |
+| C2, H2c | a save in flight wrote the cleared output back after "Clear history" | `beca610a` | yes (a held `cwd()`) |
+| C3, H2a, H2b | Clear in a view that was not the writer said "cleared" and deleted nothing; a second view wrote the cleared output back | `94589fa3` | yes, both |
+| H2d | no way to remove every record; off left them unseen | `d068d637` ("Delete all terminal history", the count, offered when turned off) | yes |
+| C4 | a rename was taken for a copy once the old name existed again, and the old record was never deleted | `d5c7b871` | the probe yes |
+| C5, H3 | the settings page said "It is never shared" | `ccb7f3a9`, `42fe70a3` | yes |
+| H3 | eznote wrote the record `0644`, visible to git | `42fe70a3` (`.terminal/.gitignore` holding `*`), `cd643fae` (`0700`, `0600`, no write through a link) | the editor's yes; the adapter's yes; the Rust mode test written with it |
+| H1, H8 | a view that took over a record wrote its stale copy over newer history; a queued write re-claimed the record for a view that was gone | `3008cd90` (compare and swap on the header's `saved`) | written with the fix; fails under its two mutations |
+| H5 | a crafted record left focus reporting, mouse and charset modes on: a press started the shell and typed into it | `71e5906c` (a record reaches the terminal only as a screen) | yes |
+| H4, C's nit 6 | a link written by another editor or a peer rebuilt the view and killed the running shell | `5d65eec1` (the link is adopted) | the rename's yes; adoption held by a mutation |
+| H7 | the setting turned on after a copy was opened overwrote the original's record; Save as | `ecdb64e2` | yes, both |
+| H6, C7 | the write truncated in place and followed links; a failed write was not tried again | `64c39e27` (beside itself, then moved; a linked folder refused; said once, backs off) | yes |
+| H9, C7 | the whole file was read before the 1 MB cap | `ac31905d` | yes |
+| H10, C6 | `hostCwd` from the file was used unchecked and unseen; any window could ask a session's directory; the pid stayed readable after the shell was reaped | `8d9f9482`, `07c27eb3`, `fa407275` | the rule's yes; the Rust tests written with the change; the pid has none |
+| C8, H12 | six claims no test could fail (the 30 s grace and its cancelling, `(incomplete)`, the fade retired on a repaint, the 5 s ceiling, the settings waited for, a copy's deletion paths); eznote's plumbing untested | `e9573127`, `c8fd43e1` | each of the critic's mutations now fails a test |
+
+Found by the round itself and fixed: a fence equal to the old one kept
+its view with no `update`, so a shell from one note kept running in
+another note's identical fence (`5d65eec1`); after Ctrl+L the terminal
+forgot which scrollback rows were the record's (`e9573127`); a terminal
+taken down the moment it was drawn threw from xterm's own timer
+(`95a189a7`). **Not closed**: H7's third case (a copy made outside the
+editor whose original is then renamed: above); the views' owner table
+is keyed by path alone across the vaults of one page (two vaults
+holding copies of one note share an owner: SESSION.md); no test runs
+two live peers, two real eznote windows, or a real symlinked
+`.terminal` in the running app. **The default is still on** after
+these fixes (the host's verdict was "not yet"; its findings 2 and 3
+are fixed): question 42 puts it to him.
 
 ## Mission 10 (2026-11-24): the maintainer looked at the editor
 
