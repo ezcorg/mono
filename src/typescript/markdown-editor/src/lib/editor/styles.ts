@@ -2448,15 +2448,21 @@ export const styleModule: StyleModule = new StyleModule({
         outline: 'none',
         transition: 'background-color 120ms ease-out, color 120ms ease-out',
     },
+    // Pointed at: a step that can be seen, the tabs' own hover surface
+    // (A fix 3: the row tint's last 15% was 242 to 240 of 255).
     [`${SIDE_BAR} > .ezco-mde-bar-search:hover`]: {
-        background: 'var(--ezco-mde-context-menu-item-bg-hover)',
-        color: 'color-mix(in srgb, var(--ezco-mde-fg) 70%, transparent)',
+        background: 'var(--ezco-mde-surface-tab-hover)',
+        color: 'var(--ezco-mde-fg)',
     },
     [`${SIDE_BAR} > .ezco-mde-bar-search > svg`]: {
         display: 'block',
         flex: 'none',
     },
     [`${SIDE_BAR} > .ezco-mde-bar-search > .ezco-mde-bar-search-label`]: {
+        // The field's own face and size: the words stand for its text,
+        // and are in its place.
+        'font-family': 'var(--cm-font-family)',
+        'font-size': 'var(--cm-toolbar-font-size, 13px)',
         flex: '1 1 auto',
         'min-width': 0,
         overflow: 'hidden',
@@ -2526,6 +2532,21 @@ export const styleModule: StyleModule = new StyleModule({
     // there, is out of the flow).
     [`${SIDE_BAR} > .ezco-mde-chrome-end`]: {
         'margin-inline-start': 'auto',
+    },
+    // The words in the field's face are 195px; with the magnifier and the
+    // key they need a pill of 288px, which 40% of the bar is from 720px
+    // of bar. Under that the pill says "Search" alone beside its key,
+    // whole, where the sentence was cut with an ellipsis.
+    [`${SIDE_BAR} > .ezco-mde-bar-search > .ezco-mde-bar-search-short`]: {
+        display: 'none',
+    },
+    '@container ezco-mde-head (max-width: 719.98px)': {
+        [`${SIDE_BAR} > .ezco-mde-bar-search > .ezco-mde-bar-search-label:not(.ezco-mde-bar-search-short)`]: {
+            display: 'none',
+        },
+        [`${SIDE_BAR} > .ezco-mde-bar-search > .ezco-mde-bar-search-short`]: {
+            display: 'block',
+        },
     },
     // Under 520px of bar the pill is the magnifier alone, a button of the
     // bar's own size (the side panel's, the app menu's); the field it

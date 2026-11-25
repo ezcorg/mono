@@ -794,6 +794,10 @@ describe('Tabs in the side panel: the bar (mission 11, A2)', () => {
         const glyph = search.querySelector('svg')!.getBoundingClientRect()
         expect([glyph.width, glyph.height]).toEqual([14, 14])
         expect(search.querySelector('.ezco-mde-bar-search-label')!.textContent).toBe('Search files and commands')
+        // (Whole, never cut: a bar with less room says "Search" alone.)
+        const sentence = search.querySelector<HTMLElement>('.ezco-mde-bar-search-label')!
+        expect(sentence.scrollWidth).toBeLessThanOrEqual(sentence.clientWidth)
+        expect(search.querySelector('.ezco-mde-bar-search-short')!.getClientRects().length).toBe(0)
         expect(search.querySelector('.ezco-mde-bar-search-key')!.textContent).toBe(keyLabel(keyFor(pane.editor, 'keys.palette')))
         expect(shown(search.querySelector('.ezco-mde-bar-search-key'))).toBe(true)
         expect(search.getAttribute('aria-label')).toBe('Search files and commands')
@@ -803,6 +807,16 @@ describe('Tabs in the side panel: the bar (mission 11, A2)', () => {
         expect(style.backgroundColor).toBe(token(pane.element, 'color-mix(in srgb, var(--ezco-mde-context-menu-item-bg-hover) 85%, transparent)'))
         expect(style.color).toBe(token(pane.element, 'var(--ezco-mde-context-menu-item-color-muted)'))
         expect(style.fontSize).toBe('13px')
+        // One face for the pill's words and the field's text they stand
+        // for (A fix 3: the words were the chrome's sans, the field mono).
+        const words = getComputedStyle(search.querySelector('.ezco-mde-bar-search-label')!)
+        expect([words.fontFamily, words.fontSize]).toEqual([getComputedStyle(field(pane)).fontFamily, getComputedStyle(field(pane)).fontSize])
+        // Pointed at: a step that can be seen, the tabs' own hover (it was
+        // the last 15% of a 6% tint: 242 to 240 of 255).
+        await userEvent.hover(search)
+        await waitFor(() => getComputedStyle(search).backgroundColor === token(pane.element, 'var(--ezco-mde-surface-tab-hover)'), 3000)
+        expect(getComputedStyle(search).color).toBe(token(pane.element, 'var(--ezco-mde-fg)'))
+        await userEvent.unhover(search)
         // 24px tall, 320px wide (never more than 40% of the bar), its
         // middle the bar's middle.
         const head = pane.element.querySelector<HTMLElement>(':scope > .ezco-mde-pane-head')!.getBoundingClientRect()
@@ -827,6 +841,10 @@ describe('Tabs in the side panel: the bar (mission 11, A2)', () => {
         const head = pane.element.querySelector<HTMLElement>(':scope > .ezco-mde-pane-head')!
         const room = head.getBoundingClientRect().width - parseFloat(getComputedStyle(head).paddingLeft) - parseFloat(getComputedStyle(head).paddingRight)
         expect(pill(pane)!.getBoundingClientRect().width).toBeCloseTo(room * 0.4, 0)
+        // 744px of bar: the sentence still fits beside the key.
+        const sentence = pill(pane)!.querySelector<HTMLElement>('.ezco-mde-bar-search-label')!
+        expect(sentence.getClientRects().length).toBe(1)
+        expect(sentence.scrollWidth).toBeLessThanOrEqual(sentence.clientWidth)
         const stood = box(pill(pane)!)
         await openTab(workspace, pane, 'code.ts')
         await waitFor(() => rows(pane).length === 4 && shown(pill(pane)), 3000)
@@ -848,9 +866,13 @@ describe('Tabs in the side panel: the bar (mission 11, A2)', () => {
         const head = pane.element.querySelector<HTMLElement>(':scope > .ezco-mde-pane-head')!.getBoundingClientRect()
         expect(tab.left).toBeLessThan((head.left + head.right) / 2)
         expect(tab.right).toBeGreaterThan((head.left + head.right) / 2)
-        // A name typed and chosen: the file opens in this tab.
-        await userEvent.keyboard(mod('a'))
+        // The whole name is selected by the press (A fix 3: a field that
+        // says "Search" replaces on typing, as a browser's address bar
+        // does; typed after a press it was "c.mdb.md"). A name typed and
+        // chosen: the file opens in this tab.
+        expect([field(pane).selectionStart, field(pane).selectionEnd]).toEqual([0, 'c.md'.length])
         await userEvent.keyboard('b.md')
+        expect(field(pane).value).toBe('b.md')
         await waitFor(() => [...bar(pane)!.querySelectorAll('.cm-search-result-label')].some((label) => label.textContent === 'b.md'), 5000)
         await userEvent.keyboard('{Enter}')
         await waitFor(() => pane.tabs.active()?.path === 'b.md' && pane.editor.getText().includes('text of B'), 5000)
@@ -886,6 +908,18 @@ describe('Tabs in the side panel: the bar (mission 11, A2)', () => {
         expect(shown(pill(pane))).toBe(false)
     })
 
+    it('under 720px of bar the pill says "Search" alone beside its key, whole', async () => {
+        // 760px of pane less the head's 16px and 100px kept at its end.
+        const { pane } = await open({ width: 760, made: (element) => element.style.setProperty('--ezco-mde-head-inset-end', '100px') })
+        await waitFor(() => shown(pill(pane)), 3000)
+        const [sentence, word] = [...pill(pane)!.querySelectorAll<HTMLElement>('.ezco-mde-bar-search-label')]
+        expect(sentence.getClientRects().length).toBe(0)
+        expect([word.textContent, word.getClientRects().length]).toEqual(['Search', 1])
+        expect(word.scrollWidth).toBeLessThanOrEqual(word.clientWidth)
+        expect(shown(pill(pane)!.querySelector('.ezco-mde-bar-search-key'))).toBe(true)
+        expect(pill(pane)!.getAttribute('aria-label')).toBe('Search files and commands')
+    })
+
     it('under 520px of bar the pill is the magnifier alone, a 28 by 20 button, and still the field when pressed', async () => {
         // A host's inset (a window's controls) takes the bar's room: 760px
         // of pane, 16px of the head's own padding, 260px kept at its end.
@@ -894,7 +928,7 @@ describe('Tabs in the side panel: the bar (mission 11, A2)', () => {
         const r = pill(pane)!.getBoundingClientRect()
         expect([r.width, r.height]).toEqual([28, 20])
         expect(shown(pill(pane)!.querySelector('svg'))).toBe(true)
-        expect(pill(pane)!.querySelector('.ezco-mde-bar-search-label')!.getClientRects().length).toBe(0)
+        for (const label of pill(pane)!.querySelectorAll('.ezco-mde-bar-search-label')) expect(label.getClientRects().length).toBe(0)
         expect(pill(pane)!.querySelector('.ezco-mde-bar-search-key')!.getClientRects().length).toBe(0)
         await userEvent.click(pill(pane)!)
         await waitFor(() => document.activeElement === field(pane) && shown(field(pane)), 3000)

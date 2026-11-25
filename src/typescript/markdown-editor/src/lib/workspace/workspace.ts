@@ -436,10 +436,16 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         const label = document.createElement('span')
         label.className = 'ezco-mde-bar-search-label'
         label.textContent = words
+        // The one word, for a bar with too little room for the sentence
+        // beside its key (styles.ts shows one of the two).
+        const short = document.createElement('span')
+        short.className = 'ezco-mde-bar-search-label ezco-mde-bar-search-short'
+        short.textContent = 'Search'
+        short.setAttribute('aria-hidden', 'true')
         const key = document.createElement('kbd')
         key.className = 'ezco-mde-bar-search-key'
         pill.innerHTML = SEARCH_ICON
-        pill.append(label, key)
+        pill.append(label, short, key)
         // The key in effect (a setting: read again whenever they change).
         const keyed = () => {
             if (editor.isDestroyed) return
@@ -461,6 +467,11 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
                 if (!field) return
                 field.focus()
                 field.dispatchEvent(new MouseEvent('click', { bubbles: false }))
+                // The whole name selected: the pill says "Search", so what
+                // is typed next replaces the name, as in a browser's
+                // address bar (typed after a press it was appended:
+                // "Orchard plan.mdprune"). The palette's key is as it was.
+                field.select()
             }, 0)
         })
         return pill
