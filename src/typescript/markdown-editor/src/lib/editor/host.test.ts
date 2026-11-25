@@ -68,14 +68,27 @@ describe('One host for everything', () => {
         expect((editor.storage as unknown as { proseAI: { inference: unknown } }).proseAI.inference).toBeUndefined()
     })
 
-    it('lets a shell lay a vault over the host’s files, and nothing else', () => {
+    it('lets a shell lay a view over the host’s own files, and nothing else', async () => {
         const host = daemonLike()
-        const vaultFs = memoryVfs({ '/note.md': '# Through the vault\n' })
-        const over = overHost(host, { fs: vaultFs })
+        // A view made from the host's files: here, one that marks what it reads.
+        const over = overHost(host, (fs) => ({ ...fs, readFile: async (path: string) => `${await fs.readFile(path)}\nseen through the vault\n` }) as typeof fs)
         expect(over.terminal).toBe(host.terminal)
         expect(over.inference).toBe(host.inference)
-        editor = createEditor({ element: mount(), host: over, toolbar: { fs: vaultFs } })
+        editor = createEditor({ element: mount(), host: over, toolbar: { fs: over.fs }, fs: { filepath: '/note.md' } })
         expect(hostOf(editor)!.label).toBe('icanhaz on this computer')
+        // What the editor shows was read from the host's files, through the view.
+        await expect.poll(() => editor!.storage.markdown.getMarkdown()).toContain('seen through the vault')
+        expect(editor.storage.markdown.getMarkdown()).toContain('On the host')
+    })
+
+    it('cannot check what a vault supplies: `files` beside a host is taken as the host’s (a known limit)', () => {
+        // `files`, `versions`, `search`, `links` carry no filesystem the
+        // editor can compare: they are the host's only when the vault
+        // was opened over the host's files (`overHost`). Held here so the
+        // limit is a written one.
+        const files = { create: async () => {}, move: async () => {}, remove: async () => {} }
+        editor = createEditor({ element: mount(), host: daemonLike(), files: files as never })
+        expect(hostOf(editor)).not.toBeNull()
     })
 
     it('says which host it is on at the foot of the app’s menu, and what is wrong with it', async () => {

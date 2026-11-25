@@ -58,14 +58,24 @@ export interface EditorHost {
     actions?(): HostAction[]
 }
 
-/** The same host with another view of its files: a shell that lays a
- *  vault over the host's files gives the editor the vault's. Everything
- *  else is the host's still. */
-export function overHost(host: EditorHost, over: { fs: VfsInterface }): EditorHost {
+/**
+ * The same host with a view laid over its files: a shell that keeps a
+ * vault over the host's files gives the editor the vault's. `over` is
+ * handed the host's own files and returns the view, so a view cannot be
+ * built from some other filesystem by a slip: what it reads and writes is
+ * the host's. Everything else is the host's still.
+ *
+ * The editor can check `fs`, `terminal` and `inference` against the host
+ * (`takenFromHost`), not the options a vault supplies (`files`,
+ * `versions`, `search`, `links`, `fileTree`, `settings`, `share`): those
+ * are the vault's, and so the host's only when the vault was opened over
+ * the host's files. Opening it here, in `over`, is what makes that so.
+ */
+export function overHost(host: EditorHost, over: (fs: VfsInterface) => VfsInterface): EditorHost {
     return {
         label: host.label,
         detail: host.detail,
-        fs: over.fs,
+        fs: over(host.fs),
         terminal: host.terminal,
         inference: host.inference,
         state: host.state ? () => host.state!() : undefined,
