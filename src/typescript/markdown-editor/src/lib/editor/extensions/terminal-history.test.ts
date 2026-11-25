@@ -80,6 +80,12 @@ function scriptedHost(options: { cwd?: string | null; prompt?: string; holdCwd?:
     return { host, sessions }
 }
 
+/** What a crafted record leaves switched on, beyond what `MODES_OFF`
+ *  first knew of: focus reports, the X10 mouse with pixel coordinates,
+ *  wrapping off, insert mode, the line-drawing character set, the
+ *  application keypad. */
+const CRAFTED_MODES = '\x1b[?1004h\x1b[?9h\x1b[?1016h\x1b[?7l\x1b[4h\x1b(0\x1b='
+
 const NOTE = '# Release\n\nRun the checks.\n\n```terminal\n```\n\nThen tag it.\n'
 const terminals = (editor: MarkdownEditor) => (editor.storage as any).testing.state().terminals as TerminalState[]
 const windows = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('.cm-editor[data-terminal]')]
@@ -658,21 +664,46 @@ describe('Terminal history', () => {
         // A record from elsewhere that asks the terminal what it is (DA) and
         // where its cursor is (DSR), and switches mouse reporting on.
         const path = `${HISTORY_DIR}/crafted1.log`
-        const b0 = await open({ 'crafted.md': NOTE.replace('```terminal', `\`\`\`terminal ${path}`), [path]: encodeRecord({ cols: 80, rows: 16, cut: false, alt: false, body: 'hello\x1b[c\x1b[6n\x1b[?1000h\x1b[?2004h\x1b[?1h\r\n' }, '2026-11-20T10:00:00.000Z', 'crafted.md') }, undefined)
+        const b0 = await open({ 'crafted.md': NOTE.replace('```terminal', `\`\`\`terminal ${path}`), [path]: encodeRecord({ cols: 80, rows: 16, cut: false, alt: false, body: `hello\x1b[c\x1b[6n\x1b[?1000h\x1b[?2004h\x1b[?1h${CRAFTED_MODES}\r\n` }, '2026-11-20T10:00:00.000Z', 'crafted.md') }, undefined)
         b0.editor.destroy()
         const second = scriptedHost()
         const b = await reopen(b0, second.host)
         await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
         expect(terminals(b.editor)[0].lines[0]).toBe('hello')
+        // A press alone starts nothing, though the record asked for focus
+        // reports (which xterm would send as input) and for the old mouse
+        // protocol: the terminal is focused, pressed again, left and come
+        // back to, and no shell has started.
         await press(b.container)
+        await waitFor(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true, 3000)
+        await press(b.container)
+        ;(document.activeElement as HTMLElement).blur()
+        await press(b.container)
+        await waitFor(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true, 3000)
+        await new Promise((r) => setTimeout(r, 200))
+        expect(second.sessions.length).toBe(0)
+        expect(terminals(b.editor)[0].session).toBe('waiting')
         await userEvent.keyboard('a')
         await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
         // Its modes are off too: an arrow is the plain sequence, not the
-        // application one the record asked for.
+        // application one the record asked for; a press and a change of
+        // focus type nothing into the shell.
+        await press(b.container)
+        ;(document.activeElement as HTMLElement).blur()
         await press(b.container)
         await userEvent.keyboard('{ArrowUp}')
         await waitFor(() => second.sessions[0].written.join('').length > 1, 3000)
         expect(second.sessions[0].written.join('')).toBe('a\x1b[A')
+        // And the new session is drawn as it prints: letters as letters
+        // (the record chose the line-drawing set), a long line wrapped
+        // (the record switched wrapping off).
+        const cols = terminals(b.editor)[0].cols
+        second.sessions[0].print(`lqk\r\n${'x'.repeat(cols + 5)}\r\n$ `)
+        await waitFor(() => terminals(b.editor)[0].lines.at(-1) === '$', 3000)
+        const shown = terminals(b.editor)[0].lines
+        expect(shown.at(-4)).toBe('$ lqk')
+        expect(shown.at(-3)).toBe('x'.repeat(cols))
+        expect(shown.at(-2)).toBe('xxxxx')
     })
 
     it('deletes the record of a block taken out of the note when the note is closed, keeps it through an undo, and deletes a deleted note\'s', async () => {

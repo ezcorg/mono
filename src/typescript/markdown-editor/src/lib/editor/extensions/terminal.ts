@@ -297,8 +297,8 @@ function shortDir(dir: string): string {
 /**
  * Written after a record's body: whatever the body left switched on is
  * switched off, so the new session starts in a terminal as a shell expects
- * one. Our own records set no modes (`excludeModes`), but a record is a
- * file, and a file can be anyone's: mouse reporting, bracketed paste,
+ * one. The body has been through `sanitised` by then, which lets no mode
+ * through; this is the second guard, should that ever change: mouse reporting, bracketed paste,
  * application cursor keys, origin mode (rows would be counted from a
  * scroll region's top when the rule is placed), a hidden cursor, a scroll
  * region (set between a saved and a restored cursor, since setting it
@@ -308,7 +308,36 @@ function shortDir(dir: string): string {
  *  mark and the rule (three rows at most, in a narrow terminal). */
 const MARK_ROOM = 4
 
-const MODES_OFF = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[?6l\x1b[?25h\x1b[0m\x1b7\x1b[r\x1b8'
+const MODES_OFF = '\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?1016l\x1b[?2004l\x1b[?1l\x1b[?6l\x1b[?7h\x1b[4l\x1b(B\x1b)B\x0f\x1b>\x1b[?25h\x1b[0m\x1b7\x1b[r\x1b8'
+
+/**
+ * A record's body with nothing in it but what a screen holds: text, its
+ * colours, and where the cursor is.
+ *
+ * A record is a file, and a file can be anyone's (a cloned vault, a sync
+ * tool). Written straight into the terminal the reader will type in, it
+ * could leave anything switched on that xterm.js knows how to switch:
+ * focus reports that are sent as if typed, an old mouse protocol, wrapping
+ * off, insert mode, the line-drawing character set, a title, a link. No
+ * list of "modes to switch off again" keeps up with that. So the body is
+ * written into a terminal that is never drawn and never listened to, and
+ * that terminal's normal buffer is serialised as this editor serialises
+ * its own, modes left out: what reaches the visible terminal is our own
+ * serialiser's output, whatever went in.
+ *
+ * The cost is parsing a record twice (256 KB at most).
+ */
+async function sanitised(record: TerminalRecord, Terminal: typeof import('@xterm/xterm').Terminal, SerializeAddon: typeof import('@xterm/addon-serialize').SerializeAddon): Promise<string> {
+    const scratch = new Terminal({ cols: record.cols, rows: record.rows, scrollback: HISTORY_SCROLLBACK, allowProposedApi: true })
+    try {
+        const serializer = new SerializeAddon()
+        scratch.loadAddon(serializer)
+        await new Promise<void>((done) => scratch.write(record.body, done))
+        return serializer.serialize({ excludeAltBuffer: true, excludeModes: true })
+    } finally {
+        scratch.dispose()
+    }
+}
 
 // ==============================================================================
 // The terminal
@@ -351,6 +380,8 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
     let focusWanted = false
     // Typed before the session opened (the key that starts it): sent when it has.
     let typed = ''
+    // Whether the reader has given the terminal any input of their own.
+    let asked = false
 
     // ---- The restored record, and how much of the buffer is still it.
     let record: TerminalRecord | null = null
@@ -708,19 +739,26 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         // record is in (`listening`): a record that asks the terminal a
         // question (a device status request, in a file from anywhere)
         // gets its answer dropped here, never typed into a shell.
+        // And under a record, nothing starts a shell but the reader's own
+        // input (`asked`, below): what a terminal sends of itself (a focus
+        // report, a mouse report, had a record managed to switch one on)
+        // is not a key, and a press to select text must start nothing.
         let listening = false
         shown.onData((data) => {
             if (!listening || !terminal) return
             if (handle && session === 'running') handle.write(data)
-            else if (session === 'waiting' || session === 'opening') {
+            else if (session === 'opening') typed += data
+            else if (session === 'waiting' && asked) {
                 typed += data
-                if (session === 'waiting') void open().catch(failed)
+                void open().catch(failed)
             }
         })
 
         // The record, before the terminal is drawn: no frame of half of it.
         if (record) {
-            await written(record.body)
+            // Not the record's own bytes: what a terminal that was never
+            // drawn made of them, serialised again (`sanitised`).
+            await written(await sanitised(record, Terminal, SerializeAddon))
             if (shown.buffer.active.type === 'alternate') await written('\x1b[?1049l')
             await written(MODES_OFF)
             if (destroyed) return
@@ -728,6 +766,11 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
 
         shown.open(host)
         if (focusWanted) shown.focus()
+        // The reader typed, pasted or composed something in the terminal.
+        // Heard on the way down (capture, on the terminal's box): xterm's
+        // own listener on its textarea sends the key at once, and this
+        // must already be known by then.
+        for (const event of ['keydown', 'paste', 'compositionstart', 'beforeinput']) host.addEventListener(event, () => (asked = true), true)
 
         // Columns from the width; rows fixed (TERMINAL_ROWS). A block
         // hidden behind another tab measures nothing and keeps its size.
