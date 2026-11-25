@@ -14,6 +14,7 @@ import type { EditorHost, TerminalHandle } from '@joinezco/markdown-editor'
 // path: it knows nothing of the page, so it loads in Node.
 import { parseRecord, terminalHistory } from '@joinezco/markdown-editor/extensions/terminal-history'
 import { chooseHost, memoryChoice, pageLink, type ChoiceStore, type Chosen } from './index'
+import { wrpcFilesystem } from '@joinezco/icanhaz-web'
 import { asPage, ICANHAZD, ORIGIN, startDaemon, type DaemonOptions, type TestDaemon } from '../test-setup/daemon'
 
 let daemon: TestDaemon | null = null
@@ -150,7 +151,10 @@ describe('Consent given', () => {
         shell.write('echo through-$((40 + 2))\n')
         await expect.poll(() => out.text, { timeout: 30_000 }).toContain('through-42')
         shell.close()
-        expect(d.icanhaz('grants', 'list')).toMatch(/terminal/)
+        // A page's terminal is asked as a sandboxed shell, never the
+        // login shell (the broker's own words for the two).
+        expect(d.icanhaz('grants', 'list')).toMatch(/terminal \(sandboxed shell\)/)
+        expect(d.icanhaz('grants', 'list')).not.toMatch(/your login shell/)
 
         // A prose action: the echo model answers with what it was asked.
         expect(await answer(host, 'make this better')).toContain('make this better')
@@ -161,6 +165,27 @@ describe('Consent given', () => {
 
         expect(own.used.made).toBe(0)
         expect(host.state!().status).toBe('ready')
+
+        // No approval was remembered: the daemon kept no pairing for this
+        // page (its file is where a remembered approval would be), so
+        // nothing exists that a later request could present.
+        const pairings = join(d.dir, 'pairings.json')
+        expect(existsSync(pairings) ? readFileSync(pairings, 'utf8') : '').not.toContain(ORIGIN)
+    })
+
+    it('the glance at where the files are is read-only', async () => {
+        const d = await withDaemon({ consent: 'auto', hosts: [ORIGIN] })
+        writeFileSync(join(d.root, 'hello.md'), 'there\n')
+        const link = pageLink({ ws: d.ws, asker: ORIGIN })
+        const transport = await link.connect()
+        const look = await link.grant('look', 'see where the files are')
+        const files = await wrpcFilesystem(transport, look)
+        expect(await files.readFile('/hello.md')).toBe('there\n')
+        await expect(files.writeFile('/hello.md', 'changed\n')).rejects.toThrow()
+        await expect(files.writeFile('/new.md', 'made\n')).rejects.toThrow()
+        expect(readFileSync(join(d.root, 'hello.md'), 'utf8')).toBe('there\n')
+        expect(existsSync(join(d.root, 'new.md'))).toBe(false)
+        transport.close()
     })
 })
 

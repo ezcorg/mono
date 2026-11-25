@@ -294,6 +294,38 @@ describe('Choosing the one host', () => {
         expect(own.made.count).toBe(0)
     })
 
+    it('the choice `icanhaz` is the daemon or nothing: one that lacks the files is not the platform', async () => {
+        const fake = daemon()
+        fake.answer.files = () => {
+            throw new HostError('lacking', 'this icanhaz has nothing that gives the files')
+        }
+        const { options, own } = setup('icanhaz', fake)
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ host: null, on: null, why: 'lacking' })
+        expect(labels(chosen.actions)).toEqual(['Try again', 'Use this computer directly'])
+        expect(own.made.count).toBe(0)
+    })
+
+    it('the choice `icanhaz`: a daemon that answers the probe and then goes is not the platform either', async () => {
+        const fake = daemon()
+        fake.link.connect = async () => {
+            throw new HostError('away', 'icanhaz stopped answering at this start')
+        }
+        const { options, own } = setup('icanhaz', fake)
+        const chosen = await chooseHost(options)
+        expect(chosen).toMatchObject({ host: null, on: null, why: 'unavailable' })
+        expect(own.made.count).toBe(0)
+    })
+
+    it('terminals turned off: the host has none, and none is ever asked for', async () => {
+        const fake = daemon()
+        const { options } = setup('icanhaz', fake, { daemonOptions: { terminals: false } })
+        const host = (await chooseHost(options)).host!
+        expect(host.terminal).toBeUndefined()
+        expect(host.detail).not.toContain('terminal')
+        expect(fake.asked).toEqual(['files'])
+    })
+
     it('`auto` without a folder never chooses the daemon (a page’s daemon is by explicit choice)', async () => {
         const fake = daemon()
         const { options } = setup('auto', fake, { folder: undefined })

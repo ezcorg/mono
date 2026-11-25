@@ -162,6 +162,87 @@ async fn a_socket_open_to_other_accounts_is_found_and_not_used() {
     daemon.stop().await;
 }
 
+/// These two need another account to exist: they run as root (as the gate
+/// does on this machine) and say so otherwise.
+fn another_uid() -> Option<u32> {
+    (icanhaz_client::own_uid().ok()? == 0).then_some(65534)
+}
+
+#[tokio::test]
+async fn a_socket_another_account_owns_is_found_and_not_used() {
+    let Some(other) = another_uid() else {
+        eprintln!("skipped: not root, so no socket can be given to another account");
+        return;
+    };
+    let home = temp();
+    let daemon = Daemon::start(home.path(), "auto").await;
+    let socket = icanhaz_client::home::socket_in(home.path());
+    std::os::unix::fs::chown(&socket, Some(other), None).expect("chown");
+    let probe = daemon.link("keys").probe().await;
+    assert!(!probe.there && probe.untrusted, "{probe:?}");
+    assert!(
+        probe
+            .why
+            .contains(&format!("is owned by uid {other}, not this user")),
+        "{probe:?}"
+    );
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn a_socket_served_by_another_account_is_found_and_not_used() {
+    let Some(other) = another_uid() else {
+        eprintln!("skipped: not root, so nothing can be run as another account");
+        return;
+    };
+    // A daemon ran here once: its identity file is beside the socket.
+    // (Under `/tmp` itself: the other account must be able to walk to
+    // the home, which a temporary directory of this user's own is not.)
+    let home = tempfile::Builder::new()
+        .prefix("eznote-peer-")
+        .tempdir_in("/tmp")
+        .expect("a temporary directory under /tmp");
+    Daemon::start(home.path(), "auto").await.stop().await;
+    let socket = icanhaz_client::home::socket_in(home.path());
+    let _ = std::fs::remove_file(&socket);
+    // Another account's program listens where the daemon's socket was
+    // (let into the directory for the moment it binds), and the socket is
+    // then made to look right: this user's, to this user alone. Only the
+    // peer's credentials tell.
+    std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o777))
+        .expect("open the home");
+    let mut squatter = tokio::process::Command::new("socat")
+        .arg(format!("UNIX-LISTEN:{},fork", socket.display()))
+        .arg("EXEC:cat")
+        .uid(other)
+        .kill_on_drop(true)
+        .spawn()
+        .expect("socat is in the dev shell");
+    let bound = async {
+        while !socket.exists() {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), bound)
+        .await
+        .expect("the squatter binds");
+    std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700))
+        .expect("close the home");
+    std::os::unix::fs::chown(&socket, Some(0), Some(0)).expect("chown");
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+
+    let link = Link::new(home.path().to_path_buf(), home.path().join("keys"));
+    let probe = link.probe().await;
+    assert!(!probe.there && probe.untrusted, "{probe:?}");
+    assert!(
+        probe
+            .why
+            .contains(&format!("runs as uid {other}, not this user")),
+        "{probe:?}"
+    );
+    let _ = squatter.kill().await;
+}
+
 // ==============================================================================
 // Consent given
 // ==============================================================================
@@ -442,6 +523,46 @@ async fn a_connection_that_ended_is_away_for_good_until_the_window_connects_agai
     );
     assert!(link.open_stream(&opening).await.is_ok());
     again.stop().await;
+}
+
+#[test]
+fn a_held_grant_is_the_one_wanted_only_with_its_folder_and_every_right() {
+    let files = |path: &str, rights: FsRights| {
+        CapabilityKind::Filesystem(FsRequest {
+            roots: vec![PathGrant {
+                path: path.to_string(),
+                rights,
+            }],
+        })
+    };
+    let all =
+        FsRights::READ | FsRights::WRITE | FsRights::CREATE | FsRights::DELETE | FsRights::WATCH;
+    let want = files("/notes", all);
+    assert!(covers(&files("/notes", all), &want));
+    assert!(
+        covers(&files("notes/", all), &want),
+        "the same folder, spelled otherwise"
+    );
+    // Fewer rights (a grant narrowed to reading, the glance's own) is not
+    // the files' grant; nor is another folder's, or the whole root's.
+    assert!(!covers(&files("/notes", FsRights::READ), &want));
+    assert!(!covers(&files("/notes", all - FsRights::DELETE), &want));
+    assert!(!covers(&files("/other", all), &want));
+    assert!(!covers(&files("/", all), &want));
+    // A read-only window's want is met by the full grant, and by its own.
+    let reading = files("/notes", FsRights::READ | FsRights::WATCH);
+    assert!(covers(&files("/notes", all), &reading));
+    assert!(covers(&reading, &reading));
+    // Another kind is never it; a jailed terminal is not the login shell.
+    let shell = |jailed| {
+        CapabilityKind::Terminal(TerminalRequest {
+            shell: None,
+            jailed,
+        })
+    };
+    assert!(!covers(&shell(false), &want));
+    assert!(covers(&shell(false), &shell(false)));
+    assert!(!covers(&shell(true), &shell(false)));
 }
 
 #[test]

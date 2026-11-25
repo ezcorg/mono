@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { memoryVfs } from '@joinezco/storage'
 import type { EditorHost, TerminalHandle } from '@joinezco/markdown-editor'
+import { wrpcFilesystem } from '@joinezco/icanhaz-web'
 import { chooseHost, memoryChoice, type ChoiceStore, type Chosen } from './index'
 import { ICANHAZD, startDaemon, type TestDaemon } from '../test-setup/daemon'
 import { LINK, startRelay, type Relay } from '../test-setup/relay'
@@ -145,6 +146,17 @@ describe('eznote under `auto`, on its own path', () => {
         expect(eznote.asked).toEqual(['look'])
         expect(own.used.made).toBe(1)
         expect(holds(d.icanhaz('grants', 'list'), 'filesystem')).toBe(0)
+    })
+
+    it('eznote’s glance at where the files are is read-only', async () => {
+        const { d, eznote } = await setup('auto', true)
+        writeFileSync(join(d.root, 'hello.md'), 'there\n')
+        const transport = await eznote.link.connect()
+        const look = await eznote.link.grant('look', 'see where the files are')
+        const files = await wrpcFilesystem(transport, look)
+        expect(await files.readFile('/hello.md')).toBe('there\n')
+        await expect(files.writeFile('/hello.md', 'changed\n')).rejects.toThrow()
+        expect(readFileSync(join(d.root, 'hello.md'), 'utf8')).toBe('there\n')
     })
 
     it('refused at the tray: no host, and this computer is not used behind it', async () => {
