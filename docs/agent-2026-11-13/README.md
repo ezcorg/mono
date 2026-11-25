@@ -320,6 +320,70 @@ whole scenario suite (831 Chromium scenarios, well over an hour on this
 machine) was run before and after item 5 by its builder and not again
 on the final tip; the groups each later change touched were.
 
+### Mission 10: the final pass
+
+A fresh Fable agent, which built none of this, cloned the branch to
+another path at `c0d719b4` (00:30Z on 25 November) and followed this
+section literally: the release gate, the suites, the demo served from
+the clone, every "how to try it" cell by real keys and clicks in
+Chromium, the contact sheet, then claims of the record against the
+tree (`/work/wt/briefs/m10-final-pass.md` is its brief;
+`/work/wt/m10-final/findings.md` its notes as it went).
+
+| what | result |
+|---|---|
+| `src/scripts/check-release.sh --only eznote --no-bundle` from the clean clone | **passed** (exit 0), the tree clean after |
+| markdown-editor `pnpm typecheck` | clean |
+| the whole Chromium suite, twice | first while its own release build and captures ran: 1,500 passed, 7 failed (the two `codeblock-shadow`; five others, each rerun alone three times: 3 of 3 passed); then with nothing else running: **1,504 passed, 3 failed: mission 9's three** (`codeblock-shadow` twice; `live/components`, this time "a fence named by a file") |
+| `pnpm test:node`; eznote `tsc`, `test:all` | 20; clean; 3 + 27 |
+| every "how to try it" cell of items 0 to 6 | each **works as written**, but for the lines below |
+| the named test commands and scenarios | rail 9, the composers 14, the menus and the doodle 107, the menu and the settings page 35, side tabs 29, sharing 12: all pass; scenarios in both engines: `composer` 4 of 4, `defaults-` 14 of 14, `doodle` 71 of 71, `tabs` 146 of 146 |
+| all seven capture scripts, into a scratch directory | exit 0; 206 of 226 pictures byte-identical to the hand-off's, the rest the same pictures to the eye |
+| the contact sheet | 368 images, all loading from `file://` and from `python3 -m http.server`; every item has its befores and afters; ten picked at random, none mislabelled |
+| the record against the tree | all 59 commit ids of this section exist and are ancestors of the tip; the files, functions and counts it checked are as said |
+
+**What it found not as written, and where each went:**
+
+1. **A bug**: with the focus on nothing (a narrow drawer closed by
+   Escape; a press on the side panel's button, which takes no focus),
+   ⌥⌘B did nothing, nor from the tab's field. Fixed in `f5e7d2a8`: the
+   workspace takes `keys.sidePanel` with its tab keys; the test failed
+   first. (A single editor still needs the focus in the note or on the
+   button.)
+2. Item 6's line said "a list item": the fold "Turn into list" is
+   offered in a **nested** item only. Corrected above.
+3. "Its eight before and after shots are byte-identical" (the block
+   menu): the four wide pairs are; the four narrow ones differ above
+   the menu, where the crop takes in the title row's end. Corrected.
+4. Item 4's line: Alt+↓ moves a tab only with the focus on its row (a
+   press on a row gives the focus to its note), and a split at 1400px
+   makes two panes of 680px, which show their strips. Corrected.
+5. The editor's README still said the menu opens "by a press … with
+   the first row chosen" (nothing is chosen by a press) and called the
+   tabs' row a thing to come; `docs/settings.md` said the toolbar's
+   settings mode names a setting "by its schema name" (it names it in
+   words: `settings/tabs` finds it, `settings/layout.tabs` does not).
+   Corrected in `672abb87`. Two of eznote's test names still said "the
+   toggle": `672abb87`, `936bc3bc`.
+6. **The capture lines here have no `--out`**: each script writes to
+   `/work/handoff/shots-10` unless told otherwise, so run as written
+   they overwrite the sheet's own pictures (and on a machine without
+   that directory they fail). Give `--out <dir>`; `retake-all.sh`
+   takes one too.
+7. **A clean clone's submodules** (older than this mission): the wRPC
+   pin is not on a branch GitHub serves, and `/work/handoff/wrpc.bundle`
+   needs a prerequisite commit (`8a625245`) fetched by hash first; after
+   an update aborted there, the three TypeScript submodules were left
+   with empty work trees and needed `submodule update --force`. The
+   eznote gate needs none of wRPC.
+8. Older oddities seen on the way, not this mission's: typing
+   `settings.md` in the field enters the settings mode; the first
+   `settings/` shows only the scope's row for a second or two.
+
+After its report the tip moved by four commits (the fix of 1 and the
+docs of 2 to 5); the agent fast-forwarded its clone and ran the
+suites and the gate again there (below).
+
 ## Mission 9 (2026-11-18): measure the model, close the list, sketch the panes
 
 Four streams, in the brief's order: **E**, what the maintainer saw of
