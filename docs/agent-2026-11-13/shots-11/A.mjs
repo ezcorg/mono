@@ -298,14 +298,24 @@ try {
             await zoom.keyboard.type('prune')
             await zoom.waitForTimeout(700)
             await shoot(zoom, `A2-bar-side-tabs-${theme}-typed`, await corner(zoom, 1400, 330))
-            await zoom.keyboard.press('Escape')
-            await zoom.keyboard.press('Escape')
-            // By its key.
-            await zoom.evaluate(() => window.editor.commands.focus())
-            await zoom.keyboard.press('Control+p')
-            await zoom.waitForTimeout(700)
-            await shoot(zoom, `A2-bar-side-tabs-${theme}-by-key`, await corner(zoom, 1400, 330))
             return zoom
+        })
+        // By its key (a scene of its own, so `--only by-key` retakes it):
+        // the note pressed, then the palette's key. The key is pressed
+        // once the note has the focus and the shot taken once the field
+        // has it: this scene used to press the key in the same turn as
+        // `commands.focus()`, whose focus lands a frame later, and shot
+        // the resting pill under the name "by key".
+        await scene(`A2-bar-side-tabs-${theme}-by-key`, async (keep) => {
+            const page = keep(await open({ theme, tabs: 'side', height: 420, scale: 2 }))
+            await page.locator('.ezco-mde-pane-body:not([hidden]) .ProseMirror').first().click({ position: { x: 300, y: 120 } })
+            await page.waitForFunction(() => window.editor.view.hasFocus(), null, { timeout: 5000 })
+            await page.keyboard.press('Control+p')
+            await page.waitForFunction(() => document.activeElement?.classList.contains('cm-toolbar-input') && document.querySelectorAll('.ezco-mde-pane-bar:not([hidden]) .cm-search-result').length > 0, null, { timeout: 5000 })
+            await page.mouse.move(page.viewportSize().width - 6, page.viewportSize().height - 6)
+            await page.waitForTimeout(400)
+            await shoot(page, `A2-bar-side-tabs-${theme}-by-key`, await corner(page, 1400, 330))
+            return page
         })
         // A code file's tab shown: the bar's middle must not step.
         await scene(`A2-bar-side-tabs-${theme}-code-file`, async (keep) => {
