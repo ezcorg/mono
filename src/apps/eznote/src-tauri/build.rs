@@ -69,6 +69,7 @@ fn main() {
                 "link_preview",
                 "launch",
                 "note_shown",
+                "host_chosen",
                 "measure_report",
             ])),
     )

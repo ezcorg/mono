@@ -108,6 +108,7 @@ pub fn run() {
             link_preview::link_preview,
             windows::launch,
             windows::note_shown,
+            windows::host_chosen,
             measure::measure_report
         ])
         .setup(move |app| {

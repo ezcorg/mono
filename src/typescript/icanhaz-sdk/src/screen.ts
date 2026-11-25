@@ -42,7 +42,8 @@ export function hostScreen(title: string, detail: string, actions: HostAction[] 
     heading.textContent = title
     const words = document.createElement('p')
     words.className = 'ezco-host-screen-detail'
-    words.textContent = detail
+    // A sentence ends with its stop, whoever worded it.
+    words.textContent = /[.?!)]$/.test(detail.trim()) || !detail.trim() ? detail : `${detail.trim()}.`
     box.append(heading, words)
     if (actions.length) {
         const row = document.createElement('div')

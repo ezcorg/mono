@@ -216,9 +216,12 @@ try {
     // "Summarize"; the echo model answers with what it was asked.
     if (wanted('prose')) {
       await page.locator('.ezco-mde .ProseMirror p').first().click({ clickCount: 3 })
-      await page.locator('.ezco-mde-selection-menu-button, .ezco-mde-selection-handle').first().click()
+      // The selection's button (one per editor; the shown one is this note's).
+      const button = page.locator('.ezco-mde-selection-menu-btn').filter({ visible: true }).first()
+      await button.waitFor()
+      await button.click()
       await page.getByRole('menuitem', { name: 'Summarize' }).click()
-      await page.locator('.ezco-mde-prose-ai', { hasText: 'Summarize this' }).waitFor({ timeout: 30_000 })
+      await page.locator('.ezco-mde-ai', { hasText: 'Summarize this' }).waitFor({ timeout: 30_000 })
       await page.waitForTimeout(500)
       await shot(page, 'prose', theme, 1400)
       await page.getByRole('button', { name: 'Discard' }).click()

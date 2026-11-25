@@ -108,6 +108,49 @@ pub fn note_shown<R: Runtime>(
     }
 }
 
+/// The page has chosen its host (docs/agent-2026-11-13/sdk.md): logged
+/// under `--verbose`, with how long the probe held the start and how long
+/// the vault took to open over that host's files. The words are from
+/// fixed sets, the numbers bounded: a page cannot write what it likes on
+/// the app's terminal.
+#[tauri::command]
+pub fn host_chosen<R: Runtime>(
+    window: WebviewWindow<R>,
+    windows: tauri::State<'_, Windows>,
+    on: String,
+    why: String,
+    probe_ms: f64,
+    open_ms: Option<f64>,
+) {
+    if !windows.inner.lock().is_ok_and(|r| r.verbose) {
+        return;
+    }
+    let on = ["icanhaz", "platform", "none"]
+        .into_iter()
+        .find(|known| *known == on)
+        .unwrap_or("unknown");
+    let why = [
+        "chosen",
+        "no-daemon",
+        "refused",
+        "lacking",
+        "unavailable",
+        "pinned",
+    ]
+    .into_iter()
+    .find(|known| *known == why)
+    .unwrap_or("unknown");
+    let ms = |value: f64| value.clamp(0.0, 3_600_000.0).round();
+    let opened = open_ms.map_or_else(String::new, |open| {
+        format!(", its vault opened in {} ms", ms(open))
+    });
+    eprintln!(
+        "eznote: running app: the window {} is on the host {on} ({why}); the probe took {} ms{opened}",
+        window.label(),
+        ms(probe_ms)
+    );
+}
+
 /// Open `launch`: in the window that already shows its vault (same
 /// read-only-ness, and not asked for a new window), else in a new one.
 pub fn open<R: Runtime>(app: &AppHandle<R>, launch: Launch) -> tauri::Result<()> {

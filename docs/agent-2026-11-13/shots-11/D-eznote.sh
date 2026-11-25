@@ -109,9 +109,18 @@ start_eznote() {
     grep -q "has loaded" "$scratch/eznote.log" && break
     sleep 0.2
   done
-  # The page chooses its host, opens the vault and draws: no event says
-  # "drawn" to a script outside it.
-  sleep 5
+  # The page says which host it chose once its vault is open (`--verbose`;
+  # a build from before the item says nothing: it is waited out). Then it
+  # draws, which no event tells a script outside it.
+  if [ "$suffix" = after ]; then
+    for _ in $(seq 150); do
+      grep -q "is on the host" "$scratch/eznote.log" && break
+      sleep 0.2
+    done
+    sleep 2.5
+  else
+    sleep 6
+  fi
 }
 stop_eznote() {
   [ -n "$eznote_pid" ] || return 0

@@ -266,7 +266,11 @@ function App() {
     });
     // For a report, and for the tests: which host, and why.
     (window as unknown as { __EZNOTE_HOST__?: unknown }).__EZNOTE_HOST__ = { on: chosen.on, why: chosen.why, detail: chosen.detail, probeMs: chosen.probeMs };
+    /** Said on the app's terminal under `--verbose` (src-tauri/src/windows.rs). */
+    const report = (openMs: number | null) =>
+      void invoke("host_chosen", { on: chosen.on ?? "none", why: chosen.why, probeMs: chosen.probeMs, openMs }).catch(() => {});
     if (!chosen.host) {
+      report(null);
       say("eznote has no host for these notes", chosen.detail, chosen.actions);
       return;
     }
@@ -278,7 +282,9 @@ function App() {
     // and given to the editor as that host's view: the vault's services
     // (search, links, versions) are then the host's too.
     const handle = await localHandle();
+    const opening = performance.now();
     const notesVault = await Vault.open(chosen.host.fs, { identity: handle });
+    report(performance.now() - opening);
     vault = notesVault;
     fs = notesVault.fs;
     const host = overHost(chosen.host, () => notesVault.fs);
