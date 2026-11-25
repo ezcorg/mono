@@ -140,11 +140,12 @@ try {
 
             // The block's menu: Clear history.
             await page.locator('.cm-editor[data-terminal] .xterm-screen').hover()
-            const glyph = page.locator('.ezco-mde-block-indicator-icon, .ezco-mde-block-icon').first()
+            const glyph = page.locator('.ezco-mde-gutter .ezco-mde-block-icon[data-block-type="ezcodeBlock"]').first()
             if (await glyph.count()) {
                 await glyph.click()
+                await page.locator('.ezco-mde-context-menu').first().waitFor({ timeout: 3000 })
                 await settle(page, 300)
-                await shoot('menu')
+                await shoot('menu', await clipOf(page))
                 await page.keyboard.press('Escape')
             }
 

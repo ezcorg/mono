@@ -21,6 +21,7 @@ import '../fonts/source-serif-4.css'
 import './App.css'
 import { embedsNote, file, sharingNote } from './example';
 import { enableComments } from './lib/editor/extensions/comments-feature';
+import { standInShell } from './demo/shell';
 
 // The comments work is off for every editor until it ships
 // (comments-feature.ts); the demo shows it unless `?nocomments` is in its URL.
@@ -74,6 +75,8 @@ const TABS = MODE.tabs;
 // Import vault). `?storage=opfs|indexeddb|auto` overrides both for this load,
 // for tests and for trying one store against the other.
 const STORAGE_FLAG = new URLSearchParams(window.location.search).get('storage');
+/** `?noshell`: terminal blocks get no shell (demo/shell.ts is the default). */
+const NO_SHELL = new URLSearchParams(window.location.search).has('noshell');
 const STORAGE: BackendChoice | undefined = isBackendChoice(STORAGE_FLAG) ? STORAGE_FLAG : undefined;
 
 /** One side of the sharing (the page's editor, or the peer): its device,
@@ -752,6 +755,11 @@ function App() {
         history: { versions: vault.versions, ...(TIMING === 'fast' ? { gap: 0 } : {}) },
         // Unnamed fences get a stand-in file in the demo's own vault.
         codeblock: { standIns: true },
+        // Terminal blocks open the demo's stand-in shell (demo/shell.ts: a
+        // few built-in commands, in the page), so a terminal's history can
+        // be tried here; `?noshell` leaves them with no shell, as an
+        // editor no host is linked to.
+        ...(NO_SHELL ? {} : { terminal: standInShell(vault.fs) }),
         // Threads in the note, and in other notes of the vault, in the margin.
         comments: { author: SHARING?.join ? 'guest' : 'theo', index: vault.comments, reactions: vault.reactions },
         // The reader's settings, as files in the demo's vault (`.settings/theo/`),
