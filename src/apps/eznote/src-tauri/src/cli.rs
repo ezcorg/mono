@@ -155,6 +155,11 @@ pub struct Launch {
     pub note: Option<String>,
     /// No edits, no files written.
     pub read_only: bool,
+    /// The vault is another folder than eznote's own notes: one the
+    /// command line named. Such a window is on this computer's own host
+    /// whatever host the notes' windows are on (docs/agent-2026-11-13/
+    /// sdk.md: a folder named here is a folder of this computer).
+    pub named: bool,
     /// A window of its own, even if one shows the vault.
     #[serde(skip)]
     pub new_window: bool,
@@ -201,6 +206,7 @@ pub fn resolve(args: &Args, ctx: &Context) -> Result<Launch, Refusal> {
     let create = args.create();
     let mut notes = Vec::new();
     let launch = |vault: PathBuf, note: Option<String>, notes: Vec<String>| Launch {
+        named: vault != ctx.default_vault,
         vault,
         note,
         read_only: args.read_only,

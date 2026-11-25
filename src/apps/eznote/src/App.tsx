@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createSignal, onCleanup, onMount } from "solid-js";
-import { createWorkspace, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
+import { createWorkspace, overHost, type LinkPreviewData, type MarkdownEditor, type Workspace } from "@joinezco/markdown-editor";
+import { chooseHost, hostScreen, platformHost, storedChoice, unsavedGuard } from "@joinezco/icanhaz-sdk";
 import { followSettingsTheme, storedTheme, type ThemeFollower } from "./lib/theme";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
@@ -13,6 +14,7 @@ import {
 } from "./lib/tauri-vfs";
 import { localHandle } from "./lib/identity";
 import { tauriTerminal } from "./lib/terminal";
+import { tauriDaemon } from "./lib/icanhaz";
 import { type VfsInterface } from "@joinezco/storage";
 import { Vault, newNoteId } from "@joinezco/vault";
 import {
@@ -46,6 +48,8 @@ type Launch = {
   vault: string;
   note: string | null;
   readOnly: boolean;
+  /** Another folder than eznote's own notes, named on the command line. */
+  named: boolean;
   label: string;
   more: string[];
 };
@@ -211,12 +215,73 @@ function App() {
     const launch = await invoke<Launch>("launch");
     const base = launch.vault;
     const writable = !launch.readOnly;
+    // ==========================================================================
+    // The host: where these notes live, and where their terminals and
+    // their model run (docs/agent-2026-11-13/sdk.md)
+    // ==========================================================================
+
+    // One host for everything, chosen once, here. The user's icanhaz
+    // daemon when it is there **and serves this very folder** (so the
+    // notes are the same files whichever way a start lands); else this
+    // computer directly, as eznote always was: Tauri's files, its own
+    // PTY, no model. Never parts of both. What the daemon refuses is not
+    // worked around: the window says so and waits for a press.
+    const hostChoice = storedChoice(localStorage, "eznote-host");
+    /** What stands in the panes' place while there is no host. */
+    const say = (title: string, detail: string, actions: { label: string; run(): void }[]) =>
+      workspaceHost.replaceChildren(hostScreen(title, detail, actions));
+    const chosen = await chooseHost({
+      platform: () =>
+        platformHost({
+          label: "This computer",
+          detail: `Notes in ${base}`,
+          fs: createTauriVfs(base),
+          // ```terminal fences are live shells: the login shell in a PTY
+          // on the Tauri side (src-tauri/src/terminal.rs), in the note's
+          // folder. Not read-only: a shell writes.
+          terminal: writable ? tauriTerminal(base) : undefined,
+        }),
+      daemon: tauriDaemon(),
+      choice: hostChoice,
+      fallback: "auto",
+      folder: base,
+      pinned: launch.named ? "This folder was named on the command line, so it is opened on this computer" : undefined,
+      platformName: "this computer",
+      // Choosing again starts the window again; a note with edits its
+      // host never took is offered to the clipboard first.
+      restart: unsavedGuard(
+        () => location.reload(),
+        () => {
+          for (const pane of workspace?.panes() ?? []) {
+            for (const each of pane.editors()) {
+              const files = (each.storage as unknown as { persistence?: { unsaved?: () => boolean } }).persistence;
+              if (files?.unsaved?.()) return each.storage.markdown.getMarkdown();
+            }
+          }
+          return null;
+        },
+      ),
+      waiting: say,
+      daemonOptions: { terminals: writable, lasting: "until you revoke it" },
+    });
+    // For a report, and for the tests: which host, and why.
+    (window as unknown as { __EZNOTE_HOST__?: unknown }).__EZNOTE_HOST__ = { on: chosen.on, why: chosen.why, detail: chosen.detail, probeMs: chosen.probeMs };
+    if (!chosen.host) {
+      say("eznote has no host for these notes", chosen.detail, chosen.actions);
+      return;
+    }
+    workspaceHost.replaceChildren();
+
     // The notes folder as a vault: its link index is built once here and
     // kept current by every write through `vault.fs` and by the folder's
-    // watch (edits from other apps).
+    // watch (edits from other apps). Opened over the host's own files,
+    // and given to the editor as that host's view: the vault's services
+    // (search, links, versions) are then the host's too.
     const handle = await localHandle();
-    vault = await Vault.open(createTauriVfs(base), { identity: handle });
-    fs = vault.fs;
+    const notesVault = await Vault.open(chosen.host.fs, { identity: handle });
+    vault = notesVault;
+    fs = notesVault.fs;
+    const host = overHost(chosen.host, () => notesVault.fs);
 
     // The note the command line named, else the most recent one, else a
     // fresh scratch (not written when read-only: the tab shows it empty).
@@ -224,7 +289,7 @@ function App() {
     if (writable && !(await fs.exists(filepath))) await fs.writeFile(filepath, "");
 
     const notes = fs;
-    const shared = vault;
+    const shared = notesVault;
     workspace = createWorkspace({
       element: workspaceHost,
       // The top panes' heads are the window's title bar (m8 D2, as the
@@ -244,7 +309,9 @@ function App() {
         // stand-in files, no shells). The vault's own state may still be
         // (link previews' cache, under .vault/state/).
         editable: writable,
-        fs: { fs: notes, autoSave: writable },
+        // The files, the terminals and the model: the one host's.
+        host,
+        fs: { autoSave: writable },
         // Each pane's file search stands in its head, as its tabs (the
         // workspace mounts it there).
         toolbar: { fs: notes },
@@ -266,9 +333,6 @@ function App() {
         // 100 MB and more (a process of its own in WebKit), and most notes
         // are read, not edited (docs/agent-2026-10-26/m4-eznote.md, item 1).
         codeblock: { standIns: writable, languageServer: "focus" },
-        // ```terminal fences are live shells: the login shell in a PTY on
-        // the Tauri side (src-tauri/src/terminal.rs), in the note's folder.
-        terminal: writable ? tauriTerminal(base) : undefined,
         // The notes folder as a tree, and the note's outline, in the editor's
         // left column, the side panel (the button at the bar's start, or
         // ⌘⌥B, hides it).

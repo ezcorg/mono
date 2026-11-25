@@ -210,15 +210,6 @@ export function resultValue(resp: Uint8Array): Uint8Array {
     const [rv] = readBytes(resp, 1); // skip the paths byte; read the length-prefixed value
     return rv;
 }
-function decodeResult<T>(resp: Uint8Array, decodeOk: (b: Uint8Array, o: number) => [T, number]): Result<T> {
-    const rv = resultValue(resp); // [disc][payload]
-    if (rv[0] === 0) {
-        const [ok] = decodeOk(rv, 1);
-        return { ok };
-    }
-    const [err] = readString(rv, 1);
-    return { err };
-}
 export function readList<T>(b: Uint8Array, o: number, readItem: (b: Uint8Array, o: number) => [T, number]): [T[], number] {
     const [len, p0] = readLeb128(b, o);
     let p = p0;

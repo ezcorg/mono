@@ -154,6 +154,9 @@ importers:
 
   src/apps/eznote:
     dependencies:
+      '@joinezco/icanhaz-sdk':
+        specifier: workspace:*
+        version: link:../../typescript/icanhaz-sdk
       '@joinezco/markdown-editor':
         specifier: workspace:*
         version: link:../../typescript/markdown-editor
