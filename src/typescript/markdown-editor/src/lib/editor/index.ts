@@ -640,6 +640,8 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
                 search: services.search,
                 files: services.files,
                 terminal: options.terminal,
+                // Why the host opens none, where it says (host.ts).
+                noTerminal: options.host && !options.host.terminal ? options.host.noTerminal : undefined,
                 terminalHistory: options.terminalHistory,
             })]
             : []),

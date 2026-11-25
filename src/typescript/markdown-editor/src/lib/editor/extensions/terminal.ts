@@ -212,11 +212,14 @@ export const ICANHAZ_URL = 'https://ezco.gg/icanhaz'
  * one. A prompt, what the block is for, and how to get there: install
  * icanhaz, then open the note in eznote or link the host. A note only
  * shown (`readOnly`) gets the first line alone: nothing there can run.
+ * A host that is linked and opens no terminals says why itself (`words`,
+ * the host's `noTerminal`): that sentence stands alone, since "install
+ * icanhaz" is not what its reader needs.
  *
  * Its height is its lines (compact), not the terminal's sixteen rows: a
  * box of mostly blank rows read as something failed to draw.
  */
-function noShell(host: HTMLElement, font: HTMLElement, readOnly: boolean): void {
+function noShell(host: HTMLElement, font: HTMLElement, readOnly: boolean, words?: string): void {
     const box = document.createElement('div')
     box.className = 'ezco-mde-terminal-message'
     // The code's face and size (the block's hidden code), as xterm takes them.
@@ -233,8 +236,8 @@ function noShell(host: HTMLElement, font: HTMLElement, readOnly: boolean): void 
     const prompt = document.createElement('span')
     prompt.className = 'ezco-mde-terminal-prompt'
     prompt.textContent = '$'
-    line(prompt, ' This editor can run a shell here once it is linked to a host.')
-    if (!readOnly) {
+    line(prompt, words ? ` ${words}` : ' This editor can run a shell here once it is linked to a host.')
+    if (!readOnly && !words) {
         const link = document.createElement('a')
         link.href = ICANHAZ_URL
         link.target = '_blank'
@@ -381,7 +384,7 @@ async function sanitised(record: TerminalRecord, Terminal: typeof import('@xterm
  * first, so that is some time after the block around it was laid out, and
  * whatever placed things by the block's first height places them again.
  */
-export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefined, options: { font: HTMLElement; cwd?: string; readOnly?: boolean; history?: TerminalHistory; drawn?: () => void; timing?: TerminalHistoryTiming }): MountedTerminal {
+export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefined, options: { font: HTMLElement; cwd?: string; readOnly?: boolean; absent?: string; history?: TerminalHistory; drawn?: () => void; timing?: TerminalHistoryTiming }): MountedTerminal {
     const notice = (text: string) => {
         const line = document.createElement('div')
         line.className = 'ezco-mde-terminal-notice'
@@ -768,7 +771,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
             observer?.disconnect()
             term.dispose()
             term = null
-            noShell(host, options.font, !!options.readOnly)
+            noShell(host, options.font, !!options.readOnly, options.absent)
             return
         }
         if (session === 'waiting') {
@@ -798,7 +801,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         const loaded = history ? await history.load(!!terminal).catch(() => null) : null
         if (destroyed) return
         if (!terminal && !loaded) {
-            noShell(host, options.font, !!options.readOnly)
+            noShell(host, options.font, !!options.readOnly, options.absent)
             options.drawn?.()
             return
         }

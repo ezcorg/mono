@@ -814,7 +814,14 @@ function App() {
         // A page's grants lapse (the tray's person chooses how long, an
         // hour unless changed; no approval is remembered); a terminal is
         // off unless turned on here, and then a jailed shell.
-        daemonOptions: { terminals: localStorage.getItem(`${HOST_KEY}.terminals`) === '1', lasting: 'for as long as you allow here, then asked again' },
+        daemonOptions: {
+          terminals: localStorage.getItem(`${HOST_KEY}.terminals`) === '1',
+          // What a terminal block says meanwhile: the truth, and where
+          // the switch is (the editor's own words there say how to link
+          // a host, and this page is linked to one).
+          noTerminals: 'Terminals are off for this page: turn them on in the menu at the row’s end.',
+          lasting: 'for as long as you allow here, then asked again',
+        },
       });
       // On the daemon the choice is made once for the page: React's
       // development mode runs this effect twice, and two choices would be

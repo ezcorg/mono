@@ -437,6 +437,20 @@ describe('Choosing the one host', () => {
         expect(host.terminal).toBeUndefined()
         expect(host.detail).not.toContain('terminal')
         expect(fake.asked).toEqual(['files'])
+        // Nothing to say in the block unless the shell gives the words.
+        expect(host.noTerminal).toBeUndefined()
+    })
+
+    it('terminals turned off: the host carries the shell’s words for a terminal block, and none when they are on', async () => {
+        // (The final pass's item 9: the block said "install icanhaz" on a
+        // page that was on icanhaz.)
+        const words = 'Terminals are off for this page: turn them on in the menu.'
+        const off = setup('icanhaz', daemon(), { daemonOptions: { terminals: false, noTerminals: words } })
+        expect((await chooseHost(off.options)).host!.noTerminal).toBe(words)
+        const on = setup('icanhaz', daemon(), { daemonOptions: { terminals: true, noTerminals: words } })
+        const host = (await chooseHost(on.options)).host!
+        expect(host.terminal).toBeDefined()
+        expect(host.noTerminal).toBeUndefined()
     })
 
     it('`auto` without a folder never chooses the daemon (a page’s daemon is by explicit choice)', async () => {

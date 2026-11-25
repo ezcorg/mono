@@ -50,6 +50,12 @@ export interface EditorHost {
     readonly fs: VfsInterface
     /** Terminal blocks' shells; absent where the host runs none. */
     readonly terminal?: TerminalHost
+    /** Why this host opens no terminals, as a sentence a terminal block
+     *  shows in the terminal's place ("Terminals are off for this
+     *  page…"). Read only when `terminal` is absent; without it the block
+     *  says how to link a host, which is wrong on a host that is linked
+     *  and has them turned off. */
+    readonly noTerminal?: string
     /** The prose actions' model; absent where the host has none. */
     readonly inference?: Inference
     /** How it is now; `ready` when absent. */
@@ -79,6 +85,7 @@ export function overHost(host: EditorHost, over: (fs: VfsInterface) => VfsInterf
         detail: host.detail,
         fs: over(host.fs),
         terminal: host.terminal,
+        noTerminal: host.noTerminal,
         inference: host.inference,
         state: host.state ? () => host.state!() : undefined,
         subscribe: host.subscribe ? (listener) => host.subscribe!(listener) : undefined,

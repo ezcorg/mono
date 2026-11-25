@@ -355,6 +355,9 @@ export interface ExtendedCodeblockOptions {
     /** Opens the shells of ```` ```terminal ```` fences (terminal.ts).
      *  Without it, they say how to link one (terminal.ts, `noShell`). */
     terminal?: TerminalHost;
+    /** Without `terminal`: why there is none, in the host's words, shown
+     *  in the block in place of how to link a host. */
+    noTerminal?: string;
     /** The terminal history's windows (terminal-history.ts). */
     terminalHistory?: TerminalHistoryTiming;
 }
@@ -2078,6 +2081,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     terminal = mountTerminal(terminalBox, editor.options.editable === false ? undefined : this.options.terminal, {
                         font: cm.contentDOM,
                         readOnly: editor.options.editable === false,
+                        absent: this.options.noTerminal,
                         cwd: note ? dirname(note) || '/' : undefined,
                         history: terminalRecord,
                         timing: this.options.terminalHistory,

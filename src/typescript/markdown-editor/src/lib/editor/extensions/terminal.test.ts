@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest'
 import { userEvent } from '@vitest/browser/context'
 import type { TerminalHandle, TerminalHost } from './terminal'
 import { TERMINAL_ICON, TERMINAL_ROWS } from './terminal'
+import { memoryVfs } from '@joinezco/storage'
 import { getMarkdownContent, menuItem, posOf, trackEditors, waitFor } from '../../../test/utils'
 
 /**
@@ -294,6 +295,33 @@ describe('Terminal blocks', () => {
         expect(windows(container)[0].querySelector('.cm-content')!.textContent).toBe('kept')
         // Where it went is the note's (the paragraph after, as before).
         expect(written.replace('```terminal\nkept\n```', '')).toContain('abc')
+    })
+
+    it('on a host that opens no terminals and says why, the block says that and not how to link a host', async () => {
+        // (Mission 11, D: a page on icanhaz with terminals off read
+        // "1. Install icanhaz".) The host's sentence stands alone.
+        const NOTE = '# Shell\n\n```terminal\nkept\n```\n\nAfter.'
+        const words = 'Terminals are off for this page: turn them on in the menu at the row’s end.'
+        const made = make({
+            content: NOTE,
+            host: { label: 'icanhaz on this computer', fs: memoryVfs({}), noTerminal: words },
+            size: { width: 900, height: 700, scroll: true },
+        })
+        await waitFor(() => windows(made.container).length === 1 && !!terminalOf(windows(made.container)[0])?.querySelector('.ezco-mde-terminal-message'), 5000)
+        const message = terminalOf(windows(made.container)[0])!.querySelector<HTMLElement>('.ezco-mde-terminal-message')!
+        expect([...message.querySelectorAll('.ezco-mde-terminal-message-line')].map((l) => l.textContent)).toEqual([`$ ${words}`])
+        expect(message.querySelector('a')).toBeNull()
+        // The fence is kept all the same.
+        expect(getMarkdownContent(made.editor)).toContain('```terminal\nkept\n```')
+        // A host that has terminals never shows the sentence, whatever it carries.
+        const { host: shells } = echoingHost()
+        const live = make({
+            content: NOTE,
+            host: { label: 'icanhaz on this computer', fs: memoryVfs({}), terminal: shells, noTerminal: words },
+            size: { width: 900, height: 700, scroll: true },
+        })
+        await waitFor(() => windows(live.container).length === 1 && !!terminalOf(windows(live.container)[0])?.querySelector('.xterm'), 5000)
+        expect(terminalOf(windows(live.container)[0])!.querySelector('.ezco-mde-terminal-message')).toBeNull()
     })
 
     it('says how to get a shell, in the terminal’s face on its surface, without a terminal option, and keeps the fence', async () => {

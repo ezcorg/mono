@@ -3613,6 +3613,12 @@ Store busy (`store-busy`), found while fixing:
   through the daemon, passes). The file also fails to import now and
   then when it is the first to load the editor (Vite optimizing its
   dependencies again mid-run).
+- In the demo's terminal pictures (`D-demo-terminal-*`) the daemon's
+  jailed shell prints its prompt's `\[` and `\]` literally
+  (`\[\]root@nixos:~]#\[\]`): this VM's `PS1` has bash's non-printing
+  markers, and the shell the jail starts does not read the prompt as
+  the login bash would. Not the SDK's; the terminal shows what it is
+  sent.
 - Two builders' capture scripts used the X display `:14` at once (D's
   Xvfb, another worktree's eznote windows on it): pointer and keys went
   to whichever window was on top. Each capture should start a display

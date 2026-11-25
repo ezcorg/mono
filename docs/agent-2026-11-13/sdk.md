@@ -917,6 +917,15 @@ still open after it.**
   Rust and on the page's side; the SDK's generic path had the same
   memory and has the same rule (there a new look each start, since a
   link without a trusted side keeps no glance).
+- **A terminal block on a host with terminals off** (the final pass's
+  item 9) said the editor's old "1. Install icanhaz … 2. Open this note
+  in eznote, or link the host", on a page that was on icanhaz. A host
+  may now say why it opens none (`EditorHost.noTerminal`, read only
+  when `terminal` is absent; the SDK's `noTerminals` option carries a
+  shell's words to it), and the block shows that sentence alone. The
+  demo's: "Terminals are off for this page: turn them on in the menu at
+  the row's end." A stored record is still shown read-only above it.
+  eznote's read-only window keeps the editor's own first line.
 - **HF7**: done (see "Who enforces it" and the security statement, which
   says what a note's script can still do). Left: the stored choice is
   the page's, and Tauri's fs scope stays with a window on the daemon.

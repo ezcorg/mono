@@ -69,6 +69,11 @@ export interface DaemonHostOptions {
     readOnly?: boolean
     /** Terminal blocks on this host. Off: none are asked for. */
     terminals?: boolean
+    /** With terminals off: what a terminal block says in the terminal's
+     *  place, in the shell's words (where they are turned on). Without
+     *  it the editor's block says how to link a host, on a host that is
+     *  linked. */
+    noTerminals?: string
     /** How long each of its grants lasts, for the cards' words: "until
      *  you revoke it" (an application's), "for ten minutes" (a page's). */
     lasting?: string
@@ -350,6 +355,7 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
         detail: `Notes in ${root} there${link.proved?.() ? ` (the daemon ${link.proved()})` : ''}${options.terminals === false ? '' : '; a terminal starts in its home folder'}`,
         fs,
         terminal: options.terminals === false ? undefined : terminal,
+        noTerminal: options.terminals === false ? options.noTerminals : undefined,
         inference,
         state: () => state,
         subscribe(listener) {
