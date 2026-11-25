@@ -110,10 +110,19 @@ describe('One host for everything', () => {
         await userEvent.keyboard('{Escape}')
 
         // The daemon revokes the files: the line says so, and offers the way on.
-        state = { status: 'refused', detail: 'icanhaz revoked the files' }
+        state = { status: 'refused', detail: 'icanhaz revoked the files for this application, and this sentence is long enough that it would widen a menu whose notes did not wrap inside the width its rows give' }
         for (const listener of listeners) listener()
         await userEvent.click(menu.element)
-        expect(notes()).toContain('Host: icanhaz on this computer (icanhaz revoked the files)')
+        // Its line stays short (a menu's rows do not wrap); the sentence
+        // stands under it, inside the menu's width.
+        expect(notes()).toContain('Host: icanhaz on this computer (refused)')
+        expect(notes().some((note) => note?.startsWith('icanhaz revoked the files'))).toBe(true)
+        // The sentence did not widen the menu past its rows.
+        expect(document.querySelector('.ezco-mde-app-menu')!.getBoundingClientRect().width).toBeLessThan(400)
+        const menuBox = document.querySelector('.ezco-mde-app-menu')!.getBoundingClientRect()
+        for (const note of document.querySelectorAll('.ezco-mde-app-menu .ezco-mde-context-menu-note')) {
+            expect(note.getBoundingClientRect().right).toBeLessThanOrEqual(menuBox.right)
+        }
         const again = [...document.querySelectorAll<HTMLElement>('.ezco-mde-app-menu [role="menuitem"]')].find((row) => row.textContent?.includes('Ask again'))
         expect(again).toBeTruthy()
         await userEvent.click(again!)

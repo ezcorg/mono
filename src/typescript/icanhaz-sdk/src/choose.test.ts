@@ -168,7 +168,7 @@ describe('Choosing the one host', () => {
         const chosen = await chooseHost(options)
         expect(chosen).toMatchObject({ on: 'platform', why: 'lacking' })
         expect(chosen.detail).toBe(`icanhaz on this computer serves /tmp/icanhaz-demo-root, not your notes in ${NOTES}: start it with its root at or above that folder`)
-        expect(chosen.host!.detail).toContain('serves /tmp/icanhaz-demo-root')
+        expect(chosen.host!.state!()).toEqual({ status: 'ready', detail: chosen.detail })
         // Only the glance was asked: never the files of the demo tree.
         expect(fake.asked).toEqual(['look'])
         expect(own.made.count).toBe(1)

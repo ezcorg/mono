@@ -107,11 +107,11 @@ export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
     const usePlatform: HostAction = { label: `Use ${platformName} directly`, run: set('platform') }
     // "Automatic" where the notes can be the same folder on either host;
     // else the daemon's own files, said as that.
-    const useAuto: HostAction | null = daemon && options.folder !== undefined ? { label: `Use ${daemon.label} when it serves these notes`, run: set('auto', () => choice.setRoot(null)) } : null
+    const useAuto: HostAction | null = daemon && options.folder !== undefined ? { label: 'Use icanhaz when it serves these notes', run: set('auto', () => choice.setRoot(null)) } : null
     const useDaemonTree = (): HostAction | null =>
         daemon
             ? {
-                  label: `Show the files of ${daemon.label} instead${choice.root() ? ` (${choice.root()})` : ''}`,
+                  label: 'Show icanhaz’s own files instead',
                   run: set('icanhaz'),
               }
             : null
@@ -141,7 +141,9 @@ export async function chooseHost(options: ChooseOptions): Promise<Chosen> {
             if (tree) rows.push(tree)
             return rows
         }
-        const host: EditorHost = { ...own, detail: [own.detail, detail].filter(Boolean).join('. ') || undefined, actions }
+        // How the window came to be here, when that needs saying, is the
+        // host's word (under its line, on its row); the host is fine.
+        const host: EditorHost = { ...own, actions, ...(detail && !own.state ? { state: () => ({ status: 'ready' as const, detail }) } : {}) }
         choice.setLast('platform')
         return { host, on: 'platform', why, detail, actions: [], probeMs }
     }

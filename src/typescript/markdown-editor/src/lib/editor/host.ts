@@ -27,7 +27,9 @@ import type { TerminalHost } from './extensions/terminal'
  *  way its functions stop and nothing else steps in. */
 export interface HostState {
     status: 'ready' | 'away' | 'refused'
-    /** What happened, for a person ("icanhaz revoked the files"). */
+    /** A sentence for a person: what happened ("icanhaz revoked the
+     *  files"), or, of a host that is fine, how the editor came to be on
+     *  it when that needs saying ("icanhaz was not found at this start"). */
     detail?: string
 }
 
@@ -140,9 +142,15 @@ export function hostOf(editor: Editor | null | undefined): EditorHost | null {
     return ((editor?.storage as unknown as { editorHost?: { host: EditorHost | null } } | undefined)?.editorHost?.host) ?? null
 }
 
-/** The host's line: its name, and what is wrong when something is. */
+/** The host's line: its name, and in a word what is wrong when
+ *  something is. Short: it stands in a menu, whose rows do not wrap. The
+ *  sentence that says more is `hostWord`. */
 export function hostLine(host: EditorHost): string {
-    const state = host.state?.() ?? { status: 'ready' as const }
-    if (state.status === 'ready') return `Host: ${host.label}`
-    return `Host: ${host.label} (${state.detail ?? (state.status === 'away' ? 'not answering' : 'refused')})`
+    const status = host.state?.().status ?? 'ready'
+    return `Host: ${host.label}${status === 'ready' ? '' : status === 'away' ? ' (not answering)' : ' (refused)'}`
+}
+
+/** The sentence under the host's line, when its state has one. */
+export function hostWord(host: EditorHost): string | null {
+    return host.state?.().detail ?? null
 }

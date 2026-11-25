@@ -740,8 +740,9 @@ function App() {
           return platformHost({ label: 'This browser', detail: 'Notes in this browser’s storage', fs: made.vault.fs });
         },
         daemon: pageLink({ ws }),
-        // Sharing's pages, a guest's above all, are this browser's.
-        choice: HOST_FLAG === 'browser' || SHARING ? memoryChoice('platform') : kept,
+        // A guest's page (a share link opened) is this browser's: its
+        // vault is in memory, the link's note in it.
+        choice: HOST_FLAG === 'browser' || SHARING?.join ? memoryChoice('platform') : kept,
         fallback: 'platform',
         platformName: 'this browser',
         restart: unsavedGuard(

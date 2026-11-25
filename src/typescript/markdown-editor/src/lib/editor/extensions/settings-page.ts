@@ -944,7 +944,7 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
                 const functions = ['files', ...(host.terminal ? ['terminals'] : []), ...(host.inference ? ['writing help'] : [])]
                 const lacking = [...(host.terminal ? [] : ['terminals']), ...(host.inference ? [] : ['writing help'])]
                 words.textContent =
-                    (state.status === 'ready' ? '' : `${state.detail ?? (state.status === 'away' ? 'Not answering' : 'Refused')}. `) +
+                    (state.detail ? `${state.detail.replace(/\.$/, '')}. ` : state.status === 'ready' ? '' : `${state.status === 'away' ? 'Not answering' : 'Refused'}. `) +
                     `${host.detail ? `${host.detail}. ` : ''}Gives the ${functions.join(', ').replace(/, ([^,]*)$/, ' and $1')}` +
                     (lacking.length ? `; no ${lacking.join(' and no ')} on this host.` : '.')
                 row.classList.toggle('ezco-mde-settings-row--trouble', state.status !== 'ready')

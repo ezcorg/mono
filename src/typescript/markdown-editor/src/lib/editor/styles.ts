@@ -3311,6 +3311,15 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-app-menu .ezco-mde-context-menu-item': {
         'white-space': 'nowrap',
     },
+    // A note is a sentence (the host's word on what happened to it) and
+    // must not set the menu's width: it takes none of its own and wraps
+    // inside the width the rows give.
+    '.ezco-mde-app-menu .ezco-mde-context-menu-note': {
+        width: 0,
+        'min-width': '100%',
+        'box-sizing': 'border-box',
+        'overflow-wrap': 'anywhere',
+    },
     '.ezco-mde-context-menu-item-icon > svg': {
         display: 'block',
     },

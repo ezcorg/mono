@@ -944,7 +944,7 @@ export type { LinksPanelOptions } from './extensions/links-panel';
 export type { WikilinkOptions, WikilinkStorage } from './extensions/wikilink';
 export { findFragment, revealFragment } from './extensions/fragment';
 export { ExtendedCodeblock, codeblockRegistry } from './extensions/codeblock';
-export { hostOf, hostLine, overHost, takenFromHost, type EditorHost, type HostAction, type HostState } from './host';
+export { hostOf, hostLine, hostWord, overHost, takenFromHost, type EditorHost, type HostAction, type HostState } from './host';
 export { mountTerminal, isTerminal, TERMINAL_LANGUAGE, TERMINAL_ROWS, type TerminalHandle, type TerminalHost, type MountedTerminal } from './extensions/terminal';
 // A terminal's stored history (docs/terminal-history.md): for a host that
 // wants every record written before it lets its page go, or draws a

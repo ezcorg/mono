@@ -558,7 +558,7 @@ impl Link {
         let mut stream = client
             .open_stream()
             .await
-            .map_err(|err| Failure::away(format!("{err:#}")))?;
+            .map_err(|err| Failure::away(format!("icanhaz is not answering ({err:#})")))?;
         stream
             .tx
             .write_all(first)

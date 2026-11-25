@@ -41,7 +41,7 @@ import { styleModule } from '../styles'
 import { keyFor, keyLabel, type KeyPath } from '../keys'
 import { settingsOf, type SettingsStorage } from '../settings'
 import { railFor, sidePanelShown } from '../extensions/rail'
-import { hostLine, hostOf } from '../host'
+import { hostLine, hostOf, hostWord } from '../host'
 import { openToolbarField } from '../extensions/toolbar'
 import type { Workspace } from '../../workspace/workspace'
 import { ContextMenu, type ContextMenuEntry } from './context-menu'
@@ -218,6 +218,10 @@ export function createAppMenu(options: AppMenuOptions = {}): AppMenu {
         if (host) {
             if (rows.length) rows.push({ type: 'separator' })
             rows.push({ type: 'note', text: hostLine(host) })
+            // What happened to it, or how the editor came to be on it:
+            // a sentence, which wraps inside the menu's width (styles).
+            const word = hostWord(host)
+            if (word) rows.push({ type: 'note', text: word })
             for (const action of host.actions?.() ?? []) {
                 rows.push({
                     label: action.label,
