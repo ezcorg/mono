@@ -396,7 +396,17 @@ twice as well as not at all, and since fix 1 two rows read as two
 sockets, which is a refusal: the same inode is now counted once.
 
 **The host's review** (review 25, ten findings: "both fixes stop at the
-socket"). What each came to; ROUND25 says which tests failed first.
+socket"). What each came to. Finding 1's daemon test failed first
+("nobody serves the origin's port, and its approval was remembered");
+the others' tests were written with their fixes, and each fix was then
+broken once to see its test fail (`tmp/mutate-h.sh`): the port's holder
+ignored (the broker's test and the daemon's), a refusal after the
+CONNECT is answered (the WebTransport test: "refused only after the
+session opened"), any socket on the number counted, the accept not
+asking (the test that needs no root), no share of the used table, any
+`Host`, a proof dated ahead, names told to a stranger, an older shape
+of the legacy file kept. Not held by a test: a stranger's share of
+streams and the handshake's deadline.
 
 1. *A loopback origin belongs to whoever holds its port.*
    `http://localhost:5173` is not a name anyone owns: when the
