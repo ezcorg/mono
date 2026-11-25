@@ -31,6 +31,14 @@ install that stored a theme before the settings held it has it written
 into the first vault's settings once, as a choice (`src/lib/theme.ts`,
 `src/theme.browser.ts`).
 
+The chrome's design is a setting too (`appearance.borders`: lines, or
+the borderless design; Settings, Appearance, "Borders", or the palette's
+"Use borderless design"), applied by the app as `data-borders` on the
+root beside the theme. Its copy (`eznote-borders` in `localStorage`) is
+painted as the page loads, so a borderless window does not open with
+lines; like the theme's it is a mirror, not a default
+(`src/borders.browser.ts`).
+
 Everything in the row is vertically centred in it: the tabs, their
 names, "+", the side panel's button and the search pill (the library's),
 the menu's button and the window controls (the app's: 20px tall whatever

@@ -78,6 +78,19 @@ demo. So, for any change that shows:
   `--ezco-mde-suggestion-color` for suggested text, never the comments' amber).
   No colour literal or font stack in a component rule. The note's face is
   `--ezco-mde-font`; the chrome's is not.
+- Two designs, one set of rules (m11 B, `docs/borderless.md`):
+  `appearance.borders` is `lines` or `none` (borderless), applied by the
+  host as `data-borders` beside `data-theme`. A component draws every
+  edge as `1px solid var(--ezco-mde-line-…)` and every ground as
+  `var(--ezco-mde-surface-…)`, chosen by what the thing is (a card, a
+  field, an overlay; the head of styles.ts lists them), and never reads
+  `--ezco-mde-context-menu-border`, `--ezco-mde-divider` or
+  `--ezco-mde-context-menu-bg` for an edge or a ground. No rule under
+  `[data-borders]` but the one block of custom properties: if the designs
+  must differ in something the tokens cannot say, add a token.
+  `borderless.test.ts` fails on a line outside the kept list
+  (`scripts/visible-lines.mjs`); a line that should stay goes there with
+  its reason.
 - Comments (the work is off for every editor until it ships: the switch is
   `extensions/comments-feature.ts`; the tests turn it on in
   `src/test/utils/setup.ts`, the demo unless its URL says `?nocomments`,
@@ -203,6 +216,17 @@ demo. So, for any change that shows:
 
 ## Gotchas that cost a round each
 
+- A custom property whose `var()` names an unset property is invalid at
+  computed time, and an invalid custom property does not inherit: it is
+  the guaranteed-invalid value, so a `var(--it, fallback)` reading it
+  takes the fallback. Three tokens are unset in `lines` on purpose for
+  that (`--ezco-mde-surface-code`, `-dropdown`, `--ezco-mde-line-code`:
+  codeblock's own theme stands), and a code window keeps a copy of its
+  theme's ground (`--ezco-mde-cb-theme-bg`) for its parts to fall back to.
+- A test that sets `data-borders` (or `data-theme`) by hand loses it at
+  the next word from the settings when a host's follower is running
+  (`followBorders` repaints from the setting): choose the design through
+  the setting (`design()` in borderless.test.ts).
 - The TypeScript server (codeblock's, a dedicated `Worker`) stops a stop
   delay after the last code view using it goes, and the next fence starts
   a new one (seconds of start). A test that needs it running waits on

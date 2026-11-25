@@ -1416,6 +1416,26 @@ workspace.settings.subscribe(apply)
 apply()
 ```
 
+**So is the chrome's design**, `appearance.borders`: `lines` (the
+default: hairlines round bars, panels, cards, menus and fields) or
+`none`, the borderless design, where tints, space and shadow tell the
+window's parts apart ([docs/borderless.md](docs/borderless.md): the
+tokens, the surface steps in numbers, every line it keeps and why). The
+settings page (Appearance, "Borders") and the palette ("Use borderless
+design" / "Use lines design") write it, and the host applies it beside
+the theme:
+
+```ts
+// `data-borders` on the root, kept on the setting; `key` names the
+// host's own copy in localStorage, painted at once (the settings are
+// read after the first frame) and kept as their mirror.
+applyBorders(storedBorders('my-app-borders'))   // as the page loads
+const stop = followBorders(workspace.settings, {
+    key: 'my-app-borders',
+    loaded: () => !!workspace.settings.current()?.config,
+})
+```
+
 `workspace.settings` (`get`, `set`, `unset`, `subscribe`, `current()`) is
 one face for the settings of a workspace's editors, which are a store
 each over the same files: it follows the focused pane's shown editor, and
@@ -1470,7 +1490,7 @@ no Sharing without `share` or `live`, the store only with
 
 | section | settings |
 |---|---|
-| Appearance | `appearance.theme`, `editor.font` (a pop-up: Default, Serif, Sans-serif, Monospace, each written as a CSS font-family list, and Custom… with a field; any other value in the file shows as Custom), `editor.measure` |
+| Appearance | `appearance.theme`, `appearance.borders` (Lines / Borderless), `editor.font` (a pop-up: Default, Serif, Sans-serif, Monospace, each written as a CSS font-family list, and Custom… with a field; any other value in the file shows as Custom), `editor.measure` |
 | Layout | `layout.sidePanel`, `layout.tabs` (in a workspace) |
 | Typing | `typography.emDash`, `.ellipsis`, `.doubleQuotes`, `.singleQuotes` |
 | Notes | `files.autosave`, `frontMatter.collapsed`, `frontMatter.summary`, `history.gap` |
@@ -1541,7 +1561,12 @@ and a browser fetches a face only once text is set in it, so one that
 does never downloads ours. The chrome around the note (menus, panels,
 cards) is set in `--ezco-mde-chrome-font`. Colours follow `data-theme`
 (`light`, `dark`) on the root or the editor, or the system when there is
-none; every colour is a `--ezco-mde-*` custom property.
+none; every colour is a `--ezco-mde-*` custom property. Edges, surfaces
+and shadows are semantic tokens (`--ezco-mde-line-…`,
+`--ezco-mde-surface-…`, `--ezco-mde-elevation-…`) that the two designs
+(`data-borders`: lines, or borderless) resolve differently; a component
+reads the token for what it is and never a hairline of its own
+([docs/borderless.md](docs/borderless.md)).
 
 **A style sheet of your own** (`editor.css`, a vault path: `theme.css`):
 its rules are laid over the editor's, inside the editor (nested under its
