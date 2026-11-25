@@ -925,6 +925,32 @@ describe('Terminal history, after the critique', () => {
         expect(terminals(b.editor)[0].lines.at(-2)).toMatch(/· the session below is new ──$/)
     })
 
+    it('deletes all terminal history from the settings row: every record, orphans too, counted before and after, and what open terminals show of it', async () => {
+        // Two records: the note's, and one no fence names (an orphan).
+        const { files, path } = stored('export TOKEN=hunter2\r\n$ ')
+        const orphan = `${HISTORY_DIR}/orphan01.log`
+        const { host, sessions } = scriptedHost()
+        const a = await open({ ...files, [orphan]: encodeRecord({ cols: 80, rows: 16, cut: false, alt: false, body: 'old secret\r\n' }, '2026-10-01T10:00:00.000Z', 'gone.md') }, host)
+        await waitFor(() => terminals(a.editor)[0]?.session === 'waiting', 5000)
+        expect(terminals(a.editor)[0].lines.join('\n')).toContain('hunter2')
+        // The settings page, Notes: the row says how many are kept, on or off.
+        a.editor.commands.showSettingsPage('notes')
+        const row = () => a.container.querySelector<HTMLElement>('.ezco-mde-settings-row[data-path="terminal.history"]')
+        await waitFor(() => /2 terminal records are kept in this vault/.test(row()?.querySelector('.ezco-mde-settings-under')?.textContent ?? ''), 5000)
+        const button = [...row()!.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Delete all terminal history')!
+        expect(button).toBeTruthy()
+        button.click()
+        await waitFor(async () => (await records(a.fs)).length === 0, 5000)
+        expect(await a.fs.exists(path)).toBe(false)
+        expect(await a.fs.exists(orphan)).toBe(false)
+        await waitFor(() => /Deleted 2 terminal records/.test(row()?.querySelector('.ezco-mde-settings-under')?.textContent ?? ''), 3000)
+        // The open terminal no longer shows it (and, with no record, runs a shell), and nothing writes it back.
+        await waitFor(() => sessions.length === 1 && !terminals(a.editor)[0].lines.join('\n').includes('hunter2'), 5000)
+        sessions[0].print('fresh\r\n$ ')
+        await waitFor(async () => (await a.fs.exists(path)) && parseRecord(await a.fs.readFile(path))!.body.includes('fresh'), 8000)
+        expect(parseRecord(await a.fs.readFile(path))!.body).not.toContain('hunter2')
+    })
+
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {
         const ten = Array.from({ length: 10 }, (_, i) => `forged row ${i + 1}`)
         const { files } = stored(`${ten.join('\r\n')}\x1b[H`)

@@ -39,6 +39,7 @@ import { KEY_DEFAULTS, keyFor, keyLabel, keysPlugin, type KeyPath } from '../key
 import { settingsOf, type SettingPath, type SettingsStorage } from '../settings'
 import { persistenceOf } from './filesystem'
 import { hostOf } from '../host'
+import { listHistories, removeAllHistories } from './terminal-history'
 import { titleToolbarField } from './toolbar'
 import { THEME_CHOICES } from '../ui/app-menu'
 import { BORDERS_CHOICES } from '../ui/borders'
@@ -474,6 +475,11 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
 
 /** A quiet line: what stands between backticks drawn as typed text, what
  *  stands between « and » as the note shows it. */
+/** How many terminal records "Delete all terminal history" deleted in an
+ *  editor's page: said on the row until the page goes, however often the
+ *  page is drawn again in between. */
+const deletedRecords = new WeakMap<object, number>()
+
 function hinted(text: string, className = 'ezco-mde-settings-hint'): HTMLElement {
     const node = el('div', className)
     for (const part of text.split(/(`[^`]*`|«[^»]*»)/)) {
@@ -802,6 +808,42 @@ function buildPage(editor: Editor, storage: SettingsPageStorage, settings: Setti
                 if (/does not parse|not read/.test(trouble.message)) status.appendChild(repairButton())
             }
         })
+        // The terminal's records (terminal-history.ts): how many are kept
+        // in this vault, and all of them deleted at a press. Under the
+        // switch whichever way it is set: off writes nothing more but
+        // deletes nothing, and a record hidden while it is off (or one no
+        // fence names any more) can be reached from nowhere else.
+        if (spec.path === 'terminal.history') {
+            const line = el('div', 'ezco-mde-settings-under ezco-mde-settings-records')
+            const said = el('span', 'ezco-mde-settings-hint')
+            const remove = el('button', 'ezco-mde-settings-button', 'Delete all terminal history')
+            remove.type = 'button'
+            line.append(said, remove)
+            line.hidden = true
+            const fs = () => persistenceOf(editor)?.options.fs
+            const count = async (deleted = deletedRecords.get(editor)) => {
+                if (deleted !== undefined) deletedRecords.set(editor, deleted)
+                const store = fs()
+                const kept = store ? (await listHistories(store)).length : 0
+                const records = (n: number) => `${n} terminal record${n === 1 ? '' : 's'}`
+                said.textContent = deleted !== undefined ? `Deleted ${records(deleted)}.${kept ? ` ${records(kept)} could not be deleted.` : ''}` : `${records(kept)} ${kept === 1 ? 'is' : 'are'} kept in this vault.`
+                remove.hidden = kept === 0
+                line.hidden = kept === 0 && deleted === undefined
+            }
+            remove.addEventListener('click', () => {
+                const store = fs()
+                if (store) void removeAllHistories(store).then((deleted) => count(deleted))
+            })
+            void count()
+            // Counted again when the switch is flipped: that is when the
+            // reader asks what is left.
+            const flipped = sync
+            sync = () => {
+                flipped()
+                void count()
+            }
+            under = line
+        }
         row.append(text, end)
         if (under) {
             row.classList.add('ezco-mde-settings-row--under')

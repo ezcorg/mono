@@ -626,7 +626,10 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
     // history"), or in another view of the same record. The restored rows
     // and the scrollback go; a running session and the line its prompt is
     // on stay.
-    const dropRecord = async () => {
+    // The screen is emptied first, at once; `after` (the record's deletion,
+    // when it was asked here) is waited for before a shell is started in
+    // its place, so nothing of the old screen can be written in between.
+    const dropRecord = async (after?: Promise<unknown>) => {
         unschedule()
         clears++
         dirty = false
@@ -648,6 +651,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         if (session === 'waiting') {
             // A terminal with no record starts its shell, as a new one does.
             term.reset()
+            await after
             await open()
             return
         }
@@ -803,9 +807,11 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
             unschedule()
             clears++
             dirty = false
-            const did = (await history?.clear()) ?? 'cleared'
-            await dropRecord()
-            return did
+            // The screen before the file: a write that slips in between
+            // has nothing of the old screen to write.
+            const clearing = history?.clear() ?? Promise.resolve<Cleared>('cleared')
+            await dropRecord(clearing)
+            return clearing
         },
         saveHistory: (quick = false) => save(quick),
         state() {

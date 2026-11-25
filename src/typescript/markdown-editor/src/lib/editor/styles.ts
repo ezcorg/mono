@@ -3265,6 +3265,10 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde-settings-under': { flex: '0 0 100%' },
     '.ezco-mde-settings-under[hidden]': { display: 'none' },
+    // The terminal's records: how many are kept, and the button that
+    // deletes them, on one line under the switch.
+    '.ezco-mde-settings-records': { display: 'flex', 'align-items': 'center', 'justify-content': 'space-between', gap: '12px' },
+    '.ezco-mde-settings-records[hidden], .ezco-mde-settings-records > button[hidden]': { display: 'none' },
     '.ezco-mde-settings-under > .ezco-mde-settings-field': { width: '100%' },
     '.ezco-mde-settings-row + .ezco-mde-settings-row::before': {
         content: '""',

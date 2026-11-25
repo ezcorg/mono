@@ -463,6 +463,43 @@ export async function removeHistories(fs: VfsInterface, paths: Iterable<string>,
     }
 }
 
+/** Every record in the vault: the files of a record's name under
+ *  `.terminal/`, whether a fence names them or not. */
+export async function listHistories(fs: VfsInterface): Promise<string[]> {
+    try {
+        if (!(await fs.exists(HISTORY_DIR))) return []
+        return (await fs.readDir(HISTORY_DIR)).map(([name]) => `${HISTORY_DIR}/${name}`).filter(isHistoryPath)
+    } catch {
+        return []
+    }
+}
+
+/**
+ * Delete every record in the vault ("Delete all terminal history", the
+ * settings page): those fences name and the orphans nothing else can
+ * reach, whichever note wrote them. Every terminal drawn in the page
+ * drops what it shows of a record first, so none is written back. How
+ * many were deleted.
+ */
+export async function removeAllHistories(fs: VfsInterface): Promise<number> {
+    // Listed before anything is told: a terminal told to forget deletes
+    // its own record as well, and that one is counted all the same.
+    const listed = await listHistories(fs)
+    for (const [, views] of viewers) for (const [, forget] of views) forget()
+    let removed = 0
+    for (const path of listed) {
+        try {
+            if (await fs.exists(path)) await fs.unlink(path)
+            removed++
+        } catch {
+            // Gone all the same (its terminal deleted it in the same
+            // moment), or left: counted as kept the next time the page looks.
+            if (!(await fs.exists(path).catch(() => true))) removed++
+        }
+    }
+    return removed
+}
+
 /** A note is about to be deleted: the records its terminal fences name go
  *  with it. Read from the file (no editor need have it open). */
 export async function removeHistoriesOf(fs: VfsInterface | undefined, note: string): Promise<void> {
