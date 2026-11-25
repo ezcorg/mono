@@ -4945,6 +4945,9 @@ pub async fn serve_tcp(listener: TcpListener, provider: BrokerProvider) -> anyho
 mod grant_tests;
 
 #[cfg(test)]
+mod pairing_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
