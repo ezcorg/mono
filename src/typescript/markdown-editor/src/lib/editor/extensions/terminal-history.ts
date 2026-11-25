@@ -79,6 +79,11 @@ export interface TerminalSnapshot {
     rows: number
     /** The shell's working directory, as the host reported it. */
     cwd?: string
+    /** The note's folder as the host names it: where a session of this
+     *  terminal starts when it is given no directory. Kept so the rule
+     *  can say where a restored shell starts only when that is somewhere
+     *  else. */
+    folder?: string
     /** Older output was dropped (the scrollback's cap, or the bytes'). */
     cut: boolean
     /** A full-screen program held the alternate screen, which is not kept. */
@@ -106,6 +111,7 @@ export function encodeRecord(snapshot: TerminalSnapshot, saved: string, note?: s
         cols: snapshot.cols,
         rows: snapshot.rows,
         ...(snapshot.cwd ? { cwd: snapshot.cwd } : {}),
+        ...(snapshot.folder ? { folder: snapshot.folder } : {}),
         cut: snapshot.cut,
         alt: snapshot.alt,
         ...(note ? { note } : {}),
@@ -139,6 +145,7 @@ export function parseRecord(text: string): TerminalRecord | null {
         cols,
         rows,
         ...(typeof header.cwd === 'string' && header.cwd ? { cwd: header.cwd } : {}),
+        ...(typeof header.folder === 'string' && header.folder ? { folder: header.folder } : {}),
         cut: header.cut === true,
         alt: header.alt === true,
         ...(typeof header.note === 'string' && header.note ? { note: header.note } : {}),

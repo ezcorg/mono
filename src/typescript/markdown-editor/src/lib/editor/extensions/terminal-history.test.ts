@@ -125,8 +125,11 @@ async function ran(opened: Opened, sessions: Session[], printed: string, at = 0)
 
 describe('Terminal history', () => {
     it('shows the same screen and scrollback after the editor is closed and reopened, starts no shell until a key, and hands the working directory back', async () => {
-        const first = scriptedHost({ cwd: '/home/theo/notes/api' })
+        const first = scriptedHost()
         const a = await open({ 'release.md': NOTE }, first.host)
+        // The shell starts in the note's folder, and is taken elsewhere (a `cd`).
+        await waitFor(() => first.sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        first.sessions[0].cwd = '/home/theo/notes/api'
         // Forty lines: more than the screen's sixteen, so the scrollback is in it.
         const out = Array.from({ length: 40 }, (_, i) => `check ${i + 1} ok`).join('\r\n')
         const link = await ran(a, first.sessions, `make check\r\n${out}\r\n$ `)
@@ -145,8 +148,9 @@ describe('Terminal history', () => {
         const after = terminals(b.editor)[0]
         // Row by row, then the rule on a row of its own.
         expect(after.lines.slice(0, before.lines.length)).toEqual(before.lines)
-        expect(after.lines[before.lines.length]).toMatch(/^── restored from .+ · press a key to start a new session ──$/)
-        expect(after.lines.length).toBe(before.lines.length + 1)
+        // (The rule may wrap: its rows are joined, spaces left out.)
+        expect(after.lines[before.lines.length]).toMatch(/^── restored from /)
+        expect(ruleIn(after.lines)).toMatch(/·pressakeytostartanewsessionin~\/notes\/api──$/)
         expect(after.rows).toBe(TERMINAL_ROWS)
         expect(after.cols).toBe(before.cols)
         // Every row of the record is drawn as one, and none after it.
@@ -170,8 +174,9 @@ describe('Terminal history', () => {
         // The rule now says a session runs, and the prompt is under it, not faded.
         await waitFor(() => terminals(b.editor)[0].lines.at(-1) === '$', 3000)
         const running = terminals(b.editor)[0]
-        expect(running.lines[before.lines.length]).toMatch(/^── restored from .+ · the session below is new ──$/)
-        expect(running.lines.length).toBe(before.lines.length + 2)
+        // …and where the new shell is, as the host said once it had started.
+        expect(running.lines[before.lines.length]).toMatch(/^── restored from /)
+        expect(running.lines.slice(before.lines.length, -1).join('').replace(/\s+/g, '')).toMatch(/·thesessionbelowisnew·in~\/notes\/api──$/)
         expect(running.restored).toBe(before.lines.length)
     })
 
@@ -286,7 +291,7 @@ describe('Terminal history', () => {
         // The oldest end went; the mark stands where it was cut; the newest rows are all there.
         expect(lines[0]).toBe(CUT_MARK)
         // (Rows printed, and the prompt's; less the rows a cut record keeps.)
-        expect(lines[1]).toBe(`row ${total + 1 - (HISTORY_SCROLLBACK - 2 + TERMINAL_ROWS) + 1}`)
+        expect(lines[1]).toBe(`row ${total + 1 - (HISTORY_SCROLLBACK - 4 + TERMINAL_ROWS) + 1}`)
         expect(lines.at(-3)).toBe(`row ${total}`)
         expect(lines.at(-2)).toBe('$')
         expect(lines.at(-1)).toMatch(/^── restored from /)
@@ -682,7 +687,7 @@ describe('Terminal history', () => {
 })
 
 /** A vault holding `note.md`, whose terminal fence names a record with `body`. */
-function stored(body: string, header: { note?: string; saved?: string } = {}) {
+function stored(body: string, header: { note?: string; saved?: string } = {}): { path: string; files: Record<string, string> } {
     const path = `${HISTORY_DIR}/stored01.log`
     return {
         path,
@@ -885,6 +890,39 @@ describe('Terminal history, after the critique', () => {
         expect(row.hint).not.toMatch(/never shared/i)
         expect(row.hint).toContain('not sent with a share or a live session')
         expect(row.hint).toContain('an export or a backup of the vault’s folder includes it')
+    })
+
+    it('says in the rule where the new shell really started when the directory it was in is gone, and nothing where the host cannot say', async () => {
+        // The record's directory no longer exists: this host starts elsewhere.
+        const path = `${HISTORY_DIR}/stored02.log`
+        const files = {
+            'note.md': NOTE.replace('```terminal', `\`\`\`terminal ${path}`),
+            [path]: encodeRecord({ cols: 80, rows: 16, cwd: '/home/theo/src/deleted-checkout', cut: false, alt: false, body: 'built\r\n$ ' }, '2026-11-20T10:00:00.000Z', 'note.md'),
+        }
+        const { host, sessions } = scriptedHost({ cwd: '/home/theo/notes' })
+        const hostOpen = host.open
+        host.open = (opts) => hostOpen({ cols: opts.cols, rows: opts.rows, cwd: opts.cwd })
+        const a = await open(files, host)
+        await waitFor(() => terminals(a.editor)[0]?.session === 'waiting', 5000)
+        // Before: where it will be asked to start.
+        expect(ruleIn(terminals(a.editor)[0].lines)).toMatch(/·pressakeytostartanewsessionin~\/src\/deleted-checkout──$/)
+        await press(a.container)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0].lines.at(-1) === '$', 5000)
+        // After: where it is.
+        expect(terminals(a.editor)[0].lines.slice(2, -1).join('').replace(/\s+/g, '')).toMatch(/·thesessionbelowisnew·in~\/notes──$/)
+        a.editor.destroy()
+
+        // A record with no directory (the host never said): the rule names none.
+        const plain = stored('built\r\n$ ')
+        const second = scriptedHost({ cwd: null })
+        const b = await open(plain.files, second.host)
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        expect(terminals(b.editor)[0].lines.at(-1)).toMatch(/· press a key to start a new session ──$/)
+        await press(b.container)
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0].lines.at(-1) === '$', 5000)
+        expect(terminals(b.editor)[0].lines.at(-2)).toMatch(/· the session below is new ──$/)
     })
 
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {

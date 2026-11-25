@@ -270,12 +270,25 @@ const RULE_TAILS = {
  * write cut short, a full-screen program that was open, another view
  * keeping the history), and what happens next.
  */
-function ruleOf(record: TerminalRecord, tail: keyof typeof RULE_TAILS, owner: boolean): string {
+function ruleOf(record: TerminalRecord, tail: keyof typeof RULE_TAILS, owner: boolean, where?: string): string {
     const parts = [`restored from ${whenOf(record.saved)}${record.complete ? '' : ' (incomplete)'}`]
     if (record.alt) parts.push('a full-screen program was open and is not restored')
     if (!owner) parts.push('another view keeps this history')
-    parts.push(RULE_TAILS[tail])
+    // Where the new shell starts: the directory comes from the record,
+    // which can name any directory on the disk, so the reader is told
+    // before a key is typed there (where it will be asked to start) and
+    // after (where the host says it is: the record's directory may be gone).
+    if (tail === 'waiting' && where) parts.push(`${RULE_TAILS.waiting} in ${shortDir(where)}`)
+    else parts.push(RULE_TAILS[tail])
+    if (tail === 'running' && where) parts.push(`in ${shortDir(where)}`)
     return `── ${parts.join(' · ')} ──`
+}
+
+/** A directory as a prompt would write it: the home folder as `~`. The
+ *  editor does not know the host's home, so it goes by the usual places
+ *  (`/home/<user>`, `/Users/<user>`, `/root`, `C:\Users\<user>`). */
+function shortDir(dir: string): string {
+    return dir.replace(/^(?:\/home\/[^/]+|\/Users\/[^/]+|\/root|[A-Za-z]:\\Users\\[^\\]+)(?=$|[/\\])/, '~')
 }
 
 /**
@@ -288,6 +301,10 @@ function ruleOf(record: TerminalRecord, tail: keyof typeof RULE_TAILS, owner: bo
  * region (set between a saved and a restored cursor, since setting it
  * homes the cursor).
  */
+/** Rows kept free under the scrollback's cap in a cut record: the cut's
+ *  mark and the rule (three rows at most, in a narrow terminal). */
+const MARK_ROOM = 4
+
 const MODES_OFF = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[?6l\x1b[?25h\x1b[0m\x1b7\x1b[r\x1b8'
 
 // ==============================================================================
@@ -352,6 +369,9 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
     let everCut = false
     let saves = 0
     let lastCwd: string | undefined
+    // The note's folder as the host names it (where a session given no
+    // directory starts), from the record or from the first such session.
+    let folder: string | undefined
     let pause: ReturnType<typeof setTimeout> | null = null
     let longest: ReturnType<typeof setTimeout> | null = null
 
@@ -413,10 +433,10 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
 
     // The rule is text in the buffer, dim, on rows of its own: it stays in
     // the next record, so each session's start remains in the history.
-    const drawRule = async (tail: keyof typeof RULE_TAILS) => {
+    const drawRule = async (tail: keyof typeof RULE_TAILS, where?: string) => {
         if (!term || !record) return
         const buffer = term.buffer.normal
-        const text = `\x1b[2m${ruleOf(record, tail, owner)}\x1b[0m`
+        const text = `\x1b[2m${ruleOf(record, tail, owner, where)}\x1b[0m`
         if (rule && !rule.isDisposed && rule.line >= buffer.baseY) {
             // Said again (the session started): over the rule as it stands,
             // however many rows it wrapped to.
@@ -463,9 +483,9 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         const marked = normal.getLine(0)?.translateToString(true) === CUT_MARK
         const skipped = marked && scrollback > 0
         if (skipped) scrollback--
-        // Room for the mark's row (and the rule's) under the scrollback's
-        // cap, or the mark would be the first row trimmed on restoring.
-        if (cut) scrollback = Math.min(scrollback, HISTORY_SCROLLBACK - 2)
+        // Room for the mark's row (and the rule's, which may wrap) under the
+        // scrollback's cap, or the mark would be trimmed on restoring.
+        if (cut) scrollback = Math.min(scrollback, HISTORY_SCROLLBACK - MARK_ROOM)
         let body = serialise(scrollback)
         for (let weight = bytesOf(body); weight > HISTORY_MAX_BYTES && scrollback > 0; weight = bytesOf(body)) {
             scrollback = Math.floor(scrollback * Math.min(0.9, HISTORY_MAX_BYTES / weight))
@@ -474,19 +494,28 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         }
         if (cut && (skipped || !marked)) body = `\x1b[2m${CUT_MARK}\x1b[0m\r\n${body}`
         everCut = cut
-        return { cols: shown.cols, rows: shown.rows, ...(cwd ? { cwd } : {}), cut, alt: shown.buffer.active.type === 'alternate', body }
+        return { cols: shown.cols, rows: shown.rows, ...(cwd ? { cwd } : {}), ...(folder ? { folder } : {}), cut, alt: shown.buffer.active.type === 'alternate', body }
     }
 
     // Where the shell is, if the host can say; else where it last said.
     // A host that does not answer in half a second is not waited for.
-    const currentCwd = async (): Promise<string | undefined> => {
-        if (!handle?.cwd || session !== 'running') return lastCwd
+    // The directory a record asks its next shell to start in, when that is
+    // not simply the note's folder: said in the rule, since a record can
+    // name any directory on the disk.
+    const elsewhere = (of: TerminalRecord): string | undefined => (of.cwd && of.cwd !== of.folder ? of.cwd : undefined)
+    const askedCwd = async (of: TerminalHandle): Promise<string | undefined> => {
+        if (!of.cwd) return undefined
         try {
-            const answer = await Promise.race([handle.cwd(), new Promise<undefined>((r) => setTimeout(() => r(undefined), 500))])
-            if (typeof answer === 'string' && answer) lastCwd = answer
+            const answer = await Promise.race([of.cwd(), new Promise<undefined>((r) => setTimeout(() => r(undefined), 500))])
+            return typeof answer === 'string' && answer ? answer : undefined
         } catch {
-            // The host could not say: the last answer stands.
+            // The host could not say.
+            return undefined
         }
+    }
+    const currentCwd = async (): Promise<string | undefined> => {
+        if (!handle || session !== 'running') return lastCwd
+        lastCwd = (await askedCwd(handle)) ?? lastCwd
         return lastCwd
     }
 
@@ -532,10 +561,6 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         if (!terminal || !term || session === 'running') return
         session = 'opening'
         const shown = term
-        if (record) await drawRule('running')
-        if (record) await written('\r\n')
-        // Taken down while the rule was drawn: no shell is started for it.
-        if (destroyed) return
         try {
             handle = await terminal.open({ cols: shown.cols, rows: shown.rows, cwd: options.cwd, ...(record?.cwd ? { hostCwd: record.cwd } : {}) })
         } catch (error) {
@@ -543,8 +568,8 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
             session = 'exited'
             const said = `The terminal did not open: ${error instanceof Error ? error.message : String(error)}`
             if (record) {
-                // The record stays on show; the refusal is said under it.
-                shown.write(`\x1b[2m${said}\x1b[0m\r\n`)
+                // The record stays on show; the refusal is said under its rule.
+                shown.write(`\r\n\x1b[2m${said}\x1b[0m\r\n`)
                 return
             }
             term.dispose()
@@ -556,8 +581,24 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
             handle.close()
             return
         }
-        session = 'running'
         const opened = handle
+        if (record) {
+            // The rule, said again now that a shell runs, with where the
+            // host says it is if the record asked for a directory (it may
+            // have fallen back to the note's folder). The shell's first
+            // output waits for this: a host keeps what it prints until
+            // `onOutput` is called.
+            const where = elsewhere(record) ? await askedCwd(opened) : undefined
+            if (where) lastCwd = where
+            await drawRule('running', where)
+            await written('\r\n')
+            // Taken down, or its record cleared, while the rule was drawn.
+            if (destroyed) {
+                opened.close()
+                return
+            }
+        }
+        session = 'running'
         opened.onOutput((bytes) => {
             shown.write(bytes)
             outputArrived()
@@ -573,8 +614,12 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         if (typed) opened.write(typed)
         typed = ''
         // Where the shell starts, heard now: a shell that exits before the
-        // first write still leaves its directory in the record.
-        void currentCwd()
+        // first write still leaves its directory in the record. Started
+        // with no directory of the record's, that is the note's folder.
+        const asked = !!record?.cwd
+        void currentCwd().then((dir) => {
+            if (dir && !asked) folder = dir
+        })
     }
 
     // What this view shows of the record is forgotten: asked here ("Clear
@@ -622,6 +667,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         record = loaded?.record ?? null
         owner = loaded?.owner ?? true
         everCut = !!record?.cut
+        folder = record?.folder
 
         const [{ Terminal }, { FitAddon }, { SerializeAddon }] = await loadXterm()
         if (destroyed) return
@@ -697,7 +743,7 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         })
 
         if (record) {
-            await drawRule(!terminal ? (options.readOnly ? 'shown' : 'none') : 'waiting')
+            await drawRule(!terminal ? (options.readOnly ? 'shown' : 'none') : 'waiting', elsewhere(record))
             if (destroyed) return
             fade()
             shown.onResize(() => requestAnimationFrame(() => {
