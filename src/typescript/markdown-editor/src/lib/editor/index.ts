@@ -929,6 +929,11 @@ export type { WikilinkOptions, WikilinkStorage } from './extensions/wikilink';
 export { findFragment, revealFragment } from './extensions/fragment';
 export { ExtendedCodeblock, codeblockRegistry } from './extensions/codeblock';
 export { mountTerminal, isTerminal, TERMINAL_LANGUAGE, TERMINAL_ROWS, type TerminalHandle, type TerminalHost, type MountedTerminal } from './extensions/terminal';
+// A terminal's stored history (docs/terminal-history.md): for a host that
+// wants every record written before it lets its page go, or draws a
+// terminal of its own with `mountTerminal`.
+export { saveTerminalHistories, clearTerminalHistory, type TerminalState } from './extensions/terminal';
+export { terminalHistory, isHistoryPath, parseRecord as parseTerminalRecord, HISTORY_DIR as TERMINAL_HISTORY_DIR, type TerminalHistory, type TerminalHistoryOptions, type TerminalRecord } from './extensions/terminal-history';
 export { isDoodle, parseDoodle, addStroke, removeLastStroke, emptyDoodle, strokeMarkup, DOODLE_LANGUAGE, DOODLE_WIDTH, DOODLE_HEIGHT, INKS as DOODLE_INKS, type Stroke as DoodleStroke } from './extensions/doodle';
 export type { ExtendedCodeblockOptions } from './extensions/codeblock';
 export { ExtendedTaskItem } from './extensions/taskitem';
