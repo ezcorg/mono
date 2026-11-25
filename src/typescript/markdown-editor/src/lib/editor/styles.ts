@@ -209,7 +209,11 @@ const flatLight: Record<string, string> = {
     // the field's fill.
     '--ezco-mde-flat-ground': 'var(--ezco-mde-bg-light)',
     '--ezco-mde-flat-tab': 'var(--ezco-mde-flat-ground)',
-    '--ezco-mde-flat-tab-hover': 'rgba(0, 0, 0, 0.055)',
+    // A tab pointed at, and a row or a quiet control pointed at or at
+    // rest on the chrome (the search pill, the menu's button): steps
+    // that can be seen (they were 13 and 12 levels off the bar).
+    '--ezco-mde-flat-tab-hover': 'rgba(0, 0, 0, 0.085)',
+    '--ezco-mde-flat-hover': 'rgba(0, 0, 0, 0.085)',
     // A chosen tool on a band of tools: ink strong enough without a ring.
     '--ezco-mde-flat-chosen': 'rgba(0, 0, 0, 0.14)',
     '--ezco-mde-flat-drawer': '#ffffff',
@@ -229,17 +233,17 @@ const flatDark: Record<string, string> = {
     '--ezco-mde-flat-mat': '0px',
     '--ezco-mde-flat-sheet-radius': '0px',
     '--ezco-mde-flat-overlay': '#3e3e41',
-    // The shown tab in its bar: a step over the note's ground, which is
-    // too near the bar's to be the strongest thing in it.
     // The note's ground in `none`: `#1e1e1e` was 14 levels over the bar,
     // "thin for a laptop panel" (the second reader); at `#232325` the
     // frame is 9.1 L* and the shown tab can be the note's own colour,
     // as in light, so the tab joins the page in both themes.
     '--ezco-mde-flat-ground': '#232325',
     '--ezco-mde-flat-tab': 'var(--ezco-mde-flat-ground)',
-    // (Fainter than a field's fill, which on this bar would come within
-    // 2.4 L* of the shown tab.)
-    '--ezco-mde-flat-tab-hover': 'rgba(255, 255, 255, 0.045)',
+    // (A step that can be seen, 14 levels off the bar, and still under
+    // the shown tab, which is the note's colour: a pointed-at tab must
+    // not be the stronger of the two.)
+    '--ezco-mde-flat-tab-hover': 'rgba(255, 255, 255, 0.06)',
+    '--ezco-mde-flat-hover': 'rgba(245, 245, 245, 0.1)',
     '--ezco-mde-flat-chosen': 'rgba(255, 255, 255, 0.2)',
     '--ezco-mde-flat-drawer': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-flat-fill': 'rgba(255, 255, 255, 0.08)',
@@ -299,6 +303,9 @@ const noneDesign: Record<string, string> = {
     '--ezco-mde-surface-tab': 'transparent',
     '--ezco-mde-surface-tab-shown': 'var(--ezco-mde-flat-tab)',
     '--ezco-mde-surface-tab-hover': 'var(--ezco-mde-flat-tab-hover)',
+    // The rows' hover tint, and what the chrome's quiet controls rest
+    // in: the design's own step.
+    '--ezco-mde-context-menu-item-bg-hover': 'var(--ezco-mde-flat-hover)',
     '--ezco-mde-surface-group': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-surface-raised': 'var(--ezco-mde-flat-raised)',
     '--ezco-mde-surface-overlay': 'var(--ezco-mde-flat-overlay)',
