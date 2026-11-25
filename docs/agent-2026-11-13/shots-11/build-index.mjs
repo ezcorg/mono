@@ -49,7 +49,7 @@ const shots = fs.readdirSync(dir).filter((name) => name.endsWith('.png')).sort()
 const byItem = new Map()
 for (const name of shots) {
   const stem = name.replace(/\.png$/, '')
-  const match = /^([A-D]\d?)-([a-z0-9]+)-(.*)$/i.exec(stem)
+  const match = /^([A-E]\d?)-([a-z0-9]+)-(.*)$/i.exec(stem)
   if (!match) continue
   const [, item, what, rest] = match
   // Item B pairs by design (a `lines` or `none` word anywhere in the

@@ -147,5 +147,15 @@
       "demo": "The demo from the browser"
     },
     "built": "<b>Built.</b> The editor takes one host for its files, terminals and model, and refuses a mix. eznote looks for the tray at each start: the tray asks to register it while the window waits; with consent the prose actions work in eznote for the first time, terminals and files go through the daemon. The demo connects on <code>?host=icanhaz</code> and a press. Without a daemon everything is as before; a refusal never falls back by itself."
+  },
+  {
+    "id": "E5",
+    "short": "the daemon (E)",
+    "title": "Item E, the daemon's loopback listener: the one thing of it that is seen",
+    "words": "The operator, of two faults a reviewer found in the daemon the browser route stands on: “fix both in the daemon this mission … it should not stand on a listener another local account can use or a pairing secret a squatter on the port can replay.”",
+    "subjects": {
+      "remember": "The real tray's prompt: “remember” where an approval can be kept, and where it cannot"
+    },
+    "built": "<b>Built.</b> On Linux the daemon asks the kernel who owns the far end of every loopback connection, and another account's is a stranger that never reaches a prompt; a page's approval is remembered by a key the page proves, never by a secret it says. Nearly all of it is unseen. What shows: the tray's “remember” box is greyed, with its reason, for a request that proved no key (it used to be offered and do nothing)."
   }
 ]
