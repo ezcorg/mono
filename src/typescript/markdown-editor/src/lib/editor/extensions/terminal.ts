@@ -19,7 +19,15 @@
  * without the option draws the window with a message in the terminal's
  * face saying how to link one (`noShell`), and the fence is kept all the
  * same.
+ *
+ * What a terminal showed is kept across closing and reopening the editor
+ * (mission 11, `docs/terminal-history.md`): its screen and scrollback are
+ * serialised into a hidden file the fence names (terminal-history.ts), and
+ * a reopened block shows that record, faded and ended by a rule, with a
+ * new shell started under it on the first key.
  */
+import { showToolbarStatus } from './toolbar'
+import { bytesOf, CUT_MARK, HISTORY_MAX_BYTES, HISTORY_SAVE_MAX_WAIT, HISTORY_SAVE_PAUSE, HISTORY_SCROLLBACK, type TerminalHistory, type TerminalRecord, type TerminalSnapshot } from './terminal-history'
 
 /** The fence's language, which makes a code block a terminal. */
 export const TERMINAL_LANGUAGE = 'terminal'
@@ -46,6 +54,15 @@ export interface TerminalHandle {
     /** The shell exited with `code`. */
     onExit(cb: (code: number) => void): void
     close(): void
+    /**
+     * Optional: the shell's working directory now, as a path of the host's
+     * own (absolute on its disk), or nothing when it cannot say. Asked when
+     * the terminal's history is written; the answer is kept in the record
+     * and handed back to `open` as `hostCwd` when the editor is reopened.
+     * A host without it (one that does not choose directories, a platform
+     * with no way to ask) leaves it out: the next shell starts at `cwd`.
+     */
+    cwd?(): Promise<string | null | undefined>
 }
 
 /** What the host gives the editor's `terminal` option. */
@@ -55,8 +72,15 @@ export interface TerminalHost {
      * as a path in the editor's filesystem (`/` for a note at the top);
      * the host maps it to a real directory or starts wherever it likes.
      * A rejection is shown in the block, in the place of the terminal.
+     *
+     * `hostCwd` is optional, and given only for a terminal restored from
+     * its history: what an earlier session's `TerminalHandle.cwd()`
+     * answered, a path of the host's own. It was read from a file of the
+     * vault, so it is a wish from the page like `cwd`: a host starts there
+     * if it is a directory it would let the page choose, else at `cwd`. A
+     * host that never answers `cwd()` never gets one and may ignore it.
      */
-    open(opts: { cols: number; rows: number; cwd?: string }): Promise<TerminalHandle>
+    open(opts: { cols: number; rows: number; cwd?: string; hostCwd?: string }): Promise<TerminalHandle>
 }
 
 /** Whether a code block's attributes make it a terminal: the language, and no file. */
@@ -96,17 +120,76 @@ function themeOf(near: HTMLElement) {
 
 /** xterm.js and its fit addon, loaded the first time a terminal is drawn
  *  (some 300KB an editor without terminals never fetches), with its CSS. */
-let xterm: Promise<[typeof import('@xterm/xterm'), typeof import('@xterm/addon-fit')]> | null = null
+let xterm: Promise<[typeof import('@xterm/xterm'), typeof import('@xterm/addon-fit'), typeof import('@xterm/addon-serialize')]> | null = null
 const loadXterm = () =>
-    (xterm ??= Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/xterm/css/xterm.css')]).then(([x, fit]) => [x, fit]))
+    (xterm ??= Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-serialize'), import('@xterm/xterm/css/xterm.css')]).then(([x, fit, serialize]) => [x, fit, serialize]))
+
+/** Where a terminal's session stands. `waiting`: a record is shown and no
+ *  shell runs until a key is typed. `none`: no shell can run here. */
+export type TerminalSession = 'none' | 'waiting' | 'opening' | 'running' | 'exited'
+
+/** A terminal as a test reads it (`editor.storage.testing`'s `terminals`). */
+export interface TerminalState {
+    session: TerminalSession
+    cols: number
+    rows: number
+    /** The normal buffer, scrollback and screen, row by row, each row's
+     *  trailing blanks off and the blank rows at the end left out. */
+    lines: string[]
+    /** How many rows from the top are the restored record's (drawn faded). */
+    restored: number
+    /** Records written by this view since it was mounted. */
+    saves: number
+    /** Output not yet written to the record. */
+    unsaved: boolean
+}
 
 export interface MountedTerminal {
     /** Put the keyboard's focus in the terminal. */
     focus(): void
     /** Read the theme's colours again (the editor's theme changed). */
     retheme(): void
-    /** Close the session and take the terminal down. */
+    /** Close the session and take the terminal down, its history written first. */
     destroy(): void
+    /** Delete the stored history and empty the scrollback; the running
+     *  session and its prompt line stay. */
+    clearHistory(): Promise<void>
+    /** Write the history now, if anything was printed since it was last
+     *  written. Resolves once the file is. */
+    saveHistory(quick?: boolean): Promise<void>
+    /** What a test reads. */
+    state(): TerminalState
+}
+
+/** The terminals drawn, by their box (`.ezco-mde-terminal`): the test
+ *  surface reads them from the DOM. */
+const mounted = new WeakMap<HTMLElement, MountedTerminal>()
+export const terminalAt = (box: HTMLElement): MountedTerminal | undefined => mounted.get(box)
+
+/** Every terminal drawn in the page, to write their histories before it
+ *  goes (a host's quit). Resolves once all are written. */
+const all = new Set<MountedTerminal>()
+export const saveTerminalHistories = (): Promise<void> => Promise.all([...all].map((terminal) => terminal.saveHistory())).then(() => {})
+
+/** "Clear history" in a terminal's field dropdown: the icon font's eraser. */
+export const CLEAR_HISTORY_ICON = '\uf12d'
+
+/**
+ * Clear the history of the terminal block at `pos`: its record deleted,
+ * its scrollback emptied, the running session kept; said in the toolbar's
+ * status line. False when the block there is no terminal drawn.
+ */
+export async function clearTerminalHistory(editor: { view: { nodeDOM(pos: number): Node | null } }, pos: number): Promise<boolean> {
+    const dom = editor.view.nodeDOM(pos) as HTMLElement | null
+    const box = dom?.querySelector?.<HTMLElement>(':scope > .ezco-mde-terminal')
+    const terminal = box ? terminalAt(box) : undefined
+    if (!terminal) return false
+    await terminal.clearHistory()
+    // A tick later: asked from a menu, the press that asked is still on
+    // its way up, and the toolbar takes a press outside it for "put the
+    // line away".
+    setTimeout(() => showToolbarStatus(editor, 'Terminal history cleared'))
+    return true
 }
 
 /** Where to get icanhaz, the host that links an editor to a shell.
@@ -154,55 +237,370 @@ function noShell(host: HTMLElement, font: HTMLElement, readOnly: boolean): void 
     host.replaceChildren(box)
 }
 
+// ==============================================================================
+// The restored record's rule
+// ==============================================================================
+
+/** When a record was written, as its rule says it: the day and the minute,
+ *  the year too when it is not this one. */
+function whenOf(saved: string): string {
+    const date = new Date(saved)
+    if (Number.isNaN(date.getTime())) return 'an earlier session'
+    const sameYear = date.getFullYear() === new Date().getFullYear()
+    return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }), hour: '2-digit', minute: '2-digit' }).format(date)
+}
+
+/** What ends a restored record, by where the block stands. */
+const RULE_TAILS = {
+    waiting: 'press a key to start a new session',
+    running: 'the session below is new',
+    none: 'no shell is linked here',
+    shown: 'this note is only shown: no shell runs here',
+}
+
+/**
+ * The line between a restored record and whatever follows it: when the
+ * record is from, anything about it the reader should not have to guess (a
+ * write cut short, a full-screen program that was open, another view
+ * keeping the history), and what happens next.
+ */
+function ruleOf(record: TerminalRecord, tail: keyof typeof RULE_TAILS, owner: boolean): string {
+    const parts = [`restored from ${whenOf(record.saved)}${record.complete ? '' : ' (incomplete)'}`]
+    if (record.alt) parts.push('a full-screen program was open and is not restored')
+    if (!owner) parts.push('another view keeps this history')
+    parts.push(RULE_TAILS[tail])
+    return `── ${parts.join(' · ')} ──`
+}
+
+/**
+ * Written after a record's body: whatever the body left switched on is
+ * switched off, so the new session starts in a terminal as a shell expects
+ * one. Our own records set no modes (`excludeModes`), but a record is a
+ * file, and a file can be anyone's: mouse reporting, bracketed paste,
+ * application cursor keys, a hidden cursor, a scroll region (set between a
+ * saved and a restored cursor, since setting it homes the cursor).
+ */
+const MODES_OFF = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[?25h\x1b[0m\x1b7\x1b[r\x1b8'
+
+// ==============================================================================
+// The terminal
+// ==============================================================================
+
 /**
  * Draw a terminal into `host` and connect it to a session the `terminal`
  * host opens. The font is the code's (`font` names an element whose
  * computed font it takes, the block's hidden code). Without a host, a
  * message in the terminal's face says how to get one (`noShell`).
+ *
+ * With a `history` (terminal-history.ts), the block's stored record is
+ * drawn first, faded and ended by a rule, and the shell is opened on the
+ * first key typed rather than at once: reopening a note runs nothing
+ * nobody asked for. With no host, the record is shown all the same, read
+ * only. What the session prints is written back to the record a moment
+ * after it stops, when the shell exits, and when the block goes.
  */
-export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefined, options: { font: HTMLElement; cwd?: string; readOnly?: boolean }): MountedTerminal {
+export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefined, options: { font: HTMLElement; cwd?: string; readOnly?: boolean; history?: TerminalHistory }): MountedTerminal {
     const notice = (text: string) => {
         const line = document.createElement('div')
         line.className = 'ezco-mde-terminal-notice'
         line.textContent = text
         host.replaceChildren(line)
     }
-    if (!terminal) {
-        noShell(host, options.font, !!options.readOnly)
-        return { focus() {}, retheme() {}, destroy() {} }
-    }
+    const history = options.history
 
     let destroyed = false
     let handle: TerminalHandle | null = null
     let term: import('@xterm/xterm').Terminal | null = null
+    let serializer: import('@xterm/addon-serialize').SerializeAddon | null = null
     let observer: ResizeObserver | null = null
-    // Typed before the session opened: sent when it has.
+    let session: TerminalSession = terminal ? 'opening' : 'none'
+    // Asked for before the terminal was drawn: given when it is.
     let focusWanted = false
+    // Typed before the session opened (the key that starts it): sent when it has.
+    let typed = ''
+
+    // ---- The restored record, and how much of the buffer is still it.
+    let record: TerminalRecord | null = null
+    let owner = true
+    // The rule's first row, and the first row that is not the record's
+    // (the same row until a program moves into the record's rows).
+    let rule: import('@xterm/xterm').IMarker | null = null
+    let boundary: import('@xterm/xterm').IMarker | null = null
+    let fades: { decoration: import('@xterm/xterm').IDecoration; marker: import('@xterm/xterm').IMarker }[] = []
+
+    // ---- Writing the record.
+    // Output since the last write; a snapshot being made (the host asked
+    // where its shell is); older output dropped at some point.
+    let dirty = false
+    let asking = false
+    let everCut = false
+    let saves = 0
+    let lastCwd: string | undefined
+    let pause: ReturnType<typeof setTimeout> | null = null
+    let longest: ReturnType<typeof setTimeout> | null = null
+
+    const written = (data: string | Uint8Array) => new Promise<void>((done) => (term ? term.write(data, done) : done()))
+
+    // --------------------------------------------------------------------------
+    // The record's rows, faded
+    // --------------------------------------------------------------------------
+
+    // One overlay per restored row (xterm draws a decoration only while its
+    // own row is on screen, so one tall overlay would vanish as its first
+    // row scrolled out). Drawn again after a resize: reflow joins and
+    // splits rows, and each row needs exactly one.
+    const unfade = (from = 0) => {
+        fades = fades.filter(({ decoration, marker }) => {
+            if (!marker.isDisposed && marker.line < from) return true
+            decoration.dispose()
+            marker.dispose()
+            return false
+        })
+    }
+    const fade = () => {
+        // Markers are made on the active buffer: while a full-screen
+        // program holds the alternate one, the rows stay as they are, and
+        // are drawn again when it leaves (`onBufferChange`).
+        if (!term || term.buffer.active.type !== 'normal') return
+        unfade()
+        if (!boundary || boundary.isDisposed) return
+        const buffer = term.buffer.normal
+        const cursor = buffer.baseY + buffer.cursorY
+        for (let line = 0; line < boundary.line; line++) {
+            const marker = term.registerMarker(line - cursor)
+            const decoration = term.registerDecoration({ marker, x: 0, width: term.cols, layer: 'top' })
+            if (!decoration) {
+                marker.dispose()
+                continue
+            }
+            decoration.onRender((element) => element.classList.add('ezco-mde-terminal-restored'))
+            fades.push({ decoration, marker })
+        }
+    }
+    // The running program is sending its cursor to `line`: from there down,
+    // the rows are its to write, and no longer drawn as the record's.
+    // (A program that homes the cursor and repaints, `top`, or erases the
+    // screen, Ctrl+L, would otherwise print fresh output faded.)
+    // TODO: scroll regions and reverse index also reach old rows; not caught.
+    const retire = (line: number) => {
+        if (!term || !boundary || boundary.isDisposed || term.buffer.active.type !== 'normal' || line >= boundary.line) return
+        const buffer = term.buffer.normal
+        const from = Math.max(line, buffer.baseY)
+        unfade(from)
+        boundary.dispose()
+        boundary = term.registerMarker(from - (buffer.baseY + buffer.cursorY))
+    }
+
+    // --------------------------------------------------------------------------
+    // The rule
+    // --------------------------------------------------------------------------
+
+    // The rule is text in the buffer, dim, on rows of its own: it stays in
+    // the next record, so each session's start remains in the history.
+    const drawRule = async (tail: keyof typeof RULE_TAILS) => {
+        if (!term || !record) return
+        const buffer = term.buffer.normal
+        const text = `\x1b[2m${ruleOf(record, tail, owner)}\x1b[0m`
+        if (rule && !rule.isDisposed && rule.line >= buffer.baseY) {
+            // Said again (the session started): over the rule as it stands,
+            // however many rows it wrapped to.
+            const up = buffer.baseY + buffer.cursorY - rule.line
+            await written(`${up > 0 ? `\x1b[${up}A` : ''}\r\x1b[J${text}`)
+            return
+        }
+        await written(`\x1b[0m${buffer.cursorX ? '\r\n' : ''}`)
+        if (!term) return
+        rule = term.registerMarker(0)
+        boundary = term.registerMarker(0)
+        await written(text)
+    }
+
+    // --------------------------------------------------------------------------
+    // The snapshot
+    // --------------------------------------------------------------------------
+
+    // The normal buffer as text and escape sequences, capped. The oldest
+    // rows go first: by the scrollback's length (xterm trims them itself),
+    // then, over the bytes' cap, by serialising fewer rows until it fits
+    // (whole rows, so the first kept row's colours are right).
+    const snapshot = (cwd?: string): TerminalSnapshot => {
+        const shown = term!
+        const normal = shown.buffer.normal
+        const serialise = (rows: number) => serializer!.serialize({ scrollback: rows, excludeAltBuffer: true, excludeModes: true })
+        let cut = everCut || normal.length >= HISTORY_SCROLLBACK + shown.rows
+        let scrollback = Math.max(0, normal.length - shown.rows)
+        // An earlier cut's mark, still the first row: left out of the rows
+        // and written again below, so there is never more than one.
+        const marked = normal.getLine(0)?.translateToString(true) === CUT_MARK
+        const skipped = marked && scrollback > 0
+        if (skipped) scrollback--
+        // Room for the mark's row (and the rule's) under the scrollback's
+        // cap, or the mark would be the first row trimmed on restoring.
+        if (cut) scrollback = Math.min(scrollback, HISTORY_SCROLLBACK - 2)
+        let body = serialise(scrollback)
+        for (let weight = bytesOf(body); weight > HISTORY_MAX_BYTES && scrollback > 0; weight = bytesOf(body)) {
+            scrollback = Math.floor(scrollback * Math.min(0.9, HISTORY_MAX_BYTES / weight))
+            body = serialise(scrollback)
+            cut = true
+        }
+        if (cut && (skipped || !marked)) body = `\x1b[2m${CUT_MARK}\x1b[0m\r\n${body}`
+        everCut = cut
+        return { cols: shown.cols, rows: shown.rows, ...(cwd ? { cwd } : {}), cut, alt: shown.buffer.active.type === 'alternate', body }
+    }
+
+    // Where the shell is, if the host can say; else where it last said.
+    // A host that does not answer in half a second is not waited for.
+    const currentCwd = async (): Promise<string | undefined> => {
+        if (!handle?.cwd || session !== 'running') return lastCwd
+        try {
+            const answer = await Promise.race([handle.cwd(), new Promise<undefined>((r) => setTimeout(() => r(undefined), 500))])
+            if (typeof answer === 'string' && answer) lastCwd = answer
+        } catch {
+            // The host could not say: the last answer stands.
+        }
+        return lastCwd
+    }
+
+    const unschedule = () => {
+        if (pause) clearTimeout(pause)
+        if (longest) clearTimeout(longest)
+        pause = longest = null
+    }
+    // `quick`: the page is going, and an answer from the host would come
+    // too late; the directory last heard is written.
+    const save = async (quick = false): Promise<void> => {
+        unschedule()
+        if (!history || !term || !serializer || !dirty || !history.enabled()) return
+        dirty = false
+        asking = true
+        const cwd = quick ? lastCwd : await currentCwd()
+        asking = false
+        // Taken down while the host was asked: `destroy` wrote the record.
+        if (!term || destroyed) return
+        if (await history.save(snapshot(cwd))) saves++
+    }
+    // A moment after output stops, and every so often while it keeps coming.
+    const outputArrived = () => {
+        if (!history) return
+        // The first output of a session: the fence is given its link while
+        // the note can still be changed (`TerminalHistory.link`).
+        if (!dirty && !saves) history.link()
+        dirty = true
+        if (pause) clearTimeout(pause)
+        pause = setTimeout(() => void save(), HISTORY_SAVE_PAUSE)
+        longest ??= setTimeout(() => void save(), HISTORY_SAVE_MAX_WAIT)
+    }
+
+    // --------------------------------------------------------------------------
+    // The session
+    // --------------------------------------------------------------------------
+
+    const open = async () => {
+        if (!terminal || !term || session === 'running') return
+        session = 'opening'
+        const shown = term
+        if (record) await drawRule('running')
+        if (record) await written('\r\n')
+        try {
+            handle = await terminal.open({ cols: shown.cols, rows: shown.rows, cwd: options.cwd, ...(record?.cwd ? { hostCwd: record.cwd } : {}) })
+        } catch (error) {
+            if (destroyed) return
+            session = 'exited'
+            const said = `The terminal did not open: ${error instanceof Error ? error.message : String(error)}`
+            if (record) {
+                // The record stays on show; the refusal is said under it.
+                shown.write(`\x1b[2m${said}\x1b[0m\r\n`)
+                return
+            }
+            term.dispose()
+            term = null
+            notice(said)
+            return
+        }
+        if (destroyed) {
+            handle.close()
+            return
+        }
+        session = 'running'
+        const opened = handle
+        opened.onOutput((bytes) => {
+            shown.write(bytes)
+            outputArrived()
+        })
+        opened.onExit((code) => {
+            session = 'exited'
+            shown.write(`\r\n\x1b[2m[exited${code ? ` with ${code}` : ''}]\x1b[0m\r\n`, () => {
+                dirty = true
+                void save()
+            })
+        })
+        shown.onResize(({ cols, rows }) => opened.resize(cols, rows))
+        if (typed) opened.write(typed)
+        typed = ''
+        // Where the shell starts, heard now: a shell that exits before the
+        // first write still leaves its directory in the record.
+        void currentCwd()
+    }
 
     void (async () => {
-        const [{ Terminal }, { FitAddon }] = await loadXterm()
+        const loaded = history ? await history.load().catch(() => null) : null
+        if (destroyed) return
+        if (!terminal && !loaded) {
+            noShell(host, options.font, !!options.readOnly)
+            return
+        }
+        record = loaded?.record ?? null
+        owner = loaded?.owner ?? true
+        everCut = !!record?.cut
+
+        const [{ Terminal }, { FitAddon }, { SerializeAddon }] = await loadXterm()
         if (destroyed) return
         const font = getComputedStyle(options.font)
         term = new Terminal({
             fontFamily: font.fontFamily,
             fontSize: parseFloat(font.fontSize) || 14,
-            rows: TERMINAL_ROWS,
+            // A record is written into a terminal of the size it was taken
+            // at, then fitted: xterm's reflow rewraps what was soft-wrapped.
+            ...(record ? { cols: record.cols } : {}),
+            rows: record?.rows ?? TERMINAL_ROWS,
             cursorBlink: true,
             theme: themeOf(host),
-            // The note scrolls; the terminal keeps a modest scrollback of its own.
-            scrollback: 1000,
+            // The note scrolls; the terminal keeps a modest scrollback of
+            // its own, which is also the most a record holds.
+            scrollback: HISTORY_SCROLLBACK,
+            // No shell behind it: nothing typed goes anywhere.
+            disableStdin: !terminal,
+            // Decorations (the restored rows' fade) are a proposed API in
+            // xterm.js 5: asked for by name, used for nothing else.
+            allowProposedApi: true,
         })
+        const shown = term
         const fit = new FitAddon()
-        term.loadAddon(fit)
-        term.open(host)
-        if (focusWanted) term.focus()
+        shown.loadAddon(fit)
+        serializer = new SerializeAddon()
+        shown.loadAddon(serializer)
+
+        // The record, before the terminal is drawn (no frame of half of it)
+        // and before anything listens to what the terminal says back: a
+        // record that asks the terminal a question (a device status
+        // request, in a file from anywhere) gets its answer dropped here,
+        // never typed into a shell.
+        if (record) {
+            await written(record.body)
+            if (shown.buffer.active.type === 'alternate') await written('\x1b[?1049l')
+            await written(MODES_OFF)
+            if (destroyed) return
+        }
+
+        shown.open(host)
+        if (focusWanted) shown.focus()
 
         // Columns from the width; rows fixed (TERMINAL_ROWS). A block
         // hidden behind another tab measures nothing and keeps its size.
         const cols = () => fit.proposeDimensions()?.cols
         const fitWidth = () => {
             const c = cols()
-            if (term && c && c > 1 && c !== term.cols) term.resize(c, TERMINAL_ROWS)
+            if (term && c && c > 1 && (c !== term.cols || term.rows !== TERMINAL_ROWS)) term.resize(c, TERMINAL_ROWS)
         }
         fitWidth()
         // A frame later: resized inside the observer's callback, the
@@ -213,31 +611,49 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         }))
         observer.observe(host)
 
-        try {
-            handle = await terminal.open({ cols: term.cols, rows: term.rows, cwd: options.cwd })
-        } catch (error) {
+        if (record) {
+            await drawRule(!terminal ? (options.readOnly ? 'shown' : 'none') : 'waiting')
             if (destroyed) return
-            term.dispose()
-            term = null
-            notice(`The terminal did not open: ${error instanceof Error ? error.message : String(error)}`)
-            return
+            fade()
+            shown.onResize(() => requestAnimationFrame(() => {
+                if (!destroyed) fade()
+            }))
+            shown.buffer.onBufferChange(() => fade())
+            // Where a program sends its cursor (`retire`): to a row (H, f,
+            // d), up some rows (A, F), or erasing the screen above it (J 1,
+            // J 2). Each handler only looks, and lets xterm do the work.
+            const first = (params: (number | number[])[]) => (typeof params[0] === 'number' && params[0] > 0 ? params[0] : 1)
+            const base = () => shown.buffer.normal.baseY
+            for (const final of ['H', 'f', 'd']) shown.parser.registerCsiHandler({ final }, (params) => (retire(base() + first(params) - 1), false))
+            for (const final of ['A', 'F']) shown.parser.registerCsiHandler({ final }, (params) => (retire(base() + shown.buffer.normal.cursorY - first(params)), false))
+            shown.parser.registerCsiHandler({ final: 'J' }, (params) => {
+                if (params[0] === 1 || params[0] === 2) retire(base())
+                // The scrollback erased: what was cut went with it.
+                if (params[0] === 3) everCut = false
+                return false
+            })
         }
-        if (destroyed) {
-            handle.close()
-            return
-        }
-        const opened = handle
-        const shown = term
-        opened.onOutput((bytes) => shown.write(bytes))
-        opened.onExit((code) => shown.write(`\r\n\x1b[2m[exited${code ? ` with ${code}` : ''}]\x1b[0m\r\n`))
-        shown.onData((data) => opened.write(data))
-        shown.onResize(({ cols, rows }) => opened.resize(cols, rows))
-    })().catch((error) => {
+
+        if (!terminal) return
+        // Keys go to the session; the first one typed under a record
+        // starts it, and is typed into it.
+        shown.onData((data) => {
+            if (handle && session === 'running') handle.write(data)
+            else if (session === 'waiting' || session === 'opening') {
+                typed += data
+                if (session === 'waiting') void open().catch(failed)
+            }
+        })
+        if (record) session = 'waiting'
+        else await open()
+    })().catch((error) => failed(error))
+
+    function failed(error: unknown) {
         console.error('The terminal could not be drawn:', error)
         if (!destroyed) notice('The terminal could not be drawn')
-    })
+    }
 
-    return {
+    const self: MountedTerminal = {
         focus() {
             focusWanted = true
             term?.focus()
@@ -247,9 +663,72 @@ export function mountTerminal(host: HTMLElement, terminal: TerminalHost | undefi
         },
         destroy() {
             destroyed = true
+            all.delete(self)
+            mounted.delete(host)
+            unschedule()
             observer?.disconnect()
+            // What was printed since the last write, written as the block
+            // goes: serialised now (the terminal is about to be disposed),
+            // the write let run on its own.
+            if (history && term && serializer && (dirty || asking) && history.enabled()) void history.save(snapshot(lastCwd)).finally(() => history.release())
+            else history?.release()
             handle?.close()
             term?.dispose()
+            term = null
+        },
+        async clearHistory() {
+            unschedule()
+            dirty = false
+            await history?.clear()
+            everCut = false
+            record = null
+            unfade()
+            boundary?.dispose()
+            rule?.dispose()
+            boundary = rule = null
+            if (!term || destroyed) return
+            if (session === 'none') {
+                // Nothing left to show, and no shell: how to link one.
+                observer?.disconnect()
+                term.dispose()
+                term = null
+                noShell(host, options.font, !!options.readOnly)
+                return
+            }
+            if (session === 'waiting') {
+                // A terminal with no record starts its shell, as a new one does.
+                term.reset()
+                await open()
+                return
+            }
+            // The scrollback and the screen go; the line the prompt is on stays.
+            term.clear()
+        },
+        saveHistory: (quick = false) => save(quick),
+        state() {
+            const lines: string[] = []
+            if (term) {
+                const buffer = term.buffer.normal
+                // (Trailing blanks off: xterm trims only cells never written.)
+                for (let i = 0; i < buffer.length; i++) lines.push((buffer.getLine(i)?.translateToString(true) ?? '').trimEnd())
+                while (lines.length && !lines[lines.length - 1]) lines.pop()
+            }
+            return { session, cols: term?.cols ?? 0, rows: term?.rows ?? 0, lines, restored: boundary && !boundary.isDisposed ? boundary.line : 0, saves, unsaved: dirty || asking }
         },
     }
+    mounted.set(host, self)
+    all.add(self)
+    return self
+}
+
+// The page hidden or going: every terminal's history is written while it
+// still can be. Best effort: a page torn down does not wait for a write.
+if (typeof document !== 'undefined') {
+    const flush = () => {
+        for (const terminal of all) void terminal.saveHistory(true)
+    }
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flush()
+    })
+    window.addEventListener('pagehide', flush)
 }

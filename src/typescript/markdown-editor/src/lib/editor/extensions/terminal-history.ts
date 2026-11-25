@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * A terminal block's stored history: the record, its file, and who writes it.
+ *
+ * What a terminal showed when it was last seen (its screen and scrollback,
+ * serialised by terminal.ts) is kept in a hidden file of the vault that the
+ * fence names with its info string's second word:
+ *
+ *     ```terminal .terminal/k3x9qa7b.log
+ *     ```
+ *
+ * The design, and every trade-off behind it, is `docs/terminal-history.md`.
+ * In short: a hidden path is already outside the version log, shares, live
+ * sessions and replication (`isHidden`), so what a terminal prints never
+ * leaves this replica through the editor; the note carries one word.
+ *
+ * This module knows nothing of xterm.js or ProseMirror. terminal.ts hands
+ * it serialised text and gets records back; codeblock.ts tells it which
+ * note and which fence it is working for (`terminalHistory`).
+ */
+import type { VfsInterface } from '@joinezco/storage'
+
+// ==============================================================================
+// Limits
+// ==============================================================================
+
+/** The folder the records live in, at the vault's root. Hidden on purpose. */
+export const HISTORY_DIR = '.terminal'
+/** The record's format, the header's `ezco-terminal`. */
+export const HISTORY_FORMAT = 1
+/** Rows of scrollback kept above the screen: the terminal's own scrollback,
+ *  so the oldest rows are cut by xterm before a record ever sees them. */
+export const HISTORY_SCROLLBACK = 1000
+/** The most a record's body may weigh, in UTF-8 bytes. */
+export const HISTORY_MAX_BYTES = 256 * 1024
+/** A record is written this long after output stops… */
+export const HISTORY_SAVE_PAUSE = 1000
+/** …and at least this often while output keeps coming. */
+export const HISTORY_SAVE_MAX_WAIT = 5000
+/** How long a record outlives its block's removal from the note: the time
+ *  an undo or a paste has to bring the block back with its history. */
+export const HISTORY_ORPHAN_GRACE = 30_000
+/** The first row of a record whose older output was dropped. */
+export const CUT_MARK = '── earlier output was not kept ──'
+
+// ==============================================================================
+// The link
+// ==============================================================================
+
+/**
+ * Whether `word` (a fence's second info word) is a link to a record.
+ *
+ * Exactly `.terminal/<name>.log`, nothing else: the word comes from a note,
+ * and a note can come from anyone. A terminal reads, writes and deletes the
+ * file its link names, so a link that could name `../notes/plan.md` would
+ * let a shared note point those writes and deletes at any file. A word of
+ * another shape is kept in the Markdown as written and never followed.
+ */
+export function isHistoryPath(word: unknown): word is string {
+    return typeof word === 'string' && /^\.terminal\/[A-Za-z0-9_-]{1,64}\.log$/.test(word)
+}
+
+/** A new record's path: eight random characters, so two notes (or two
+ *  blocks of one) never share a record by accident. */
+export function newHistoryPath(): string {
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789'
+    const random = crypto.getRandomValues(new Uint8Array(8))
+    return `${HISTORY_DIR}/${[...random].map((n) => alphabet[n % alphabet.length]).join('')}.log`
+}
+
+// ==============================================================================
+// The record
+// ==============================================================================
+
+/** What terminal.ts hands over to be stored. */
+export interface TerminalSnapshot {
+    /** The size the body was serialised at. */
+    cols: number
+    rows: number
+    /** The shell's working directory, as the host reported it. */
+    cwd?: string
+    /** Older output was dropped (the scrollback's cap, or the bytes'). */
+    cut: boolean
+    /** A full-screen program held the alternate screen, which is not kept. */
+    alt: boolean
+    /** The serialised normal buffer (text and escape sequences). */
+    body: string
+}
+
+/** A record as read back. */
+export interface TerminalRecord extends TerminalSnapshot {
+    /** When it was written (ISO 8601). */
+    saved: string
+    /** The note that wrote it (a vault path). */
+    note?: string
+    /** False when the body is not as long as its header says: a write that
+     *  was cut short. What is there is still shown. */
+    complete: boolean
+}
+
+/** A record's text: one line of JSON, then the body. */
+export function encodeRecord(snapshot: TerminalSnapshot, saved: string, note?: string): string {
+    const header = {
+        'ezco-terminal': HISTORY_FORMAT,
+        saved,
+        cols: snapshot.cols,
+        rows: snapshot.rows,
+        ...(snapshot.cwd ? { cwd: snapshot.cwd } : {}),
+        cut: snapshot.cut,
+        alt: snapshot.alt,
+        ...(note ? { note } : {}),
+        length: snapshot.body.length,
+    }
+    return `${JSON.stringify(header)}\n${snapshot.body}`
+}
+
+/** Read a record's text. Null for anything that is not one (another
+ *  format's version, a header that does not parse): nothing is restored
+ *  from it, and the next write replaces it. */
+export function parseRecord(text: string): TerminalRecord | null {
+    const end = text.indexOf('\n')
+    if (end < 0) return null
+    let header: Record<string, unknown>
+    try {
+        header = JSON.parse(text.slice(0, end))
+    } catch {
+        return null
+    }
+    if (!header || typeof header !== 'object' || header['ezco-terminal'] !== HISTORY_FORMAT) return null
+    const cols = Number(header.cols), rows = Number(header.rows)
+    // A size xterm would refuse, or one meant to exhaust it, is no record.
+    if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 1 || cols > 1000 || rows > 500) return null
+    const body = text.slice(end + 1)
+    return {
+        saved: typeof header.saved === 'string' ? header.saved : '',
+        cols,
+        rows,
+        ...(typeof header.cwd === 'string' && header.cwd ? { cwd: header.cwd } : {}),
+        cut: header.cut === true,
+        alt: header.alt === true,
+        ...(typeof header.note === 'string' && header.note ? { note: header.note } : {}),
+        complete: header.length === body.length,
+        body,
+    }
+}
+
+/** A body's weight as the cap counts it. */
+export const bytesOf = (body: string) => new TextEncoder().encode(body).length
+
+// ==============================================================================
+// One writer per record, in a page
+// ==============================================================================
+
+/**
+ * Who writes each record in this page: the first view to ask.
+ *
+ * Two views of one note (two tabs, two panes) each run a shell of their
+ * own on the same fence. Both writing one file would leave whichever saved
+ * last, flipping between two unrelated screens; so the first view owns the
+ * record and the other writes nothing until the owner is gone.
+ *
+ * Keyed by path alone: every editor wraps the vault's filesystem in its
+ * own object, so there is no filesystem identity to key by, and a path
+ * holds eight random characters.
+ * TODO: nothing coordinates two windows or two devices (the last writer
+ * wins there); a lock file would, at the price of stale locks.
+ */
+const owners = new Map<string, object>()
+
+function claim(path: string, who: object): boolean {
+    const owner = owners.get(path)
+    if (owner && owner !== who) return false
+    owners.set(path, who)
+    return true
+}
+
+/** Everything `who` claimed (a fence's link can change while it lives). */
+function release(who: object): void {
+    for (const [path, owner] of owners) if (owner === who) owners.delete(path)
+}
+
+// ==============================================================================
+// A block's history
+// ==============================================================================
+
+/** What terminal.ts is given for a block (`mountTerminal`'s `history`). */
+export interface TerminalHistory {
+    /** Whether records are kept now (the setting, read at each use). */
+    enabled(): boolean
+    /**
+     * The stored record, if there is one to show: null with the setting
+     * off, no link, no file, or a file that is no record. `owner` is false
+     * when another view of the page writes this record (this one will
+     * not).
+     */
+    load(): Promise<{ record: TerminalRecord; owner: boolean } | null>
+    /**
+     * Give the fence its link now, if it has none of its own yet (a new
+     * terminal, a copied note's): asked when a session first prints, so
+     * the note is saved with the link long before the block goes, when
+     * a note being closed can no longer be changed. False when it could
+     * not be (the setting off, a note only shown).
+     */
+    link(): boolean
+    /**
+     * Store a snapshot as the record, whole. False when nothing was
+     * written: the setting off, another view the owner, a note that cannot
+     * be given a link. Writes of one block land in order, and a snapshot
+     * overtaken by a newer one before its turn is dropped.
+     */
+    save(snapshot: TerminalSnapshot): Promise<boolean>
+    /** Delete the record. The link stays; the next save writes a new file. */
+    clear(): Promise<void>
+    /** This view is going: another may write the record. */
+    release(): void
+}
+
+export interface TerminalHistoryOptions {
+    /** The editor's filesystem, where notes are read and written. */
+    fs(): VfsInterface | undefined
+    /** The open note's path. */
+    note(): string | undefined
+    /** The fence's link now (its `history` attribute), if it has one. */
+    path(): string | null
+    /** Write `path` into the fence as its link. False if the note cannot
+     *  be changed (it is only shown, or the block is gone). */
+    name(path: string): boolean
+    /** The setting `terminal.history`. */
+    enabled(): boolean
+    /** Resolves once `enabled` can be believed (the settings are read from
+     *  a file, a moment after the editor is made). */
+    ready?(): Promise<unknown> | undefined
+}
+
+/** The history of one terminal block of one note. */
+export function terminalHistory(options: TerminalHistoryOptions): TerminalHistory {
+    const who = {}
+    // The record this fence names belongs to another note that still
+    // exists: this note is a copy. It is shown, never written or deleted;
+    // the first save gives this fence a record of its own.
+    let foreign = false
+    // Writes, one after another; `queued` is the newest snapshot waiting.
+    let writing: Promise<boolean> = Promise.resolve(false)
+    let queued: TerminalSnapshot | null = null
+
+    const linked = () => {
+        const path = options.path()
+        return isHistoryPath(path) ? path : null
+    }
+
+    // A fence with no link yet (or a copy's, naming the original's
+    // record): named now, a change to the note of one word, made once.
+    function link(): string | null {
+        if (!options.fs() || !options.enabled()) return null
+        const path = linked()
+        if (path && !foreign) return path
+        const fresh = newHistoryPath()
+        if (!options.name(fresh)) return null
+        foreign = false
+        return fresh
+    }
+
+    async function write(snapshot: TerminalSnapshot): Promise<boolean> {
+        const fs = options.fs()
+        const path = link()
+        if (!fs || !path) return false
+        if (!claim(path, who)) return false
+        if (!(await fs.exists(HISTORY_DIR))) await fs.mkdir(HISTORY_DIR, { recursive: true })
+        await fs.writeFile(path, encodeRecord(snapshot, new Date().toISOString(), options.note()))
+        return true
+    }
+
+    return {
+        enabled: () => options.enabled(),
+        link: () => link() !== null,
+        async load() {
+            // The settings first: a terminal drawn before they are read
+            // would take the default, and write a record its reader had
+            // turned off.
+            await Promise.resolve(options.ready?.()).catch(() => {})
+            const fs = options.fs()
+            const path = linked()
+            if (!fs || !path || !options.enabled()) return null
+            let text: string
+            try {
+                if (!(await fs.exists(path))) return null
+                text = await fs.readFile(path)
+            } catch {
+                return null
+            }
+            const record = parseRecord(text)
+            if (!record) return null
+            const note = options.note()
+            try {
+                foreign = !!record.note && !!note && record.note !== note && (await fs.exists(record.note))
+            } catch {
+                foreign = false
+            }
+            // A copy owns nothing of the original's: it will write its own.
+            return { record, owner: foreign ? true : claim(path, who) }
+        },
+        save(snapshot) {
+            queued = snapshot
+            writing = writing
+                .catch(() => false)
+                .then(() => {
+                    // Overtaken while waiting: the newer snapshot's turn writes.
+                    if (queued !== snapshot) return false
+                    queued = null
+                    return write(snapshot)
+                })
+            return writing.catch((error) => {
+                console.error('The terminal history could not be written:', error)
+                return false
+            })
+        },
+        async clear() {
+            queued = null
+            await writing.catch(() => false)
+            const fs = options.fs()
+            const path = linked()
+            if (!fs || !path) return
+            if (foreign) {
+                // The original's record is not this note's to delete: this
+                // fence is given a link of its own, with nothing behind it.
+                if (options.name(newHistoryPath())) foreign = false
+                return
+            }
+            if (!claim(path, who)) return
+            try {
+                if (await fs.exists(path)) await fs.unlink(path)
+            } catch (error) {
+                console.error('The terminal history could not be deleted:', error)
+            }
+        },
+        release() {
+            release(who)
+        },
+    }
+}
+
+// ==============================================================================
+// Orphans
+// ==============================================================================
+
+/** The records the terminal fences of `markdown` name: for a note about to
+ *  be deleted, read as text (no editor has it open). */
+export function historyPathsIn(markdown: string): string[] {
+    const found = new Set<string>()
+    for (const match of markdown.matchAll(/^[ \t>]*(?:`{3,}|~{3,})terminal[ \t]+(\S+)/gm)) if (isHistoryPath(match[1])) found.add(match[1])
+    return [...found]
+}
+
+/**
+ * Delete the records `paths` name, for `note` (the note whose fences named
+ * them). One already gone is no error. A record another note wrote, while
+ * that note still exists, is left alone: `note` is a copy that never took
+ * a record of its own, and the record is the original's.
+ */
+export async function removeHistories(fs: VfsInterface, paths: Iterable<string>, note: string | undefined): Promise<void> {
+    for (const path of paths) {
+        if (!isHistoryPath(path)) continue
+        try {
+            if (!(await fs.exists(path))) continue
+            const writer = parseRecord(await fs.readFile(path))?.note
+            if (writer && note && writer !== note && (await fs.exists(writer))) continue
+            await fs.unlink(path)
+        } catch {
+            // Left behind: an orphan, which harms nothing.
+        }
+    }
+}
+
+/** A note is about to be deleted: the records its terminal fences name go
+ *  with it. Read from the file (no editor need have it open). */
+export async function removeHistoriesOf(fs: VfsInterface | undefined, note: string): Promise<void> {
+    if (!fs || !/\.(md|markdown)$/i.test(note)) return
+    try {
+        if (!(await fs.exists(note))) return
+        await removeHistories(fs, historyPathsIn(await fs.readFile(note)), note)
+    } catch {
+        // The note could not be read: its records, if any, are orphans.
+    }
+}

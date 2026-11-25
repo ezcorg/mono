@@ -12,6 +12,7 @@ import { settingsOf } from './settings'
 import { automaticState } from './extensions/automatic'
 import { loadedFrames } from './extensions/rich-embeds'
 import { toolbarFieldFor } from './extensions/toolbar'
+import { terminalAt, type TerminalState } from './extensions/terminal'
 import { vaultProgressOf } from './extensions/vault-progress'
 
 // ==============================================================================
@@ -241,6 +242,12 @@ export interface TestState {
      *  still loading. Not part of `busy` (a provider's page may never
      *  come back offline): wait on them where a step needs them. */
     media: { players: number; playing: number; framesLoaded: number; images: number; imagesLoading: number }
+    /** The note's terminals (extensions/terminal.ts), in the note's order:
+     *  each one's session, size, whole normal buffer row by row (the
+     *  scrollback is not in the DOM), how many of its rows are a restored
+     *  record's, and the records it has written. Only those drawn as a
+     *  terminal (not the "how to link a shell" message). */
+    terminals: TerminalState[]
     /** The note's doodles (extensions/doodle.ts), as drawn: each one's
      *  file, its strokes (`author/t` keys, in the drawing's order), whether
      *  a stroke is being drawn, and the refusal said (a commenter's press),
@@ -783,6 +790,9 @@ function readState(editor: Editor): TestState {
         imagesLoading: images.filter((img) => !img.complete).length,
     }
 
+    // Terminals, from the boxes drawn.
+    const terminals = dom ? [...dom.querySelectorAll<HTMLElement>('.ezco-mde-terminal')].flatMap((box) => terminalAt(box)?.state() ?? []).filter((terminal) => terminal.cols > 0) : []
+
     // Doodles, from their drawing.
     const doodles = dom
         ? [...dom.querySelectorAll<HTMLElement>('.ezco-mde-doodle')].map((box) => ({
@@ -854,6 +864,7 @@ function readState(editor: Editor): TestState {
         settings: settingsNow ? { writing: settingsNow.writing, trouble: settingsNow.trouble()?.message.split('\n')[0] ?? null } : null,
         popover,
         media,
+        terminals,
         doodles,
         share: shareState,
         previews,

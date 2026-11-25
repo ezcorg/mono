@@ -149,7 +149,8 @@ describe('Terminal blocks', () => {
         const block = windows(container)[0]
         await userEvent.click(field(block))
         await waitFor(() => results(block).length > 0, 3000)
-        expect(results(block)).toEqual(['Settings'])
+        // (Its own command, since mission 11: its stored history cleared.)
+        expect(results(block)).toEqual(['Clear history', 'Settings'])
     })
 
     it('is in the slash command list, after "Code block", and makes a terminal with the focus in it', async () => {

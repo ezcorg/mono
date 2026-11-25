@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, it, expect } from 'vitest'
+import { userEvent } from '@vitest/browser/context'
+import { isHidden, type FileOperations, type VfsInterface } from '@joinezco/storage'
+import { shareClosure } from '@joinezco/vault'
+import type { TerminalHandle, TerminalHost, TerminalState } from './terminal'
+import { TERMINAL_ROWS } from './terminal'
+import { CUT_MARK, encodeRecord, HISTORY_DIR, HISTORY_MAX_BYTES, HISTORY_SCROLLBACK, historyPathsIn, isHistoryPath, parseRecord } from './terminal-history'
+import { getMarkdownContent, menuItem, trackEditors, waitFor } from '../../../test/utils'
+import { settingsOf, type MarkdownEditor } from '..'
+
+/**
+ * A terminal block's history (terminal-history.ts, docs/terminal-history.md):
+ * what it showed is kept in a hidden file its fence names, and shown again
+ * when the editor is reopened.
+ *
+ * The host here is scripted: a test prints what a shell would print and
+ * reads what was typed. "Closing the editor" is destroying it; "reopening"
+ * is a new editor on the same vault and note.
+ */
+const { openVault } = trackEditors()
+
+interface Session {
+    opts: { cols: number; rows: number; cwd?: string; hostCwd?: string }
+    written: string[]
+    closed: boolean
+    /** Where the shell says it is (null: this host cannot say). */
+    cwd: string | null
+    print(text: string): void
+    exit(code: number): void
+}
+
+/** A host whose shells print what the test tells them to. `cwd`: where a
+ *  new shell says it is, unless it was handed a directory to start in. */
+function scriptedHost(options: { cwd?: string | null; prompt?: string } = {}) {
+    const sessions: Session[] = []
+    const host: TerminalHost = {
+        async open(opts) {
+            let output: ((bytes: Uint8Array) => void) | null = null
+            let onExit: ((code: number) => void) | null = null
+            const pending: Uint8Array[] = []
+            const session: Session = {
+                opts,
+                written: [],
+                closed: false,
+                cwd: options.cwd === null ? null : opts.hostCwd ?? options.cwd ?? '/home/theo/notes',
+                print(text) {
+                    const bytes = new TextEncoder().encode(text)
+                    if (output) output(bytes)
+                    else pending.push(bytes)
+                },
+                exit: (code) => onExit?.(code),
+            }
+            sessions.push(session)
+            session.print(options.prompt ?? '$ ')
+            const handle: TerminalHandle = {
+                onOutput(cb) {
+                    output = cb
+                    for (const bytes of pending.splice(0)) cb(bytes)
+                },
+                write: (data) => void session.written.push(data),
+                resize() {},
+                onExit: (cb) => void (onExit = cb),
+                close: () => void (session.closed = true),
+                ...(options.cwd === null ? {} : { cwd: async () => session.cwd }),
+            }
+            return handle
+        },
+    }
+    return { host, sessions }
+}
+
+const NOTE = '# Release\n\nRun the checks.\n\n```terminal\n```\n\nThen tag it.\n'
+const terminals = (editor: MarkdownEditor) => (editor.storage as any).testing.state().terminals as TerminalState[]
+const windows = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('.cm-editor[data-terminal]')]
+const screenOf = (c: HTMLElement) => c.querySelector<HTMLElement>('.cm-editor[data-terminal] .xterm-screen')!
+const linkOf = (markdown: string) => /```terminal (\S+)/.exec(markdown)?.[1] ?? null
+/** The rule's text, however many rows it wrapped to (spaces left out: a
+ *  row's trailing blank is not in `lines`). */
+const ruleIn = (lines: string[]) => lines.slice(lines.findIndex((line) => line.startsWith('── restored'))).join('').replace(/\s+/g, '')
+const records = async (fs: VfsInterface) => ((await fs.exists(HISTORY_DIR)) ? (await fs.readDir(HISTORY_DIR)).map(([name]) => `${HISTORY_DIR}/${name}`) : [])
+
+type Opened = Awaited<ReturnType<typeof openVault>>
+
+/** An editor on `path` of a vault, its terminal drawn. */
+async function open(files: Record<string, string>, host: TerminalHost | undefined, options: Parameters<typeof openVault>[1] = {}): Promise<Opened> {
+    const opened = await openVault(files, { terminal: host, autoSave: true, size: { width: 900, height: 700, scroll: true }, ...options })
+    await waitFor(() => windows(opened.container).length > 0 && windows(opened.container).every((w) => (w.querySelector(':scope > .ezco-mde-terminal')?.childElementCount ?? 0) > 0), 8000)
+    return opened
+}
+
+/** The same vault and note in a new editor: the editor reopened. */
+const reopen = (from: Opened, host: TerminalHost | undefined, options: Parameters<typeof openVault>[1] = {}) => open({}, host, { vault: from.vault, path: from.persistence.options.filepath, ...options })
+
+/** A session run in `opened`'s terminal: started, `printed` shown, the record written and the note saved with its link. */
+async function ran(opened: Opened, sessions: Session[], printed: string, at = 0) {
+    await waitFor(() => sessions.length > at && terminals(opened.editor)[0]?.session === 'running', 5000)
+    sessions[at].print(printed)
+    await waitFor(() => terminals(opened.editor)[0].saves > 0 && !terminals(opened.editor)[0].unsaved, 8000)
+    await waitFor(async () => !!linkOf(await opened.fs.readFile(opened.persistence.options.filepath!)), 5000)
+    return linkOf(getMarkdownContent(opened.editor))!
+}
+
+describe('Terminal history', () => {
+    it('shows the same screen and scrollback after the editor is closed and reopened, starts no shell until a key, and hands the working directory back', async () => {
+        const first = scriptedHost({ cwd: '/home/theo/notes/api' })
+        const a = await open({ 'release.md': NOTE }, first.host)
+        // Forty lines: more than the screen's sixteen, so the scrollback is in it.
+        const out = Array.from({ length: 40 }, (_, i) => `check ${i + 1} ok`).join('\r\n')
+        const link = await ran(a, first.sessions, `make check\r\n${out}\r\n$ `)
+        expect(isHistoryPath(link)).toBe(true)
+        // The note holds the link and nothing of what was printed.
+        expect(getMarkdownContent(a.editor)).toBe(NOTE.trim().replace('```terminal', `\`\`\`terminal ${link}`))
+        const before = terminals(a.editor)[0]
+        expect(before.lines.length).toBe(42)
+        expect(before.lines[0]).toBe('$ make check')
+        expect(before.lines[41]).toBe('$')
+
+        a.editor.destroy()
+        const second = scriptedHost()
+        const b = await reopen(a, second.host)
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        const after = terminals(b.editor)[0]
+        // Row by row, then the rule on a row of its own.
+        expect(after.lines.slice(0, before.lines.length)).toEqual(before.lines)
+        expect(after.lines[before.lines.length]).toMatch(/^── restored from .+ · press a key to start a new session ──$/)
+        expect(after.lines.length).toBe(before.lines.length + 1)
+        expect(after.rows).toBe(TERMINAL_ROWS)
+        expect(after.cols).toBe(before.cols)
+        // Every row of the record is drawn as one, and none after it.
+        expect(after.restored).toBe(before.lines.length)
+        await waitFor(() => b.container.querySelectorAll('.xterm-decoration.ezco-mde-terminal-restored').length > 0, 3000)
+        const faded = b.container.querySelector<HTMLElement>('.xterm-decoration.ezco-mde-terminal-restored')!
+        expect(getComputedStyle(faded).opacity).toBe('0.5')
+        expect(faded.getBoundingClientRect().width).toBeGreaterThan(screenOf(b.container).getBoundingClientRect().width - 2)
+        // No shell was started by opening the note.
+        expect(second.sessions.length).toBe(0)
+
+        // A key in the terminal: a shell, where the last one was, and the key typed into it.
+        await userEvent.click(screenOf(b.container))
+        await waitFor(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true, 2000)
+        expect(second.sessions.length).toBe(0)
+        await userEvent.keyboard('l')
+        await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
+        expect(second.sessions[0].opts.hostCwd).toBe('/home/theo/notes/api')
+        expect(second.sessions[0].opts.cwd).toBe('/')
+        await waitFor(() => second.sessions[0].written.join('') === 'l', 3000)
+        // The rule now says a session runs, and the prompt is under it, not faded.
+        await waitFor(() => terminals(b.editor)[0].lines.at(-1) === '$', 3000)
+        const running = terminals(b.editor)[0]
+        expect(running.lines[before.lines.length]).toMatch(/^── restored from .+ · the session below is new ──$/)
+        expect(running.lines.length).toBe(before.lines.length + 2)
+        expect(running.restored).toBe(before.lines.length)
+    })
+
+    it('writes the record when the shell exits and when the editor is closed, not only after a pause', async () => {
+        const { host, sessions } = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, host)
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        sessions[0].print('echo one\r\none\r\n')
+        sessions[0].exit(0)
+        await waitFor(async () => (await records(a.fs)).length === 1, 5000)
+        const [path] = await records(a.fs)
+        await waitFor(async () => parseRecord(await a.fs.readFile(path))?.body.includes('[exited]') === true, 5000)
+
+        // Closed right after output, before any pause has passed.
+        const b = await open({ 'other.md': NOTE }, host)
+        await waitFor(() => sessions.length === 2 && terminals(b.editor)[0]?.session === 'running', 5000)
+        sessions[1].print('echo two\r\ntwo\r\n$ ')
+        await waitFor(() => terminals(b.editor)[0].lines.includes('two'), 3000)
+        expect(terminals(b.editor)[0].saves).toBe(0)
+        b.editor.destroy()
+        await waitFor(async () => (await records(b.fs)).length === 1, 5000)
+        const record = parseRecord(await b.fs.readFile((await records(b.fs))[0]))!
+        expect(record.body).toContain('two')
+        expect(record.note).toBe('other.md')
+        expect(record.complete).toBe(true)
+        expect(sessions[1].closed).toBe(true)
+    })
+
+    it('keeps the last rows when more is printed than the cap, and marks the cut', async () => {
+        const { host, sessions } = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, host)
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        // More rows than the scrollback holds.
+        const total = HISTORY_SCROLLBACK + 300
+        await ran(a, sessions, `${Array.from({ length: total }, (_, i) => `row ${i + 1}`).join('\r\n')}\r\n$ `)
+        const path = linkOf(getMarkdownContent(a.editor))!
+        const record = parseRecord(await a.fs.readFile(path))!
+        expect(record.cut).toBe(true)
+        a.editor.destroy()
+
+        const b = await reopen(a, scriptedHost().host)
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        const { lines } = terminals(b.editor)[0]
+        // The oldest end went; the mark stands where it was cut; the newest rows are all there.
+        expect(lines[0]).toBe(CUT_MARK)
+        // (Rows printed, and the prompt's; less the rows a cut record keeps.)
+        expect(lines[1]).toBe(`row ${total + 1 - (HISTORY_SCROLLBACK - 2 + TERMINAL_ROWS) + 1}`)
+        expect(lines.at(-3)).toBe(`row ${total}`)
+        expect(lines.at(-2)).toBe('$')
+        expect(lines.at(-1)).toMatch(/^── restored from /)
+        expect(lines.length).toBeLessThanOrEqual(HISTORY_SCROLLBACK + TERMINAL_ROWS)
+        // A second cut record carries one mark, not two.
+        b.editor.destroy()
+    })
+
+    it('keeps a record under the bytes cap by dropping the oldest rows', async () => {
+        const { host, sessions } = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, host)
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        // 600 rows of 600 bytes: under the rows' cap, well over the bytes'.
+        const wide = (i: number) => `${String(i).padStart(4, '0')} ${'é'.repeat(290)}`
+        const path = await ran(a, sessions, `${Array.from({ length: 600 }, (_, i) => wide(i + 1)).join('\r\n')}\r\n$ `)
+        const text = await a.fs.readFile(path)
+        const record = parseRecord(text)!
+        expect(new TextEncoder().encode(record.body).length).toBeLessThanOrEqual(HISTORY_MAX_BYTES + 100)
+        expect(record.cut).toBe(true)
+        expect(record.body).toContain(CUT_MARK)
+        expect(record.body).toContain('0600 ')
+        expect(record.body).not.toContain('0001 ')
+    })
+
+    it('clears a terminal\'s history from the block\'s menu: the record deleted, the scrollback emptied, the session kept, and said', async () => {
+        const { host, sessions } = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, host)
+        const path = await ran(a, sessions, `${Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\r\n')}\r\n$ `)
+        expect(await a.fs.exists(path)).toBe(true)
+        const glyph = [...a.container.querySelectorAll<HTMLElement>('.ezco-mde-gutter .ezco-mde-block-icon')].find((g) => g.dataset.blockType === 'ezcodeBlock')!
+        await userEvent.click(glyph)
+        await waitFor(() => !!menuItem('Clear history'), 2000)
+        await userEvent.click(menuItem('Clear history')!)
+        await waitFor(async () => !(await a.fs.exists(path)), 3000)
+        await waitFor(() => terminals(a.editor)[0].lines.length === 1, 3000)
+        // The line the prompt is on stays, and the shell with it.
+        expect(terminals(a.editor)[0].lines).toEqual(['$'])
+        expect(terminals(a.editor)[0].session).toBe('running')
+        expect(sessions[0].closed).toBe(false)
+        await waitFor(() => (a.editor.storage as any).testing.state().toolbar?.status === 'Terminal history cleared', 3000).catch(() => { throw new Error(`status: ${JSON.stringify((a.editor.storage as any).testing.state().toolbar)}`) })
+        // The link stays: what is printed next is recorded again, in the same file.
+        expect(linkOf(getMarkdownContent(a.editor))).toBe(path)
+        sessions[0].print('after\r\n$ ')
+        await waitFor(async () => (await a.fs.exists(path)) && parseRecord(await a.fs.readFile(path))!.body.includes('after'), 8000)
+        expect(parseRecord(await a.fs.readFile(path))!.body).not.toContain('line 30')
+    })
+
+    it('offers "Clear history" in the terminal\'s own field, and clearing a record not yet started under starts a plain terminal', async () => {
+        const first = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, first.host)
+        const path = await ran(a, first.sessions, 'secret-token-123\r\n$ ')
+        a.editor.destroy()
+        const second = scriptedHost()
+        const b = await reopen(a, second.host)
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        const field = windows(b.container)[0].querySelector<HTMLInputElement>('.cm-toolbar-input')!
+        await userEvent.click(field)
+        await waitFor(() => [...windows(b.container)[0].querySelectorAll('.cm-search-result-label')].some((l) => l.textContent === 'Clear history'), 3000)
+        const row = [...windows(b.container)[0].querySelectorAll<HTMLElement>('.cm-search-result')].find((r) => r.querySelector('.cm-search-result-label')?.textContent === 'Clear history')!
+        await userEvent.click(row)
+        await waitFor(async () => !(await b.fs.exists(path)), 3000)
+        // Nothing of the record is left on screen, and a shell runs, as in a new terminal.
+        await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
+        expect(terminals(b.editor)[0].lines.join('\n')).not.toContain('secret-token-123')
+        expect(terminals(b.editor)[0].restored).toBe(0)
+    })
+
+    it('follows a renamed and a moved note, and gives a copied note a record of its own without touching the original\'s', async () => {
+        const first = scriptedHost()
+        const a = await open({ 'release.md': NOTE, 'archive/keep.md': 'x' }, first.host, { services: ['resolver', 'index', 'search', 'files'] })
+        const path = await ran(a, first.sessions, 'tagged v1\r\n$ ')
+        const original = await a.fs.readFile(path)
+        a.editor.destroy()
+
+        // Renamed, then moved to another folder: the link is a vault path, the file untouched.
+        await a.vault.files.rename('release.md', 'shipping.md')
+        await a.vault.files.rename('shipping.md', 'archive/shipping.md')
+        expect(linkOf(await a.fs.readFile('archive/shipping.md'))).toBe(path)
+        expect(await a.fs.readFile(path)).toBe(original)
+        const second = scriptedHost()
+        const b = await open({}, second.host, { vault: a.vault, path: 'archive/shipping.md' })
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        expect(terminals(b.editor)[0].lines[0]).toBe('$ tagged v1')
+        // Its next write is the same file, now the moved note's.
+        await userEvent.click(screenOf(b.container))
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
+        second.sessions[0].print('moved\r\n$ ')
+        await waitFor(async () => parseRecord(await b.fs.readFile(path))?.note === 'archive/shipping.md', 8000)
+        expect(linkOf(getMarkdownContent(b.editor))).toBe(path)
+        expect((await records(b.fs)).length).toBe(1)
+        b.editor.destroy()
+        await waitFor(async () => parseRecord(await b.fs.readFile(path))!.body.includes('moved'), 5000)
+        const moved = await b.fs.readFile(path)
+
+        // Copied: the copy shows the original's record…
+        await b.fs.writeFile('copy.md', await b.fs.readFile('archive/shipping.md'))
+        const third = scriptedHost()
+        const c = await open({}, third.host, { vault: a.vault, path: 'copy.md' })
+        await waitFor(() => terminals(c.editor)[0]?.session === 'waiting', 5000)
+        expect(terminals(c.editor)[0].lines).toContain('$ moved')
+        // …and at its first write takes a file of its own, the original's as it was.
+        await userEvent.click(screenOf(c.container))
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => third.sessions.length === 1 && terminals(c.editor)[0].session === 'running', 5000)
+        third.sessions[0].print('in the copy\r\n$ ')
+        await waitFor(() => !!linkOf(getMarkdownContent(c.editor)) && linkOf(getMarkdownContent(c.editor)) !== path, 8000)
+        const own = linkOf(getMarkdownContent(c.editor))!
+        await waitFor(async () => (await c.fs.exists(own)) && parseRecord(await c.fs.readFile(own))!.body.includes('in the copy'), 5000)
+        expect(parseRecord(await c.fs.readFile(own))!.note).toBe('copy.md')
+        expect(await c.fs.readFile(path)).toBe(moved)
+        expect(linkOf(await c.fs.readFile('archive/shipping.md'))).toBe(path)
+    })
+
+    it('restores what a control-sequence-heavy session left on the normal screen, and none of its modes', async () => {
+        const { host, sessions } = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, host)
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        const E = '\x1b'
+        sessions[0].print(
+            [
+                // Colours: 16, 256 and true colour, bold and underline.
+                `${E}[1;31mred${E}[0m ${E}[38;5;208morange${E}[0m ${E}[38;2;10;200;120mgreen${E}[0m ${E}[4munder${E}[0m\r\n`,
+                // Cursor movement: written out of order, a column rewritten.
+                `abc${E}[2Dxy\r\n`,
+                `second${E}[1A${E}[10Gup${E}[1B\r\n`,
+                // A progress bar that rewrites its line: only the last frame stays.
+                `[#    ] 20%\r[###  ] 60%\r[#####] 100%\r\n`,
+                // Wide and combining characters.
+                `漢字 é 🙂 done\r\n`,
+                // A full-screen program entered and left: nothing of it stays.
+                `${E}[?1049h${E}[2J${E}[HVIM - not kept${E}[?1049l`,
+                // Bracketed paste and mouse reporting left on, application cursor keys too.
+                `${E}[?2004h${E}[?1000h${E}[?1006h${E}[?1h`,
+                `$ `,
+            ].join(''),
+        )
+        await waitFor(() => terminals(a.editor)[0].saves > 0 && !terminals(a.editor)[0].unsaved, 8000)
+        const before = terminals(a.editor)[0].lines
+        expect(before).toEqual(['$ red orange green under', 'axy      up', 'second', '[#####] 100%', '漢字 e\u0301 🙂 done', '$'])
+        const path = linkOf(getMarkdownContent(a.editor))!
+        const record = parseRecord(await a.fs.readFile(path))!
+        expect(record.alt).toBe(false)
+        expect(record.body).not.toContain('VIM')
+        expect(record.body).not.toContain('?2004h')
+        expect(record.body).not.toContain('?1000h')
+        // Colours are in the record as colours.
+        expect(record.body).toContain('38;5;208')
+        expect(record.body).toContain('38;2;10;200;120')
+        a.editor.destroy()
+
+        const second = scriptedHost()
+        const b = await reopen(a, second.host)
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        expect(terminals(b.editor)[0].lines.slice(0, before.length)).toEqual(before)
+        // The colour is drawn (xterm's DOM renderer classes the 256-colour cell).
+        expect(b.container.querySelector('.xterm-rows .xterm-fg-208')?.textContent).toBe('orange')
+        // The new session gets a terminal with nothing switched on: a paste
+        // is typed as it is, and a click sends no mouse report.
+        await userEvent.click(screenOf(b.container))
+        await userEvent.keyboard('x')
+        await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
+        await userEvent.click(screenOf(b.container))
+        await userEvent.keyboard('{ArrowUp}')
+        await waitFor(() => second.sessions[0].written.join('').endsWith('\x1b[A'), 3000)
+        expect(second.sessions[0].written.join('')).toBe('x\x1b[A')
+    })
+
+    it('says a full-screen program was open when the record was written, and restores the screen under it', async () => {
+        const { host, sessions } = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, host)
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        sessions[0].print('vim notes.txt\r\n\x1b[?1049h\x1b[2J\x1b[H~ VIM ~ unsaved buffer')
+        await waitFor(() => terminals(a.editor)[0].saves > 0 && !terminals(a.editor)[0].unsaved, 8000)
+        a.editor.destroy()
+        // (Wide, so the rule is one row.)
+        const b = await reopen(a, scriptedHost().host, { size: { width: 1500, height: 700, scroll: true } })
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        const { lines } = terminals(b.editor)[0]
+        expect(lines[0]).toBe('$ vim notes.txt')
+        expect(lines.join('\n')).not.toContain('VIM')
+        expect(ruleIn(lines)).toContain('·afull-screenprogramwasopenandisnotrestored·pressakeytostartanewsession──')
+    })
+
+    it('writes nothing with the setting off: no record, no link, a shell at once, and a record already there is not shown', async () => {
+        // Turned off in an editor with no terminal, as on the settings page.
+        const plain = await openVault({ 'plain.md': 'A note.', 'release.md': NOTE }, { path: 'plain.md', autoSave: true })
+        await settingsOf(plain.editor)!.ready
+        await settingsOf(plain.editor)!.set('terminal.history', false)
+        plain.editor.destroy()
+        const first = scriptedHost()
+        const a = await open({}, first.host, { vault: plain.vault, path: 'release.md' })
+        await waitFor(() => first.sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        first.sessions[0].print('printed with history off\r\n')
+        first.sessions[0].exit(0)
+        await waitFor(() => terminals(a.editor)[0].lines.includes('[exited]'), 3000)
+        a.editor.destroy()
+        // Long enough for a write to have landed, had one been started.
+        await new Promise((r) => setTimeout(r, 300))
+        expect(await records(a.fs)).toEqual([])
+        expect(linkOf(await a.fs.readFile('release.md'))).toBe(null)
+
+        // A record from when it was on: left where it is, not shown, a shell at once.
+        const path = `${HISTORY_DIR}/earlier1.log`
+        await a.fs.mkdir(HISTORY_DIR, { recursive: true })
+        const old = encodeRecord({ cols: 80, rows: 16, cut: false, alt: false, body: 'from before\r\n$ ' }, '2026-11-20T10:00:00.000Z', 'release.md')
+        await a.fs.writeFile(path, old)
+        await a.fs.writeFile('release.md', NOTE.replace('```terminal', `\`\`\`terminal ${path}`))
+        const second = scriptedHost()
+        const b = await reopen(a, second.host)
+        await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0]?.session === 'running', 5000)
+        expect(terminals(b.editor)[0].lines.join('\n')).not.toContain('from before')
+        second.sessions[0].print('more\r\n')
+        b.editor.destroy()
+        await new Promise((r) => setTimeout(r, 300))
+        expect(await b.fs.readFile(path)).toBe(old)
+        await settingsOf(b.editor)?.config?.unset('terminal.history', 'device').catch(() => {})
+    })
+
+    it('keeps the record out of a share of the note, the version log and the file tree: a hidden path', async () => {
+        const { host, sessions } = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, host, { services: ['resolver', 'index', 'search', 'files', 'versions'] })
+        const path = await ran(a, sessions, 'export TOKEN=hunter2\r\n$ ')
+        expect(isHidden(path)).toBe(true)
+        // A share of the note takes the note and what it embeds: not the record.
+        expect(await shareClosure(a.vault, 'release.md', 'note')).toEqual(['release.md'])
+        // A share of everything lists the vault's paths: not the record either.
+        expect(await shareClosure(a.vault, 'release.md', 'all')).not.toContain(path)
+        // The version log keeps none of it, and the note's versions hold only the link.
+        expect(a.vault.versions.keeps(path)).toBe(false)
+        expect(await a.vault.versions.paths()).not.toContain(path)
+        expect(await a.fs.readFile('release.md')).not.toContain('hunter2')
+        expect((await a.vault.paths()).some((p) => p.startsWith(HISTORY_DIR))).toBe(false)
+    })
+
+    it('lets one of two views of a note write the record, and the other once the first is gone', async () => {
+        const one = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, one.host)
+        const path = await ran(a, one.sessions, 'first view\r\n$ ')
+        // A second tab on the same note: the record as it was, a shell of its own on a key.
+        const two = scriptedHost()
+        const b = await reopen(a, two.host, { size: { width: 1500, height: 700, scroll: true } })
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        expect(terminals(b.editor)[0].lines[0]).toBe('$ first view')
+        expect(ruleIn(terminals(b.editor)[0].lines)).toContain('·anotherviewkeepsthishistory·pressakeytostartanewsession──')
+        await userEvent.click(screenOf(b.container))
+        await userEvent.keyboard('{Enter}')
+        await waitFor(() => two.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
+        expect(two.sessions[0]).not.toBe(one.sessions[0])
+        two.sessions[0].print('second view\r\n$ ')
+        one.sessions[0].print('first again\r\n$ ')
+        await waitFor(async () => parseRecord(await a.fs.readFile(path))!.body.includes('first again'), 8000)
+        // The second view wrote nothing, however long it had.
+        await waitFor(() => !terminals(b.editor)[0].unsaved, 8000)
+        expect(terminals(b.editor)[0].saves).toBe(0)
+        expect(parseRecord(await a.fs.readFile(path))!.body).not.toContain('second view')
+        expect((await records(a.fs)).length).toBe(1)
+
+        // The first view closed: the second is the writer from its next output.
+        a.editor.destroy()
+        await waitFor(async () => parseRecord(await a.fs.readFile(path))!.body.includes('first again'), 3000)
+        two.sessions[0].print('still here\r\n$ ')
+        await waitFor(async () => parseRecord(await b.fs.readFile(path))!.body.includes('still here'), 8000)
+        expect(terminals(b.editor)[0].saves).toBeGreaterThan(0)
+    })
+
+    it('shows a stored record read-only where no shell is linked, and says so', async () => {
+        const first = scriptedHost()
+        const a = await open({ 'release.md': NOTE }, first.host)
+        await ran(a, first.sessions, 'built in 4.2s\r\n$ ')
+        a.editor.destroy()
+        const b = await reopen(a, undefined)
+        await waitFor(() => terminals(b.editor)[0]?.session === 'none', 5000)
+        const { lines } = terminals(b.editor)[0]
+        expect(lines[0]).toBe('$ built in 4.2s')
+        expect(lines.at(-1)).toMatch(/^── restored from .+ · no shell is linked here ──$/)
+        // Typing there goes nowhere, and nothing is written back.
+        await userEvent.click(screenOf(b.container))
+        await userEvent.keyboard('ls{Enter}')
+        expect(terminals(b.editor)[0].lines).toEqual(lines)
+        // A note with no record still says how to link a shell.
+        const c = await open({ 'fresh.md': NOTE }, undefined)
+        expect(terminals(c.editor)).toEqual([])
+        expect(c.container.querySelector('.ezco-mde-terminal-message')?.textContent).toContain('once it is linked to a host')
+    })
+
+    it('follows only a link of the record\'s own shape, and types nothing a crafted record asks the terminal to answer', async () => {
+        // A fence naming a note as its "history": kept as written, never read, written or deleted.
+        const NAMED = NOTE.replace('```terminal', '```terminal plan.md keep')
+        const { host, sessions } = scriptedHost()
+        const a = await open({ 'release.md': NAMED, 'plan.md': '# Plan\n\nShip it.\n' }, host)
+        await waitFor(() => sessions.length === 1 && terminals(a.editor)[0]?.session === 'running', 5000)
+        sessions[0].print('output\r\n$ ')
+        await waitFor(() => terminals(a.editor)[0].saves > 0, 8000)
+        expect(await a.fs.readFile('plan.md')).toBe('# Plan\n\nShip it.\n')
+        // It was given a link of its own, the words after it kept.
+        await waitFor(() => !!linkOf(getMarkdownContent(a.editor)), 3000)
+        expect(getMarkdownContent(a.editor)).toMatch(/```terminal \.terminal\/[a-z0-9]{8}\.log plan\.md keep\n/)
+        expect(isHistoryPath('.terminal/../plan.log')).toBe(false)
+        expect(isHistoryPath('.terminal/a/b.log')).toBe(false)
+        expect(isHistoryPath('/.terminal/abc.log')).toBe(false)
+        expect(historyPathsIn('```terminal ../x.log\n```\n\n```terminal .terminal/ok_1.log\n```')).toEqual(['.terminal/ok_1.log'])
+        a.editor.destroy()
+
+        // A record from elsewhere that asks the terminal what it is (DA) and
+        // where its cursor is (DSR), and switches mouse reporting on.
+        const path = `${HISTORY_DIR}/crafted1.log`
+        const b0 = await open({ 'crafted.md': NOTE.replace('```terminal', `\`\`\`terminal ${path}`), [path]: encodeRecord({ cols: 80, rows: 16, cut: false, alt: false, body: 'hello\x1b[c\x1b[6n\x1b[?1000h\x1b[?2004h\r\n' }, '2026-11-20T10:00:00.000Z', 'crafted.md') }, undefined)
+        b0.editor.destroy()
+        const second = scriptedHost()
+        const b = await reopen(b0, second.host)
+        await waitFor(() => terminals(b.editor)[0]?.session === 'waiting', 5000)
+        expect(terminals(b.editor)[0].lines[0]).toBe('hello')
+        await userEvent.click(screenOf(b.container))
+        await userEvent.keyboard('a')
+        await waitFor(() => second.sessions.length === 1 && terminals(b.editor)[0].session === 'running', 5000)
+        await userEvent.click(screenOf(b.container))
+        await waitFor(() => second.sessions[0].written.join('').length > 0, 3000)
+        expect(second.sessions[0].written.join('')).toBe('a')
+    })
+
+    it('deletes the record of a block taken out of the note when the note is closed, keeps it through an undo, and deletes a deleted note\'s', async () => {
+        const { host, sessions } = scriptedHost()
+        const a = await open({ 'release.md': NOTE, 'other.md': NOTE }, host)
+        const path = await ran(a, sessions, 'kept?\r\n$ ')
+        // The block deleted, then brought back by an undo: the record is there.
+        const at = (() => {
+            let found = -1
+            a.editor.state.doc.descendants((node, pos) => {
+                if (node.type.name === 'ezcodeBlock') found = pos
+                return false
+            })
+            return found
+        })()
+        a.editor.chain().focus().deleteRange({ from: at, to: at + a.editor.state.doc.nodeAt(at)!.nodeSize }).run()
+        await waitFor(() => windows(a.container).length === 0, 3000)
+        a.editor.commands.undo()
+        await waitFor(() => windows(a.container).length === 1, 3000)
+        expect(await a.fs.exists(path)).toBe(true)
+        // Deleted for good, and the note closed: the record goes.
+        const again = (() => {
+            let found = -1
+            a.editor.state.doc.descendants((node, pos) => {
+                if (node.type.name === 'ezcodeBlock') found = pos
+                return false
+            })
+            return found
+        })()
+        a.editor.chain().focus().deleteRange({ from: again, to: again + a.editor.state.doc.nodeAt(again)!.nodeSize }).run()
+        await waitFor(() => windows(a.container).length === 0, 3000)
+        expect(await a.fs.exists(path)).toBe(true)
+        a.editor.destroy()
+        await waitFor(async () => !(await a.fs.exists(path)), 5000)
+
+        // A note deleted through the editor's files: its record with it.
+        const second = scriptedHost()
+        const b = await open({}, second.host, { vault: a.vault, path: 'other.md' })
+        const other = await ran(b, second.sessions, 'in other\r\n$ ')
+        await b.persistence.close({ discard: true })
+        await waitFor(async () => parseRecord(await b.fs.readFile(other))!.body.includes('in other'), 5000)
+        // (The file operations every part of the editor deletes through.)
+        const files = b.editor.extensionManager.extensions.find((e) => e.name === 'ezcodeBlock')!.options.files as FileOperations
+        await files.remove('other.md')
+        expect(await b.fs.exists('other.md')).toBe(false)
+        expect(await b.fs.exists(other)).toBe(false)
+    })
+})

@@ -15,6 +15,7 @@ import { ConflictNotice } from './extensions/conflict-notice';
 import { ProseAI } from './extensions/prose-ai';
 import type { FileVersions } from '@joinezco/codeblock';
 import type { TerminalHost } from './extensions/terminal';
+import { removeHistoriesOf } from './extensions/terminal-history';
 import { styleModule } from './styles';
 import { el } from './ui/dom';
 import { ExtendedLink } from './extensions/link';
@@ -411,7 +412,12 @@ function keepingOpenNote(files: FileOperations | undefined, open: () => FileSyst
     return {
         create: (path, content, options) => files.create(path, content, options),
         mkdir: (path) => files.mkdir(path),
-        remove: (path) => files.remove(path),
+        // A note's terminal records go with it (terminal-history.ts): read
+        // from the note before it is gone.
+        async remove(path) {
+            await removeHistoriesOf(open()?.options.fs, path);
+            return files.remove(path);
+        },
         async rename(oldPath, newPath) {
             await open()?.save();
             const count = await files.rename(oldPath, newPath);

@@ -1363,6 +1363,18 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde .ezco-mde-body .ezco-mde-terminal .xterm-viewport': {
         'background-color': 'transparent !important',
     },
+    // A row of a restored record (terminal.ts, `fade`): the terminal's
+    // surface laid over it at part strength, so its text and colours are
+    // still read but nothing in it passes for fresh output. One overlay
+    // per row, an xterm decoration: as wide as the terminal whatever
+    // width it was registered at (xterm sets `left` and `width` inline).
+    '.ezco-mde .ezco-mde-body .ezco-mde-terminal .xterm-decoration.ezco-mde-terminal-restored': {
+        background: 'var(--cm-background)',
+        opacity: '0.5',
+        left: '0 !important',
+        width: '100% !important',
+        'pointer-events': 'none',
+    },
     // Where there is no shell to open (no `terminal` option, a note only
     // shown): what a terminal would print, in the code's face (set by
     // terminal.ts), muted, on the terminal's surface; the prompt and the

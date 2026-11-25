@@ -10,7 +10,8 @@ export { namesNote } from './self-fence';
 import { basicSetup, codeblock, collab, setCodeSuggestions, setPeerCarets, currentFileField, fileChangeBus, openFileEffect, persistFile, UNDERLYING_FS, ExtensionOrLanguage, extOrLanguageToLanguageId, formatLineRange, lineRange, refreshTabsEffect, regionField, setThemeEffect, syncFromHost, onUnsavedChange, type FileVersions } from '@joinezco/codeblock'
 import { codeTabsAt, keepApartFromCodeAbove, refreshCodeTabs } from './code-tabs';
 import { innerDrawings, NAMED_HERE } from './code-inner';
-import { isTerminal, mountTerminal, TERMINAL_ICON, TERMINAL_LANGUAGE, type MountedTerminal, type TerminalHost } from './terminal';
+import { clearTerminalHistory, CLEAR_HISTORY_ICON, isTerminal, mountTerminal, TERMINAL_ICON, TERMINAL_LANGUAGE, type MountedTerminal, type TerminalHost } from './terminal';
+import { HISTORY_ORPHAN_GRACE, isHistoryPath, removeHistories, terminalHistory } from './terminal-history';
 import { settingsOf } from '../settings';
 import { cleanDoodle, DOODLE_LANGUAGE, isDoodle, mountDoodle, type MountedDoodle } from './doodle';
 import { basename, dirname, fileOperations, joinPath, pathTaken, FileType, type FileOperations, type FileSearch, type FileStat, type VfsInterface } from '@joinezco/storage'
@@ -356,8 +357,9 @@ export interface ExtendedCodeblockOptions {
 }
 
 /** markdown-it draws a fence's first info word alone (its class): a
- *  doodle's file is the second, so the whole info string is kept on the
- *  `<code>` as `data-info` for `fenceInfo` to read. Once per instance. */
+ *  doodle's file is the second, and so is the file a terminal keeps its
+ *  history in (terminal-history.ts), so the whole info string is kept on
+ *  the `<code>` as `data-info` for `fenceInfo` to read. Once per instance. */
 function keepFenceInfo(markdownit: any): void {
     if (markdownit.__ezcoFenceInfo) return;
     markdownit.__ezcoFenceInfo = true;
@@ -365,7 +367,7 @@ function keepFenceInfo(markdownit: any): void {
     markdownit.renderer.rules.fence = (tokens: any[], idx: number, options: any, env: any, self: any) => {
         const token = tokens[idx];
         const info = String(token.info ?? '').trim();
-        if (/\s/.test(info) && info.split(/\s+/)[0] === DOODLE_LANGUAGE) token.attrSet('data-info', info);
+        if (/\s/.test(info) && [DOODLE_LANGUAGE, TERMINAL_LANGUAGE].includes(info.split(/\s+/)[0])) token.attrSet('data-info', info);
         return fence(tokens, idx, options, env, self);
     };
 }
@@ -514,6 +516,87 @@ function noteDecorations(editor: Editor, type: NodeType) {
                 noteDecorationsOf.set(state.doc, { note, set });
                 return set;
             },
+        },
+    });
+}
+
+/**
+ * The records of terminal blocks taken out of the note
+ * (terminal-history.ts, `docs/terminal-history.md` section 7): no orphan
+ * files pile up as terminals come and go.
+ *
+ * A record named by a fence of this note that no fence names any more is
+ * deleted `HISTORY_ORPHAN_GRACE` later, or when the note is closed (another
+ * loads, the editor goes), unless a fence names it again first: an undo or
+ * a move brings a block back with its history. Not at once, and not at the
+ * next save: a cut and a paste are two changes with a save between them.
+ *
+ * A load is never a removal (the document replaced is another note's), and
+ * a record another note wrote is never this note's to delete
+ * (`removeHistories`).
+ */
+function terminalRecordKeeper(editor: Editor, type: NodeType) {
+    const named = (doc: PMNode) => {
+        const found = new Set<string>();
+        doc.descendants((node) => {
+            if (node.type !== type) return !node.isTextblock;
+            if (isTerminal(node.attrs) && isHistoryPath(node.attrs.history)) found.add(node.attrs.history);
+            return false;
+        });
+        return found;
+    };
+    return new Plugin({
+        key: new PluginKey('terminalRecords'),
+        view: (view) => {
+            // Every record a fence of this note has named since it loaded,
+            // and those no fence names now, each with its timer.
+            let seen = named(view.state.doc);
+            let note = persistenceOf(editor)?.options.filepath;
+            const leaving = new Map<string, ReturnType<typeof setTimeout>>();
+            const drop = (path: string, of: string | undefined) => {
+                leaving.delete(path);
+                seen.delete(path);
+                const fs = persistenceOf(editor)?.options.fs;
+                if (fs) void removeHistories(fs, [path], of);
+            };
+            // The note is closing: what it dropped goes now, except what
+            // `kept` (the document taking its place) still names.
+            const settle = (kept: Set<string>) => {
+                for (const [path, timer] of leaving) {
+                    clearTimeout(timer);
+                    if (kept.has(path)) leaving.delete(path);
+                    else drop(path, note);
+                }
+            };
+            const offLoad = persistenceOf(editor)?.subscribe((event) => {
+                if (event.type !== 'load') return;
+                const now = named(editor.state.doc);
+                settle(now);
+                seen = now;
+                note = persistenceOf(editor)?.options.filepath;
+            });
+            return {
+                update(view, prev) {
+                    if (view.state.doc === prev.doc || persistenceOf(editor)?.loadingFile) return;
+                    const now = named(view.state.doc);
+                    for (const path of now) {
+                        seen.add(path);
+                        const timer = leaving.get(path);
+                        if (timer === undefined) continue;
+                        clearTimeout(timer);
+                        leaving.delete(path);
+                    }
+                    for (const path of seen) {
+                        if (now.has(path) || leaving.has(path)) continue;
+                        const of = note;
+                        leaving.set(path, setTimeout(() => drop(path, of), HISTORY_ORPHAN_GRACE));
+                    }
+                },
+                destroy() {
+                    offLoad?.();
+                    settle(new Set());
+                },
+            };
         },
     });
 }
@@ -694,13 +777,32 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                 parseHTML: () => true,
             },
             // A doodle fence's info string past its file (```` ```doodle a.svg x ````:
-            // `x`), kept so the fence is written back as it was read.
+            // `x`), kept so the fence is written back as it was read. A
+            // terminal's past its history link, or past `terminal` when
+            // its second word is no link (kept, never followed).
             infoRest: {
                 default: null,
                 rendered: false,
                 parseHTML: (element) => {
                     const words = (element.querySelector('code')?.getAttribute('data-info') ?? '').trim().split(/\s+/);
+                    if (words[0] === TERMINAL_LANGUAGE) return words.slice(isHistoryPath(words[1]) ? 2 : 1).join(' ') || null;
                     return words[0] === DOODLE_LANGUAGE && words.length > 2 ? words.slice(2).join(' ') : null;
+                },
+            },
+            // The file a terminal's history is kept in (terminal-history.ts):
+            // ```` ```terminal .terminal/k3x9qa7b.log ````, the info string's
+            // second word, and only a word of that exact shape (the word
+            // comes from the note, and the terminal writes and deletes the
+            // file it names). Not `file`: codeblock would open it as the
+            // fence's text, and a terminal is a fence with none. Not
+            // rendered: a block copied and pasted is another terminal, and
+            // takes a record of its own.
+            history: {
+                default: null,
+                rendered: false,
+                parseHTML: (element) => {
+                    const words = (element.querySelector('code')?.getAttribute('data-info') ?? '').trim().split(/\s+/);
+                    return words[0] === TERMINAL_LANGUAGE && isHistoryPath(words[1]) ? words[1] : null;
                 },
             },
             lines: {
@@ -727,6 +829,9 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                         state.write(`${fence}${DOODLE_LANGUAGE} ${node.attrs.file}${node.attrs.infoRest ? ` ${node.attrs.infoRest}` : ''}\n`);
                     } else if (node.attrs.file) {
                         state.write(`${fence}${node.attrs.file}${node.attrs.lines ? `#${node.attrs.lines}` : ''}\n`);
+                    } else if (node.attrs.language === TERMINAL_LANGUAGE && (node.attrs.history || node.attrs.infoRest)) {
+                        // A terminal's history link, and any words after it.
+                        state.write(`${fence}${TERMINAL_LANGUAGE}${node.attrs.history ? ` ${node.attrs.history}` : ''}${node.attrs.infoRest ? ` ${node.attrs.infoRest}` : ''}\n`);
                     } else {
                         state.write(fence + (node.attrs.language || "") + "\n");
                     }
@@ -801,6 +906,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             // fence carries the note's path.
             emptyPastedSelfFences(this.editor, this.type),
             noteDecorations(this.editor, this.type),
+            terminalRecordKeeper(this.editor, this.type),
             new Plugin({
                 // A capturing listener on the editable, ahead of
                 // ProseMirror's own: the press is taken before the
@@ -1470,6 +1576,53 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             const terminalBlock = isTerminal(node.attrs);
             let terminal: MountedTerminal | null = null;
             let terminalBox: HTMLElement | null = null;
+            // The terminal's history (terminal-history.ts): the record its
+            // fence names, in the note's own filesystem. Kept only for a
+            // note that is a file (an editor given text alone has nowhere
+            // to keep one) and while `terminal.history` is on, read at
+            // each use so the setting takes effect at once.
+            let terminalNote = notePath();
+            // Where the note is and whether records are kept, as last
+            // known: the block's last write is made as the editor goes,
+            // when its storage may already be taken down.
+            let terminalAt: { fs: VfsInterface | undefined; note: string | undefined; on: boolean } = { fs: undefined, note: undefined, on: true };
+            let terminalGone = false;
+            const terminalWhere = () => {
+                // (Once this view is going, nothing is read again: the
+                // settings taken down answer with their defaults.)
+                const gone = terminalGone || editor.isDestroyed;
+                const persistence = gone ? undefined : persistenceOf(editor);
+                const settings = gone ? undefined : settingsOf(editor);
+                if (persistence?.options.fs && persistence.options.filepath) terminalAt = { fs: persistence.options.fs, note: persistence.options.filepath, on: settings ? settings.get('terminal.history') !== false : terminalAt.on };
+                return terminalAt;
+            };
+            terminalWhere();
+            // This view's own write of the fence's link (`name`): the one
+            // change of `history` its `update` lets through.
+            let namingTerminal = false;
+            const terminalRecord = !terminalBlock ? undefined : terminalHistory({
+                fs: () => terminalWhere().fs,
+                note: () => terminalWhere().note,
+                path: () => node.attrs.history ?? null,
+                // A fence with no link is given one at its first record: a
+                // change to the note of one word, made once, outside the
+                // undo history (an undo must not unlink a terminal).
+                name: (path) => {
+                    const at = getPos();
+                    const current = at === undefined || destroyed || editor.isDestroyed ? null : view.state.doc.nodeAt(at);
+                    if (at === undefined || !current || current.type !== node.type || !editor.isEditable) return false;
+                    if ((editor.storage as any).share?.mayWrite?.() === false) return false;
+                    namingTerminal = true;
+                    try {
+                        view.dispatch(view.state.tr.setNodeMarkup(at, undefined, { ...current.attrs, history: path }).setMeta('addToHistory', false));
+                    } finally {
+                        namingTerminal = false;
+                    }
+                    return true;
+                },
+                enabled: () => !!terminalWhere().fs && terminalWhere().on,
+                ready: () => settingsOf(editor)?.ready,
+            });
             if (terminalBlock) {
                 dom.setAttribute('data-terminal', '');
                 hideCode(false);
@@ -1755,6 +1908,22 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                             // (its field's dropdown, "Terminal"): the block
                             // is drawn again as one.
                             commands: (query: string) => {
+                                // A terminal's own: its history cleared
+                                // (the block's menu has the same row).
+                                if (terminalBlock && editor.options.editable !== false) {
+                                    // (The field at rest holds the tab's own name.)
+                                    const q = query.replace(/^>/, '').trim().toLowerCase();
+                                    if (q && q !== TERMINAL_LANGUAGE && !['clear history', 'history', 'forget'].some((word) => word.startsWith(q))) return [];
+                                    return [{
+                                        id: 'Clear history',
+                                        icon: CLEAR_HISTORY_ICON,
+                                        keywords: ['forget', 'scrollback'],
+                                        run: () => {
+                                            const at = getPos();
+                                            if (at !== undefined) void clearTerminalHistory(editor, at);
+                                        },
+                                    }];
+                                }
                                 if (terminalBlock || editor.options.editable === false) return [];
                                 const pos = getPos();
                                 const current = pos === undefined ? null : view.state.doc.nodeAt(pos);
@@ -1898,6 +2067,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                         font: cm.contentDOM,
                         readOnly: editor.options.editable === false,
                         cwd: note ? dirname(note) || '/' : undefined,
+                        history: terminalRecord,
                     });
                     // Made with the caret in it (the slash command, the
                     // dropdown's "Terminal"): typing goes to the shell. A
@@ -2005,6 +2175,7 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     destroyed = true;
                     offUnsaved();
                     if (self) editor.off('transaction', onNoteChange);
+                    terminalGone = true;
                     terminal?.destroy();
                     doodle?.destroy();
                     if (doodle) {
@@ -2061,6 +2232,13 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     // The same fence in another note (a load that reused the
                     // view): a self-fence there or no longer one, made again.
                     if (namesNote(updated.attrs.file, notePath()) !== self) return false
+                    // A terminal's view reused for another fence (another
+                    // link, another note's): made again, or this shell's
+                    // screen would be written into that fence's record.
+                    // A fence with the same link is the same terminal
+                    // wherever its note now is (a rename keeps its shell).
+                    if (terminalBlock && !namingTerminal && (updated.attrs.history !== node.attrs.history || (!updated.attrs.history && notePath() !== terminalNote))) return false
+                    terminalNote = notePath()
                     node = updated
                     if (updating) return true
                     // A self-fence shows the note, whatever its body says

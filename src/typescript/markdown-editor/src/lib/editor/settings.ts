@@ -118,6 +118,13 @@ export const EditorSettingsSchema = z.object({
             customTip: z.string().default('').describe('The brush tip last drawn in a drawing’s tip pad, as SVG path data in a box from -1 to 1 (empty: none yet). A stroke drawn with it carries the tip in its file.'),
         })
         .meta({ title: 'Drawing' }),
+    // Read by a terminal block whenever it would read or write its record
+    // (extensions/terminal-history.ts, docs/terminal-history.md).
+    terminal: z
+        .object({
+            history: z.boolean().default(true).describe('Keep what a terminal block showed, so it is there when the note is reopened. What the terminal prints (commands and their output, secrets included) is written to a hidden file in the vault, `.terminal/<id>.log`, which the block’s fence names; it is never sent with a share, a live session or the note’s versions. Off: nothing is written, records already there are not shown and stay until cleared (the block’s menu, “Clear history”).'),
+        })
+        .meta({ title: 'Terminal' }),
     // Read by the history panel (extensions/history.ts).
     history: z
         .object({
@@ -245,6 +252,7 @@ export type SettingPath =
     | 'doodle.colours'
     | 'doodle.customTip'
     | 'live.bridge'
+    | 'terminal.history'
     | 'history.gap'
     | 'storage.backend'
     | KeyPath

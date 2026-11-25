@@ -11,6 +11,7 @@ import { codeRunAt } from './code-runs'
 import { keysPlugin } from '../keys'
 import { IMAGE_ICON, SCRIBBLE_ICON } from '../ui/icons'
 import { isDoodle } from './doodle'
+import { clearTerminalHistory, isTerminal } from './terminal'
 import { button, el, labelled, pressable } from '../ui/dom'
 import { observeResize, rafThrottle, resolveMount, type Mount } from '../ui/layout'
 
@@ -779,6 +780,17 @@ function typeActions(node: PMNode, editor?: Editor): BlockAction[] {
                         navigator.clipboard.writeText(text).catch(() => { })
                     },
                 },
+                // A terminal's stored history (terminal-history.ts): its
+                // record deleted and its scrollback emptied, the session
+                // kept. Only where a terminal can be changed.
+                ...(isTerminal(node.attrs) && editor?.isEditable
+                    ? [{
+                        label: 'Clear history',
+                        icon: '⌫',
+                        section: 'Terminal',
+                        run: ({ editor, pos }: { editor: Editor; pos: number }) => void clearTerminalHistory(editor, pos),
+                    }]
+                    : []),
                 remove,
             ]
         case 'table':

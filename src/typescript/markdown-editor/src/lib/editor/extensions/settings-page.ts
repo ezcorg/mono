@@ -173,6 +173,10 @@ export const SECTIONS: readonly SectionSpec[] = [
                 ],
             },
             {
+                caption: 'Terminal',
+                rows: [toggle('terminal.history', 'Keep terminal history', 'What a terminal prints is written to a file in the vault (`.terminal/`), secrets included, so it is there when you reopen the note. It is never shared. Off: nothing is written.')],
+            },
+            {
                 caption: 'History',
                 rows: [{ path: 'history.gap', label: 'Group saves within', hint: 'Saves closer together than this are one entry in a note’s history.', control: { kind: 'number', min: 0, step: 1, unit: 'minutes' } }],
             },
