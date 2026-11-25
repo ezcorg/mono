@@ -182,7 +182,7 @@ export const SECTIONS: readonly SectionSpec[] = [
             },
             {
                 caption: 'Terminal',
-                rows: [toggle('terminal.history', 'Keep terminal history', 'What a terminal prints is written to a file in the vault (`.terminal/`), secrets included, so it is there when you reopen the note. It is never shared. Off: nothing is written.')],
+                rows: [toggle('terminal.history', 'Keep terminal history', 'What a terminal prints is written to a file in the vault (`.terminal/`), secrets included, so it is there when you reopen the note. It is not sent with a share or a live session; an export or a backup of the vault’s folder includes it. Off: nothing is written.')],
             },
             {
                 caption: 'History',

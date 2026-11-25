@@ -5,6 +5,7 @@ import { isHidden, type FileOperations, type VfsInterface } from '@joinezco/stor
 import { shareClosure } from '@joinezco/vault'
 import type { TerminalHandle, TerminalHost, TerminalState } from './terminal'
 import { clearTerminalHistory, TERMINAL_ROWS } from './terminal'
+import { SECTIONS } from './settings-page'
 import { CUT_MARK, encodeRecord, HISTORY_DIR, HISTORY_MAX_BYTES, HISTORY_SCROLLBACK, historyPathsIn, isHistoryPath, parseRecord } from './terminal-history'
 import { getMarkdownContent, menuItem, trackEditors, waitFor } from '../../../test/utils'
 import { settingsOf, type MarkdownEditor } from '..'
@@ -875,6 +876,15 @@ describe('Terminal history, after the critique', () => {
         // Long enough for either deletion to have landed, had one been made.
         await new Promise((r) => setTimeout(r, 400))
         expect(await a.fs.readFile(path)).toBe(original)
+    })
+
+    it('says on the settings page where the output goes and what carries it, without claiming it is never shared', () => {
+        const row = SECTIONS.flatMap((section) => section.cards.flatMap((card) => card.rows)).find((r) => r.path === 'terminal.history')!
+        expect(row.label).toBe('Keep terminal history')
+        expect(row.hint).toContain('secrets included')
+        expect(row.hint).not.toMatch(/never shared/i)
+        expect(row.hint).toContain('not sent with a share or a live session')
+        expect(row.hint).toContain('an export or a backup of the vault’s folder includes it')
     })
 
     it('does not let a record switch its own rule and fade off: one that homes its cursor is still ended and faded whole', async () => {
