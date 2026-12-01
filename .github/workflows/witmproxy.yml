@@ -97,7 +97,7 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       - if: needs.meta.outputs.release == 'true'
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: witmproxy-v${{ needs.meta.outputs.version }}
           name: witmproxy v${{ needs.meta.outputs.version }}
@@ -187,7 +187,7 @@ jobs:
           path: dist/${{ matrix.artifact }}
           retention-days: 7
       - if: needs.meta.outputs.release == 'true'
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: witmproxy-v${{ needs.meta.outputs.version }}
           files: dist/${{ matrix.artifact }}
@@ -212,7 +212,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - if: steps.patch.outputs.path != ''
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: witmproxy-v${{ needs.meta.outputs.version }}
           files: ${{ steps.patch.outputs.path }}
