@@ -6,7 +6,7 @@
 	url = https://github.com/ezcorg/lsp-client
 [submodule "src/rust/wrpc"]
 	path = src/rust/wrpc
-	url = https://github.com/bytecodealliance/wrpc
+	url = https://github.com/ezcorg/wrpc
 [submodule "src/rust/conf-rs"]
 	path = src/rust/conf-rs
 	url = https://github.com/ezcorg/conf-rs
