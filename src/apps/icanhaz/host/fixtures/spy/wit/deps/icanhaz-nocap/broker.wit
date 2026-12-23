@@ -38,7 +38,9 @@ interface broker {
   /// Ask for authority. `pairing` is a page's proof that the request is from the
   /// key an earlier approval was remembered for (or `none`):
   ///
-  ///     v1.<page public key>.<milliseconds since the epoch>.<nonce>.<signature>
+  /// ```text
+  /// v1.<page public key>.<milliseconds since the epoch>.<nonce>.<signature>
+  /// ```
   ///
   /// each field base64url without padding but the time. The key is an Ed25519
   /// key the page keeps for this daemon alone; the nonce is 16 random bytes;

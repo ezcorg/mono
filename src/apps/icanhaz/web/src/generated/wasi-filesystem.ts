@@ -1,6 +1,6 @@
 // GENERATED from wit/ by tools/wit-gen.mjs — do not edit.
 // Codecs + client stubs for `wasi:filesystem/types@0.2.12`, riding the runtime in ../wrpc.
-import { type Transport as WrpcTransport, leb128, readLeb128, readLeb128Big, encodeString, readString, encodeBytes, readBytes, readBool, invoke, resultValue, streamingCall } from "../wrpc";
+import { type Transport as WrpcTransport, leb128, readLeb128, readLeb128Big, encodeString, readString, encodeBytes, readBytes, readBool, invoke, resultValue } from "../wrpc";
 
 const INSTANCE = "wasi:filesystem/types@0.2.12";
 
@@ -62,26 +62,15 @@ function encDescriptorFlags(v: DescriptorFlags): number[] {
 function enc_75(v: Uint8Array): number[] {
     return encodeBytes(v);
 }
-function enc_78(v: Uint8Array): number[] {
-    return encodeBytes(v);
-}
 
-function decErrorCode(b: Uint8Array, o0: number): [ErrorCode, number] {
-    const [d, o1] = readLeb128(b, o0);
-    return [(["access", "would-block", "already", "bad-descriptor", "busy", "deadlock", "quota", "exist", "file-too-large", "illegal-byte-sequence", "in-progress", "interrupted", "invalid", "io", "is-directory", "loop", "too-many-links", "message-size", "name-too-long", "no-device", "no-entry", "no-lock", "insufficient-memory", "insufficient-space", "not-directory", "not-empty", "not-recoverable", "unsupported", "no-tty", "no-such-device", "overflow", "not-permitted", "pipe", "read-only", "invalid-seek", "text-file-busy", "cross-device"] as const)[d]!, o1];
-}
-function dec_60(b: Uint8Array, o0: number): [{ tag: "ok"; val: Uint8Array } | { tag: "err"; val: ErrorCode }, number] {
-    const [d, o1] = readLeb128(b, o0);
-    if (d === 0) { const [val, o2] = dec_59(b, o1); return [{ tag: "ok", val }, o2]; }
-    const [val, o2] = decErrorCode(b, o1); return [{ tag: "err", val }, o2];
-}
-function dec_59(b: Uint8Array, o0: number): [Uint8Array, number] {
-    return readBytes(b, o0);
-}
 function dec_61(b: Uint8Array, o0: number): [{ tag: "ok"; val: void } | { tag: "err"; val: ErrorCode }, number] {
     const [d, o1] = readLeb128(b, o0);
     if (d === 0) { return [{ tag: "ok", val: undefined }, o1]; }
     const [val, o2] = decErrorCode(b, o1); return [{ tag: "err", val }, o2];
+}
+function decErrorCode(b: Uint8Array, o0: number): [ErrorCode, number] {
+    const [d, o1] = readLeb128(b, o0);
+    return [(["access", "would-block", "already", "bad-descriptor", "busy", "deadlock", "quota", "exist", "file-too-large", "illegal-byte-sequence", "in-progress", "interrupted", "invalid", "io", "is-directory", "loop", "too-many-links", "message-size", "name-too-long", "no-device", "no-entry", "no-lock", "insufficient-memory", "insufficient-space", "not-directory", "not-empty", "not-recoverable", "unsupported", "no-tty", "no-such-device", "overflow", "not-permitted", "pipe", "read-only", "invalid-seek", "text-file-busy", "cross-device"] as const)[d]!, o1];
 }
 function dec_62(b: Uint8Array, o0: number): [{ tag: "ok"; val: DescriptorFlags } | { tag: "err"; val: ErrorCode }, number] {
     const [d, o1] = readLeb128(b, o0);
@@ -187,21 +176,6 @@ function decDirectoryEntry(b: Uint8Array, o0: number): [DirectoryEntry, number] 
     const [_0, o1] = decDescriptorType(b, o0);
     const [_1, o2] = readString(b, o1);
     return [{ type: _0, name: _1 }, o2];
-}
-function dec_79(b: Uint8Array, o0: number): [ErrorCode | undefined, number] {
-    const [d, o1] = readLeb128(b, o0);
-    if (d === 0) return [undefined, o1];
-    return decErrorCode(b, o1);
-}
-
-export async function descriptorWriteViaStream(t: WrpcTransport, self: Uint8Array, offset: Filesize): Promise<{ tag: "ok"; val: Uint8Array } | { tag: "err"; val: ErrorCode }> {
-    const resp = await invoke(t, INSTANCE, "descriptor.write-via-stream", [...enc_56(self), ...leb128(offset)]);
-    return dec_60(resultValue(resp), 0)[0];
-}
-
-export async function descriptorAppendViaStream(t: WrpcTransport, self: Uint8Array): Promise<{ tag: "ok"; val: Uint8Array } | { tag: "err"; val: ErrorCode }> {
-    const resp = await invoke(t, INSTANCE, "descriptor.append-via-stream", [...enc_56(self)]);
-    return dec_60(resultValue(resp), 0)[0];
 }
 
 export async function descriptorAdvise(t: WrpcTransport, self: Uint8Array, offset: Filesize, length: Filesize, advice: Advice): Promise<{ tag: "ok"; val: void } | { tag: "err"; val: ErrorCode }> {
@@ -327,27 +301,4 @@ export async function descriptorMetadataHashAt(t: WrpcTransport, self: Uint8Arra
 export async function directoryEntryStreamReadDirectoryEntry(t: WrpcTransport, self: Uint8Array): Promise<{ tag: "ok"; val: DirectoryEntry | undefined } | { tag: "err"; val: ErrorCode }> {
     const resp = await invoke(t, INSTANCE, "directory-entry-stream.read-directory-entry", [...enc_75(self)]);
     return dec_77(resultValue(resp), 0)[0];
-}
-
-export async function filesystemErrorCode(t: WrpcTransport, err: Uint8Array): Promise<ErrorCode | undefined> {
-    const resp = await invoke(t, INSTANCE, "filesystem-error-code", [...enc_78(err)]);
-    return dec_79(resultValue(resp), 0)[0];
-}
-
-export interface DescriptorReadViaStreamSession {
-    onError(cb: (err: ErrorCode) => void): void;
-    onData(cb: (chunk: Uint8Array | null) => void): void;
-    close(): void;
-}
-export async function descriptorReadViaStream(t: WrpcTransport, self: Uint8Array, offset: Filesize): Promise<DescriptorReadViaStreamSession> {
-    const call = await streamingCall(t, INSTANCE, "descriptor.read-via-stream", [...enc_56(self), ...leb128(offset)]);
-    let errCb: ((e: ErrorCode) => void) | undefined;
-    call.onResult((v) => { if (v[0] === 1) { const [e] = decErrorCode(v, 1); errCb?.(e); } });
-    let dataCb: ((c: Uint8Array | null) => void) | undefined;
-    call.onStream(0, (c) => dataCb?.(c));
-    return {
-        onError(cb) { errCb = cb; },
-        onData(cb) { dataCb = cb; },
-        close() { call.close(); },
-    };
 }

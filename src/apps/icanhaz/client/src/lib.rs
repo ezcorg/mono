@@ -34,7 +34,7 @@
 //! let daemon = Client::mux("ws://127.0.0.1:7777").expect("a ws:// url");
 //! let snapshot = Client::call(
 //!     CONTROL_DEADLINE,
-//!     configuration::configured(&daemon, (), "proxy/@ezco/noshorts/"),
+//!     configuration::configured(&daemon, "proxy/@ezco/noshorts/"),
 //! )
 //! .await?;
 //! # let _ = snapshot;
@@ -48,10 +48,11 @@ use core::time::Duration;
 use std::net::SocketAddr;
 
 use bytes::Bytes;
-use wrpc_transport::Invoke;
 
+pub mod dial;
 /// The icanhaz home: where the user's daemon is, by one shared rule.
 pub mod home;
+pub mod invocation;
 mod local;
 mod mux;
 mod provide;
@@ -59,14 +60,18 @@ mod provide;
 #[cfg(feature = "iroh")]
 pub mod remote;
 pub mod session;
+mod stream;
 pub mod wire;
 
+pub use dial::{BoxRx, BoxTx, Dial, Dialled};
+pub use invocation::{Bounds, Invocation, Services, MAX_PARAMS};
 pub use local::{local_pair, LocalClient, LocalListener, LocalProvider, LocalStream};
 #[cfg(unix)]
 pub use mux::own_uid;
 pub use mux::{is_loopback, normalized_address, MuxClient, KEEPALIVE};
-pub use provide::{CallContext, Forwarded, Holder, ProvidedRx, ProvidedServer, ProvidedTx};
+pub use provide::{CallContext, Forwarded, Holder, ProvidedServer};
 pub use session::{FixedPin, PinStore, Refused, Session};
+pub use stream::until_over;
 
 // ==============================================================================
 // The generated stubs
@@ -225,8 +230,8 @@ impl std::error::Error for CallError {
 // ==============================================================================
 
 /// One handle on a daemon, whichever way it is reached. Cheap to clone (every
-/// variant is a handle onto shared state), and an [`Invoke`] with no
-/// per-call context, so every generated stub takes it as is.
+/// variant is a handle onto shared state), and a [`Dial`], so
+/// every generated stub takes a reference to it as is.
 #[derive(Clone)]
 pub enum Client {
     /// The daemon's multiplexed WebSocket.
@@ -234,7 +239,7 @@ pub enum Client {
     /// A daemon embedded in this process.
     Local(LocalClient),
     /// Plain wRPC over TCP (loopback test serves).
-    Tcp(wrpc_transport::tcp::Client<SocketAddr>),
+    Tcp(SocketAddr),
     /// A daemon on another machine, over iroh (feature `iroh`).
     #[cfg(feature = "iroh")]
     Iroh(remote::IrohClient),
@@ -263,20 +268,23 @@ impl Client {
 
     /// A client for a plain wRPC/TCP serve at `addr`.
     pub fn tcp(addr: SocketAddr) -> Self {
-        Client::Tcp(wrpc_transport::tcp::Client::from(addr))
+        Client::Tcp(addr)
     }
 
     /// Await `fut` (a stub's call on this or any client) for at most
     /// `deadline`. A transport failure is [`CallError::Unreachable`], no
     /// answer in time [`CallError::Deadline`]; the daemon's answer, refusal
     /// or not, is the `Ok` value.
-    pub async fn call<T>(
+    pub async fn call<T, E>(
         deadline: Duration,
-        fut: impl Future<Output = anyhow::Result<T>>,
-    ) -> Result<T, CallError> {
+        fut: impl Future<Output = Result<T, E>>,
+    ) -> Result<T, CallError>
+    where
+        E: Into<anyhow::Error>,
+    {
         match tokio::time::timeout(deadline, fut).await {
             Ok(Ok(v)) => Ok(v),
-            Ok(Err(e)) => Err(CallError::Unreachable(e)),
+            Ok(Err(e)) => Err(CallError::Unreachable(e.into())),
             Err(_) => Err(CallError::Deadline(deadline)),
         }
     }
@@ -289,35 +297,58 @@ impl Client {
 /// A handle the daemon serves (an `inference` or `annotate` session, a
 /// file descriptor), as the generated stubs pass it: owned, or borrowed for
 /// one call.
-pub use wrpc_transport::{ResourceBorrow, ResourceOwn};
+pub use wrpc_core::{InvokeError, ResourceBorrow, ResourceOwn};
+
+/// `name`, an interface with its version (`wasi:filesystem/types@0.2.12`), as
+/// a wRPC call names it: the version's compatible part alone
+/// (`wasi:filesystem/types@0.2`), so a caller built against one release
+/// reaches a server built against another. A pre-release, a `0.0.x` and
+/// anything that is not a version stay whole.
+pub fn canonical_instance(name: &str) -> std::borrow::Cow<'_, str> {
+    let whole = std::borrow::Cow::Borrowed(name);
+    let Some((id, version)) = name.split_once('@') else {
+        return whole;
+    };
+    let release = version.split_once('+').map_or(version, |(v, _)| v);
+    let numbers: Vec<&str> = release.split('.').collect();
+    let is_number = |n: &&str| {
+        n.bytes().all(|b| b.is_ascii_digit()) && !n.is_empty() && (*n == "0" || !n.starts_with('0'))
+    };
+    if release.contains('-') {
+        return std::borrow::Cow::Owned(format!("{id}@{release}"));
+    }
+    match numbers[..] {
+        [major, minor, patch] if [major, minor, patch].iter().all(is_number) => {
+            std::borrow::Cow::Owned(match (major, minor) {
+                ("0", "0") => format!("{id}@{release}"),
+                ("0", minor) => format!("{id}@0.{minor}"),
+                (major, _) => format!("{id}@{major}"),
+            })
+        }
+        _ => whole,
+    }
+}
 
 /// The wRPC instance the daemon releases served handles on
 /// (`icanhaz:nocap/resources`, `nocap.wit`): not a component export, so no
 /// stub is generated for it.
-pub const RESOURCES_INSTANCE: &str = "icanhaz:nocap/resources@0.1.0";
+pub const RESOURCES_INSTANCE: &str = "icanhaz:nocap/resources@0.1";
 
 /// Release a handle the daemon serves, so it does not live until the
 /// connection closes (wRPC carries no drop of its own). Returns whether a
 /// live handle was released; only the connection that minted it can.
-pub async fn release_handle(client: &Client, handle: Bytes) -> anyhow::Result<bool> {
+pub async fn release_handle(client: &impl Dial, handle: Bytes) -> anyhow::Result<bool> {
     use anyhow::Context as _;
-    use wrpc_transport::InvokeExt as _;
-    let no_paths: [&[Option<usize>]; 0] = [];
-    let ((released,), _) = client
-        .invoke_values::<_, (Bytes,), (bool,), _>(
-            (),
-            RESOURCES_INSTANCE,
-            "drop",
-            (handle,),
-            no_paths,
-        )
-        .await
-        .context("invoke resources.drop")?;
+    let ((released,), io) =
+        wrpc_core::invoke::<_, (bool,), _>(client.dial(), RESOURCES_INSTANCE, "drop", (handle,))
+            .await
+            .context("invoke resources.drop")?;
+    io.await.context("finish resources.drop")?;
     Ok(released)
 }
 
 /// The wRPC instance of the `workspace` capability (`workspace.wit`).
-pub const WORKSPACE_INSTANCE: &str = "icanhaz:nocap/workspace@0.1.0";
+pub const WORKSPACE_INSTANCE: &str = "icanhaz:nocap/workspace@0.1";
 
 /// The host path a filesystem grant is rooted at, as the daemon's
 /// `workspace` capability answers it (`open`, `root-path`, then the handle
@@ -327,32 +358,28 @@ pub const WORKSPACE_INSTANCE: &str = "icanhaz:nocap/workspace@0.1.0";
 /// unknown or revoked grant, a wrong kind).
 pub async fn files_root(client: &Client, grant: &str) -> anyhow::Result<Result<String, String>> {
     use anyhow::Context as _;
-    use wrpc_transport::InvokeExt as _;
-    let no_paths: [&[Option<usize>]; 0] = [];
-    let ((opened,), _) = client
-        .invoke_values::<_, (&str,), (Result<Bytes, String>,), _>(
-            (),
-            WORKSPACE_INSTANCE,
-            "open",
-            (grant,),
-            no_paths,
-        )
-        .await
-        .context("invoke workspace.open")?;
+    let ((opened,), io) = wrpc_core::invoke::<_, (Result<Bytes, String>,), _>(
+        client,
+        WORKSPACE_INSTANCE,
+        "open",
+        (grant,),
+    )
+    .await
+    .context("invoke workspace.open")?;
+    io.await.context("finish workspace.open")?;
     let handle = match opened {
         Ok(handle) => handle,
         Err(refused) => return Ok(Err(refused)),
     };
-    let ((root,), _) = client
-        .invoke_values::<_, (Bytes,), (Result<String, String>,), _>(
-            (),
-            WORKSPACE_INSTANCE,
-            "workspace.root-path",
-            (handle.clone(),),
-            no_paths,
-        )
-        .await
-        .context("invoke workspace.root-path")?;
+    let ((root,), io) = wrpc_core::invoke::<_, (Result<String, String>,), _>(
+        client,
+        WORKSPACE_INSTANCE,
+        "workspace.root-path",
+        (handle.clone(),),
+    )
+    .await
+    .context("invoke workspace.root-path")?;
+    io.await.context("finish workspace.root-path")?;
     // Best effort: an unreleased handle goes with the connection.
     let _ = release_handle(client, handle).await;
     Ok(root)
@@ -370,32 +397,31 @@ impl From<LocalClient> for Client {
     }
 }
 
-impl Invoke for Client {
-    type Context = ();
-
-    async fn invoke<P>(
-        &self,
-        (): Self::Context,
-        instance: &str,
-        func: &str,
-        params: Bytes,
-        paths: impl AsRef<[P]> + Send,
-    ) -> anyhow::Result<(
-        wrpc_transport::frame::Outgoing,
-        wrpc_transport::frame::Incoming,
-    )>
-    where
-        P: AsRef<[Option<usize>]> + Send + Sync,
-    {
+impl Dial for Client {
+    fn dial(&self) -> Dialled {
         match self {
-            Client::Mux(c) => c.invoke((), instance, func, params, paths).await,
-            Client::Local(c) => c.invoke((), instance, func, params, paths).await,
-            Client::Tcp(c) => c.invoke((), instance, func, params, paths).await,
+            Client::Mux(c) => c.dial(),
+            Client::Local(c) => c.dial(),
+            Client::Tcp(addr) => {
+                let addr = *addr;
+                dial::dialled(async move {
+                    use anyhow::Context as _;
+                    let stream = tokio::net::TcpStream::connect(addr)
+                        .await
+                        .with_context(|| format!("dial {addr}"))?;
+                    // Small writes, each awaited by the peer.
+                    stream.set_nodelay(true).context("set TCP_NODELAY")?;
+                    let (rx, tx) = stream.into_split();
+                    Ok((Box::new(tx) as BoxTx, Box::new(rx) as BoxRx))
+                })
+            }
             #[cfg(feature = "iroh")]
-            Client::Iroh(c) => c.invoke((), instance, func, params, paths).await,
+            Client::Iroh(c) => c.dial(),
         }
     }
 }
+
+dial::invoke_by_dialling!(Client);
 
 #[cfg(test)]
 mod tests;

@@ -1007,7 +1007,7 @@ mod tests {
     async fn a_novel_capability_named_by_hash_and_source_is_fetched_from_another_daemons_registry()
     {
         use crate::broker::{CapabilityKind, ComponentRequest, FsRequest, FsRights, PathGrant};
-        use crate::component_serve::{component_router, serve_interface, Handles};
+        use crate::component_serve::{component_router, Handles, Routers};
         use std::time::Duration;
 
         const IFACE: &str = "example:links/links@0.1.0";
@@ -1103,49 +1103,29 @@ mod tests {
         let mut raw = crate::raw::Raw::new(grants.clone());
         raw.root = Some(jail.native_for_grants());
         raw.open_root = Some(jail.native_open_root());
-        let srv = Arc::new(wrpc_transport::Server::default());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let rpc_addr = listener.local_addr().unwrap().to_string();
-        let accept = {
-            let srv = Arc::clone(&srv);
-            tokio::spawn(async move {
-                while let Ok((stream, _)) = listener.accept().await {
-                    let (rx, tx) = stream.into_split();
-                    let _ = srv.accept((), tx, rx).await;
-                }
-            })
-        };
+        let routers = Routers::new(Handles::new());
         let router = component_router(
             IFACE,
             Arc::clone(&components),
-            wrpc_transport::tcp::Client::from(rpc_addr.clone()),
-            (),
             grants.clone(),
             Arc::new(raw),
-            Handles::new(),
+            Arc::clone(routers.handles()),
         )
         .unwrap();
         let ty = wasmtime::component::Component::new(router.engine(), &links)
             .unwrap()
             .component_type();
-        let _handlers = serve_interface(srv.as_ref(), &router, &ty, IFACE)
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        let wrpc = wrpc_transport::tcp::Client::from(&rpc_addr);
-        let opened = links_client::example::links::links::open(&wrpc, (), &token)
+        routers.serve(&router, &ty, Some(IFACE));
+        let (wrpc, accept) = crate::serve::testing::serve(&routers, None).await;
+        let opened = links_client::example::links::links::open(&wrpc, &token)
             .await
             .unwrap()
             .expect("opened");
-        let into_b = links_client::example::links::links::Index::backlinks(
-            &wrpc,
-            (),
-            &opened.as_borrow(),
-            "b",
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let into_b =
+            links_client::example::links::links::Index::backlinks(&wrpc, &opened.as_borrow(), "b")
+                .await
+                .unwrap()
+                .unwrap();
         assert_eq!(
             into_b.iter().map(|l| l.source.as_str()).collect::<Vec<_>>(),
             vec!["a.md"]

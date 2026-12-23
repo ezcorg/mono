@@ -12,9 +12,6 @@ import { drop as dropResource } from "./generated/resources";
 // whether it released a live handle. This is what keeps a long-lived editor from leaking
 // a handle per fs op. (The host test `dropping_a_descriptor_releases_the_handle` proves
 // the eviction itself; this proves the browser produces a drop the daemon honors.)
-//
-// In its own file so it never runs immediately after wrpc.browser.test.ts's streaming
-// read-via-stream, whose mid-stream close can stall the very next fs call.
 import { WS } from "./test-ws";
 
 describe("descriptor drop over wRPC", () => {

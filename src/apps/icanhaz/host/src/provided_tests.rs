@@ -15,7 +15,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use futures::StreamExt as _;
 use icanhaz_client::{
     applications as apps_client, broker as broker_client, local_pair, CallContext, Client,
     FixedPin, Forwarded, MuxClient, ProvidedServer, Session,
@@ -64,13 +63,26 @@ impl Kv {
     }
 }
 
-impl kv_provider::exports::kvapp::store::kv::Handler<Forwarded> for Kv {
+/// [`Kv`] answering one forwarded call.
+#[derive(Clone)]
+struct Answering {
+    kv: Kv,
+    cx: Forwarded,
+}
+
+impl std::ops::Deref for Answering {
+    type Target = Kv;
+    fn deref(&self) -> &Kv {
+        &self.kv
+    }
+}
+
+impl kv_provider::exports::kvapp::store::kv::Handler for Answering {
     async fn get(
         &self,
-        _cx: Forwarded,
         grant: String,
         key: String,
-    ) -> anyhow::Result<Result<Option<String>, String>> {
+    ) -> std::io::Result<Result<Option<String>, String>> {
         Ok(self.pin(&grant).map(|pin| {
             self.data
                 .lock()
@@ -82,11 +94,10 @@ impl kv_provider::exports::kvapp::store::kv::Handler<Forwarded> for Kv {
 
     async fn set(
         &self,
-        _cx: Forwarded,
         grant: String,
         key: String,
         value: String,
-    ) -> anyhow::Result<Result<(), String>> {
+    ) -> std::io::Result<Result<(), String>> {
         Ok(self.pin(&grant).map(|pin| {
             self.data
                 .lock()
@@ -97,37 +108,31 @@ impl kv_provider::exports::kvapp::store::kv::Handler<Forwarded> for Kv {
 
     async fn put(
         &self,
-        _cx: Forwarded,
         grant: String,
         _key: String,
         body: bytes::Bytes,
-    ) -> anyhow::Result<Result<u32, String>> {
+    ) -> std::io::Result<Result<u32, String>> {
         Ok(self
             .pin(&grant)
             .map(|_| u32::try_from(body.len()).expect("test bodies are small")))
     }
 
-    async fn whoami(
-        &self,
-        _cx: Forwarded,
-        grant: String,
-    ) -> anyhow::Result<Result<String, String>> {
+    async fn whoami(&self, grant: String) -> std::io::Result<Result<String, String>> {
         Ok(Ok(grant))
     }
 
-    async fn stall(&self, cx: Forwarded, _grant: String) -> anyhow::Result<Result<(), String>> {
+    async fn stall(&self, _grant: String) -> std::io::Result<Result<(), String>> {
         self.stalled.fetch_add(1, Ordering::SeqCst);
-        cx.reset().await;
+        self.cx.reset().await;
         self.stalled.fetch_sub(1, Ordering::SeqCst);
         self.reset.fetch_add(1, Ordering::SeqCst);
         Ok(Err("reset".to_string()))
     }
     async fn fetch(
         &self,
-        _cx: Forwarded,
         _grant: String,
         headers: Vec<(String, String)>,
-    ) -> anyhow::Result<Result<String, String>> {
+    ) -> std::io::Result<Result<String, String>> {
         Ok(headers
             .into_iter()
             .find(|(k, _)| k == "host")
@@ -136,25 +141,12 @@ impl kv_provider::exports::kvapp::store::kv::Handler<Forwarded> for Kv {
     }
 }
 
-/// A [`ProvidedServer`] answering with `kv`, its invocations driven on a task.
-pub(crate) async fn kv_server(kv: Kv) -> (Arc<ProvidedServer>, tokio::task::JoinHandle<()>) {
-    let srv = Arc::new(ProvidedServer::default());
-    let invocations = kv_provider::serve(srv.as_ref(), kv)
-        .await
-        .expect("serve the kv handlers");
-    let task = tokio::spawn(async move {
-        let mut all = futures::stream::select_all(invocations.into_iter().map(|(_, _, s)| {
-            Box::pin(s) as std::pin::Pin<Box<dyn futures::Stream<Item = _> + Send>>
-        }));
-        while let Some(inv) = all.next().await {
-            if let Ok(fut) = inv {
-                tokio::spawn(async move {
-                    let _ = fut.await;
-                });
-            }
-        }
-    });
-    (srv, task)
+/// A [`ProvidedServer`] answering with `kv`.
+pub(crate) fn kv_server(kv: Kv) -> Arc<ProvidedServer> {
+    Arc::new(
+        ProvidedServer::new()
+            .with(move |cx| kv_provider::Exports(Answering { kv: kv.clone(), cx })),
+    )
 }
 
 /// `kv.wit` as the binary WIT package `declare` takes.
@@ -178,8 +170,8 @@ pub(crate) fn kv_declaration() -> apps_client::Declaration {
 }
 
 /// Declare [`kv_declaration`] on `client`'s session.
-pub(crate) async fn declare_kv<C: wrpc_transport::Invoke<Context = ()>>(client: &C) -> String {
-    apps_client::declare(client, (), &kv_declaration())
+pub(crate) async fn declare_kv(client: &impl icanhaz_client::Dial) -> String {
+    apps_client::declare(client.dial(), &kv_declaration())
         .await
         .expect("invoke declare")
         .expect("declared")
@@ -276,12 +268,8 @@ async fn start_with(
 
 /// `kvapp` on the daemon's WebSocket: an authenticated session that serves
 /// `kv`, its interface declared.
-async fn ws_provider(
-    d: &Daemon,
-    key: &ezcap::Keypair,
-    kv: Kv,
-) -> (MuxClient, tokio::task::JoinHandle<()>) {
-    let (srv, task) = kv_server(kv).await;
+async fn ws_provider(d: &Daemon, key: &ezcap::Keypair, kv: Kv) -> MuxClient {
+    let srv = kv_server(kv);
     let mux = MuxClient::authenticated(
         &d.ws_url(),
         Session::new("kvapp", key.clone(), FixedPin(d.ready.identity)),
@@ -291,7 +279,7 @@ async fn ws_provider(
     // Declared on every socket it opens, so a reconnect keeps the route.
     .declaring(kv_declaration());
     mux.establish().await.expect("a session, declared");
-    (mux, task)
+    mux
 }
 
 fn scope(allow: &str) -> ScopeWire {
@@ -312,7 +300,7 @@ fn provided(app: &str, kind: &str, pinned: Option<&str>) -> CapabilityKind {
 
 /// A grant of `kind` for an anonymous local caller on `client`.
 async fn grant(client: &Client, kind: CapabilityKind, allow: &str) -> String {
-    broker_client::request_scoped(client, (), &kind, &scope(allow), "test", None)
+    broker_client::request_scoped(client, &kind, &scope(allow), "test", None)
         .await
         .expect("invoke request-scoped")
         .expect("granted (consent auto)")
@@ -334,17 +322,17 @@ async fn a_grant_reads_what_the_provider_holds_and_its_clause_holds() {
     let key = ezcap::Keypair::generate().expect("key");
     let d = start(dir.path(), &key, "embedded").await;
     let kv_state = Kv::default();
-    let (_provider, _task) = ws_provider(&d, &key, kv_state.clone()).await;
+    let _provider = ws_provider(&d, &key, kv_state.clone()).await;
     let caller = Client::mux(&d.ws_url()).expect("url");
 
     let writer = grant(&caller, provided("kvapp", KV, Some("plugin-a")), "true").await;
     for (k, v) in [("seen/a", "1"), ("other", "2")] {
-        Client::call(CALL, kv::set(&caller, (), &writer, k, v))
+        Client::call(CALL, kv::set(&caller, &writer, k, v))
             .await
             .expect("forwarded")
             .expect("set");
     }
-    let got = Client::call(CALL, kv::get(&caller, (), &writer, "seen/a"))
+    let got = Client::call(CALL, kv::get(&caller, &writer, "seen/a"))
         .await
         .expect("forwarded")
         .expect("get");
@@ -356,7 +344,7 @@ async fn a_grant_reads_what_the_provider_holds_and_its_clause_holds() {
 
     // Another pin, another store: a caller cannot name the plugin.
     let other_pin = grant(&caller, provided("kvapp", KV, Some("plugin-b")), "true").await;
-    let got = Client::call(CALL, kv::get(&caller, (), &other_pin, "seen/a"))
+    let got = Client::call(CALL, kv::get(&caller, &other_pin, "seen/a"))
         .await
         .expect("forwarded")
         .expect("get");
@@ -369,17 +357,17 @@ async fn a_grant_reads_what_the_provider_holds_and_its_clause_holds() {
         r#"call.args.key.startsWith("seen/")"#,
     )
     .await;
-    let got = Client::call(CALL, kv::get(&caller, (), &reader, "seen/a"))
+    let got = Client::call(CALL, kv::get(&caller, &reader, "seen/a"))
         .await
         .expect("forwarded")
         .expect("get");
     assert_eq!(got.as_deref(), Some("1"));
-    let outside = Client::call(CALL, kv::get(&caller, (), &reader, "other")).await;
+    let outside = Client::call(CALL, kv::get(&caller, &reader, "other")).await;
     assert!(
         matches!(outside, Err(icanhaz_client::CallError::Unreachable(_))),
         "the clause denies outside it: {outside:?}"
     );
-    let other_function = Client::call(CALL, kv::set(&caller, (), &reader, "seen/b", "x")).await;
+    let other_function = Client::call(CALL, kv::set(&caller, &reader, "seen/b", "x")).await;
     assert!(
         matches!(
             other_function,
@@ -389,7 +377,7 @@ async fn a_grant_reads_what_the_provider_holds_and_its_clause_holds() {
     );
 
     // What the provider was told: the pin, the holder, a digest; never a token.
-    let context = Client::call(CALL, kv::whoami(&caller, (), &writer))
+    let context = Client::call(CALL, kv::whoami(&caller, &writer))
         .await
         .expect("forwarded")
         .expect("whoami");
@@ -420,7 +408,7 @@ async fn grants_the_route_cannot_forward_are_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
     let key = ezcap::Keypair::generate().expect("key");
     let d = start(dir.path(), &key, "otherapp").await;
-    let (_provider, _task) = ws_provider(&d, &key, Kv::default()).await;
+    let _provider = ws_provider(&d, &key, Kv::default()).await;
     // `otherapp`, embedded, serves the same shape in its own namespace.
     let other_wit = KV_WIT.replace("kvapp:store", "otherapp:store");
     let mut resolve = wit_parser::Resolve::default();
@@ -428,7 +416,6 @@ async fn grants_the_route_cannot_forward_are_refused() {
     let local = Client::from(d.local.clone());
     apps_client::declare(
         &local,
-        (),
         &apps_client::Declaration {
             wit: bytes::Bytes::from(wit_component::encode(&resolve, pkg).expect("encodes")),
             kinds: vec![],
@@ -449,7 +436,7 @@ async fn grants_the_route_cannot_forward_are_refused() {
         provided("kvapp", KV, None),
         provided("kvapp", "kvapp:store/kv", Some("p")),
     ] {
-        let refused = broker_client::request_scoped(&caller, (), &want, &scope("true"), "t", None)
+        let refused = broker_client::request_scoped(&caller, &want, &scope("true"), "t", None)
             .await
             .expect("invoke");
         assert!(refused.is_err(), "{want:?} is refused: {refused:?}");
@@ -462,14 +449,14 @@ async fn grants_the_route_cannot_forward_are_refused() {
         "true",
     )
     .await;
-    let call = Client::call(CALL, kv::get(&caller, (), &others, "k")).await;
+    let call = Client::call(CALL, kv::get(&caller, &others, "k")).await;
     assert!(
         matches!(call, Err(icanhaz_client::CallError::Unreachable(_))),
         "another application's grant is refused: {call:?}"
     );
     // Not a token at all, and an over-long one.
     for token in ["nope".to_string(), "x".repeat(4096)] {
-        let call = Client::call(CALL, kv::get(&caller, (), &token, "k")).await;
+        let call = Client::call(CALL, kv::get(&caller, &token, "k")).await;
         assert!(
             matches!(call, Err(icanhaz_client::CallError::Unreachable(_))),
             "{call:?}"
@@ -477,14 +464,14 @@ async fn grants_the_route_cannot_forward_are_refused() {
     }
     // Revoked.
     let good = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
-    Client::call(CALL, kv::get(&caller, (), &good, "k"))
+    Client::call(CALL, kv::get(&caller, &good, "k"))
         .await
         .expect("forwarded")
         .expect("get");
-    broker_client::revoke(&caller, (), &good)
+    broker_client::revoke(&caller, &good)
         .await
         .expect("invoke revoke");
-    let call = Client::call(CALL, kv::get(&caller, (), &good, "k")).await;
+    let call = Client::call(CALL, kv::get(&caller, &good, "k")).await;
     assert!(call.is_err(), "a revoked grant is refused: {call:?}");
     d.stop().await;
 }
@@ -496,16 +483,16 @@ async fn an_embedded_application_serves_over_the_in_memory_transport() {
     let key = ezcap::Keypair::generate().expect("key");
     // The embedded application is `kvapp` itself here.
     let d = start(dir.path(), &key, "kvapp").await;
-    let (srv, _task) = kv_server(Kv::default()).await;
+    let srv = kv_server(Kv::default());
     let _serving = d.local.serve(srv).expect("serve");
     declare_kv(&Client::from(d.local.clone())).await;
     let caller = Client::mux(&d.ws_url()).expect("url");
     let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
-    Client::call(CALL, kv::set(&caller, (), &token, "a", "b"))
+    Client::call(CALL, kv::set(&caller, &token, "a", "b"))
         .await
         .expect("forwarded")
         .expect("set");
-    let got = Client::call(CALL, kv::get(&caller, (), &token, "a"))
+    let got = Client::call(CALL, kv::get(&caller, &token, "a"))
         .await
         .expect("forwarded")
         .expect("get");
@@ -513,7 +500,7 @@ async fn an_embedded_application_serves_over_the_in_memory_transport() {
     // The embedder's own calls go on working beside it (the transport is
     // the same pair).
     let body = bytes::Bytes::from(vec![7u8; 64 * 1024]);
-    let n = Client::call(CALL, kv::put(&caller, (), &token, "big", &body))
+    let n = Client::call(CALL, kv::put(&caller, &token, "big", &body))
         .await
         .expect("forwarded")
         .expect("put");
@@ -530,13 +517,13 @@ async fn a_provider_that_dies_or_stalls_fails_the_call_within_the_deadline() {
     let key = ezcap::Keypair::generate().expect("key");
     let d = start(dir.path(), &key, "embedded").await;
     let kv_state = Kv::default();
-    let (provider, _task) = ws_provider(&d, &key, kv_state.clone()).await;
+    let provider = ws_provider(&d, &key, kv_state.clone()).await;
     let caller = Client::mux(&d.ws_url()).expect("url");
     let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
 
     // Stalls until the daemon gives up: the deadline, and the provider hears.
     let started = Instant::now();
-    let call = Client::call(CALL, kv::stall(&caller, (), &token)).await;
+    let call = Client::call(CALL, kv::stall(&caller, &token)).await;
     let took = started.elapsed();
     assert!(
         matches!(call, Err(icanhaz_client::CallError::Unreachable(_))),
@@ -561,7 +548,7 @@ async fn a_provider_that_dies_or_stalls_fails_the_call_within_the_deadline() {
         let token = token.clone();
         async move {
             let started = Instant::now();
-            let r = Client::call(CALL, kv::stall(&caller, (), &token)).await;
+            let r = Client::call(CALL, kv::stall(&caller, &token)).await;
             (r, started.elapsed())
         }
     });
@@ -584,7 +571,7 @@ async fn a_provider_that_dies_or_stalls_fails_the_call_within_the_deadline() {
     );
     // And with nobody connected, a call fails at once.
     let started = Instant::now();
-    let r = Client::call(CALL, kv::get(&caller, (), &token, "k")).await;
+    let r = Client::call(CALL, kv::get(&caller, &token, "k")).await;
     assert!(
         r.is_err() && started.elapsed() < Duration::from_secs(5),
         "{r:?}"
@@ -600,7 +587,7 @@ async fn the_sixty_fifth_call_fails_at_once_and_the_feed_still_answers() {
     let key = ezcap::Keypair::generate().expect("key");
     let d = start(dir.path(), &key, "embedded").await;
     let kv_state = Kv::default();
-    let (provider, _task) = ws_provider(&d, &key, kv_state.clone()).await;
+    let provider = ws_provider(&d, &key, kv_state.clone()).await;
     let caller = Client::mux(&d.ws_url()).expect("url");
     let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
     let max = crate::provided_serve::MAX_IN_FLIGHT;
@@ -628,7 +615,7 @@ async fn the_sixty_fifth_call_fails_at_once_and_the_feed_still_answers() {
         let caller = callers[i % callers.len()].clone();
         let token = tokens[i % tokens.len()].clone();
         stalls.push(tokio::spawn(async move {
-            Client::call(CALL, kv::stall(&caller, (), &token)).await
+            Client::call(CALL, kv::stall(&caller, &token)).await
         }));
     }
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -639,7 +626,7 @@ async fn the_sixty_fifth_call_fails_at_once_and_the_feed_still_answers() {
     .await
     .expect("every call reached the provider");
     let started = Instant::now();
-    let r = Client::call(CALL, kv::get(&caller, (), &token, "k")).await;
+    let r = Client::call(CALL, kv::get(&caller, &token, "k")).await;
     assert!(r.is_err(), "the 65th call is refused: {r:?}");
     assert!(
         started.elapsed() < Duration::from_secs(2),
@@ -650,7 +637,7 @@ async fn the_sixty_fifth_call_fails_at_once_and_the_feed_still_answers() {
     let started = Instant::now();
     let feed = Client::call(
         Duration::from_secs(5),
-        apps_client::changes(&provider, (), None, 0),
+        apps_client::changes(&provider, None, 0),
     )
     .await
     .expect("the feed answers")
@@ -673,7 +660,7 @@ async fn a_stalled_caller_delays_nobody_and_an_unproved_socket_is_never_called()
     let dir = tempfile::tempdir().expect("tempdir");
     let key = ezcap::Keypair::generate().expect("key");
     let d = start(dir.path(), &key, "embedded").await;
-    let (provider, _task) = ws_provider(&d, &key, Kv::default()).await;
+    let provider = ws_provider(&d, &key, Kv::default()).await;
     let caller = Client::mux(&d.ws_url()).expect("url");
     let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
 
@@ -689,8 +676,8 @@ async fn a_stalled_caller_delays_nobody_and_an_unproved_socket_is_never_called()
     for id in 1..=8u32 {
         let mut frame = id.to_le_bytes().to_vec();
         frame.push(0);
-        frame.push(0);
-        for name in [KV, "get"] {
+        frame.push(1);
+        for name in [&icanhaz_client::canonical_instance(KV), "get"] {
             frame.push(u8::try_from(name.len()).expect("short"));
             frame.extend_from_slice(name.as_bytes());
         }
@@ -701,7 +688,7 @@ async fn a_stalled_caller_delays_nobody_and_an_unproved_socket_is_never_called()
             .expect("send");
     }
     let started = Instant::now();
-    Client::call(CALL, kv::get(&caller, (), &token, "k"))
+    Client::call(CALL, kv::get(&caller, &token, "k"))
         .await
         .expect("served meanwhile")
         .expect("get");
@@ -714,10 +701,10 @@ async fn a_stalled_caller_delays_nobody_and_an_unproved_socket_is_never_called()
     // The provider goes; an anonymous socket offering to serve is not it.
     provider.close().await;
     let stranger_state = Kv::default();
-    let (srv, _t) = kv_server(stranger_state.clone()).await;
+    let srv = kv_server(stranger_state.clone());
     let stranger = MuxClient::lazy(&d.ws_url()).expect("url").serving(srv);
     stranger.establish().await.expect("connect");
-    let r = Client::call(CALL, kv::get(&caller, (), &token, "k")).await;
+    let r = Client::call(CALL, kv::get(&caller, &token, "k")).await;
     assert!(r.is_err(), "nobody serves: {r:?}");
     assert!(
         stranger_state
@@ -736,35 +723,44 @@ async fn a_stalled_caller_delays_nobody_and_an_unproved_socket_is_never_called()
 /// never reach the provider.
 #[tokio::test]
 async fn bytes_that_do_not_decode_are_refused_either_way() {
-    use tokio::io::AsyncWriteExt as _;
-    use wrpc_transport::{InvokeExt as _, Serve as _};
     let dir = tempfile::tempdir().expect("tempdir");
     let key = ezcap::Keypair::generate().expect("key");
     let d = start(dir.path(), &key, "embedded").await;
     // A provider with raw handlers: `get` answers a discriminant no result
     // has, `put` five megabytes, `set` counts what reaches it.
-    let srv = Arc::new(ProvidedServer::default());
-    let reached = Arc::new(AtomicUsize::new(0));
-    for (func, answer) in [
-        ("get", vec![7u8]),
-        ("put", vec![0u8; 5 << 20]),
-        ("set", vec![0u8]),
-    ] {
-        let invocations = srv.serve(KV, func, Arc::from([])).await.expect("serve");
-        let reached = Arc::clone(&reached);
-        tokio::spawn(async move {
-            let mut invocations = std::pin::pin!(invocations);
-            while let Some(Ok((_cx, mut tx, _rx))) = invocations.next().await {
-                if func == "set" {
-                    reached.fetch_add(1, Ordering::SeqCst);
+    #[derive(Clone, Default)]
+    struct Hostile(Arc<AtomicUsize>);
+    impl wrpc_core::Exports for Hostile {
+        fn handle<T>(
+            &self,
+            _instance: &str,
+            func: &str,
+            srv: T,
+        ) -> Result<
+            impl std::future::Future<Output = Result<T::Output, wrpc_core::ServeError>> + Send + use<T>,
+            T,
+        >
+        where
+            T: wrpc_core::Serve + Send,
+        {
+            let answer = match func {
+                "get" => vec![7u8],
+                "put" => vec![0u8; 5 << 20],
+                _ => {
+                    self.0.fetch_add(1, Ordering::SeqCst);
+                    vec![0u8]
                 }
-                let answer = answer.clone();
-                tokio::spawn(async move {
-                    let _ = tx.write_all(&answer).await;
-                });
-            }
-        });
+            };
+            let codec = wrpc_core::Codec {
+                enc: wrpc_core::RawCodec,
+                dec: wrpc_core::RawCodec,
+            };
+            Ok(srv.serve_with(codec, move |_params| async move { Ok(answer) }))
+        }
     }
+    let hostile = Hostile::default();
+    let reached = Arc::clone(&hostile.0);
+    let srv = Arc::new(ProvidedServer::new().with(move |_cx| hostile.clone()));
     let provider = MuxClient::authenticated(
         &d.ws_url(),
         Session::new("kvapp", key.clone(), FixedPin(d.ready.identity)),
@@ -775,26 +771,21 @@ async fn bytes_that_do_not_decode_are_refused_either_way() {
     let caller = Client::mux(&d.ws_url()).expect("url");
     let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
 
-    let garbage = Client::call(CALL, kv::get(&caller, (), &token, "k")).await;
+    let garbage = Client::call(CALL, kv::get(&caller, &token, "k")).await;
     assert!(
         matches!(garbage, Err(icanhaz_client::CallError::Unreachable(_))),
         "a reply that does not decode is not relayed: {garbage:?}"
     );
-    let big = Client::call(
-        CALL,
-        kv::put(&caller, (), &token, "k", &bytes::Bytes::new()),
-    )
-    .await;
+    let big = Client::call(CALL, kv::put(&caller, &token, "k", &bytes::Bytes::new())).await;
     assert!(
         matches!(big, Err(icanhaz_client::CallError::Unreachable(_))),
         "a reply past the cap is not relayed: {big:?}"
     );
     // `set(grant, key, value)` with a key that is not UTF-8.
-    let paths: [&[Option<usize>]; 0] = [];
     let junk = Client::call(
         CALL,
-        caller.invoke_values_blocking::<_, (String, bytes::Bytes, String), (Result<(), String>,)>(
-            (),
+        crate::serve::testing::call::<(String, bytes::Bytes, String), (Result<(), String>,)>(
+            &caller,
             KV,
             "set",
             (
@@ -802,7 +793,6 @@ async fn bytes_that_do_not_decode_are_refused_either_way() {
                 bytes::Bytes::from_static(&[0xff, 0xfe]),
                 "v".into(),
             ),
-            paths,
         ),
     )
     .await;
@@ -813,12 +803,11 @@ async fn bytes_that_do_not_decode_are_refused_either_way() {
     // Trailing bytes after well-formed parameters, likewise.
     let trailing = Client::call(
         CALL,
-        caller.invoke_values_blocking::<_, (String, String, String, u8), (Result<(), String>,)>(
-            (),
+        crate::serve::testing::call::<(String, String, String, u8), (Result<(), String>,)>(
+            &caller,
             KV,
             "set",
             (token.clone(), "k".into(), "v".into(), 1),
-            paths,
         ),
     )
     .await;
@@ -851,11 +840,11 @@ async fn a_reconnected_provider_is_served_again_without_declaring_by_hand() {
     let bind = format!("127.0.0.1:{port}");
     let d = start_at(dir.path(), &key, "embedded", &bind).await;
     let identity = d.ready.identity;
-    let (provider, _task) = ws_provider(&d, &key, Kv::default()).await;
+    let provider = ws_provider(&d, &key, Kv::default()).await;
     let opened = provider.sockets_opened();
     let caller = Client::mux(&d.ws_url()).expect("url");
     let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
-    Client::call(CALL, kv::get(&caller, (), &token, "k"))
+    Client::call(CALL, kv::get(&caller, &token, "k"))
         .await
         .expect("forwarded")
         .expect("get");
@@ -878,7 +867,7 @@ async fn a_reconnected_provider_is_served_again_without_declaring_by_hand() {
     .expect("the provider reconnected");
     let caller = Client::mux(&d.ws_url()).expect("url");
     let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
-    let got = Client::call(CALL, kv::get(&caller, (), &token, "k"))
+    let got = Client::call(CALL, kv::get(&caller, &token, "k"))
         .await
         .expect("forwarded to the reconnected provider")
         .expect("get");
@@ -913,7 +902,7 @@ async fn a_held_grant_is_forwarded_across_a_change_of_another_world() {
     let dir = tempfile::tempdir().expect("tempdir");
     let key = ezcap::Keypair::generate().expect("key");
     let d = start(dir.path(), &key, "embedded").await;
-    let (srv, _task) = kv_server(Kv::default()).await;
+    let srv = kv_server(Kv::default());
     let provider = MuxClient::authenticated(
         &d.ws_url(),
         Session::new("kvapp", key.clone(), FixedPin(d.ready.identity)),
@@ -928,18 +917,18 @@ async fn a_held_grant_is_forwarded_across_a_change_of_another_world() {
         .expect("a session, both declared");
     let caller = Client::mux(&d.ws_url()).expect("url");
     let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
-    Client::call(CALL, kv::set(&caller, (), &token, "k", "v"))
+    Client::call(CALL, kv::set(&caller, &token, "k", "v"))
         .await
         .expect("forwarded")
         .expect("set");
 
     // The plugin world moves (other bytes, the same world): the grant on
     // the served world reads on.
-    let moved = apps_client::declare(&provider, (), &plugin_world("set: func(key: string);"))
+    let moved = apps_client::declare(&provider, &plugin_world("set: func(key: string);"))
         .await
         .expect("invoke declare")
         .expect("declared");
-    let got = Client::call(CALL, kv::get(&caller, (), &token, "k"))
+    let got = Client::call(CALL, kv::get(&caller, &token, "k"))
         .await
         .expect("still forwarded after the other world moved")
         .expect("get");
@@ -961,10 +950,10 @@ async fn a_grant_on_other_bytes_of_the_same_signatures_is_refused_by_the_gate() 
     let dir = tempfile::tempdir().expect("tempdir");
     let key = ezcap::Keypair::generate().expect("key");
     let d = start(dir.path(), &key, "embedded").await;
-    let (provider, _task) = ws_provider(&d, &key, Kv::default()).await;
+    let provider = ws_provider(&d, &key, Kv::default()).await;
     let caller = Client::mux(&d.ws_url()).expect("url");
     let before = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
-    Client::call(CALL, kv::set(&caller, (), &before, "k", "v"))
+    Client::call(CALL, kv::set(&caller, &before, "k", "v"))
         .await
         .expect("forwarded")
         .expect("set");
@@ -974,7 +963,6 @@ async fn a_grant_on_other_bytes_of_the_same_signatures_is_refused_by_the_gate() 
     let pkg = resolve.push_str("kv.wit", &text).expect("parses");
     let moved = apps_client::declare(
         &provider,
-        (),
         &apps_client::Declaration {
             wit: bytes::Bytes::from(wit_component::encode(&resolve, pkg).expect("encodes")),
             ..kv_declaration()
@@ -986,7 +974,7 @@ async fn a_grant_on_other_bytes_of_the_same_signatures_is_refused_by_the_gate() 
     let apps = d.apps.get().expect("the daemon runs");
     assert_eq!(apps.provider(KV).expect("served").digest, moved);
 
-    let call = Client::call(CALL, kv::get(&caller, (), &before, "k")).await;
+    let call = Client::call(CALL, kv::get(&caller, &before, "k")).await;
     assert!(
         matches!(call, Err(icanhaz_client::CallError::Unreachable(_))),
         "a grant on the first bytes is refused: {call:?}"
@@ -1006,7 +994,7 @@ async fn a_grant_on_other_bytes_of_the_same_signatures_is_refused_by_the_gate() 
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let after = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
-    let got = Client::call(CALL, kv::get(&caller, (), &after, "k"))
+    let got = Client::call(CALL, kv::get(&caller, &after, "k"))
         .await
         .expect("a grant asked now is forwarded")
         .expect("get");
@@ -1028,7 +1016,7 @@ async fn a_duplicate_map_key_is_refused_before_the_clause() {
     let dir = tempfile::tempdir().expect("tempdir");
     let key = ezcap::Keypair::generate().expect("key");
     let d = start(dir.path(), &key, "embedded").await;
-    let (_provider, _task) = ws_provider(&d, &key, Kv::default()).await;
+    let _provider = ws_provider(&d, &key, Kv::default()).await;
     let caller = Client::mux(&d.ws_url()).expect("url");
     let token = grant(
         &caller,
@@ -1038,14 +1026,14 @@ async fn a_duplicate_map_key_is_refused_before_the_clause() {
     .await;
     let one = [("host", "api.example.com")];
     assert_eq!(
-        Client::call(CALL, kv::fetch(&caller, (), &token, &one))
+        Client::call(CALL, kv::fetch(&caller, &token, &one))
             .await
             .expect("forwarded")
             .expect("fetch"),
         "api.example.com"
     );
     let twice = [("host", "evil"), ("host", "api.example.com")];
-    let r = Client::call(CALL, kv::fetch(&caller, (), &token, &twice)).await;
+    let r = Client::call(CALL, kv::fetch(&caller, &token, &twice)).await;
     assert!(
         matches!(r, Err(icanhaz_client::CallError::Unreachable(_))),
         "a duplicate key is refused, not resolved to its last value: {r:?}"
@@ -1065,7 +1053,7 @@ async fn a_call_forwarded_while_the_provider_declares_is_served() {
     let dir = tempfile::tempdir().expect("tempdir");
     let key = ezcap::Keypair::generate().expect("key");
     let d = start(dir.path(), &key, "embedded").await;
-    let (_first, _task) = ws_provider(&d, &key, Kv::default()).await;
+    let _first = ws_provider(&d, &key, Kv::default()).await;
     let caller = Client::mux(&d.ws_url()).expect("url");
     let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
     // From now on, every declare waits for this.
@@ -1089,7 +1077,7 @@ async fn a_call_forwarded_while_the_provider_declares_is_served() {
         let identity = d.ready.identity;
         let key = key.clone();
         async move {
-            let (srv, _t) = kv_server(Kv::default()).await;
+            let srv = kv_server(Kv::default());
             let mux =
                 MuxClient::authenticated(&url, Session::new("kvapp", key, FixedPin(identity)))
                     .expect("url")
@@ -1101,7 +1089,7 @@ async fn a_call_forwarded_while_the_provider_declares_is_served() {
     tokio::time::timeout(Duration::from_secs(20), entered.notified())
         .await
         .expect("the second session is declaring");
-    let r = Client::call(CALL, kv::get(&caller, (), &token, "k")).await;
+    let r = Client::call(CALL, kv::get(&caller, &token, "k")).await;
     release.notify_one();
     let _second = second.await.expect("task").expect("established");
     assert!(
@@ -1132,7 +1120,6 @@ async fn a_declare_whose_functions_cannot_be_served_fails() {
     let local = Client::from(d.local.clone());
     let r = apps_client::declare(
         &local,
-        (),
         &apps_client::Declaration {
             wit: bytes::Bytes::from(wit_component::encode(&resolve, pkg).expect("encodes")),
             kinds: vec![],
@@ -1161,7 +1148,7 @@ async fn past_the_provider_cap_no_parameters_are_read() {
     let key = ezcap::Keypair::generate().expect("key");
     let d = start(dir.path(), &key, "embedded").await;
     let kv_state = Kv::default();
-    let (provider, _task) = ws_provider(&d, &key, kv_state.clone()).await;
+    let provider = ws_provider(&d, &key, kv_state.clone()).await;
     let caller = Client::mux(&d.ws_url()).expect("url");
     let token = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
     let max = crate::provided_serve::MAX_IN_FLIGHT;
@@ -1186,7 +1173,7 @@ async fn past_the_provider_cap_no_parameters_are_read() {
         let caller = callers[i % callers.len()].clone();
         let token = tokens[i % tokens.len()].clone();
         stalls.push(tokio::spawn(async move {
-            Client::call(CALL, kv::stall(&caller, (), &token)).await
+            Client::call(CALL, kv::stall(&caller, &token)).await
         }));
     }
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -1206,8 +1193,8 @@ async fn past_the_provider_cap_no_parameters_are_read() {
         .await
         .expect("upgrade");
     let mut frame = 1u32.to_le_bytes().to_vec();
-    frame.extend_from_slice(&[0, 0]);
-    for name in [KV, "set"] {
+    frame.extend_from_slice(&[0, 1]);
+    for name in [&icanhaz_client::canonical_instance(KV), "set"] {
         frame.push(u8::try_from(name.len()).expect("short"));
         frame.extend_from_slice(name.as_bytes());
     }
@@ -1251,7 +1238,7 @@ async fn one_grant_cannot_take_every_slot() {
     let key = ezcap::Keypair::generate().expect("key");
     let d = start(dir.path(), &key, "embedded").await;
     let kv_state = Kv::default();
-    let (provider, _task) = ws_provider(&d, &key, kv_state.clone()).await;
+    let provider = ws_provider(&d, &key, kv_state.clone()).await;
     let caller = Client::mux(&d.ws_url()).expect("url");
     let hog = grant(&caller, provided("kvapp", KV, Some("p")), "true").await;
     let other = grant(&caller, provided("kvapp", KV, Some("q")), "true").await;
@@ -1264,7 +1251,7 @@ async fn one_grant_cannot_take_every_slot() {
         let caller = callers[i % callers.len()].clone();
         let hog = hog.clone();
         stalls.push(tokio::spawn(async move {
-            Client::call(CALL, kv::stall(&caller, (), &hog)).await
+            Client::call(CALL, kv::stall(&caller, &hog)).await
         }));
     }
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -1275,10 +1262,10 @@ async fn one_grant_cannot_take_every_slot() {
     .await
     .expect("the grant's share reached the provider");
     let started = Instant::now();
-    let r = Client::call(CALL, kv::get(&caller, (), &hog, "k")).await;
+    let r = Client::call(CALL, kv::get(&caller, &hog, "k")).await;
     assert!(r.is_err(), "past its share the grant is refused: {r:?}");
     assert!(started.elapsed() < Duration::from_secs(2), "at once");
-    let r = Client::call(CALL, kv::get(&caller, (), &other, "k")).await;
+    let r = Client::call(CALL, kv::get(&caller, &other, "k")).await;
     assert!(matches!(r, Ok(Ok(None))), "another grant is served: {r:?}");
     provider.close().await;
     for s in stalls {

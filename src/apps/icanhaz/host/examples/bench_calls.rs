@@ -35,7 +35,6 @@ use icanhaz_host::broker::{
     anonymous_principal, CapabilityKind, ComponentRequest, Consent, GrantStore, Hosts, Pairings,
 };
 use icanhaz_host::daemon::{self, DaemonConfig, LocalServe, Services};
-use wrpc_transport::InvokeExt as _;
 
 mod kv_provider {
     wit_bindgen_wrpc::generate!({ world: "provider", path: "fixtures/kvapp" });
@@ -70,53 +69,47 @@ struct Kv;
 /// The handler, for either namespace's generated trait.
 macro_rules! kv_handler {
     ($($m:ident)::+) => {
-        impl $($m)::+::Handler<icanhaz_client::Forwarded> for Kv {
+        impl $($m)::+::Handler for Kv {
             async fn get(
                 &self,
-                _cx: icanhaz_client::Forwarded,
                 _grant: String,
                 key: String,
-            ) -> anyhow::Result<Result<Option<String>, String>> {
+            ) -> std::io::Result<Result<Option<String>, String>> {
                 Ok(Ok(Some(key)))
             }
             async fn set(
                 &self,
-                _cx: icanhaz_client::Forwarded,
                 _grant: String,
                 _key: String,
                 _value: String,
-            ) -> anyhow::Result<Result<(), String>> {
+            ) -> std::io::Result<Result<(), String>> {
                 Ok(Ok(()))
             }
             async fn put(
                 &self,
-                _cx: icanhaz_client::Forwarded,
                 _grant: String,
                 _key: String,
                 body: bytes::Bytes,
-            ) -> anyhow::Result<Result<u32, String>> {
+            ) -> std::io::Result<Result<u32, String>> {
                 Ok(Ok(u32::try_from(body.len()).unwrap_or(u32::MAX)))
             }
             async fn whoami(
                 &self,
-                _cx: icanhaz_client::Forwarded,
                 grant: String,
-            ) -> anyhow::Result<Result<String, String>> {
+            ) -> std::io::Result<Result<String, String>> {
                 Ok(Ok(grant))
             }
             async fn stall(
                 &self,
-                _cx: icanhaz_client::Forwarded,
                 _grant: String,
-            ) -> anyhow::Result<Result<(), String>> {
+            ) -> std::io::Result<Result<(), String>> {
                 Ok(Err("not in the benchmark".to_string()))
             }
             async fn fetch(
                 &self,
-                _cx: icanhaz_client::Forwarded,
                 _grant: String,
                 _headers: Vec<(String, String)>,
-            ) -> anyhow::Result<Result<String, String>> {
+            ) -> std::io::Result<Result<String, String>> {
                 Ok(Err("not in the benchmark".to_string()))
             }
         }
@@ -125,43 +118,34 @@ macro_rules! kv_handler {
 kv_handler!(kv_provider::exports::kvapp::store::kv);
 kv_handler!(kvws_provider::exports::kvws::store::kv);
 
-/// Drive a generated `serve`'s invocation streams on a task.
-fn drive<S, F>(invocations: Vec<(&'static str, &'static str, S)>)
-where
-    S: futures::Stream<Item = anyhow::Result<F>> + Send + 'static,
-    F: std::future::Future + Send + 'static,
-{
-    use futures::StreamExt as _;
-    tokio::spawn(async move {
-        let mut all =
-            futures::stream::select_all(invocations.into_iter().map(|(_, _, s)| Box::pin(s)));
-        while let Some(inv) = all.next().await {
-            if let Ok(fut) = inv {
-                tokio::spawn(async move {
-                    let _ = fut.await;
-                });
-            }
-        }
-    });
+/// A provided server answering with [`Kv`] in the namespace `app`.
+fn kv_server(app: &str) -> Arc<icanhaz_client::ProvidedServer> {
+    let server = icanhaz_client::ProvidedServer::new();
+    Arc::new(if app == "kvws" {
+        server.with(|_cx| kvws_provider::Exports(Kv))
+    } else {
+        server.with(|_cx| kv_provider::Exports(Kv))
+    })
 }
 
-/// A provided server answering with [`Kv`] in the namespace `app`.
-async fn kv_server(app: &str) -> anyhow::Result<Arc<icanhaz_client::ProvidedServer>> {
-    let srv = Arc::new(icanhaz_client::ProvidedServer::default());
-    if app == "kvws" {
-        drive(
-            kvws_provider::serve(srv.as_ref(), Kv)
-                .await
-                .context("serve the kv handlers")?,
-        );
-    } else {
-        drive(
-            kv_provider::serve(srv.as_ref(), Kv)
-                .await
-                .context("serve the kv handlers")?,
-        );
-    }
-    Ok(srv)
+/// Call `iface.func` without a stub (the interface is named at run time),
+/// to its end.
+async fn call_by_name<P, R>(
+    client: &Client,
+    iface: &str,
+    func: &str,
+    params: P,
+) -> anyhow::Result<R>
+where
+    P: wrpc_core::Encode<Encoder: Send + 'static>,
+    R: wrpc_core::Decode<Decoder: Send> + Send,
+{
+    let iface = icanhaz_client::canonical_instance(iface);
+    let (results, io) = wrpc_core::invoke::<P, R, _>(client, &iface, func, params)
+        .await
+        .context("invoke")?;
+    io.await.context("finish the call")?;
+    Ok(results)
 }
 
 /// `kv.wit` under the namespace `app`, as the binary package `declare` takes.
@@ -180,7 +164,6 @@ async fn declare_kv(client: &Client, app: &str) -> anyhow::Result<String> {
     use icanhaz_client::applications as apps;
     apps::declare(
         client,
-        (),
         &apps::Declaration {
             wit: kv_package(app).context("encode the kv WIT")?,
             kinds: vec![],
@@ -363,7 +346,7 @@ async fn main() -> anyhow::Result<()> {
     // The forwarded path: the same key-value interface served by an
     // embedded application (`kvapp`, in-memory) and by an application on a
     // proved WebSocket session (`kvws`).
-    let srv = kv_server("kvapp").await.context("serve kvapp")?;
+    let srv = kv_server("kvapp");
     let _serving = match &local {
         Client::Local(l) => l.serve(Arc::clone(&srv)).context("serve in memory")?,
         _ => unreachable!("the local client is in-memory"),
@@ -379,7 +362,7 @@ async fn main() -> anyhow::Result<()> {
             ),
         )
         .context("set up the kvws provider")?
-        .serving(kv_server("kvws").await.context("serve kvws")?),
+        .serving(kv_server("kvws")),
     );
     let kvws_digest = declare_kv(&provider, "kvws")
         .await
@@ -459,32 +442,27 @@ async fn forwarded(
     call: &str,
     body: bytes::Bytes,
 ) -> anyhow::Result<()> {
-    let no_paths: [&[Option<usize>]; 0] = [];
     if call == "fwd small" {
-        let (reply,) = client
-            .invoke_values_blocking::<_, (String, String), (Result<Option<String>, String>,)>(
-                (),
-                iface,
-                "get",
-                (token.to_string(), "key".to_string()),
-                no_paths,
-            )
-            .await
-            .context("call get")?;
+        let (reply,) = call_by_name::<(String, String), (Result<Option<String>, String>,)>(
+            client,
+            iface,
+            "get",
+            (token.to_string(), "key".to_string()),
+        )
+        .await
+        .context("call get")?;
         reply
             .map_err(|e| anyhow::anyhow!("the provider refused: {e}"))
             .context("call get")?;
     } else {
-        let (reply,) = client
-            .invoke_values_blocking::<_, (String, String, bytes::Bytes), (Result<u32, String>,)>(
-                (),
-                iface,
-                "put",
-                (token.to_string(), "key".to_string(), body),
-                no_paths,
-            )
-            .await
-            .context("call put")?;
+        let (reply,) = call_by_name::<(String, String, bytes::Bytes), (Result<u32, String>,)>(
+            client,
+            iface,
+            "put",
+            (token.to_string(), "key".to_string(), body),
+        )
+        .await
+        .context("call put")?;
         reply
             .map_err(|e| anyhow::anyhow!("the provider refused: {e}"))
             .context("call put")?;
@@ -549,17 +527,14 @@ fn fmt(d: Duration) -> String {
 }
 
 async fn greet(client: &Client, token: &str, name: &str) -> anyhow::Result<()> {
-    let no_paths: [&[Option<usize>]; 0] = [];
-    let (reply,) = client
-        .invoke_values_blocking::<_, (String, String), (Result<String, String>,)>(
-            (),
-            IFACE,
-            "greet",
-            (token.to_string(), name.to_string()),
-            no_paths,
-        )
-        .await
-        .context("call greet")?;
+    let (reply,) = call_by_name::<(String, String), (Result<String, String>,)>(
+        client,
+        IFACE,
+        "greet",
+        (token.to_string(), name.to_string()),
+    )
+    .await
+    .context("call greet")?;
     reply
         .map_err(|e| anyhow::anyhow!("the greeter refused: {e}"))
         .context("call greet")?;

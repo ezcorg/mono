@@ -25,10 +25,9 @@
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use futures::StreamExt as _;
-use icanhaz_client::{local_pair, Forwarded, ProvidedServer};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use wrpc_transport::Invoke as _;
+use icanhaz_client::{canonical_instance, local_pair, Dial as _, ProvidedServer};
+use tokio_util::codec::{Decoder, Encoder};
+use wrpc_core::{Codec, Invoke, InvokeError, RawCodec, Receive, Transmit};
 
 use crate::wit_value::{self, FuncSig, Ty, Value};
 
@@ -140,23 +139,21 @@ impl Provider {
     }
 }
 
-impl plugin_storage::Handler<Forwarded> for Provider {
+impl plugin_storage::Handler for Provider {
     async fn get(
         &self,
-        _cx: Forwarded,
         grant: String,
         key: String,
-    ) -> anyhow::Result<Result<Option<Bytes>, String>> {
+    ) -> std::io::Result<Result<Option<Bytes>, String>> {
         self.saw(format!("get {grant:?} {key:?}"));
         Ok(get_reply(&key))
     }
     async fn set(
         &self,
-        _cx: Forwarded,
         grant: String,
         key: String,
         value: Bytes,
-    ) -> anyhow::Result<Result<(), String>> {
+    ) -> std::io::Result<Result<(), String>> {
         self.saw(format!("set {grant:?} {key:?} {value:?}"));
         Ok(if value.len().is_multiple_of(2) {
             Ok(())
@@ -164,32 +161,25 @@ impl plugin_storage::Handler<Forwarded> for Provider {
             Err(key)
         })
     }
-    async fn delete(
-        &self,
-        _cx: Forwarded,
-        grant: String,
-        key: String,
-    ) -> anyhow::Result<Result<bool, String>> {
+    async fn delete(&self, grant: String, key: String) -> std::io::Result<Result<bool, String>> {
         self.saw(format!("delete {grant:?} {key:?}"));
         Ok(Ok(key.len().is_multiple_of(2)))
     }
     async fn keys(
         &self,
-        _cx: Forwarded,
         grant: String,
         prefix: String,
-    ) -> anyhow::Result<Result<Vec<String>, String>> {
+    ) -> std::io::Result<Result<Vec<String>, String>> {
         self.saw(format!("keys {grant:?} {prefix:?}"));
         Ok(keys_reply(&prefix))
     }
 }
 
-impl plugins::Handler<Forwarded> for Provider {
+impl plugins::Handler for Provider {
     async fn installed(
         &self,
-        _cx: Forwarded,
         grant: String,
-    ) -> anyhow::Result<Result<Vec<plugins::Plugin>, String>> {
+    ) -> std::io::Result<Result<Vec<plugins::Plugin>, String>> {
         self.saw(format!("installed {grant:?}"));
         Ok(installed_reply(&grant))
     }
@@ -204,25 +194,31 @@ impl plugins::Handler<Forwarded> for Provider {
 #[derive(Clone, Default)]
 struct Capture(Arc<Mutex<Option<(String, String, Bytes)>>>);
 
-impl wrpc_transport::Invoke for Capture {
-    type Context = ();
+impl<'a> Invoke for &'a Capture {
+    type Invocation<E, D>
+        = std::future::Ready<Result<(), InvokeError>>
+    where
+        E: Transmit + Send + 'static,
+        D: Receive + Send + 'static;
 
-    async fn invoke<P>(
-        &self,
-        (): Self::Context,
+    fn invoke_with<E, D, T>(
+        self,
+        Codec { mut enc, .. }: Codec<E, D>,
         instance: &str,
         func: &str,
-        params: Bytes,
-        _paths: impl AsRef<[P]> + Send,
-    ) -> anyhow::Result<(
-        wrpc_transport::frame::Outgoing,
-        wrpc_transport::frame::Incoming,
-    )>
+        params: T,
+    ) -> impl std::future::Future<Output = Result<(D::Item, Self::Invocation<E, D>), InvokeError>>
+           + Send
+           + use<'a, E, D, T>
     where
-        P: AsRef<[Option<usize>]> + Send + Sync,
+        E: Transmit + Encoder<T, Error = std::io::Error> + Send + 'static,
+        D: Decoder<Error = std::io::Error> + Receive + Send + 'static,
+        D::Item: Send,
     {
-        *self.0.lock().expect("test lock") = Some((instance.into(), func.into(), params));
-        anyhow::bail!("captured")
+        let mut buf = bytes::BytesMut::new();
+        enc.encode(params, &mut buf).expect("the stub encodes");
+        *self.0.lock().expect("test lock") = Some((instance.into(), func.into(), buf.freeze()));
+        std::future::ready(Err(InvokeError::Request(std::io::Error::other("captured"))))
     }
 }
 
@@ -293,18 +289,10 @@ async fn the_decoder_reads_what_the_generated_stubs_write_both_ways() {
     // The provider's stubs, served over the in-memory transport: the
     // daemon's own path to an embedded application.
     let handler = Provider::default();
-    let server = Arc::new(ProvidedServer::default());
-    let invocations = provider::serve(server.as_ref(), handler.clone())
-        .await
-        .expect("serve the stubs");
-    let _driver = tokio::spawn(async move {
-        let mut all = futures::stream::select_all(invocations.into_iter().map(|(_, _, s)| {
-            Box::pin(s) as std::pin::Pin<Box<dyn futures::Stream<Item = _> + Send>>
-        }));
-        while let Some(Ok(answer)) = all.next().await {
-            tokio::spawn(answer);
-        }
-    });
+    let server = Arc::new(ProvidedServer::new().with({
+        let handler = handler.clone();
+        move |_cx| provider::Exports(handler.clone())
+    }));
     let (client, listener) = local_pair();
     let _serving = client.serve(server).expect("serve");
     let to_provider = listener.provider();
@@ -319,7 +307,7 @@ async fn the_decoder_reads_what_the_generated_stubs_write_both_ways() {
         // values, and what the provider's stubs should have decoded.
         let (name, args, reply, saw) = match which {
             0 => {
-                let _ = call_storage::get(&capture, (), &grant, &key).await;
+                let _ = call_storage::get(&capture, &grant, &key).await;
                 let reply = match get_reply(&key) {
                     Ok(v) => ok(Some(Value::Option(
                         v.map(|b| Box::new(Value::Bytes(b.to_vec()))),
@@ -334,7 +322,7 @@ async fn the_decoder_reads_what_the_generated_stubs_write_both_ways() {
                 )
             }
             1 => {
-                let _ = call_storage::set(&capture, (), &grant, &key, &value).await;
+                let _ = call_storage::set(&capture, &grant, &key, &value).await;
                 let reply = if value.len().is_multiple_of(2) {
                     ok(None)
                 } else {
@@ -348,7 +336,7 @@ async fn the_decoder_reads_what_the_generated_stubs_write_both_ways() {
                 )
             }
             2 => {
-                let _ = call_storage::delete(&capture, (), &grant, &key).await;
+                let _ = call_storage::delete(&capture, &grant, &key).await;
                 (
                     "plugin-storage.delete",
                     vec![Value::String(key.clone())],
@@ -357,7 +345,7 @@ async fn the_decoder_reads_what_the_generated_stubs_write_both_ways() {
                 )
             }
             3 => {
-                let _ = call_storage::keys(&capture, (), &grant, &key).await;
+                let _ = call_storage::keys(&capture, &grant, &key).await;
                 let reply = match keys_reply(&key) {
                     Ok(keys) => ok(Some(strings(&keys))),
                     Err(why) => err(why),
@@ -370,7 +358,7 @@ async fn the_decoder_reads_what_the_generated_stubs_write_both_ways() {
                 )
             }
             _ => {
-                let _ = call_plugins::installed(&capture, (), &grant).await;
+                let _ = call_plugins::installed(&capture, &grant).await;
                 let reply = match installed_reply(&grant) {
                     Ok(list) => ok(Some(Value::List(list.iter().map(plugin_value).collect()))),
                     Err(why) => err(why),
@@ -386,7 +374,8 @@ async fn the_decoder_reads_what_the_generated_stubs_write_both_ways() {
         let at = format!("seed {seed}, case {case}, {name}");
         let sig = sig(name);
         let (instance, func, params) = capture.take();
-        assert_eq!(instance, if which == 4 { PLUGINS } else { STORAGE }, "{at}");
+        let served = if which == 4 { PLUGINS } else { STORAGE };
+        assert_eq!(instance, canonical_instance(served), "{at}");
         assert_eq!(
             format!("{}.{func}", name.split('.').next().unwrap_or("")),
             name
@@ -409,17 +398,15 @@ async fn the_decoder_reads_what_the_generated_stubs_write_both_ways() {
 
         // Forwarded as the daemon forwards: the provider's stubs decode the
         // same arguments, and their reply decodes to what the handler said.
-        let no_paths: [&[Option<usize>]; 0] = [];
-        let (mut outgoing, mut incoming) = to_provider
-            .invoke((), &instance, &func, params, no_paths)
+        let raw = Codec {
+            enc: RawCodec,
+            dec: RawCodec,
+        };
+        let (reply_bytes, _) = to_provider
+            .dial()
+            .invoke_with(raw, &instance, &func, params)
             .await
-            .unwrap_or_else(|e| panic!("{at}: invoke the provider: {e:#}"));
-        outgoing.shutdown().await.expect("end the parameters");
-        let mut reply_bytes = Vec::new();
-        incoming
-            .read_to_end(&mut reply_bytes)
-            .await
-            .unwrap_or_else(|e| panic!("{at}: the reply: {e}"));
+            .unwrap_or_else(|e| panic!("{at}: invoke the provider: {e:?}"));
         assert_eq!(
             handler.seen.lock().expect("test lock").pop().as_deref(),
             Some(saw.as_str()),

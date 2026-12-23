@@ -8,8 +8,7 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 
-use crate::broker::{drive_broker, BrokerProvider};
-use crate::component_serve::Handles;
+use crate::serve::Daemon;
 
 /// The ALPN icanhaz serves wRPC under on iroh: the one the client dials.
 pub const IROH_ALPN: &[u8] = icanhaz_client::remote::ALPN;
@@ -176,7 +175,7 @@ pub const MAX_HANDSHAKES: usize = 64;
 pub const HANDSHAKE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Accept iroh connections on `endpoint` and serve every wRPC stream on them
-/// against `srv`, each invocation carrying [`iroh_ctx`] and, once `prove`
+/// with `daemon`, each invocation carrying [`iroh_ctx`] and, once `prove`
 /// bound the connection in `sessions`, the application it proved (read per
 /// stream, as the WebSocket mux reads it per invocation). When a connection
 /// ends, its session and the handles served on it are released. Runs until
@@ -187,14 +186,7 @@ pub const HANDSHAKE_DEADLINE: std::time::Duration = std::time::Duration::from_se
 /// item 1: the loop awaited each handshake itself, so one host that sent a
 /// ClientHello and went silent held every later connection for 30 s).
 /// Connections are bounded in total and per peer (item 3).
-pub async fn accept_iroh<C>(
-    endpoint: iroh::Endpoint,
-    srv: Arc<wrpc_transport_iroh::Server<crate::ReqCtx>>,
-    handles: Arc<Handles>,
-    sessions: crate::AppSessions,
-) where
-    C: Send,
-{
+pub async fn accept_iroh(endpoint: iroh::Endpoint, daemon: Daemon, sessions: crate::AppSessions) {
     let own = endpoint.id();
     let handshakes = Arc::new(tokio::sync::Semaphore::new(MAX_HANDSHAKES));
     let connections = Arc::new(std::sync::Mutex::new(Connections::default()));
@@ -206,8 +198,7 @@ pub async fn accept_iroh<C>(
             incoming.refuse();
             continue;
         };
-        let srv = Arc::clone(&srv);
-        let handles = Arc::clone(&handles);
+        let daemon = daemon.clone();
         let sessions = sessions.clone();
         let connections = Arc::clone(&connections);
         tokio::spawn(async move {
@@ -231,7 +222,7 @@ pub async fn accept_iroh<C>(
                 conn.close(1u32.into(), b"too many connections");
                 return;
             };
-            serve_connection(conn, own, srv, handles, sessions).await;
+            serve_connection(conn, own, daemon, sessions).await;
             drop(admitted);
         });
     }
@@ -246,8 +237,7 @@ pub async fn accept_iroh<C>(
 async fn serve_connection(
     conn: iroh::endpoint::Connection,
     own: iroh::EndpointId,
-    srv: Arc<wrpc_transport_iroh::Server<crate::ReqCtx>>,
-    handles: Arc<Handles>,
+    daemon: Daemon,
     sessions: crate::AppSessions,
 ) {
     let cx = iroh_ctx(&conn, &own);
@@ -257,9 +247,12 @@ async fn serve_connection(
     }
     let gone = tokio_util::sync::CancellationToken::new();
     let mut widened = false;
+    // Every invocation's task, owned by the connection: they end with it.
+    let mut invocations = tokio::task::JoinSet::new();
     loop {
         match conn.accept_bi().await {
             Ok((tx, rx)) => {
+                while invocations.try_join_next().is_some() {}
                 let mut cx = cx.clone();
                 cx.app = conn_id.and_then(|id| sessions.app_of(id));
                 if cx.app.is_some() && !widened {
@@ -281,26 +274,13 @@ async fn serve_connection(
                         }
                     }
                 });
-                let srv = Arc::clone(&srv);
-                tokio::spawn(async move {
-                    match tokio::time::timeout(
-                        wrpc_transport::serve::PARAMS_DEADLINE,
-                        srv.accept(cx, tx, rx),
-                    )
-                    .await
-                    {
-                        Ok(Ok(())) => {}
-                        Ok(Err(err)) => {
-                            if now_and_then(&STREAM_LOG) {
-                                tracing::info!(?err, "an iroh invocation stream was refused");
-                            }
-                            reset.cancel();
-                        }
-                        Err(_) => {
-                            if now_and_then(&STREAM_LOG) {
-                                tracing::info!("an iroh invocation sent no header in time");
-                            }
-                            reset.cancel();
+                let daemon = daemon.clone();
+                invocations.spawn(async move {
+                    // Ends the watch above with the call, however it ends.
+                    let _done = reset.drop_guard();
+                    if let Err(err) = daemon.answer(cx, Box::new(tx), Box::new(rx)).await {
+                        if now_and_then(&STREAM_LOG) {
+                            tracing::info!("an iroh stream was not served: {err:#}");
                         }
                     }
                 });
@@ -312,25 +292,12 @@ async fn serve_connection(
         }
     }
     gone.cancel();
+    // Stopped before the handles are released, or one could mint another.
+    invocations.shutdown().await;
     if let Some(id) = conn_id {
         // The connection is gone: so is the application it was bound to,
         // its pending `hello`, and its handles.
         sessions.forget(id);
-        handles.forget_connection(id).await;
+        daemon.handles().forget_connection(id).await;
     }
-}
-
-/// Serve the broker alone over iroh (tests; the daemon uses [`crate::serve`]).
-/// The broker serves no handles, so a registry of its own suffices.
-pub async fn serve_iroh(endpoint: iroh::Endpoint, provider: BrokerProvider) -> anyhow::Result<()> {
-    let srv = Arc::new(wrpc_transport_iroh::Server::<crate::ReqCtx>::new());
-    let accept = tokio::spawn(accept_iroh::<()>(
-        endpoint,
-        Arc::clone(&srv),
-        Handles::new(),
-        crate::AppSessions::new(),
-    ));
-    let res = drive_broker(srv.as_ref(), provider).await;
-    accept.abort();
-    res
 }

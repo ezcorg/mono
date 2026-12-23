@@ -501,11 +501,7 @@ async fn connect_remote(
     // Serving: declared (with `serve`) on every socket, right after its
     // session, so the daemon's route follows each reconnect.
     let provided = if serve {
-        Some(Arc::new(
-            provided::Serving::start()
-                .await
-                .context("serve witmproxy's interfaces")?,
-        ))
+        Some(Arc::new(provided::Serving::new()))
     } else {
         None
     };
@@ -1220,11 +1216,7 @@ async fn start_child(
         )
         .collect();
     let serving = if serve {
-        Some(Arc::new(
-            provided::Serving::start()
-                .await
-                .context("serve witmproxy's interfaces")?,
-        ))
+        Some(Arc::new(provided::Serving::new()))
     } else {
         None
     };
@@ -1399,7 +1391,7 @@ impl Icanhaz {
         };
         let res = Client::call(
             CONTROL_DEADLINE,
-            configuration::declare(&self.client, (), &declared),
+            configuration::declare(&self.client, &declared),
         )
         .await
         .with_context(|| format!("declaring {plugin_id}'s configuration at icanhaz"))?;
@@ -1437,7 +1429,7 @@ impl Icanhaz {
             .collect();
         Client::call(
             CONTROL_DEADLINE,
-            configuration::configure(&self.client, (), &capability_name(subject), "", &wire),
+            configuration::configure(&self.client, &capability_name(subject), "", &wire),
         )
         .await
         .context("write the settings under the subject")?
@@ -1455,7 +1447,7 @@ impl Icanhaz {
         let name = capability_name(plugin_id);
         let res = Client::call(
             CONTROL_DEADLINE,
-            configuration::undeclare(&self.client, (), &name),
+            configuration::undeclare(&self.client, &name),
         )
         .await
         .with_context(|| format!("withdrawing {plugin_id}'s configuration at icanhaz"))?;
@@ -1468,7 +1460,7 @@ impl Icanhaz {
         let prefix = owner_prefix(plugin_id);
         let res = Client::call(
             CONTROL_DEADLINE,
-            configuration::configured(&self.client, (), &prefix),
+            configuration::configured(&self.client, &prefix),
         )
         .await
         .with_context(|| format!("reading {plugin_id}'s configuration from icanhaz"))?;
@@ -1500,14 +1492,11 @@ impl Icanhaz {
     pub async fn declare_kinds(&self) -> Result<String> {
         let mut plugin_digest = None;
         for declaration in declarations(self.provided.is_some()) {
-            let digest = Client::call(
-                CONTROL_DEADLINE,
-                apps::declare(&self.client, (), &declaration),
-            )
-            .await
-            .context("declare witmproxy's plugin kinds at icanhaz")?
-            .map_err(refusal)
-            .context("declare witmproxy's plugin kinds")?;
+            let digest = Client::call(CONTROL_DEADLINE, apps::declare(&self.client, &declaration))
+                .await
+                .context("declare witmproxy's plugin kinds at icanhaz")?
+                .map_err(refusal)
+                .context("declare witmproxy's plugin kinds")?;
             plugin_digest = Some(digest);
         }
         if self.provided.is_some()
@@ -1551,7 +1540,6 @@ impl Icanhaz {
                 CONTROL_DEADLINE,
                 apps::request_for(
                     &self.client,
-                    (),
                     "witmproxy-probe",
                     &want,
                     &never,
@@ -1595,7 +1583,7 @@ impl Icanhaz {
         };
         Client::call(
             CONSENT_DEADLINE,
-            apps::request_for(&self.client, (), subject, want, &scope, reason),
+            apps::request_for(&self.client, subject, want, &scope, reason),
         )
         .await
         .with_context(|| format!("ask icanhaz on {subject}'s behalf"))
@@ -1614,7 +1602,7 @@ impl Icanhaz {
         };
         Client::call(
             CONTROL_DEADLINE,
-            apps::restrict(&self.client, (), token, &extra),
+            apps::restrict(&self.client, token, &extra),
         )
         .await
         .context("narrow a grant at icanhaz")
@@ -1622,7 +1610,7 @@ impl Icanhaz {
 
     /// Release one held grant.
     pub async fn release(&self, token: &str) -> Result<Result<bool, Denied>> {
-        Client::call(CONTROL_DEADLINE, apps::release(&self.client, (), token))
+        Client::call(CONTROL_DEADLINE, apps::release(&self.client, token))
             .await
             .context("release a grant at icanhaz")
     }
@@ -1631,7 +1619,7 @@ impl Icanhaz {
     pub async fn release_subject(&self, subject: &str) -> Result<Result<u32, Denied>> {
         Client::call(
             CONTROL_DEADLINE,
-            apps::release_subject(&self.client, (), subject),
+            apps::release_subject(&self.client, subject),
         )
         .await
         .with_context(|| format!("release {subject}'s grants at icanhaz"))
@@ -1647,12 +1635,7 @@ impl Icanhaz {
     /// can revoke them.
     /// Whether the daemon did it.
     pub async fn withdraw_pin(&self, subject: &str) -> bool {
-        match Client::call(
-            CONTROL_DEADLINE,
-            apps::revoke_pinned(&self.client, (), subject),
-        )
-        .await
-        {
+        match Client::call(CONTROL_DEADLINE, apps::revoke_pinned(&self.client, subject)).await {
             Ok(Ok(0)) => true,
             Ok(Ok(n)) => {
                 info!("revoked {n} grants other programs held on {subject}");
@@ -1678,7 +1661,7 @@ impl Icanhaz {
 
     /// Everything witmproxy holds, with the feed's cursor read with it.
     pub async fn held(&self) -> Result<Holdings> {
-        Client::call(CONTROL_DEADLINE, apps::held(&self.client, ()))
+        Client::call(CONTROL_DEADLINE, apps::held(&self.client))
             .await
             .context("read what witmproxy holds at icanhaz")?
             .map_err(refusal)
@@ -1690,7 +1673,7 @@ impl Icanhaz {
         let wait_ms = u32::try_from(wait.as_millis()).unwrap_or(u32::MAX);
         Client::call(
             wait + CONTROL_DEADLINE,
-            apps::changes(&self.client, (), Some(after.clone()), wait_ms),
+            apps::changes(&self.client, Some(after.clone()), wait_ms),
         )
         .await
         .context("follow witmproxy's grants at icanhaz")?
@@ -2450,7 +2433,7 @@ mod tests {
         let task = tokio::spawn(async move {
             let _ = serve_tcp_session(listener, template, sessions, broker, apps).await;
         });
-        let socket = wrpc_transport::tcp::Client::from(addr);
+        let socket = Client::tcp(addr);
         let identity = grants.lock().expect("lock").identity();
         // The serve registers its handlers before it accepts: retry the
         // handshake until it answers.
@@ -2458,7 +2441,6 @@ mod tests {
         for _ in 0..200 {
             match icanhaz_broker::applications::session(
                 &socket,
-                (),
                 daemons::APPLICATION,
                 &key,
                 &identity,

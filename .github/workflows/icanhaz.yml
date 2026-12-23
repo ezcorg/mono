@@ -8,7 +8,6 @@ on:
       - src/apps/icanhaz/**
       - src/rust/ezcap/**
       - src/rust/wrpc/**
-      - src/rust/wrpc-transport-iroh/**
       - src/scripts/check-icanhaz.sh
       - clippy.toml
       - Cargo.toml
@@ -21,7 +20,6 @@ on:
       - src/apps/icanhaz/**
       - src/rust/ezcap/**
       - src/rust/wrpc/**
-      - src/rust/wrpc-transport-iroh/**
       - src/scripts/check-icanhaz.sh
       - clippy.toml
       - Cargo.toml

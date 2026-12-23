@@ -23,7 +23,7 @@ use crate::process::ProcessProvider;
 use crate::providers::Providers;
 use crate::serve::{
     serve_iroh_all, serve_local_all, serve_websocket_all, serve_webtransport_all,
-    CapabilitiesServe, ComponentsServe, WsAccess,
+    CapabilitiesServe, ComponentsServe, Daemon, WsAccess,
 };
 use crate::store::Store;
 use crate::terminal::TerminalProvider;
@@ -765,7 +765,6 @@ pub async fn run(
         grants: grants.clone(),
         chains,
         raw: Arc::clone(&raw),
-        handles: Arc::clone(&handles),
     };
     // Novel interfaces store components provide: their admission environments
     // come from the components' own WIT, and the transports serve them
@@ -774,7 +773,7 @@ pub async fn run(
         Arc::clone(&services.components),
         grants.clone(),
         Arc::clone(&raw),
-        handles,
+        crate::component_serve::Routers::new(handles),
     );
     for info in services.components.list().await {
         crate::serve::register_component_envs_for(&services.components, &grants, &info);
@@ -979,8 +978,7 @@ pub async fn run(
         eprintln!("  root (jail)  : {}", config.root.display());
     }
 
-    // One wRPC server per transport, all capabilities on it (wRPC routes by
-    // instance name); every transport shares `grants`. Each is optional, so
+    // One dispatcher behind every transport. Each transport is optional, so
     // they are collected and run together: the first to fail stops the rest.
     let mut transports: Vec<futures::future::BoxFuture<'static, anyhow::Result<()>>> = Vec::new();
     // Every connection a call forwarded to an application could go out on,
@@ -991,7 +989,19 @@ pub async fn run(
         grants.clone(),
         config.app_sessions.clone(),
         links.clone(),
+        components_serve.names().clone(),
     );
+    let daemon = Daemon::new(
+        broker.clone(),
+        applications.clone(),
+        configuration.clone(),
+        components.clone(),
+        capabilities,
+        &components_serve,
+        provided,
+    )
+    .await
+    .context("serve the daemon's capabilities")?;
     // Each transport says when it is serving; "ready" is all of them.
     let mut serving = Vec::new();
     let mut signal = || {
@@ -1008,13 +1018,7 @@ pub async fn run(
                 sessions: config.app_sessions.clone(),
                 links: links.clone(),
             },
-            broker.clone(),
-            applications.clone(),
-            configuration.clone(),
-            components.clone(),
-            capabilities.clone(),
-            components_serve.clone(),
-            provided.clone(),
+            daemon.clone(),
             signal(),
         )));
     }
@@ -1026,13 +1030,7 @@ pub async fn run(
                 sessions: config.app_sessions.clone(),
                 links: links.clone(),
             },
-            broker.clone(),
-            applications.clone(),
-            configuration.clone(),
-            components.clone(),
-            capabilities.clone(),
-            components_serve.clone(),
-            provided.clone(),
+            daemon.clone(),
             signal(),
         )));
     }
@@ -1040,13 +1038,7 @@ pub async fn run(
         transports.push(Box::pin(serve_webtransport_all(
             bind,
             identity,
-            broker.clone(),
-            applications.clone(),
-            configuration.clone(),
-            components.clone(),
-            capabilities.clone(),
-            components_serve.clone(),
-            provided.clone(),
+            daemon.clone(),
             signal(),
         )));
     }
@@ -1055,13 +1047,7 @@ pub async fn run(
     if let Some(ep) = iroh_ep {
         transports.push(Box::pin(serve_iroh_all(
             ep,
-            broker.clone(),
-            applications.clone(),
-            configuration.clone(),
-            components.clone(),
-            capabilities.clone(),
-            components_serve.clone(),
-            provided.clone(),
+            daemon.clone(),
             config.app_sessions.clone(),
             signal(),
         )));
@@ -1070,13 +1056,7 @@ pub async fn run(
         transports.push(Box::pin(serve_local_all(
             listener,
             app,
-            broker.clone(),
-            applications.clone(),
-            configuration.clone(),
-            components.clone(),
-            capabilities.clone(),
-            components_serve.clone(),
-            provided.clone(),
+            daemon.clone(),
             signal(),
         )));
     }

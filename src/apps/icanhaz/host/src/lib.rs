@@ -11,9 +11,11 @@
 //!
 //! WASI **Preview 2** (`wrpc-wasmtime` / `wasmtime-wasi` are p2-only).
 
-/// Generic serving of a wasmtime **component's** exports over wRPC (resources +
-/// streams), via `wrpc-wasmtime`'s `ServeExt`. The path for real `wasi:filesystem`.
+/// Serving a wasmtime **component's** exports over wRPC (resources + streams):
+/// every capability's path.
 pub mod component_serve;
+/// Host byte streams to and from a guest's `stream<u8>`.
+pub mod guest_stream;
 
 /// A native interactive PTY exposed over wRPC streams (the terminal capability).
 pub mod terminal;

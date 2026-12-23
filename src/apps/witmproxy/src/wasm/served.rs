@@ -521,19 +521,14 @@ impl Served {
         }
         let client = self.client();
         let handle: Result<Bytes, String> = match which {
-            Which::Inference => Client::call(
-                left(until),
-                icanhaz_client::inference::open(client, (), token),
-            )
-            .await
-            .map_err(unreachable)?
-            .map(|own| AsRef::<Bytes>::as_ref(&own).clone()),
+            Which::Inference => {
+                Client::call(left(until), icanhaz_client::inference::open(client, token))
+                    .await
+                    .map_err(unreachable)?
+                    .map(|own| AsRef::<Bytes>::as_ref(&own).clone())
+            }
             Which::Annotate => {
-                match Client::call(
-                    left(until),
-                    icanhaz_client::annotate::open(client, (), token),
-                )
-                .await
+                match Client::call(left(until), icanhaz_client::annotate::open(client, token)).await
                 {
                     Ok(opened) => opened.map(|own| AsRef::<Bytes>::as_ref(&own).clone()),
                     // The router refuses a token it cannot resolve by
@@ -734,8 +729,10 @@ impl InferenceClient {
         let session = served.session(Which::Inference, &self.token, until).await?;
         let request = to_wire_request(request);
         let borrowed = ResourceBorrow::from(session.handle());
-        let call =
-            icanhaz_client::inference::Session::complete(served.client(), (), &borrowed, &request);
+        // Dialled here: the stream's transport, spawned below, then borrows
+        // nothing of this client.
+        let dialled = icanhaz_client::Dial::dial(served.client());
+        let call = icanhaz_client::inference::Session::complete(dialled, &borrowed, &request);
         let (started, io) = match Client::call(left(until), call).await {
             Ok(answer) => answer,
             Err(err) => {
@@ -747,23 +744,24 @@ impl InferenceClient {
         };
         // The stream's transport, bounded by the deadline and ended with
         // the relay.
-        let io = io.map(|io| {
-            tokio::spawn(async move {
-                match tokio::time::timeout_at(until, io).await {
-                    Ok(Err(err)) => tracing::debug!(?err, "an inference stream's transport ended"),
-                    Err(_) => {
-                        tracing::debug!("an inference stream's transport ran past its deadline")
-                    }
-                    Ok(Ok(())) => {}
+        let over = tokio_util::sync::CancellationToken::new();
+        let ended = over.clone().drop_guard();
+        let io = tokio::spawn(async move {
+            let _ended = ended;
+            match tokio::time::timeout_at(until, io).await {
+                Ok(Err(err)) => tracing::debug!(?err, "an inference stream's transport ended"),
+                Err(_) => {
+                    tracing::debug!("an inference stream's transport ran past its deadline")
                 }
-            })
+                Ok(Ok(())) => {}
+            }
         });
         let frames = match started {
-            Ok(frames) => frames,
+            // Ended with the transport, or a daemon gone mid-stream would be
+            // noticed only at the deadline.
+            Ok(frames) => Box::pin(icanhaz_client::until_over(frames, over)),
             Err(refused) => {
-                if let Some(io) = io {
-                    io.abort();
-                }
+                io.abort();
                 return Err(classify(refused));
             }
         };
@@ -776,9 +774,7 @@ impl InferenceClient {
             let ended = relay(frames, &text_tx, until, &served.closed).await;
             // The daemon's stream is dropped by now (it was moved into the
             // relay): its transport goes too.
-            if let Some(io) = io {
-                io.abort();
-            }
+            io.abort();
             let ended = match ended {
                 Some(ended) => ended,
                 None => Err(served.why_ended(&token, until).await),
@@ -822,7 +818,7 @@ impl InferenceClient {
         let borrowed = ResourceBorrow::from(session.handle());
         let listed = match Client::call(
             left(until),
-            icanhaz_client::inference::Session::models(served.client(), (), &borrowed),
+            icanhaz_client::inference::Session::models(served.client(), &borrowed),
         )
         .await
         {
@@ -1039,13 +1035,7 @@ impl AnnotatorClient {
         let borrowed = ResourceBorrow::from(session.handle());
         let answer = Client::call(
             left(until),
-            icanhaz_client::annotate::Session::annotate(
-                served.client(),
-                (),
-                &borrowed,
-                items,
-                mode,
-            ),
+            icanhaz_client::annotate::Session::annotate(served.client(), &borrowed, items, mode),
         )
         .await;
         let answer = match answer {

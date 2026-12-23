@@ -82,7 +82,7 @@ impl TrayGrants {
                 };
                 let narrowed = Client::call(
                     EVENT_DEADLINE,
-                    icanhaz_client::applications::restrict(client, (), token, &scope),
+                    icanhaz_client::applications::restrict(client, token, &scope),
                 )
                 .await
                 .expect("the tray reaches the daemon");
@@ -95,7 +95,7 @@ impl TrayGrants {
         match self {
             TrayGrants::Wire(client) => Client::call(
                 EVENT_DEADLINE,
-                icanhaz_client::broker::revoke(client, (), token),
+                icanhaz_client::broker::revoke(client, token),
             )
             .await
             .expect("the tray reaches the daemon"),
@@ -342,7 +342,7 @@ pub(super) async fn under_iroh() -> Under {
     let unix = unix_of(daemon.ready());
     let locator = Client::call(
         CONTROL_DEADLINE,
-        icanhaz_client::broker::locator(&Client::mux(&unix).expect("url"), ()),
+        icanhaz_client::broker::locator(&Client::mux(&unix).expect("url")),
     )
     .await
     .expect("the daemon's locator");
@@ -453,7 +453,7 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
     let prefix = icanhaz::owner_prefix(&settings_key);
     let declared = Client::call(
         EVENT_DEADLINE,
-        configuration::configured(&under.tray, (), &prefix),
+        configuration::configured(&under.tray, &prefix),
     )
     .await
     .expect("the tray reaches the daemon");
@@ -461,7 +461,7 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
     if let Some(stranger) = &under.stranger {
         let read = Client::call(
             CONTROL_DEADLINE,
-            configuration::configured(stranger, (), &prefix),
+            configuration::configured(stranger, &prefix),
         )
         .await
         .expect("the stranger reaches the daemon");
@@ -473,7 +473,6 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
             CONTROL_DEADLINE,
             configuration::configure(
                 stranger,
-                (),
                 &icanhaz::capability_name(&settings_key),
                 "",
                 &[UserInput {
@@ -506,7 +505,6 @@ async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under)
         EVENT_DEADLINE,
         configuration::configure(
             &under.tray,
-            (),
             &icanhaz::capability_name(&settings_key),
             "",
             &[UserInput {
@@ -736,11 +734,7 @@ async fn wait_closed(client: &MuxClient) {
 /// session).
 async fn held(client: &Client) -> bool {
     matches!(
-        Client::call(
-            CONTROL_DEADLINE,
-            icanhaz_client::applications::held(client, ()),
-        )
-        .await,
+        Client::call(CONTROL_DEADLINE, icanhaz_client::applications::held(client),).await,
         Ok(Ok(_))
     )
 }
@@ -779,7 +773,6 @@ async fn a_stranger_cannot_become_witmproxy_at_the_child() {
         async move {
             let registered = apps::register(
                 &stranger,
-                (),
                 APPLICATION,
                 &impostor.public().to_string(),
                 "i am witmproxy",
@@ -798,7 +791,6 @@ async fn a_stranger_cannot_become_witmproxy_at_the_child() {
             // not prove the configured one.
             let proved = icanhaz_broker::applications::session(
                 &stranger,
-                (),
                 APPLICATION,
                 &impostor,
                 &ready.identity,
@@ -806,7 +798,7 @@ async fn a_stranger_cannot_become_witmproxy_at_the_child() {
             )
             .await;
             assert!(proved.is_err(), "a stranger's hello cannot prove");
-            let declared = configuration::declare(&stranger, (), &a_declaration("@evil/x"))
+            let declared = configuration::declare(&stranger, &a_declaration("@evil/x"))
                 .await
                 .expect("invoke");
             assert!(
@@ -821,7 +813,7 @@ async fn a_stranger_cannot_become_witmproxy_at_the_child() {
     let own = Client::Mux(daemon.client());
     let declared = Client::call(
         CONTROL_DEADLINE,
-        configuration::declare(&own, (), &a_declaration("@ezco/noshorts")),
+        configuration::declare(&own, &a_declaration("@ezco/noshorts")),
     )
     .await
     .expect("reachable");
@@ -1479,7 +1471,7 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
     assert!(!tokens.is_empty());
     if let Some(stranger) = &under.stranger {
         use icanhaz_client::applications as apps;
-        let held = Client::call(CONTROL_DEADLINE, apps::held(stranger, ()))
+        let held = Client::call(CONTROL_DEADLINE, apps::held(stranger))
             .await
             .expect("reached");
         assert!(
@@ -1490,7 +1482,6 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
             CONTROL_DEADLINE,
             apps::request_for(
                 stranger,
-                (),
                 &id,
                 &icanhaz_client::bindings::broker::icanhaz::nocap::types::CapabilityKind::Provided(
                     icanhaz_client::bindings::broker::icanhaz::nocap::types::ProvidedRequest {
@@ -1518,7 +1509,6 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
                 CONTROL_DEADLINE,
                 apps::restrict(
                     stranger,
-                    (),
                     token,
                     &icanhaz_client::bindings::broker::ezco::ezcap::types::Scope {
                         when: "false".to_string(),
@@ -1532,17 +1522,14 @@ async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
         }
         let settings = Client::call(
             CONTROL_DEADLINE,
-            configuration::configured(stranger, (), &icanhaz::owner_prefix(&subject)),
+            configuration::configured(stranger, &icanhaz::owner_prefix(&subject)),
         )
         .await
         .expect("reached");
         assert!(settings.is_err(), "{settings:?}");
-        let granted = Client::call(
-            CONTROL_DEADLINE,
-            icanhaz_client::broker::granted(stranger, ()),
-        )
-        .await
-        .expect("reached");
+        let granted = Client::call(CONTROL_DEADLINE, icanhaz_client::broker::granted(stranger))
+            .await
+            .expect("reached");
         assert!(
             !granted.iter().any(|g| tokens.contains(&g.id)),
             "witmproxy's grants are not the stranger's: {granted:?}"

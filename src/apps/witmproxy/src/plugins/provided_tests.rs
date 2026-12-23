@@ -64,7 +64,7 @@ async fn grant(
     };
     Client::call(
         CONTROL_DEADLINE,
-        icanhaz_client::broker::request_scoped(stranger, (), &want, &scope, "a test", None),
+        icanhaz_client::broker::request_scoped(stranger, &want, &scope, "a test", None),
     )
     .await
     .expect("the second client reaches the daemon")
@@ -91,7 +91,7 @@ async fn refused<T: std::fmt::Debug>(
     up: &str,
 ) {
     unanswered(call, what);
-    let served = Client::call(CALL, plugins::installed(stranger, (), up)).await;
+    let served = Client::call(CALL, plugins::installed(stranger, up)).await;
     assert!(
         matches!(served, Ok(Ok(_))),
         "{what}: the route is up after the refusal: {served:?}"
@@ -160,12 +160,12 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     let storage = grant(&stranger, PLUGIN_STORAGE, Some(&subject), "true")
         .await
         .expect("granted");
-    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &storage, "seen/a"))
+    let got = Client::call(CALL, plugin_storage::get(&stranger, &storage, "seen/a"))
         .await
         .expect("forwarded")
         .expect("served");
     assert_eq!(got.as_deref(), Some(&b"1"[..]), "what the plugin wrote");
-    let keys = Client::call(CALL, plugin_storage::keys(&stranger, (), &storage, "seen/"))
+    let keys = Client::call(CALL, plugin_storage::keys(&stranger, &storage, "seen/"))
         .await
         .expect("forwarded")
         .expect("served");
@@ -174,7 +174,7 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     let value = bytes::Bytes::from_static(b"from outside");
     Client::call(
         CALL,
-        plugin_storage::set(&stranger, (), &storage, "seen/b", &value),
+        plugin_storage::set(&stranger, &storage, "seen/b", &value),
     )
     .await
     .expect("forwarded")
@@ -186,13 +186,10 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
         "the plugin's own storage, not a copy"
     );
     for was in [true, false] {
-        let deleted = Client::call(
-            CALL,
-            plugin_storage::delete(&stranger, (), &storage, "seen/b"),
-        )
-        .await
-        .expect("forwarded")
-        .expect("served");
+        let deleted = Client::call(CALL, plugin_storage::delete(&stranger, &storage, "seen/b"))
+            .await
+            .expect("forwarded")
+            .expect("served");
         assert_eq!(deleted, was);
     }
 
@@ -211,24 +208,21 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     let other = grant(&stranger, PLUGIN_STORAGE, Some(&noshorts_subject), "true")
         .await
         .expect("granted");
-    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &other, "seen/a"))
+    let got = Client::call(CALL, plugin_storage::get(&stranger, &other, "seen/a"))
         .await
         .expect("forwarded")
         .expect("served");
     assert_eq!(got, None, "another plugin's storage");
     for (key, fits) in [("k1", true), ("k2", true), ("k3", false)] {
-        let set = Client::call(
-            CALL,
-            plugin_storage::set(&stranger, (), &other, key, &value),
-        )
-        .await
-        .expect("forwarded");
+        let set = Client::call(CALL, plugin_storage::set(&stranger, &other, key, &value))
+            .await
+            .expect("forwarded");
         assert_eq!(set.is_ok(), fits, "{key}: {set:?}");
         if !fits {
             assert!(matches!(&set, Err(why) if why.contains("quota")), "{set:?}");
         }
     }
-    let keys = Client::call(CALL, plugin_storage::keys(&stranger, (), &other, ""))
+    let keys = Client::call(CALL, plugin_storage::keys(&stranger, &other, ""))
         .await
         .expect("forwarded")
         .expect("served");
@@ -241,7 +235,7 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     let bare = grant(&stranger, PLUGIN_STORAGE, Some(&noop_subject), "true")
         .await
         .expect("granted");
-    let set = Client::call(CALL, plugin_storage::set(&stranger, (), &bare, "k", &value))
+    let set = Client::call(CALL, plugin_storage::set(&stranger, &bare, "k", &value))
         .await
         .expect("forwarded");
     assert!(
@@ -256,7 +250,7 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     let nobody = grant(&stranger, PLUGIN_STORAGE, Some(&impostor), "true")
         .await
         .expect("granted: consent decides, the daemon does not know plugins");
-    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &nobody, "seen/a"))
+    let got = Client::call(CALL, plugin_storage::get(&stranger, &nobody, "seen/a"))
         .await
         .expect("forwarded");
     assert!(
@@ -298,7 +292,7 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     }
     .to_json();
     refused(
-        Client::call(CALL, plugin_storage::get(&stranger, (), &forged, "seen/a")).await,
+        Client::call(CALL, plugin_storage::get(&stranger, &forged, "seen/a")).await,
         "a forged call context",
         &stranger,
         &up,
@@ -318,20 +312,20 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     )
     .await
     .expect("granted");
-    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &seen, "seen/a"))
+    let got = Client::call(CALL, plugin_storage::get(&stranger, &seen, "seen/a"))
         .await
         .expect("forwarded")
         .expect("served");
     assert_eq!(got.as_deref(), Some(&b"1"[..]));
     refused(
-        Client::call(CALL, plugin_storage::get(&stranger, (), &seen, "other")).await,
+        Client::call(CALL, plugin_storage::get(&stranger, &seen, "other")).await,
         "outside the clause",
         &stranger,
         &up,
     )
     .await;
     refused(
-        Client::call(CALL, plugin_storage::keys(&stranger, (), &seen, "seen/")).await,
+        Client::call(CALL, plugin_storage::keys(&stranger, &seen, "seen/")).await,
         "a grant of `get` is not one of `keys`",
         &stranger,
         &up,
@@ -342,7 +336,7 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     let list = grant(&stranger, PLUGINS, None, "true")
         .await
         .expect("granted");
-    let installed = Client::call(CALL, plugins::installed(&stranger, (), &list))
+    let installed = Client::call(CALL, plugins::installed(&stranger, &list))
         .await
         .expect("forwarded")
         .expect("served");
@@ -367,7 +361,7 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     // dropped at the daemon (so: an error result, and the route up).
     let own = registry.storage_for_test(&plugin);
     assert!(own.set("big".into(), vec![7; 4 * 1024 * 1024]).await);
-    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &storage, "big"))
+    let got = Client::call(CALL, plugin_storage::get(&stranger, &storage, "big"))
         .await
         .expect("forwarded");
     assert!(
@@ -381,7 +375,7 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
                 .await
         );
     }
-    let keys = Client::call(CALL, plugin_storage::keys(&stranger, (), &storage, "long/"))
+    let keys = Client::call(CALL, plugin_storage::keys(&stranger, &storage, "long/"))
         .await
         .expect("forwarded");
     assert!(
@@ -393,7 +387,7 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     }
     // Read-only: a `plugins` grant is no storage grant.
     refused(
-        Client::call(CALL, plugin_storage::get(&stranger, (), &list, "seen/a")).await,
+        Client::call(CALL, plugin_storage::get(&stranger, &list, "seen/a")).await,
         "a plugins grant on storage",
         &stranger,
         &up,
@@ -403,12 +397,12 @@ async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
     // Revoked at the daemon: the next call is refused.
     Client::call(
         CONTROL_DEADLINE,
-        icanhaz_client::broker::revoke(&stranger, (), &storage),
+        icanhaz_client::broker::revoke(&stranger, &storage),
     )
     .await
     .expect("revoked");
     refused(
-        Client::call(CALL, plugin_storage::get(&stranger, (), &storage, "seen/a")).await,
+        Client::call(CALL, plugin_storage::get(&stranger, &storage, "seen/a")).await,
         "a revoked grant",
         &stranger,
         &up,
@@ -469,13 +463,10 @@ async fn a_provider_that_goes_mid_call_fails_the_call_and_is_served_again_when_b
         .await
         .expect("granted");
     let value = bytes::Bytes::from_static(b"v");
-    Client::call(
-        CALL,
-        plugin_storage::set(&stranger, (), &storage, "k", &value),
-    )
-    .await
-    .expect("forwarded")
-    .expect("written");
+    Client::call(CALL, plugin_storage::set(&stranger, &storage, "k", &value))
+        .await
+        .expect("forwarded")
+        .expect("written");
 
     // A call held in witmproxy's handler, then witmproxy's socket closed.
     let serving = Arc::clone(first.provided().expect("serving"));
@@ -485,7 +476,7 @@ async fn a_provider_that_goes_mid_call_fails_the_call_and_is_served_again_when_b
         let storage = storage.clone();
         async move {
             let t = Instant::now();
-            let got = Client::call(CALL, plugin_storage::get(&stranger, (), &storage, "k")).await;
+            let got = Client::call(CALL, plugin_storage::get(&stranger, &storage, "k")).await;
             (got, t.elapsed())
         }
     });
@@ -536,18 +527,15 @@ async fn a_provider_that_goes_mid_call_fails_the_call_and_is_served_again_when_b
             .await,
         "reconciled"
     );
-    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &storage, "k"))
+    let got = Client::call(CALL, plugin_storage::get(&stranger, &storage, "k"))
         .await
         .expect("served again")
         .expect("served");
     assert_eq!(got, None, "storage is in memory: it went with the process");
-    Client::call(
-        CALL,
-        plugin_storage::set(&stranger, (), &storage, "k", &value),
-    )
-    .await
-    .expect("forwarded")
-    .expect("written");
+    Client::call(CALL, plugin_storage::set(&stranger, &storage, "k", &value))
+        .await
+        .expect("forwarded")
+        .expect("written");
     let plugin = registry.plugins().get(&id).expect("loaded").clone();
     assert_eq!(
         registry.storage_for_test(&plugin).get("k").await,
@@ -602,7 +590,7 @@ async fn a_one_off_command_leaves_the_route_with_the_proxy() {
     mux.close().await;
     drop(command);
 
-    let keys = Client::call(CALL, plugin_storage::keys(&stranger, (), &storage, ""))
+    let keys = Client::call(CALL, plugin_storage::keys(&stranger, &storage, ""))
         .await
         .expect("still forwarded to the proxy")
         .expect("served");
@@ -642,7 +630,7 @@ async fn a_storage_grant_stops_once_at_the_switch_and_then_outlives_the_plugin_w
     let subject = registry.plugins().get(&id).expect("installed").subject();
     let value = bytes::Bytes::from_static(b"v");
     let declared = async |client: &Client, declaration: &Declaration| {
-        Client::call(CONTROL_DEADLINE, declare(client, (), declaration))
+        Client::call(CONTROL_DEADLINE, declare(client, declaration))
             .await
             .expect("the daemon answers")
             .expect("declared")
@@ -662,25 +650,22 @@ async fn a_storage_grant_stops_once_at_the_switch_and_then_outlives_the_plugin_w
     let before = grant(&stranger, PLUGIN_STORAGE, Some(&subject), "true")
         .await
         .expect("granted");
-    Client::call(
-        CALL,
-        plugin_storage::set(&stranger, (), &before, "k", &value),
-    )
-    .await
-    .expect("forwarded under the combined declaration")
-    .expect("written");
+    Client::call(CALL, plugin_storage::set(&stranger, &before, "k", &value))
+        .await
+        .expect("forwarded under the combined declaration")
+        .expect("written");
     // The switch: the plugin world, then the host world. The grant checked
     // against the combined digest stops, once; a fresh one reads.
     let plugin = first.declare_kinds().await.expect("both worlds declared");
     assert_ne!(plugin, combined);
     unanswered(
-        Client::call(CALL, plugin_storage::get(&stranger, (), &before, "k")).await,
+        Client::call(CALL, plugin_storage::get(&stranger, &before, "k")).await,
         "a grant on the combined declaration, after the switch",
     );
     let held = grant(&stranger, PLUGIN_STORAGE, Some(&subject), "true")
         .await
         .expect("asked again");
-    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &held, "k"))
+    let got = Client::call(CALL, plugin_storage::get(&stranger, &held, "k"))
         .await
         .expect("forwarded under the host world")
         .expect("read");
@@ -702,7 +687,7 @@ async fn a_storage_grant_stops_once_at_the_switch_and_then_outlives_the_plugin_w
     )
     .await;
     assert_ne!(other, plugin, "other bytes, another digest");
-    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &held, "k"))
+    let got = Client::call(CALL, plugin_storage::get(&stranger, &held, "k"))
         .await
         .expect("still forwarded after the plugin world moved")
         .expect("read");
@@ -732,7 +717,7 @@ async fn a_storage_grant_stops_once_at_the_switch_and_then_outlives_the_plugin_w
             .await,
         "reconciled"
     );
-    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &held, "k"))
+    let got = Client::call(CALL, plugin_storage::get(&stranger, &held, "k"))
         .await
         .expect("served by the restarted proxy")
         .expect("read");
@@ -781,13 +766,10 @@ async fn a_host_grant_made_under_plugin_0_0_9_reads_after_the_0_0_10_bump() {
     let id = install(&registry, &test_component_path().expect("built"), true).await;
     let subject = registry.plugins().get(&id).expect("installed").subject();
     let declared = async |declaration: &Declaration| {
-        Client::call(
-            CONTROL_DEADLINE,
-            declare(proxy_side.client(), (), declaration),
-        )
-        .await
-        .expect("the daemon answers")
-        .expect("declared")
+        Client::call(CONTROL_DEADLINE, declare(proxy_side.client(), declaration))
+            .await
+            .expect("the daemon answers")
+            .expect("declared")
     };
 
     // The proxy as a 0.0.9 build declared itself: the plugin world, then
@@ -806,7 +788,7 @@ async fn a_host_grant_made_under_plugin_0_0_9_reads_after_the_0_0_10_bump() {
         .await
         .expect("granted under the 0.0.9 build's declarations");
     let value = bytes::Bytes::from_static(b"before the bump");
-    Client::call(CALL, plugin_storage::set(&stranger, (), &held, "k", &value))
+    Client::call(CALL, plugin_storage::set(&stranger, &held, "k", &value))
         .await
         .expect("forwarded")
         .expect("written");
@@ -819,7 +801,7 @@ async fn a_host_grant_made_under_plugin_0_0_9_reads_after_the_0_0_10_bump() {
     println!("host world:   at 0.0.9 {host_9}, at 0.0.10 {host_10}");
     assert_ne!(plugin_9, plugin_10, "the plugin world moved");
     assert_eq!(host_9, host_10, "the host world's digest did not");
-    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &held, "k"))
+    let got = Client::call(CALL, plugin_storage::get(&stranger, &held, "k"))
         .await
         .expect("still forwarded after the bump")
         .expect("read");
@@ -936,7 +918,7 @@ async fn a_storage_grant_goes_with_its_plugin_and_does_not_reach_a_reinstall() {
         .await
         .expect("granted");
     let value = bytes::Bytes::from_static(b"before");
-    Client::call(CALL, plugin_storage::set(&stranger, (), &old, "k", &value))
+    Client::call(CALL, plugin_storage::set(&stranger, &old, "k", &value))
         .await
         .expect("forwarded")
         .expect("written");
@@ -946,7 +928,7 @@ async fn a_storage_grant_goes_with_its_plugin_and_does_not_reach_a_reinstall() {
     let stall = serving.stall().await;
     let held = tokio::spawn({
         let (stranger, old) = (stranger.clone(), old.clone());
-        async move { Client::call(CALL, plugin_storage::get(&stranger, (), &old, "k")).await }
+        async move { Client::call(CALL, plugin_storage::get(&stranger, &old, "k")).await }
     });
     let t = Instant::now();
     while serving.stalled() == 0 {
@@ -971,7 +953,7 @@ async fn a_storage_grant_goes_with_its_plugin_and_does_not_reach_a_reinstall() {
         subject
     );
     refused(
-        Client::call(CALL, plugin_storage::get(&stranger, (), &old, "k")).await,
+        Client::call(CALL, plugin_storage::get(&stranger, &old, "k")).await,
         "the removed plugin's grant on its reinstall",
         &stranger,
         &up,
@@ -980,7 +962,7 @@ async fn a_storage_grant_goes_with_its_plugin_and_does_not_reach_a_reinstall() {
     let fresh = grant(&stranger, PLUGIN_STORAGE, Some(&subject), "true")
         .await
         .expect("asked again");
-    let got = Client::call(CALL, plugin_storage::get(&stranger, (), &fresh, "k"))
+    let got = Client::call(CALL, plugin_storage::get(&stranger, &fresh, "k"))
         .await
         .expect("forwarded")
         .expect("served");
@@ -1051,7 +1033,7 @@ async fn a_huge_manifest_string_does_not_make_the_plugin_list_unreachable() {
     let list = grant(&stranger, PLUGINS, None, "true")
         .await
         .expect("granted");
-    let installed = Client::call(CALL, plugins::installed(&stranger, (), &list))
+    let installed = Client::call(CALL, plugins::installed(&stranger, &list))
         .await
         .expect("forwarded, not dropped at the daemon")
         .expect("served");
@@ -1135,7 +1117,7 @@ async fn a_command_beside_a_child_reuses_it_and_serves_nothing() {
     };
     mux.close().await;
     drop(command);
-    let served = Client::call(CALL, plugins::installed(&stranger, (), &up)).await;
+    let served = Client::call(CALL, plugins::installed(&stranger, &up)).await;
     assert!(matches!(served, Ok(Ok(_))), "still the proxy's: {served:?}");
     feed.abort();
     proxy.shutdown().await;
@@ -1193,7 +1175,7 @@ async fn a_stopped_proxy() -> Stopped {
         .await
         .expect("granted");
     let value = bytes::Bytes::from_static(b"before");
-    Client::call(CALL, plugin_storage::set(&stranger, (), &old, "k", &value))
+    Client::call(CALL, plugin_storage::set(&stranger, &old, "k", &value))
         .await
         .expect("forwarded")
         .expect("written");
@@ -1237,13 +1219,10 @@ impl Stopped {
             )
             .expect("url"),
         );
-        let held = Client::call(
-            CONTROL_DEADLINE,
-            icanhaz_client::applications::held(&tray, ()),
-        )
-        .await
-        .expect("the daemon answers")
-        .expect("held");
+        let held = Client::call(CONTROL_DEADLINE, icanhaz_client::applications::held(&tray))
+            .await
+            .expect("the daemon answers")
+            .expect("held");
         held.grants
             .iter()
             .filter(|g| g.subject.as_deref() == Some(subject))
@@ -1285,11 +1264,7 @@ impl Stopped {
         let subject = registry.plugins().get(&again).expect("installed").subject();
         assert_eq!(subject, self.plugin.subject());
         refused(
-            Client::call(
-                CALL,
-                plugin_storage::get(&self.stranger, (), &self.old, "k"),
-            )
-            .await,
+            Client::call(CALL, plugin_storage::get(&self.stranger, &self.old, "k")).await,
             "another program's grant on the removed plugin, at its reinstall",
             &self.stranger,
             &self.up,
@@ -1298,7 +1273,7 @@ impl Stopped {
         let fresh = grant(&self.stranger, PLUGIN_STORAGE, Some(&subject), "true")
             .await
             .expect("asked again");
-        let got = Client::call(CALL, plugin_storage::get(&self.stranger, (), &fresh, "k"))
+        let got = Client::call(CALL, plugin_storage::get(&self.stranger, &fresh, "k"))
             .await
             .expect("forwarded")
             .expect("served");
@@ -1388,11 +1363,7 @@ async fn served_directly() -> (
     icanhaz_client::LocalProvider,
     tokio_util::task::AbortOnDropHandle<()>,
 ) {
-    let serving = Arc::new(
-        crate::plugins::provided::Serving::start()
-            .await
-            .expect("serving"),
-    );
+    let serving = Arc::new(crate::plugins::provided::Serving::new());
     let (client, listener) = icanhaz_client::local_pair();
     let serve = client.serve(serving.server()).expect("serve");
     (serving, listener.provider(), serve)
@@ -1422,7 +1393,7 @@ async fn witmproxy_serves_at_most_64_calls_at_once() {
     for _ in 0..64 {
         let (daemon, cx) = (daemon.clone(), cx.clone());
         held.push(tokio::spawn(async move {
-            plugin_storage::get(&daemon, (), &cx, "k").await
+            plugin_storage::get(&daemon, &cx, "k").await
         }));
     }
     let t = Instant::now();
@@ -1432,7 +1403,7 @@ async fn witmproxy_serves_at_most_64_calls_at_once() {
     }
     let refused = tokio::time::timeout(
         Duration::from_secs(5),
-        plugin_storage::get(&daemon, (), &cx, "k"),
+        plugin_storage::get(&daemon, &cx, "k"),
     )
     .await
     .expect("the 65th is answered at once, not queued")
@@ -1455,14 +1426,14 @@ async fn witmproxy_refuses_parameters_past_its_cap() {
     let (_serving, daemon, _serve) = served_directly().await;
     let cx = a_context();
     let small = bytes::Bytes::from(vec![1u8; 1024]);
-    let answered = plugin_storage::set(&daemon, (), &cx, "k", &small)
+    let answered = plugin_storage::set(&daemon, &cx, "k", &small)
         .await
         .expect("a small call is answered");
     assert!(answered.is_err(), "no registry here: {answered:?}");
     let large = bytes::Bytes::from(vec![1u8; 5 * 1024 * 1024]);
     let call = tokio::time::timeout(
         Duration::from_secs(15),
-        plugin_storage::set(&daemon, (), &cx, "k", &large),
+        plugin_storage::set(&daemon, &cx, "k", &large),
     )
     .await
     .expect("ended, not hung");

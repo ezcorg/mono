@@ -74,7 +74,7 @@ repository root), not here.
   streams that carry a forwarded call are served on sockets
   (`MuxClient::serving`) and not on the iroh connection, because nothing
   needed it. It is accepting bi-streams on the connection the client opened
-  and handing them to a `wrpc_transport::Server`.
+  and handing them to the application's `ProvidedServer`.
 - **A remote daemon over iroh only.** witmproxy reaches a daemon on another
   machine over iroh, the node id as the pin; plain `ws://` is loopback-only,
   `wss://` is not built, and a forwarded connection (`ssh -L`, a tailnet
@@ -277,11 +277,9 @@ repository root), not here.
   `<pkg>/types`, which the validator refuses as "not a capability
   interface". Annotate exports `types` from its world as a workaround. A
   type-only import grants nothing and could be allowed.
-- The store-component path decodes parameters with
-  `wrpc_wasmtime::read_value`, which reserves memory from whatever length a
-  caller sends: a five-byte prefix aborted a test process on a 103 GB
-  allocation. The provided route's decoder checks a length against the bytes
-  that can still arrive; this path needs the same check.
+- A component's function whose types name a resource the *host* gives it (a
+  `descriptor` it imports, say) is not served to callers, and the daemon says
+  so when it loads one: wRPC's bridge carries the resources a guest defines.
 - Every component store has limits (256 MiB a memory, 32 memories), so one
   store may hold 8 GiB; a memory budget per store is a TODO. A guest that
   traps poisons its store and the router retires the chain, dropping every

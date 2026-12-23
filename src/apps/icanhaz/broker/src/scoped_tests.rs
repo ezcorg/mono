@@ -49,13 +49,8 @@ async fn grant(
     allow: &str,
 ) -> Result<String, Denied> {
     provider
-        .request_scoped(
-            ReqCtx::default(),
-            want,
-            scope(allow),
-            "test".to_string(),
-            None,
-        )
+        .called_by(ReqCtx::default())
+        .request_scoped(want, scope(allow), "test".to_string(), None)
         .await
         .expect("wrpc ok")
         .map(|g| g.token)
@@ -80,7 +75,11 @@ async fn scoped_process_grant_admits_matching_argv_and_denies_otherwise() {
     }
 
     // The audit summary carries the scope.
-    let infos = provider.granted(ReqCtx::default()).await.expect("wrpc ok");
+    let infos = provider
+        .called_by(ReqCtx::default())
+        .granted()
+        .await
+        .expect("wrpc ok");
     assert!(
         infos.iter().any(|i| i.summary.contains("allow:")),
         "{infos:?}"
@@ -96,7 +95,8 @@ async fn scope_is_type_checked_at_grant_time() {
     }
     // A plain `request` is the unrestricted scope and always works.
     let g = provider
-        .request(ReqCtx::default(), echo_want(), "test".to_string(), None)
+        .called_by(ReqCtx::default())
+        .request(echo_want(), "test".to_string(), None)
         .await
         .expect("wrpc ok")
         .expect("granted");
@@ -114,11 +114,8 @@ async fn narrow_conjoins_and_parent_revoke_cascades() {
         .await
         .expect("granted");
     let child = provider
-        .narrow(
-            ReqCtx::default(),
-            parent.clone(),
-            scope(r#""hello" in call.args.args"#),
-        )
+        .called_by(ReqCtx::default())
+        .narrow(parent.clone(), scope(r#""hello" in call.args.args"#))
         .await
         .expect("wrpc ok")
         .expect("narrowed")
@@ -134,7 +131,8 @@ async fn narrow_conjoins_and_parent_revoke_cascades() {
     // A child can only narrow further, never widen: `narrow` with `true` is a no-op
     // clone, and the widened clause still sits under the parent's conjunction.
     let grandchild = provider
-        .narrow(ReqCtx::default(), child.clone(), scope("true"))
+        .called_by(ReqCtx::default())
+        .narrow(child.clone(), scope("true"))
         .await
         .expect("wrpc ok")
         .expect("narrowed")
@@ -142,7 +140,8 @@ async fn narrow_conjoins_and_parent_revoke_cascades() {
     assert!(store.lock().unwrap().admit(&grandchild, other()).is_err());
 
     provider
-        .revoke(ReqCtx::default(), parent.clone())
+        .called_by(ReqCtx::default())
+        .revoke(parent.clone())
         .await
         .expect("wrpc ok");
     assert!(store.lock().unwrap().admit(&child, hello()).is_err());
@@ -206,8 +205,8 @@ async fn caller_origin_is_bound_from_the_transport() {
         reset: None,
     };
     let token = provider
+        .called_by(cx)
         .request_scoped(
-            cx,
             echo_want(),
             scope(r#"caller.origin == "https://notes.example""#),
             "test".to_string(),
@@ -341,8 +340,8 @@ async fn certificates_redeem_for_their_audience_only() {
 
     // A clause that does not compile is refused at certify time.
     let bad = provider
+        .called_by(notes.clone())
         .certify(
-            notes.clone(),
             token.clone(),
             Audience::Origin("https://notes.example".to_string()),
             60,
@@ -353,8 +352,8 @@ async fn certificates_redeem_for_their_audience_only() {
     assert!(matches!(bad, Err(Denied::InvalidScope(_))), "{bad:?}");
 
     let cert = provider
+        .called_by(notes.clone())
         .certify(
-            notes.clone(),
             token.clone(),
             Audience::Origin("https://notes.example".to_string()),
             60,
@@ -369,24 +368,31 @@ async fn certificates_redeem_for_their_audience_only() {
     assert_ne!(parsed.instance(), token);
     assert_eq!(
         parsed.issuer().to_string(),
-        provider.identity(notes.clone()).await.expect("wrpc ok")
+        provider
+            .called_by(notes.clone())
+            .identity()
+            .await
+            .expect("wrpc ok")
     );
 
     // The wrong origin, and no origin at all, are refused.
     let refused = provider
-        .redeem(other.clone(), cert.clone())
+        .called_by(other.clone())
+        .redeem(cert.clone())
         .await
         .expect("wrpc ok");
     assert!(matches!(refused, Err(Denied::NotAuthorized)), "{refused:?}");
     let refused = provider
-        .redeem(ReqCtx::default(), cert.clone())
+        .called_by(ReqCtx::default())
+        .redeem(cert.clone())
         .await
         .expect("wrpc ok");
     assert!(matches!(refused, Err(Denied::NotAuthorized)), "{refused:?}");
 
     // The audience redeems: a grant narrowed by the chain, bound to it.
     let redeemed = provider
-        .redeem(notes.clone(), cert.clone())
+        .called_by(notes.clone())
+        .redeem(cert.clone())
         .await
         .expect("wrpc ok")
         .expect("redeemed")
@@ -399,7 +405,11 @@ async fn certificates_redeem_for_their_audience_only() {
     );
     let outcome = store.lock().unwrap().admit(&redeemed, long);
     assert!(matches!(outcome, Err(Denied::OutOfScope(_))), "{outcome:?}");
-    let infos = provider.granted(notes.clone()).await.expect("wrpc ok");
+    let infos = provider
+        .called_by(notes.clone())
+        .granted()
+        .await
+        .expect("wrpc ok");
     assert!(
         infos.iter().any(|i| i.holder.id == "https://notes.example"),
         "{infos:?}"
@@ -411,7 +421,8 @@ async fn certificates_redeem_for_their_audience_only() {
         .attenuate(&holder, ezcap::Narrowing::allow("size(call.args.args) < 2"))
         .encode();
     let redeemed2 = provider
-        .redeem(notes.clone(), tighter)
+        .called_by(notes.clone())
+        .redeem(tighter)
         .await
         .expect("wrpc ok")
         .expect("redeemed");
@@ -421,7 +432,8 @@ async fn certificates_redeem_for_their_audience_only() {
     let mut tampered = cert.clone();
     tampered.replace_range(cert.len() - 4.., "AAAA");
     let refused = provider
-        .redeem(notes.clone(), tampered)
+        .called_by(notes.clone())
+        .redeem(tampered)
         .await
         .expect("wrpc ok");
     assert!(matches!(refused, Err(Denied::NotAuthorized)), "{refused:?}");
@@ -436,16 +448,22 @@ async fn certificates_redeem_for_their_audience_only() {
     )
     .encode();
     let refused = provider
-        .redeem(notes.clone(), expired)
+        .called_by(notes.clone())
+        .redeem(expired)
         .await
         .expect("wrpc ok");
     // (Also the wrong issuer, but expiry is checked first.)
     assert!(matches!(refused, Err(Denied::Revoked)), "{refused:?}");
     provider
-        .revoke(ReqCtx::default(), token)
+        .called_by(ReqCtx::default())
+        .revoke(token)
         .await
         .expect("wrpc ok");
-    let refused = provider.redeem(notes, cert).await.expect("wrpc ok");
+    let refused = provider
+        .called_by(notes)
+        .redeem(cert)
+        .await
+        .expect("wrpc ok");
     assert!(matches!(refused, Err(Denied::Revoked)), "{refused:?}");
 }
 
@@ -495,8 +513,8 @@ async fn foreign_consent_returns_the_conjoined_scope_and_issues_nothing() {
         })
     };
     let approval = provider
+        .called_by(ReqCtx::default())
         .consent(
-            ReqCtx::default(),
             CapabilityWire {
                 kind: "proxy:plugin/capabilities.local-storage-client".to_string(),
                 scope: scope(r#"call.args.key.startsWith("seen/")"#),
@@ -515,7 +533,11 @@ async fn foreign_consent_returns_the_conjoined_scope_and_issues_nothing() {
     );
     assert_eq!(approval.ttl_secs, 3600);
     // No grant was issued here: the asking host enforces the scope itself.
-    let infos = provider.granted(ReqCtx::default()).await.expect("wrpc ok");
+    let infos = provider
+        .called_by(ReqCtx::default())
+        .granted()
+        .await
+        .expect("wrpc ok");
     assert!(infos.is_empty(), "{infos:?}");
 
     // The auto-approving and auto-denying stand-ins behave as for native kinds.
@@ -525,19 +547,15 @@ async fn foreign_consent_returns_the_conjoined_scope_and_issues_nothing() {
         scope: scope("true"),
     };
     assert!(auto
-        .consent(
-            ReqCtx::default(),
-            cap.clone(),
-            "s".into(),
-            "r".into(),
-            "w".into()
-        )
+        .called_by(ReqCtx::default())
+        .consent(cap.clone(), "s".into(), "r".into(), "w".into())
         .await
         .expect("wrpc ok")
         .is_ok());
     let deny = BrokerProvider::new(store, Consent::AutoDeny, Pairings::shared());
     assert!(matches!(
-        deny.consent(ReqCtx::default(), cap, "s".into(), "r".into(), "w".into())
+        deny.called_by(ReqCtx::default())
+            .consent(cap, "s".into(), "r".into(), "w".into())
             .await
             .expect("wrpc ok"),
         Err(Denied::UserRejected)

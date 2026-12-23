@@ -10,17 +10,16 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures::StreamExt as _;
-use tokio::net::TcpListener;
-use tokio::task::JoinSet;
 
 use crate::broker::{
     anonymous_principal, CapabilityKind, FsRequest, FsRights, GrantStore, InferenceRequest,
     PathGrant, ProcessRequest, TerminalRequest,
 };
-use crate::component_serve::{serve_capability, serve_resource_drop, Handles};
+use crate::component_serve::{serve_capability, Handles, Routers};
 use crate::raw::Raw;
+use crate::serve::testing::Listening;
 
-type Client = wrpc_transport::tcp::Client<String>;
+use icanhaz_client::Client;
 
 /// A shipped capability component, as the daemon finds it.
 fn shipped(name: &str) -> Vec<u8> {
@@ -37,54 +36,12 @@ async fn serve(
     name: &str,
     raw: Raw,
     grants: Arc<std::sync::Mutex<GrantStore>>,
-) -> (Client, Served) {
-    let srv = Arc::new(wrpc_transport::Server::default());
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap().to_string();
-    let accept = {
-        let srv = Arc::clone(&srv);
-        tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                let (rx, tx) = stream.into_split();
-                let _ = srv.accept((), tx, rx).await;
-            }
-        })
-    };
-    let handles = Handles::new();
-    let mut handlers = serve_capability(
-        srv.as_ref(),
-        &shipped(name),
-        Client::from(addr.clone()),
-        (),
-        grants,
-        None,
-        Arc::new(raw),
-        Arc::clone(&handles),
-    )
-    .await
-    .unwrap_or_else(|e| panic!("serve the {name} capability: {e:#}"));
-    serve_resource_drop(srv.as_ref(), handles, &mut handlers)
+) -> (Client, Listening) {
+    let routers = Routers::new(Handles::new());
+    serve_capability(&routers, &shipped(name), grants, None, Arc::new(raw))
         .await
-        .expect("serve resources.drop");
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    (
-        Client::from(addr),
-        Served {
-            _accept: accept,
-            _handlers: handlers,
-        },
-    )
-}
-
-struct Served {
-    _accept: tokio::task::JoinHandle<()>,
-    _handlers: JoinSet<()>,
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        self._accept.abort();
-    }
+        .unwrap_or_else(|e| panic!("serve the {name} capability: {e:#}"));
+    crate::serve::testing::serve(&routers, None).await
 }
 
 fn filesystem_grant(grants: &Arc<std::sync::Mutex<GrantStore>>) -> String {
@@ -151,7 +108,7 @@ async fn process_runs_the_pinned_program_with_piped_stdio() {
         Duration::from_secs(60),
         anonymous_principal(),
     );
-    let opened = process::open(&client, (), &grant)
+    let opened = process::open(&client, &grant)
         .await
         .unwrap()
         .expect("the token once, at open");
@@ -159,30 +116,91 @@ async fn process_runs_the_pinned_program_with_piped_stdio() {
         Bytes::from_static(b"piped "),
         Bytes::from_static(b"through\n"),
     ]);
-    let (res, io) = Process::spawn(&client, (), &opened.as_borrow(), &[], Box::pin(stdin))
-        .await
-        .unwrap();
-    if let Some(io) = io {
-        tokio::spawn(async move {
-            let _ = io.await;
-        });
-    }
+    let (res, io) = Process::spawn(
+        icanhaz_client::Dial::dial(&client),
+        &opened.as_borrow(),
+        &[],
+        Box::pin(stdin),
+    )
+    .await
+    .unwrap();
+    tokio::spawn(async move {
+        let _ = io.await;
+    });
     let stdout = res.expect("spawned");
     assert_eq!(collect(stdout, 20).await, b"piped through\n");
 
     // The grant pins the argv: anything else is refused before the spawn.
     let stdin = futures::stream::iter(Vec::<Bytes>::new());
-    let (res, _) = Process::spawn(&client, (), &opened.as_borrow(), &["-n"], Box::pin(stdin))
+    let (res, _) = Process::spawn(&client, &opened.as_borrow(), &["-n"], Box::pin(stdin))
         .await
         .unwrap();
     let err = res.err().expect("refused");
     assert!(err.contains("denied"), "{err}");
 
     // A token of another kind never yields an object.
-    let refused = process::open(&client, (), &filesystem_grant(&grants))
+    let refused = process::open(&client, &filesystem_grant(&grants))
         .await
         .unwrap();
     assert!(refused.unwrap_err().contains("denied"));
+}
+
+/// A caller that vanishes with its stdin open takes the child with it, also
+/// one that would print nothing more: `cat` ends at the end of its input, so
+/// that end has to come though the caller never sent it.
+#[tokio::test]
+async fn a_quiet_child_ends_when_its_caller_vanishes() {
+    use crate::process::client::{self as process, Process};
+
+    let grants = GrantStore::shared();
+    let provider = crate::process::ProcessProvider::new(grants.clone());
+    let mut raw = Raw::new(grants.clone());
+    raw.spawn = Some(provider.native_for_grants());
+    let (client, _served) = serve("process", raw, grants.clone()).await;
+    let grant = grants.lock().unwrap().issue(
+        CapabilityKind::Process(ProcessRequest {
+            image: "sh".to_string(),
+            args: vec!["-c".to_string(), "echo $$; exec cat".to_string()],
+            guest_chooses_argv: false,
+        }),
+        "process (cat)".to_string(),
+        Duration::from_secs(60),
+        anonymous_principal(),
+    );
+    let opened = process::open(&client, &grant)
+        .await
+        .expect("open is answered")
+        .expect("the grant is for a process");
+    let (res, io) = Process::spawn(
+        icanhaz_client::Dial::dial(&client),
+        &opened.as_borrow(),
+        &[],
+        Box::pin(futures::stream::pending()),
+    )
+    .await
+    .expect("spawn is answered");
+    let io = tokio::spawn(io);
+    let stdout = res.expect("spawned");
+    let mut stdout = stdout;
+    let said = tokio::time::timeout(Duration::from_secs(20), stdout.next())
+        .await
+        .expect("the child says its pid in time")
+        .expect("the child says its pid");
+    let pid = std::str::from_utf8(&said).expect("digits").trim();
+    let child = Path::new("/proc").join(pid);
+    assert!(child.exists(), "the child runs: {}", child.display());
+
+    // The connection goes, neither stream ended.
+    io.abort();
+    let _ = io.await;
+    drop(stdout);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while child.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the child went with its caller");
 }
 
 #[tokio::test]
@@ -204,7 +222,7 @@ async fn terminal_attaches_the_login_shell_in_a_pty() {
         Duration::from_secs(60),
         anonymous_principal(),
     );
-    let opened = terminal::open(&client, (), &grant)
+    let opened = terminal::open(&client, &grant)
         .await
         .unwrap()
         .expect("opened");
@@ -224,8 +242,7 @@ async fn terminal_attaches_the_login_shell_in_a_pty() {
     });
     let control = futures::stream::pending::<Bytes>();
     let (res, io) = Terminal::attach(
-        &client,
-        (),
+        icanhaz_client::Dial::dial(&client),
         &opened.as_borrow(),
         Box::pin(stdin),
         Box::pin(control),
@@ -234,11 +251,9 @@ async fn terminal_attaches_the_login_shell_in_a_pty() {
     )
     .await
     .unwrap();
-    if let Some(io) = io {
-        tokio::spawn(async move {
-            let _ = io.await;
-        });
-    }
+    tokio::spawn(async move {
+        let _ = io.await;
+    });
     let output = res.expect("attached");
     let seen = read_until(output, 20, |b| {
         String::from_utf8_lossy(b).matches("pty-attached").count() >= 2
@@ -267,18 +282,18 @@ async fn watch_streams_a_change_under_the_grant() {
     let (client, _served) = serve("watch", raw, grants.clone()).await;
 
     let grant = filesystem_grant(&grants);
-    let opened = watch::open(&client, (), &grant)
-        .await
-        .unwrap()
-        .expect("opened");
-    let (res, io) = Watcher::watch(&client, (), &opened.as_borrow(), ".", true)
-        .await
-        .unwrap();
-    if let Some(io) = io {
-        tokio::spawn(async move {
-            let _ = io.await;
-        });
-    }
+    let opened = watch::open(&client, &grant).await.unwrap().expect("opened");
+    let (res, io) = Watcher::watch(
+        icanhaz_client::Dial::dial(&client),
+        &opened.as_borrow(),
+        ".",
+        true,
+    )
+    .await
+    .unwrap();
+    tokio::spawn(async move {
+        let _ = io.await;
+    });
     let events = res.expect("watching");
     // Arm, then change something under the jail.
     let writer = {
@@ -323,11 +338,11 @@ async fn workspace_reports_the_grant_root_on_the_host() {
         Duration::from_secs(60),
         anonymous_principal(),
     );
-    let opened = workspace::open(&client, (), &grant)
+    let opened = workspace::open(&client, &grant)
         .await
         .unwrap()
         .expect("opened");
-    let root = Workspace::root_path(&client, (), &opened.as_borrow())
+    let root = Workspace::root_path(&client, &opened.as_borrow())
         .await
         .unwrap()
         .expect("a host path");
@@ -337,21 +352,17 @@ async fn workspace_reports_the_grant_root_on_the_host() {
         "the grant's root on the host"
     );
     // Released through the drop op, the object answers no more.
-    use wrpc_transport::InvokeExt as _;
     let handle: Bytes = AsRef::<Bytes>::as_ref(&opened).clone();
-    let no_paths: [&[Option<usize>]; 0] = [];
-    let ((removed,), _) = client
-        .invoke_values::<_, (Bytes,), (bool,), _>(
-            (),
-            crate::component_serve::RESOURCES_INSTANCE,
-            "drop",
-            (handle,),
-            no_paths,
-        )
-        .await
-        .expect("drop invocation");
+    let (removed,) = crate::serve::testing::call::<(Bytes,), (bool,)>(
+        &client,
+        crate::component_serve::RESOURCES_INSTANCE,
+        "drop",
+        (handle,),
+    )
+    .await
+    .expect("drop invocation");
     assert!(removed);
-    assert!(Workspace::root_path(&client, (), &opened.as_borrow())
+    assert!(Workspace::root_path(&client, &opened.as_borrow())
         .await
         .is_err());
 }
@@ -387,11 +398,11 @@ async fn inference_lists_models_and_streams_a_completion() {
         Duration::from_secs(60),
         anonymous_principal(),
     );
-    let opened = inference::open(&client, (), &grant)
+    let opened = inference::open(&client, &grant)
         .await
         .unwrap()
         .expect("opened");
-    let listed = Session::models(&client, (), &opened.as_borrow())
+    let listed = Session::models(&client, &opened.as_borrow())
         .await
         .unwrap()
         .expect("models");
@@ -411,14 +422,16 @@ async fn inference_lists_models_and_streams_a_completion() {
         temperature: None,
         system: None,
     };
-    let (res, io) = Session::complete(&client, (), &opened.as_borrow(), &request)
-        .await
-        .unwrap();
-    if let Some(io) = io {
-        tokio::spawn(async move {
-            let _ = io.await;
-        });
-    }
+    let (res, io) = Session::complete(
+        icanhaz_client::Dial::dial(&client),
+        &opened.as_borrow(),
+        &request,
+    )
+    .await
+    .unwrap();
+    tokio::spawn(async move {
+        let _ = io.await;
+    });
     let frames = collect(res.expect("admitted"), 20).await;
     // `[kind u8][len u32 BE][payload]`: the echo's text deltas, then usage.
     let mut text = String::new();
@@ -443,7 +456,7 @@ async fn inference_lists_models_and_streams_a_completion() {
         model: "nope".to_string(),
         ..request
     };
-    let (res, _) = Session::complete(&client, (), &opened.as_borrow(), &other)
+    let (res, _) = Session::complete(&client, &opened.as_borrow(), &other)
         .await
         .unwrap();
     let err = res.err().expect("refused");

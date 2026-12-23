@@ -1682,21 +1682,9 @@ Found by the design critiques, existing before the mission (file:line as of b905
 - `process` and `terminal` spawn children with the daemon's environment
   (`host/src/process.rs` 175-181, `terminal.rs` 94-98), which carries
   `ICANHAZ_ANTHROPIC_API_KEY` when backends are configured from it.
-- A served function with no return value reports success to a wRPC caller
-  whose stream was dropped (the unit codec decodes from zero bytes); a
-  denied call on such a function looks like a success.
-- The store-component path reads the grant token inline in the
-  per-function accept loop with no deadline
-  (`component_serve.rs` 1491-1513): a caller that sends a header and no
-  token stalls that function for everyone. wRPC's frame ingress
-  zero-fills a declared length before reading it.
 - `component_serve::flatten_val` binds some shapes wrongly for admission:
   `option<list<…>>` some binds as none, an empty list binds as bytes,
   tuples, flags and variant tags are unbound.
-- witmproxy's `--plugins-icanhaz ws://…` used `wrpc_websockets::Client`
-  (one socket per invocation), which the daemon's port (one multiplexed
-  socket) does not speak; only the TCP loopback in tests worked. Replaced
-  by the `modes` stream.
 - NixOS has no `/bin/bash`; `cel-cxx` builds cel-cpp with Bazel, whose
   genrules need it and whose shell actions get an empty `PATH`. Worked
   around outside the repository (`BAZEL_SH`); the flake's dev shell could
@@ -1933,24 +1921,13 @@ Found by the token accounting round (host review A3-A7, B4, 2026-11-14):
 
 Found by the `provided` stream (daemon side, 2026-11-14):
 
-- **The store-component decoder can abort the daemon.**
-  `wrpc_wasmtime::read_value` reserves memory from whatever list or string
-  length a caller sends: a five-byte length prefix made the decoder's
-  mutation test abort its whole process on a 103 GB allocation. The 8 MiB
-  parameter cap does not help (the prefix is small); the store-component
-  path needs the same check the new `wit_value` decoder makes (a length
-  checked against the bytes that can still arrive before anything is
-  reserved).
 - `ezcap::bind` refuses some shapes `ezcap::shape::flatten_params` declares
   bindable: `option<list<u32|bool|f64|list<u8>>>` and maps whose values are
   lists of anything but strings. A call binding one fails admission (closed,
   not open), but a clause over such an argument can never admit. Duplicate
   map keys keep only the last.
-- `wit-bindgen-wrpc`'s flags encoder writes the full integer width (4 bytes
-  for 17 to 24 flags) while both decoders read `ceil(n/8)` bytes (by
-  reading, not tested).
-- `wit_value` and the stubs accept overlong UTF-8 for `char` (`C0 80` is
-  U+0000) and non-minimal LEB128 within the length limit.
+- `wit_value` and the stubs accept non-minimal LEB128 within the length
+  limit.
 - `Forwarded::reset` never fires on the in-memory transport (no reset frame
   there; a dropped duplex could be watched instead).
 - The serves check in `broker.request` runs before the hosts gate, so an
@@ -1958,9 +1935,6 @@ Found by the `provided` stream (daemon side, 2026-11-14):
   `unsupported` rather than `not-authorized`).
 - One component store may have 32 memories of 256 MiB each: a single
   memory budget per store is a TODO.
-- The vendored wRPC change for this stream is a commit in the `src/rust/wrpc`
-  submodule (this worktree's module repository), which the main checkout
-  must fetch before the superproject's pointer resolves.
 - `cargo run` refuses several `--package` flags, so the benchmark is built
   with the package set (`cargo build … --examples`) and its binary run
   directly; `cargo run -p icanhaz-host --example bench_calls` alone builds
@@ -2848,9 +2822,6 @@ Store busy (`store-busy`), found while fixing:
   failed … reqwest::Error { kind: Redirect" and gave the browser 502,
   on two instances at once. A redirect should reach the browser as the
   redirect it is.
-- (soak) `icanhazd` logs `wrpc_transport::frame::conn: egress failed …
-  ConnectionReset` at ERROR a few times an hour (a caller that left at
-  its deadline): not an error of the daemon's.
 - (soak) ytfilter adds 1.7 to 1.9 s to a feed document (the bare proxy
   and a pass-through plugin add nothing measurable), also with its
   budget spent, when nothing is asked: its default `deadline-ms` is
@@ -3913,3 +3884,36 @@ Store busy (`store-busy`), found while fixing:
 - A subagent's harness refused to write a file named `findings.md`
   under `/work/wt` ("report files"); it kept `steps.log` instead. A
   brief should name a log, not a report.
+
+## The port to wRPC 0.19 (found on the way)
+
+- `src/apps/icanhaz/scripts/build-wasm.sh` fails in a worktree placed inside
+  another checkout (`tmp/<worktree>`): the guests are excluded from their own
+  workspace, so cargo walks on up to the outer one, which does not exclude
+  them. An empty `[workspace]` in each guest would settle it, but annotate
+  inherits the root's lints.
+- The `shipped` tests of icanhaz-host fail under umask 002: the daemon
+  rightly distrusts group-writable directories, and the tests make theirs
+  with the caller's umask.
+- A provider's handler is not dropped when the daemon gives up on its call:
+  it hears `Forwarded::reset` and must act on it. One that does not runs to
+  its own end.
+- `web/src/generated/{broker,components}.ts` were generated before the WIT
+  gained the `provided` and `configuration` kinds and component visibility:
+  the generator now writes more than they hold. Nothing in the browser uses
+  those yet.
+- A child that ignores the end of its stdin and prints nothing (`sleep`)
+  outlives a caller that vanished, until its grant ends: nothing but its next
+  output tells the host that nobody reads (`host/src/process.rs`,
+  `terminal.rs`). It did before the port too.
+- A `future` parameter cut short leaves the guest waiting until its store
+  ends (`ending_with`, `host/src/component_serve.rs`). No shipped interface
+  takes one.
+- Names are matched by semver-compatible version now, so an application that
+  declares `foo:bar/x@1.0.0` also keeps a store component's
+  `foo:bar/x@1.2.0` from being served (and the other way round).
+- `rustls` is locked at 0.23.47: wasmtime-wasi-http 51 needs 0.23.45 or
+  later, and 0.23.48 deprecates the `ring` provider ("no support for
+  post-quantum algorithms") and the builders that use the installed one,
+  which witmproxy calls in some forty places. Moving it to `aws-lc-rs` is a
+  decision of its own (it changes what witmproxy offers in a handshake).

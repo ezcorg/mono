@@ -655,7 +655,7 @@ async fn configuration_grant(
     } else {
         "icanhaz capability settings"
     };
-    match broker_client::request(client, (), &want, reason, None)
+    match broker_client::request(client, &want, reason, None)
         .await
         .context("asking the daemon for a configuration grant")?
     {
@@ -702,7 +702,7 @@ async fn set_visibility_always(
         components::Visibility::Private => components_client::Visibility::Private,
         components::Visibility::Shared => components_client::Visibility::Shared,
     };
-    let res = components_client::set_visibility(client, (), &grant, hash, wire)
+    let res = components_client::set_visibility(client, &grant, hash, wire)
         .await
         .context("call components.set-visibility");
     release(client, &grant).await;
@@ -727,7 +727,7 @@ const RELEASE_CALL: std::time::Duration = std::time::Duration::from_secs(10);
 async fn release(client: &icanhaz_host::ws_client::MuxClient, grant: &str) {
     match tokio::time::timeout(
         RELEASE_CALL,
-        icanhaz_host::broker::client::revoke(client, (), grant),
+        icanhaz_host::broker::client::revoke(client, grant),
     )
     .await
     {
@@ -934,7 +934,10 @@ fn print_grant(g: &GrantEntry, indent: &str) {
 }
 
 /// One operator call's answer: the daemon's refusal as an error.
-fn answered<T>(what: &str, reply: anyhow::Result<Result<T, String>>) -> anyhow::Result<T> {
+fn answered<T>(
+    what: &str,
+    reply: Result<Result<T, String>, wrpc_core::InvokeError>,
+) -> anyhow::Result<T> {
     reply
         .with_context(|| format!("call operator.{what} (is this the daemon's socket?)"))?
         .map_err(|why| anyhow::anyhow!("{why}"))
@@ -948,7 +951,7 @@ async fn grants(cmd: GrantsCmd, daemon: Option<&str>) -> anyhow::Result<()> {
             subject,
             json,
         } => {
-            let all = answered("grants", operator_client::grants(&client, ()).await)
+            let all = answered("grants", operator_client::grants(&client).await)
                 .context("list the live grants")?;
             let shown: Vec<&GrantEntry> = all
                 .iter()
@@ -1013,7 +1016,7 @@ async fn grants(cmd: GrantsCmd, daemon: Option<&str>) -> anyhow::Result<()> {
             }
         }
         GrantsCmd::Show { grant, json } => {
-            let all = answered("grants", operator_client::grants(&client, ()).await)
+            let all = answered("grants", operator_client::grants(&client).await)
                 .context("list the live grants to find the one named")?;
             let wanted = grant.trim().to_ascii_lowercase();
             let found: Vec<&GrantEntry> = all
@@ -1052,13 +1055,13 @@ async fn grants(cmd: GrantsCmd, daemon: Option<&str>) -> anyhow::Result<()> {
             let scope = if check {
                 answered(
                     "check-narrowing",
-                    operator_client::check_narrowing(&client, (), &grant, &clause).await,
+                    operator_client::check_narrowing(&client, &grant, &clause).await,
                 )
                 .with_context(|| format!("check narrowing {grant} by `{clause}`"))?
             } else {
                 answered(
                     "narrow",
-                    operator_client::narrow(&client, (), &grant, &clause).await,
+                    operator_client::narrow(&client, &grant, &clause).await,
                 )
                 .with_context(|| format!("narrow {grant} by `{clause}`"))?
             };
@@ -1070,7 +1073,7 @@ async fn grants(cmd: GrantsCmd, daemon: Option<&str>) -> anyhow::Result<()> {
             print_scope(&scope, "  ");
         }
         GrantsCmd::Revoke { grant } => {
-            let live = answered("revoke", operator_client::revoke(&client, (), &grant).await)
+            let live = answered("revoke", operator_client::revoke(&client, &grant).await)
                 .with_context(|| format!("revoke {grant}"))?;
             if live {
                 println!("revoked {grant}");
@@ -1099,11 +1102,8 @@ async fn applications(cmd: ApplicationsCmd, daemon: Option<&str>) -> anyhow::Res
     let client = ws(daemon).await.context("reach the daemon")?;
     match cmd {
         ApplicationsCmd::List { json } => {
-            let list = answered(
-                "applications",
-                operator_client::applications(&client, ()).await,
-            )
-            .context("list the applications")?;
+            let list = answered("applications", operator_client::applications(&client).await)
+                .context("list the applications")?;
             for a in &list {
                 if json {
                     println!("{}", application_json(a));
@@ -1137,7 +1137,7 @@ async fn applications(cmd: ApplicationsCmd, daemon: Option<&str>) -> anyhow::Res
             let remote = setting == "on";
             answered(
                 "set-application-remote",
-                operator_client::set_application_remote(&client, (), &name, remote).await,
+                operator_client::set_application_remote(&client, &name, remote).await,
             )
             .with_context(|| format!("set whether {name} may bind from another machine"))?;
             println!(
@@ -1236,7 +1236,7 @@ async fn main() -> anyhow::Result<()> {
             if icanhaz_host::fetch::ComponentSource::is_source(&wasm) {
                 icanhaz_host::fetch::ComponentSource::parse(&wasm)
                     .with_context(|| format!("parse the source {wasm}"))?;
-                match components_client::fetch(&client, (), &wasm)
+                match components_client::fetch(&client, &wasm)
                     .await
                     .context("call components.fetch")?
                 {
@@ -1258,7 +1258,7 @@ async fn main() -> anyhow::Result<()> {
                 build,
                 builder,
             });
-            match components_client::add(&client, (), &bytes.into(), provenance)
+            match components_client::add(&client, &bytes.into(), provenance)
                 .await
                 .context("call components.add")?
             {
@@ -1285,7 +1285,7 @@ async fn main() -> anyhow::Result<()> {
                         .context("set the component's visibility")?;
                     println!("{hash}\t{}", visibility.as_str());
                 }
-                None => match components_client::get_visibility(&client, (), &hash)
+                None => match components_client::get_visibility(&client, &hash)
                     .await
                     .context("call components.get-visibility")?
                 {
@@ -1309,7 +1309,7 @@ async fn main() -> anyhow::Result<()> {
                 .await
                 .context("obtain a configuration grant")?;
             // The declared fields, to type each bare `name=value` by.
-            let fields = editor_client::fields(&client, (), &grant)
+            let fields = editor_client::fields(&client, &grant)
                 .await
                 .context("calling configuration-editor.fields");
             let inputs = match fields {
@@ -1324,7 +1324,7 @@ async fn main() -> anyhow::Result<()> {
                     return Err(e).context("read the values to configure");
                 }
             };
-            let res = editor_client::set(&client, (), &grant, &instance, &inputs)
+            let res = editor_client::set(&client, &grant, &instance, &inputs)
                 .await
                 .context("calling configuration-editor.set");
             release(&client, &grant).await;
@@ -1342,7 +1342,7 @@ async fn main() -> anyhow::Result<()> {
             let grant = configuration_grant(&client, &capability, true)
                 .await
                 .context("obtain a configuration grant")?;
-            let res = editor_client::remove(&client, (), &grant, &instance)
+            let res = editor_client::remove(&client, &grant, &instance)
                 .await
                 .context("calling configuration-editor.remove");
             release(&client, &grant).await;
@@ -1360,7 +1360,7 @@ async fn main() -> anyhow::Result<()> {
             let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
             let models = answered(
                 "discover-models",
-                operator_client::discover_models(&client, (), &backend).await,
+                operator_client::discover_models(&client, &backend).await,
             )
             .with_context(|| format!("discover the models of backend `{backend}`"))?;
             for model in models {
@@ -1381,12 +1381,12 @@ async fn main() -> anyhow::Result<()> {
             let grant = configuration_grant(&client, &capability, false)
                 .await
                 .context("obtain a configuration grant")?;
-            let res = editor_client::get(&client, (), &grant)
+            let res = editor_client::get(&client, &grant)
                 .await
                 .context("calling configuration-editor.get");
             // The declared fields, to tell a value left out (a secret or a
             // private field) from one that is not there.
-            let declared = editor_client::fields(&client, (), &grant).await;
+            let declared = editor_client::fields(&client, &grant).await;
             release(&client, &grant).await;
             let snapshot = match res? {
                 Ok(snapshot) => snapshot,
@@ -1453,14 +1453,14 @@ async fn main() -> anyhow::Result<()> {
             daemon,
         } => {
             let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
-            match components_client::publish(&client, (), &hash, &reference).await? {
+            match components_client::publish(&client, &hash, &reference).await? {
                 Ok(p) => println!("{}\t{}", p.reference, p.digest),
                 Err(e) => bail!("{e}"),
             }
         }
         Capability::Unpublish { reference, daemon } => {
             let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
-            match components_client::unpublish(&client, (), &reference).await? {
+            match components_client::unpublish(&client, &reference).await? {
                 Ok(true) => println!("unpublished {reference}"),
                 Ok(false) => println!("{reference} was not published"),
                 Err(e) => bail!("{e}"),
@@ -1468,19 +1468,19 @@ async fn main() -> anyhow::Result<()> {
         }
         Capability::Published { daemon } => {
             let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
-            for p in components_client::published(&client, ()).await? {
+            for p in components_client::published(&client).await? {
                 println!("{}\t{}\t{}", p.reference, p.digest, p.hash);
             }
         }
         Capability::List { daemon, json } => {
             let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
-            let list = components_client::all(&client, ())
+            let list = components_client::all(&client)
                 .await
                 .context("call components.all")?;
             for c in list {
                 // `component-info` does not carry it (the browser's stubs are
                 // not regenerated); one call each, as the operator sees them.
-                let visibility = match components_client::get_visibility(&client, (), &c.hash)
+                let visibility = match components_client::get_visibility(&client, &c.hash)
                     .await
                     .context("call components.get-visibility")?
                 {
@@ -1520,7 +1520,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Capability::Get { hash, out, daemon } => {
             let client = ws(daemon.as_deref()).await.context("reach the daemon")?;
-            match components_client::get(&client, (), &hash).await? {
+            match components_client::get(&client, &hash).await? {
                 Ok(bytes) => {
                     std::fs::write(&out, &bytes)
                         .with_context(|| format!("write {}", out.display()))?;

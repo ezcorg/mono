@@ -422,17 +422,18 @@ impl BodyStreamProducer {
         dst: Destination<'_, u8, Bytes>,
         mut data: Bytes,
         cap: usize,
-    ) {
+    ) -> wasmtime::Result<()> {
         let n = data.len().min(cap);
         self.moved();
         if data.len() > n {
             self.pending = Some(data.split_off(n));
         }
         let mut direct = dst.as_direct(store, n);
-        if let Some(slice) = direct.remaining().get_mut(..n) {
+        if let Some(slice) = direct.remaining()?.get_mut(..n) {
             slice.copy_from_slice(&data);
         }
         direct.mark_written(n);
+        Ok(())
     }
 }
 
@@ -459,7 +460,7 @@ where
     ) -> Poll<wasmtime::Result<StreamResult>> {
         use core::num::NonZeroUsize;
 
-        let cap = match dst.remaining(&mut store).map(NonZeroUsize::new) {
+        let cap = match dst.remaining(&mut store)?.map(NonZeroUsize::new) {
             Some(Some(cap)) => Some(cap),
             Some(None) => {
                 // Zero-length read: guest is checking readiness without consuming.
@@ -479,7 +480,7 @@ where
         if let Some(pending) = self.pending.take() {
             match cap {
                 Some(cap) => {
-                    self.emit(store, dst, pending, cap.into());
+                    self.emit(store, dst, pending, cap.into())?;
                     return Poll::Ready(Ok(StreamResult::Completed));
                 }
                 None => {
@@ -505,7 +506,7 @@ where
                                 continue;
                             }
                             if let Some(cap) = cap {
-                                self.emit(store, dst, data_frame, cap.into());
+                                self.emit(store, dst, data_frame, cap.into())?;
                             } else {
                                 // No capacity info, just buffer it
                                 self.moved();
@@ -1306,7 +1307,7 @@ impl<T> HostContentWithStore<T> for WitmProxy {
                     Poll::Ready(Ok(())) => {
                         // Channel is ready, read from source
                         let mut src = source.as_direct(store);
-                        let buf = src.remaining();
+                        let buf = src.remaining()?;
                         let n = buf.len();
 
                         // Only send frame if there's data

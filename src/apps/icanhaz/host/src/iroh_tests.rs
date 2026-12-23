@@ -6,9 +6,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use icanhaz_client::remote::OnConnection as Client;
 use iroh::endpoint::presets::Minimal;
 use iroh::Endpoint;
-use wrpc_transport_iroh::Client;
 
 use crate::broker::bindings::ezco::ezcap::types::Scope as ScopeWire;
 use crate::broker::bindings::icanhaz::nocap::types::Denied;
@@ -16,7 +16,20 @@ use crate::broker::client::Audience;
 use crate::broker::{
     client, BrokerProvider, CapabilityKind, Consent, GrantStore, Pairings, ProcessRequest,
 };
-use crate::iroh::{serve_iroh, IROH_ALPN};
+use crate::component_serve::{Handles, Routers};
+use crate::iroh::{accept_iroh, IROH_ALPN};
+use crate::serve::Daemon;
+
+/// The broker alone over iroh.
+async fn serve_iroh(endpoint: Endpoint, provider: BrokerProvider) -> anyhow::Result<()> {
+    let daemon = Daemon::of(
+        crate::broker::services(provider),
+        Routers::new(Handles::new()),
+        None,
+    );
+    accept_iroh(endpoint, daemon, crate::AppSessions::new()).await;
+    Ok(())
+}
 
 fn unrestricted() -> ScopeWire {
     ScopeWire {
@@ -35,7 +48,7 @@ async fn peer(server: &iroh::EndpointAddr) -> (Endpoint, Client) {
         .connect(server.clone(), IROH_ALPN)
         .await
         .expect("connect to the broker over iroh");
-    (ep, Client::from(conn))
+    (ep, Client(conn))
 }
 
 #[tokio::test]
@@ -61,7 +74,7 @@ async fn iroh_peer_redeems_a_certificate_bound_to_its_key() {
 
         // The broker names itself by the same key the handshake proved.
         assert_eq!(
-            client::identity(&alice, ()).await.expect("identity"),
+            client::identity(&alice).await.expect("identity"),
             key.public().to_string()
         );
 
@@ -71,12 +84,12 @@ async fn iroh_peer_redeems_a_certificate_bound_to_its_key() {
             args: vec![],
             guest_chooses_argv: true,
         });
-        let token = client::request_scoped(&alice, (), &want, &unrestricted(), "share", None)
+        let token = client::request_scoped(&alice, &want, &unrestricted(), "share", None)
             .await
             .expect("invoke")
             .expect("granted")
             .token;
-        let mine = client::granted(&alice, ()).await.expect("granted list");
+        let mine = client::granted(&alice).await.expect("granted list");
         assert!(
             mine.iter()
                 .any(|g| g.holder.id == ezkey(alice_ep.id()).to_string()),
@@ -86,7 +99,6 @@ async fn iroh_peer_redeems_a_certificate_bound_to_its_key() {
         // A certificate for Bob's key: Alice cannot redeem it, Bob can.
         let cert = client::certify(
             &alice,
-            (),
             &token,
             &Audience::Peer(ezkey(bob_ep.id()).to_string()),
             60,
@@ -98,14 +110,14 @@ async fn iroh_peer_redeems_a_certificate_bound_to_its_key() {
         .await
         .expect("invoke")
         .expect("certified");
-        let refused = client::redeem(&alice, (), &cert).await.expect("invoke");
+        let refused = client::redeem(&alice, &cert).await.expect("invoke");
         assert!(matches!(refused, Err(Denied::NotAuthorized)), "{refused:?}");
-        let redeemed = client::redeem(&bob, (), &cert)
+        let redeemed = client::redeem(&bob, &cert)
             .await
             .expect("invoke")
             .expect("redeemed");
         // Bob holds a grant narrowed by the chain, in his own name.
-        let bobs = client::granted(&bob, ()).await.expect("granted list");
+        let bobs = client::granted(&bob).await.expect("granted list");
         assert!(
             bobs.iter()
                 .any(|g| g.holder.id == ezkey(bob_ep.id()).to_string()
@@ -194,9 +206,7 @@ async fn a_peer_silent_mid_handshake_does_not_hold_up_others() {
         .await
         .expect("connected within 3 s despite the silent host")
         .expect("connected");
-    let identity = client::identity(&Client::from(conn), ())
-        .await
-        .expect("answered");
+    let identity = client::identity(&Client(conn)).await.expect("answered");
     assert_eq!(identity, key.public().to_string());
     silent.abort();
     one_way.abort();
@@ -229,7 +239,7 @@ async fn one_peer_holds_a_bounded_number_of_connections() {
     let mut held = Vec::new();
     for _ in 0..crate::iroh::MAX_CONNECTIONS_PER_PEER {
         let conn = ep.connect(addr.clone(), IROH_ALPN).await.expect("connect");
-        client::identity(&Client::from(conn.clone()), ())
+        client::identity(&Client(conn.clone()))
             .await
             .expect("served");
         held.push(conn);
@@ -238,12 +248,9 @@ async fn one_peer_holds_a_bounded_number_of_connections() {
         .connect(addr.clone(), IROH_ALPN)
         .await
         .expect("handshake");
-    let served = tokio::time::timeout(
-        Duration::from_secs(5),
-        client::identity(&Client::from(extra), ()),
-    )
-    .await
-    .expect("answered or closed promptly");
+    let served = tokio::time::timeout(Duration::from_secs(5), client::identity(&Client(extra)))
+        .await
+        .expect("answered or closed promptly");
     assert!(served.is_err(), "the connection past the cap is closed");
     server.abort();
 }

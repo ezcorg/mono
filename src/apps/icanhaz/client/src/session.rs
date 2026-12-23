@@ -47,7 +47,8 @@ use std::time::Duration;
 use anyhow::Context as _;
 use bytes::Bytes;
 use sha2::{Digest as _, Sha256};
-use wrpc_transport::Invoke;
+
+use crate::dial::Dial;
 
 use crate::applications as stub;
 use crate::bindings::broker::icanhaz::nocap::types::Denied;
@@ -213,28 +214,19 @@ enum Step {
 /// registration. Every failure the daemon's answer caused is a [`Refused`].
 pub async fn session<C>(
     client: &C,
-    cx: C::Context,
     name: &str,
     keypair: &ezcap::Keypair,
     pinned_daemon_key: &ezcap::PublicKey,
     channel: &str,
 ) -> anyhow::Result<()>
 where
-    C: Invoke,
-    C::Context: Clone,
+    C: Dial,
 {
     let mut lost = false;
     loop {
-        match handshake(
-            client,
-            cx.clone(),
-            name,
-            keypair,
-            pinned_daemon_key,
-            channel,
-        )
-        .await
-        .context("run the handshake")?
+        match handshake(client, name, keypair, pinned_daemon_key, channel)
+            .await
+            .context("run the handshake")?
         {
             Step::Bound => return Ok(()),
             Step::NotKnown => {
@@ -256,20 +248,18 @@ fn lost_twice() -> anyhow::Error {
 
 async fn handshake<C>(
     client: &C,
-    cx: C::Context,
     name: &str,
     keypair: &ezcap::Keypair,
     pinned: &ezcap::PublicKey,
     channel: &str,
 ) -> anyhow::Result<Step>
 where
-    C: Invoke,
-    C::Context: Clone,
+    C: Dial,
 {
     let nonce_a = random_nonce().context("mint the application's nonce")?;
     let hello = tokio::time::timeout(
         HANDSHAKE_DEADLINE,
-        stub::hello(client, cx.clone(), name, &Bytes::copy_from_slice(&nonce_a)),
+        stub::hello(client.dial(), name, &Bytes::copy_from_slice(&nonce_a)),
     )
     .await
     .map_err(|_| anyhow::anyhow!("no answer within {HANDSHAKE_DEADLINE:?}"))
@@ -290,7 +280,7 @@ where
     );
     let proved = tokio::time::timeout(
         HANDSHAKE_DEADLINE,
-        stub::prove(client, cx, &Bytes::copy_from_slice(&signature)),
+        stub::prove(client.dial(), &Bytes::copy_from_slice(&signature)),
     )
     .await
     .map_err(|_| anyhow::anyhow!("no answer within {HANDSHAKE_DEADLINE:?}"))
@@ -562,7 +552,7 @@ impl Session {
     /// used.
     pub async fn establish<C>(&self, client: &C, channel: &str) -> anyhow::Result<()>
     where
-        C: Invoke<Context = ()>,
+        C: Dial,
     {
         let pinned = self
             .pins
@@ -571,7 +561,7 @@ impl Session {
         let mut registered = false;
         let mut lost = false;
         loop {
-            let step = handshake(client, (), &self.name, &self.keypair, &pinned, channel)
+            let step = handshake(client, &self.name, &self.keypair, &pinned, channel)
                 .await
                 .map_err(|e| self.hinted(e))
                 .context("run the handshake against the pinned identity")?;
@@ -611,7 +601,7 @@ impl Session {
     /// against `pinned` before anything is believed of it.
     async fn register_at<C>(&self, client: &C, pinned: &ezcap::PublicKey) -> anyhow::Result<()>
     where
-        C: Invoke<Context = ()>,
+        C: Dial,
     {
         let Some(reason) = &self.register else {
             return Err(refused("this application does not register"));
@@ -627,8 +617,7 @@ impl Session {
         let reply = tokio::time::timeout(
             REGISTER_DEADLINE,
             stub::register(
-                client,
-                (),
+                client.dial(),
                 &self.name,
                 &public.to_string(),
                 reason,

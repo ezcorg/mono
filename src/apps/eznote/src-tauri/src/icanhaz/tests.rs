@@ -775,7 +775,7 @@ async fn a_window_that_only_reads_is_given_no_right_to_write() {
     let (client, _) = link.client().await.expect("bound");
     let held = Client::call(
         icanhaz_client::CONTROL_DEADLINE,
-        applications::held(&client, ()),
+        applications::held(&client),
     )
     .await
     .expect("answered")
@@ -817,7 +817,7 @@ async fn a_remembered_root_that_moved_is_found_before_a_note_is_read() {
     let (client, _) = link.client().await.expect("bound");
     let held = Client::call(
         icanhaz_client::CONTROL_DEADLINE,
-        applications::held(&client, ()),
+        applications::held(&client),
     )
     .await
     .expect("answered")
@@ -919,7 +919,7 @@ async fn a_daemon_started_again_above_the_notes_is_found_at_the_next_start() {
         let (client, _) = link.client().await.expect("bound");
         let held = Client::call(
             icanhaz_client::CONTROL_DEADLINE,
-            applications::held(&client, ()),
+            applications::held(&client),
         )
         .await
         .expect("answered")
@@ -940,7 +940,7 @@ async fn a_daemon_started_again_above_the_notes_is_found_at_the_next_start() {
         assert_eq!(again.outcome, "lacking");
         let held = Client::call(
             icanhaz_client::CONTROL_DEADLINE,
-            applications::held(&client, ()),
+            applications::held(&client),
         )
         .await
         .expect("answered")
@@ -969,7 +969,7 @@ async fn a_daemon_started_again_above_the_notes_is_found_at_the_next_start() {
     let (client, _) = link.client().await.expect("bound");
     let held = Client::call(
         icanhaz_client::CONTROL_DEADLINE,
-        applications::held(&client, ()),
+        applications::held(&client),
     )
     .await
     .expect("answered")

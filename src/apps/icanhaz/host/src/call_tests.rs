@@ -10,9 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::StreamExt as _;
 use icanhaz_client::{FixedPin, MuxClient, ProvidedServer, Session};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use crate::approve::PendingConsent;
 use crate::broker::{Consent, GrantStore, Hosts, Pairings};
@@ -49,61 +47,57 @@ fn params_of(function: &str) -> Vec<Ty> {
 /// encoding is its `result<T, _>` payload's, and two scalars in a row are
 /// their tuple's), `err(why)` for `fail`, nothing for `stall`, 5 MiB for
 /// `huge`.
-async fn serve_shapes(srv: &ProvidedServer) {
-    use wrpc_transport::Serve as _;
-    for function in [
-        "text", "ints", "bytes", "note", "shape", "maybe", "perms", "fail", "stall", "huge",
-    ] {
-        let tys = params_of(function);
-        let invocations = srv
-            .serve(ECHO, function, Arc::from([]))
-            .await
-            .expect("serve");
-        tokio::spawn(async move {
-            let mut invocations = std::pin::pin!(invocations);
-            while let Some(Ok((_cx, mut tx, mut rx))) = invocations.next().await {
-                let tys = tys.clone();
-                tokio::spawn(async move {
-                    // The context string, then the arguments, read until
-                    // they decode (the daemon keeps its side open).
-                    let mut buf = Vec::new();
-                    let mut all: Vec<&Ty> = vec![&Ty::String];
-                    all.extend(tys.iter());
-                    let used = loop {
-                        if let Ok(used) = wit_value::check_values(&all, &buf) {
-                            break used;
-                        }
-                        let mut chunk = [0u8; 4096];
-                        match rx.read(&mut chunk).await {
-                            Ok(0) | Err(_) => return,
-                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
-                        }
-                    };
-                    let (_, context_len) =
-                        wit_value::decode_value(&Ty::String, &buf).expect("a context");
-                    let args = &buf[context_len..used];
-                    let answer = match function {
-                        "fail" => [&[1u8][..], args].concat(),
-                        "stall" => {
-                            tokio::time::sleep(Duration::from_secs(3600)).await;
-                            return;
-                        }
-                        "huge" => {
-                            let mut out = vec![0u8];
-                            wit_value::encode_value(
-                                &Ty::List(Box::new(Ty::U8)),
-                                &wit_value::Value::Bytes(vec![7u8; 5 << 20]),
-                                &mut out,
-                            );
-                            out
-                        }
-                        _ => [&[0u8][..], args].concat(),
-                    };
-                    let _ = tx.write_all(&answer).await;
-                    let _ = tx.shutdown().await;
-                });
-            }
-        });
+#[derive(Clone)]
+struct Shapes;
+
+impl wrpc_core::Exports for Shapes {
+    fn handle<T>(
+        &self,
+        _instance: &str,
+        func: &str,
+        srv: T,
+    ) -> Result<
+        impl std::future::Future<Output = Result<T::Output, wrpc_core::ServeError>> + Send + use<T>,
+        T,
+    >
+    where
+        T: wrpc_core::Serve + Send,
+    {
+        let function = func.to_string();
+        let codec = wrpc_core::Codec {
+            enc: wrpc_core::RawCodec,
+            dec: wrpc_core::RawCodec,
+        };
+        Ok(
+            srv.serve_with(codec, move |params: bytes::Bytes| async move {
+                // The context string, then the arguments, and nothing after.
+                let tys = params_of(&function);
+                let mut all: Vec<&Ty> = vec![&Ty::String];
+                all.extend(tys.iter());
+                let used = wit_value::check_values(&all, &params).expect("the parameters decode");
+                assert_eq!(used, params.len(), "nothing past the parameters");
+                let (_, context_len) =
+                    wit_value::decode_value(&Ty::String, &params).expect("a context");
+                let args = &params[context_len..];
+                Ok(match function.as_str() {
+                    "fail" => [&[1u8][..], args].concat(),
+                    "stall" => {
+                        tokio::time::sleep(Duration::from_secs(3600)).await;
+                        Vec::new()
+                    }
+                    "huge" => {
+                        let mut out = vec![0u8];
+                        wit_value::encode_value(
+                            &Ty::List(Box::new(Ty::U8)),
+                            &wit_value::Value::Bytes(vec![7u8; 5 << 20]),
+                            &mut out,
+                        );
+                        out
+                    }
+                    _ => [&[0u8][..], args].concat(),
+                })
+            }),
+        )
     }
 }
 
@@ -125,7 +119,7 @@ impl Daemon {
 
     async fn live_grants(&self) -> usize {
         let op = self.operator().await;
-        crate::operator::client::grants(&op, ())
+        crate::operator::client::grants(&op)
             .await
             .expect("invoke grants")
             .expect("the operator's")
@@ -168,8 +162,7 @@ async fn start(dir: &Path, consent: Consent) -> Daemon {
         .await
         .expect("ready in time")
         .expect("the daemon runs");
-    let srv = Arc::new(ProvidedServer::default());
-    serve_shapes(&srv).await;
+    let srv = Arc::new(ProvidedServer::new().with(|_cx| Shapes));
     let ws = format!("ws://{}", ready.ws.expect("a WebSocket"));
     let provider =
         MuxClient::authenticated(&ws, Session::new("shapes", key, FixedPin(ready.identity)))
@@ -360,7 +353,7 @@ async fn declared_wit_is_refused_off_the_operators_socket() {
     let local = MuxClient::connect_any_owner(&ws)
         .await
         .expect("a loopback connection");
-    let answer = crate::operator::client::declared_wit(&local, (), "shapes", ECHO)
+    let answer = crate::operator::client::declared_wit(&local, "shapes", ECHO)
         .await
         .expect("answered");
     let refused = answer.expect_err("not the operator");

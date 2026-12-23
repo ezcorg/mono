@@ -76,26 +76,24 @@ impl Links {
 //
 // A caller invokes `proxy:host/plugin-storage@0.1.0#get` at the daemon
 // as it would any capability, its grant token first. The daemon serves that
-// function itself: one dispatcher per served function per transport,
-// registered the first time any application declares the interface (wRPC
-// cannot unregister a function, and refuses a second registration), with
-// the provider looked up at each call (the last session of the owning
-// application to declare it; `Applications::provider`). Per invocation, on
-// its own task from the first byte and under one deadline:
+// function itself, from the first time an application declares the
+// interface, with the provider looked up at each call (the last session of
+// the owning application to declare it; `Applications::provider`). Per
+// invocation, under one deadline:
 //
 // 1. read the token (at most `MAX_TOKEN` bytes) and gate the grant: live,
 //    `provided`, for this provider and exactly this interface (or this
 //    function), with a membrane instance and, where the interface requires
 //    one, a pin;
-// 2. buffer the remaining parameters (at most `MAX_PARAMS`), decode them by
-//    the declared WIT (`wit_value`), refuse trailing bytes, and admit the
+// 2. buffer the remaining parameters (at most `MAX_PARAMS`) to their end,
+//    decode them once by the declared WIT (`wit_value`), refuse trailing bytes, and admit the
 //    call through the grant store with the arguments bound as the
 //    interface's environment declares them (the token never bound);
 // 3. forward: a stream the daemon opens on the provider's own connection,
 //    the token replaced by the serialised call context, the other parameter
 //    bytes exactly as consumed; at most `MAX_IN_FLIGHT` per provider;
 // 4. relay the reply (at most `MAX_REPLY`, checked to decode as the
-//    function's result) back to the caller through the frame codec.
+//    function's result) back to the caller.
 //
 // Any failure (refused, not connected, the provider gone mid-call, the
 // deadline) ends the caller's stream without a complete reply, which its
@@ -103,22 +101,23 @@ impl Links {
 // refusal from an unreachable provider needs a diagnostic channel wRPC does
 // not have yet (`docs/next.md`).
 
+use core::task::{Context, Poll};
 use core::time::Duration;
-use std::collections::HashSet;
+use std::io;
 
 use anyhow::Context as _;
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use futures::future::BoxFuture;
-use futures::StreamExt as _;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::task::JoinSet;
-use wrpc_transport::Invoke as _;
+use tokio_util::codec::Decoder;
+use wrpc_core::{Codec, Invoke as _, RawCodec, Receive, ReceiveError, Serve as _, ServeError};
 
 use crate::broker::{AdmitCall, GrantStore};
 use crate::wit_value::{self, DecodeError, FuncSig, Ty};
 use crate::AppSessions;
 use icanhaz_broker::applications::{Applications, Served};
-use icanhaz_client::{CallContext, Holder};
+use icanhaz_client::{canonical_instance, CallContext, Dial as _, Holder, Invocation};
+
+use crate::component_serve::{Answer, Names, Owner};
 
 /// The longest grant token a forwarded call may carry.
 pub const MAX_TOKEN: usize = 128;
@@ -134,10 +133,6 @@ pub const MAX_IN_FLIGHT_PER_GRANT: usize = 16;
 /// One deadline over a forwarded call: reading its parameters, the forward,
 /// and the reply.
 pub const DEADLINE: Duration = Duration::from_secs(10);
-/// Decode attempts while parameters arrive: a stub sends them in one frame
-/// (one attempt); a caller dribbling bytes is refused after this many.
-const MAX_DECODE_ATTEMPTS: usize = 32;
-
 /// Why each forwarded call failed, as this log says it: what a test reads
 /// to tell the gate's refusal from any other (the caller sees only an
 /// unanswered call).
@@ -149,11 +144,6 @@ struct Route {
     served: Served,
     funcs: HashMap<String, Arc<FuncSig>>,
 }
-
-/// Registers one served interface's functions on one transport's server,
-/// those it has not registered yet.
-type Sink =
-    Arc<dyn Fn(String, Vec<String>) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
 /// What serves the interfaces applications provide, shared by every
 /// transport.
@@ -167,11 +157,12 @@ struct ProvidedInner {
     grants: Arc<Mutex<GrantStore>>,
     sessions: AppSessions,
     links: Links,
-    sinks: Mutex<Vec<Sink>>,
+    /// Shared with what components serve.
+    names: Names,
     /// Parsed signatures by `(interface, declaration digest)`.
     routes: Mutex<HashMap<(String, String), Arc<Route>>>,
-    /// Every interface ever served, with its function names: what a
-    /// transport that comes up later registers.
+    /// Every interface ever declared, by the name a call carries: two
+    /// versions of one interface may share it.
     known: Mutex<HashMap<String, Vec<String>>>,
     /// Forwarded calls in flight, per providing application.
     in_flight: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
@@ -188,6 +179,7 @@ impl ProvidedServe {
         grants: Arc<Mutex<GrantStore>>,
         sessions: AppSessions,
         links: Links,
+        names: Names,
     ) -> Self {
         let this = Self {
             inner: Arc::new(ProvidedInner {
@@ -195,7 +187,7 @@ impl ProvidedServe {
                 grants,
                 sessions,
                 links,
-                sinks: Mutex::new(Vec::new()),
+                names,
                 routes: Mutex::new(HashMap::new()),
                 known: Mutex::new(HashMap::new()),
                 in_flight: Mutex::new(HashMap::new()),
@@ -232,84 +224,32 @@ impl ProvidedServe {
         &self.inner.links
     }
 
-    /// Serve every interface declared so far, and every one declared later,
-    /// on `srv` (one transport's server).
-    pub async fn attach<S>(&self, srv: Arc<S>)
-    where
-        S: wrpc_transport::Serve + Send + Sync + 'static,
-    {
-        let registered: Arc<tokio::sync::Mutex<(HashSet<String>, JoinSet<()>)>> =
-            Arc::new(tokio::sync::Mutex::new((HashSet::new(), JoinSet::new())));
-        let sink: Sink = {
-            let this = self.clone();
-            Arc::new(move |instance: String, funcs: Vec<String>| {
-                let this = this.clone();
-                let srv = Arc::clone(&srv);
-                let registered = Arc::clone(&registered);
-                Box::pin(async move {
-                    let mut registered = registered.lock().await;
-                    let (names, dispatchers) = &mut *registered;
-                    for func in funcs {
-                        let key = format!("{instance}#{func}");
-                        if names.contains(&key) {
-                            continue;
-                        }
-                        match srv.serve(&instance, &func, Arc::from([])).await {
-                            Ok(invocations) => {
-                                names.insert(key);
-                                dispatchers.spawn(this.clone().dispatch(
-                                    instance.clone(),
-                                    func,
-                                    invocations,
-                                ));
-                            }
-                            Err(err) => {
-                                tracing::warn!(?err, %instance, %func, "a served function was not registered");
-                                return Err(format!("`{instance}#{func}` is served by something else on this daemon"));
-                            }
-                        }
-                    }
-                    Ok(())
-                })
-            })
-        };
-        let known: Vec<(String, Vec<String>)> = lock(&self.inner.known)
-            .iter()
-            .map(|(i, f)| (i.clone(), f.clone()))
-            .collect();
-        for (instance, funcs) in known {
-            if let Err(why) = sink(instance, funcs).await {
-                tracing::warn!("a transport does not serve an application's interface: {why}");
-            }
-        }
-        lock(&self.inner.sinks).push(sink);
-    }
-
-    /// `served` was declared: remember its signatures and register its
-    /// functions on every transport.
+    /// `served` was declared: remember its signatures, and answer it from
+    /// now on.
     async fn declared(&self, served: Served) -> Result<(), String> {
         let route = route_of(served).map_err(|err| format!("{err:#}"))?;
-        let instance = route.served.interface.clone();
+        let interface = route.served.interface.clone();
+        if !self.inner.names.claim(&interface, Owner::Application) {
+            return Err(format!(
+                "`{interface}` is served by something else on this daemon"
+            ));
+        }
         let mut funcs: Vec<String> = route.funcs.keys().cloned().collect();
         funcs.sort();
         lock(&self.inner.routes).insert(
-            (instance.clone(), route.served.digest.clone()),
+            (interface.clone(), route.served.digest.clone()),
             Arc::new(route),
         );
         {
             let mut known = lock(&self.inner.known);
-            let entry = known.entry(instance.clone()).or_default();
-            for f in &funcs {
-                if !entry.contains(f) {
-                    entry.push(f.clone());
-                }
+            let versions = known
+                .entry(canonical_instance(&interface).into_owned())
+                .or_default();
+            if !versions.contains(&interface) {
+                versions.push(interface.clone());
             }
         }
-        let sinks: Vec<Sink> = lock(&self.inner.sinks).clone();
-        for sink in sinks {
-            sink(instance.clone(), funcs.clone()).await?;
-        }
-        tracing::info!(interface = %instance, ?funcs, "serving an application's interface");
+        tracing::info!(%interface, ?funcs, "serving an application's interface");
         Ok(())
     }
 
@@ -336,89 +276,132 @@ impl ProvidedServe {
         Some(route)
     }
 
-    /// Drain one served function's invocations on one transport: each on
-    /// its own task, at once.
-    async fn dispatch<C, St>(self, instance: String, func: String, invocations: St)
-    where
-        C: Send + 'static,
-        St: futures::Stream<
-                Item = anyhow::Result<(
-                    C,
-                    wrpc_transport::frame::Outgoing,
-                    wrpc_transport::frame::Incoming,
-                )>,
-            > + Send
-            + 'static,
-    {
-        let mut calls = JoinSet::new();
-        let mut invocations = std::pin::pin!(invocations);
-        while let Some(inv) = invocations.next().await {
-            while calls.try_join_next().is_some() {}
-            let (_cx, tx, rx) = match inv {
-                Ok(inv) => inv,
-                Err(err) => {
-                    tracing::warn!(?err, %instance, %func, "a forwarded invocation was not accepted");
-                    continue;
-                }
-            };
-            let this = self.clone();
-            let (instance, func) = (instance.clone(), func.clone());
-            calls.spawn(async move {
-                let deadline = *lock(&this.inner.deadline);
-                let outcome =
-                    tokio::time::timeout(deadline, this.forward(&instance, &func, tx, rx)).await;
-                match outcome {
-                    Ok(Ok(())) => {}
-                    Ok(Err(err)) => {
-                        #[cfg(test)]
-                        lock(&FAILURES).push(format!("{err:#}"));
-                        tracing::info!(%instance, %func, "forwarded call failed: {err:#}")
-                    }
-                    Err(_) => {
-                        tracing::info!(%instance, %func, "forwarded call failed: over its {deadline:?} deadline")
-                    }
-                }
-            });
-        }
-    }
-
-    /// One forwarded call, start to finish. Dropping `tx` without a reply
-    /// is how every failure reaches the caller.
-    async fn forward(
+    /// Answer `call` of `instance#func` with whichever application declared
+    /// it, or give it back when none did.
+    pub fn answer(
         &self,
         instance: &str,
         func: &str,
-        mut tx: wrpc_transport::frame::Outgoing,
-        mut rx: wrpc_transport::frame::Incoming,
-    ) -> anyhow::Result<()> {
-        // The token first: its length is known from the first bytes, and a
-        // long one is refused before more is read.
-        let mut buf = Vec::new();
-        let (token, token_len) = read_token(&mut rx, &mut buf)
-            .await
-            .context("read the grant token")?;
-        let route = self.route(instance).with_context(|| {
-            format!("nothing serves {instance} (not declared, or its application is gone)")
+        call: Invocation,
+    ) -> Result<Answer, Invocation> {
+        let Some(versions) = lock(&self.inner.known).get(instance).cloned() else {
+            return Err(call);
+        };
+        let this = self.clone();
+        let (instance, func) = (instance.to_string(), func.to_string());
+        Ok(Box::pin(async move {
+            let deadline = *lock(&this.inner.deadline);
+            let outcome = tokio::time::timeout(deadline, this.forward(versions, &func, call))
+                .await
+                .unwrap_or_else(|_| {
+                    Err(ServeError::Handler(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        format!("over its {deadline:?} deadline"),
+                    )))
+                });
+            if let Err(err) = &outcome {
+                let mut why = err.to_string();
+                let mut source = std::error::Error::source(err);
+                while let Some(err) = source {
+                    why = format!("{why}: {err}");
+                    source = err.source();
+                }
+                #[cfg(test)]
+                lock(&FAILURES).push(why.clone());
+                tracing::info!(%instance, %func, "forwarded call failed: {why}");
+            }
+            // Said here, at the level a caller's own failures deserve.
+            Ok(())
+        }))
+    }
+
+    /// One forwarded call, start to finish. A failure ends the caller's
+    /// stream without a reply. A caller that resets the call stops it here,
+    /// whatever it is at ([`Invocation`]'s `Serve`).
+    async fn forward(
+        &self,
+        versions: Vec<String>,
+        func: &str,
+        call: Invocation,
+    ) -> Result<(), ServeError> {
+        let gate = {
+            let (this, func) = (self.clone(), func.to_string());
+            move |token: &str| this.admit_token(&versions, &func, token)
+        };
+        let codec = Codec {
+            enc: RawCodec,
+            dec: ForwardedDecoder {
+                gate: Some(Box::new(gate)),
+                gated: None,
+            },
+        };
+        call.serve_with(codec, move |(gated, args): (Gated, Bytes)| async move {
+            self.relay(func, gated, args)
+                .await
+                .map_err(io::Error::other)
+        })
+        .await
+    }
+
+    /// What `token` admits a call of `func` to, before anything more of the
+    /// call is read: the version of the interface its grant is for, and a
+    /// slot among the provider's calls (host review of provided, item 7: a
+    /// call past the cap costs no parameters' worth of memory).
+    fn admit_token(&self, versions: &[String], func: &str, token: &str) -> anyhow::Result<Gated> {
+        let interface = match versions {
+            [only] => only,
+            many => {
+                let granted = lock(&self.inner.grants)
+                    .provided_grant(token)
+                    .map_err(|d| anyhow::anyhow!("{}", crate::broker::denied_text(&d)))
+                    .context("look the grant up")?;
+                many.iter()
+                    .find(|v| is_for_interface(&granted.request.kind, v))
+                    .with_context(|| {
+                        format!("the grant is for `{}`, not {many:?}", granted.request.kind)
+                    })?
+            }
+        };
+        let route = self.route(interface).with_context(|| {
+            format!("nothing serves {interface} (not declared, or its application is gone)")
         })?;
         let sig = route
             .funcs
             .get(func)
             .cloned()
-            .with_context(|| format!("{instance} declares no function {func}"))?;
-        let grant = self.gate(&route, func, &token).context("gate the grant")?;
-        // A slot among the provider's calls before anything more is read
-        // (host review of provided, item 7): a call past the cap costs no
-        // parameters' worth of memory.
-        let permit = self
-            .permit(&route.served.app, &token)
+            .with_context(|| format!("{interface} declares no function {func}"))?;
+        let grant = self.gate(&route, func, token).context("gate the grant")?;
+        let slot = self
+            .permit(&route.served.app, token)
             .context("take a slot among the provider's calls")?;
+        Ok(Gated {
+            token: token.to_string(),
+            route,
+            sig,
+            grant,
+            slot,
+        })
+    }
 
-        // Then the rest of the parameters, decoded by the declared WIT.
+    /// Admit the call with its arguments, make it at the provider, and
+    /// return the provider's reply, checked.
+    async fn relay(&self, func: &str, gated: Gated, args: Bytes) -> anyhow::Result<Bytes> {
+        let Gated {
+            token,
+            route,
+            sig,
+            grant,
+            slot,
+        } = gated;
         let tys: Vec<&Ty> = sig.params.iter().skip(1).map(|(_, t)| t).collect();
-        let (values, used) = read_params(&mut rx, &mut buf, token_len, &tys)
-            .await
-            .context("read the parameters")?;
-        let args = &buf[token_len..token_len + used];
+        let values = match wit_value::decode_values(&tys, &args) {
+            Ok((values, used)) if used == args.len() => values,
+            Ok((_, used)) => anyhow::bail!("{} bytes past the parameters", args.len() - used),
+            Err(DecodeError::Incomplete) => anyhow::bail!("the parameters ended early"),
+            Err(DecodeError::Invalid(why)) => {
+                anyhow::bail!("the parameters do not decode: {why}")
+            }
+        };
 
         // Admission, with the arguments as the interface's environment names
         // them, under the store's lock only for this.
@@ -437,22 +420,6 @@ impl ProvidedServe {
             .map_err(|d| anyhow::anyhow!("denied: {}", crate::broker::denied_text(&d)))
             .context("admit the call")?;
 
-        // A caller that resets from here on (gave up) stops the forward: the
-        // read half is watched while the provider works.
-        let caller_gone = async move {
-            let mut scratch = [0u8; 256];
-            loop {
-                match rx.read(&mut scratch).await {
-                    // The caller finished sending: nothing more to watch.
-                    Ok(0) => futures::future::pending::<()>().await,
-                    // Bytes past the parameters: ignored.
-                    Ok(_) => continue,
-                    Err(_) => return,
-                }
-            }
-        };
-
-        // The provider's own connection (the slot was taken above).
         let context = CallContext {
             v: CallContext::VERSION,
             pinned: grant.request.pinned.clone(),
@@ -465,31 +432,30 @@ impl ProvidedServe {
         .to_json();
         let mut params = Vec::with_capacity(context.len() + 5 + args.len());
         wit_value::encode_value(&Ty::String, &wit_value::Value::String(context), &mut params);
-        params.extend_from_slice(args);
-        let params = Bytes::from(params);
-        let result_ty = sig.result.clone();
-        let relay = async {
-            let (provider_tx, mut provider_rx) = self
-                .invoke_provider(&route.served, instance, func, params)
-                .await
-                .context("reach the provider")?;
-            let reply = read_reply(&mut provider_rx, result_ty.as_ref())
-                .await
-                .context("read the provider's reply")?;
-            drop(provider_tx);
-            // The provider has answered: its slot is free before the reply
-            // is written (a caller that does not read cannot hold it).
-            drop(permit);
-            tx.write_all(&reply)
-                .await
-                .context("relay the reply to the caller")?;
-            anyhow::Ok(())
+        params.extend_from_slice(&args);
+
+        // The provider's own connection (the slot was taken above).
+        let provider = self.reach(&route.served).context("reach the provider")?;
+        let codec = Codec {
+            enc: RawCodec,
+            dec: Whole { max: MAX_REPLY },
         };
-        tokio::select! {
-            res = relay => res.context("forward the call")?,
-            () = caller_gone => anyhow::bail!("the caller went away"),
-        }
-        Ok(())
+        let (reply, io) = provider
+            .invoke_with(
+                codec,
+                &canonical_instance(&route.served.interface),
+                func,
+                params,
+            )
+            .await
+            .context("invoke the provider")?;
+        // The whole reply is here; nothing of it is asynchronous.
+        drop(io);
+        check_reply(&reply, sig.result.as_ref()).context("check the provider's reply")?;
+        // The provider has answered: its slot is free before the reply is
+        // written (a caller that does not read cannot hold it).
+        drop(slot);
+        Ok(reply)
     }
 
     /// The grant `token`, gated for `func` of `route`: what the context
@@ -511,17 +477,11 @@ impl ProvidedServe {
             grant.request.app,
             served.app
         );
-        let want = ezcap::Kind::new(served.interface.as_str())
-            .parse()
-            .context("parse the served interface")?;
         let have = ezcap::Kind::new(grant.request.kind.as_str())
             .parse()
             .context("parse the grant's kind")?;
         anyhow::ensure!(
-            have.package == want.package
-                && have.interface == want.interface
-                && have.version.is_some()
-                && have.version == want.version,
+            is_for_interface(&grant.request.kind, &served.interface),
             "the grant is for `{}`, not `{}`",
             grant.request.kind,
             served.interface
@@ -587,20 +547,10 @@ impl ProvidedServe {
         })
     }
 
-    /// Invoke `instance#func` on the provider `served` names: a stream on
-    /// its session's socket, if that socket is still bound to it, or its
-    /// in-memory embedder. Nothing else is ever sent a forwarded call.
-    async fn invoke_provider(
-        &self,
-        served: &Served,
-        instance: &str,
-        func: &str,
-        params: Bytes,
-    ) -> anyhow::Result<(
-        wrpc_transport::frame::Outgoing,
-        wrpc_transport::frame::Incoming,
-    )> {
-        let paths: &[&[Option<usize>]] = &[];
+    /// A stream to the provider `served` names: on its session's socket, if
+    /// that socket is still bound to it, or to its in-memory embedder.
+    /// Nothing else is ever sent a forwarded call.
+    fn reach(&self, served: &Served) -> anyhow::Result<icanhaz_client::Dialled> {
         match served.conn {
             Some(conn) => {
                 // Bound to the application now (a socket that was never
@@ -617,23 +567,45 @@ impl ProvidedServe {
                     .socket(conn)
                     .with_context(|| format!("`{}`'s session is not connected", served.app))?;
                 let stream = link.open().context("open a stream to the provider")?;
-                wrpc_transport::frame::invoke(stream.tx, stream.rx, instance, func, params, paths)
-                    .await
-                    .context("invoke the provider")
+                Ok(icanhaz_client::dial::dialled(async move {
+                    Ok((
+                        Box::new(stream.tx) as icanhaz_client::BoxTx,
+                        Box::new(stream.rx) as icanhaz_client::BoxRx,
+                    ))
+                }))
             }
-            None => {
-                let provider = self
-                    .inner
-                    .links
-                    .local(&served.app)
-                    .with_context(|| format!("`{}` is not embedded here", served.app))?;
-                provider
-                    .invoke((), instance, func, params, paths)
-                    .await
-                    .context("invoke the embedded provider")
-            }
+            None => Ok(self
+                .inner
+                .links
+                .local(&served.app)
+                .with_context(|| format!("`{}` is not embedded here", served.app))?
+                .dial()),
         }
     }
+}
+
+/// Whether a grant of `kind` is for exactly `interface`, version and all
+/// (whole, or one of its functions).
+fn is_for_interface(kind: &str, interface: &str) -> bool {
+    let (Ok(have), Ok(want)) = (
+        ezcap::Kind::new(kind).parse(),
+        ezcap::Kind::new(interface).parse(),
+    ) else {
+        return false;
+    };
+    have.package == want.package
+        && have.interface == want.interface
+        && have.version.is_some()
+        && have.version == want.version
+}
+
+/// A call whose token was admitted: what the rest of it is handled with.
+struct Gated {
+    token: String,
+    route: Arc<Route>,
+    sig: Arc<FuncSig>,
+    grant: crate::broker::ProvidedGrant,
+    slot: Slot,
 }
 
 /// A forwarded call's places among its provider's and its grant's calls in
@@ -666,125 +638,145 @@ fn route_of(served: Served) -> anyhow::Result<Route> {
     Ok(Route { served, funcs })
 }
 
-/// Read more of `rx` into `buf`: at least one byte (or the end), then
-/// whatever else is already there, never past `cap` bytes in all. `Ok(false)`
-/// at the end of input.
-async fn fill(
-    rx: &mut wrpc_transport::frame::Incoming,
-    buf: &mut Vec<u8>,
-    cap: usize,
-) -> anyhow::Result<bool> {
-    use futures::FutureExt as _;
-    let mut chunk = [0u8; 16 * 1024];
-    anyhow::ensure!(buf.len() < cap, "more than {cap} bytes");
-    let room = (cap - buf.len()).min(chunk.len());
-    let n = rx.read(&mut chunk[..room]).await.context("read")?;
-    if n == 0 {
-        return Ok(false);
-    }
-    buf.extend_from_slice(&chunk[..n]);
-    // What is already buffered, without waiting: one decode attempt per
-    // burst, not per frame.
-    while buf.len() < cap {
-        let room = (cap - buf.len()).min(chunk.len());
-        match rx.read(&mut chunk[..room]).now_or_never() {
-            Some(Ok(0)) | None => break,
-            Some(Ok(n)) => buf.extend_from_slice(&chunk[..n]),
-            Some(Err(e)) => return Err(e).context("read"),
-        }
-    }
-    Ok(true)
+type TokenGate = Box<dyn FnOnce(&str) -> anyhow::Result<Gated> + Send>;
+
+/// Decodes a forwarded call's parameters as far as the daemon needs: the
+/// token, gated as soon as it is there, and the rest as the bytes to pass
+/// on, once they have all come.
+struct ForwardedDecoder {
+    gate: Option<TokenGate>,
+    /// What the gate returned, and the bytes the token took.
+    gated: Option<(Gated, usize)>,
 }
+
+impl ForwardedDecoder {
+    fn advance(&mut self, src: &[u8]) -> io::Result<()> {
+        if self.gated.is_none() {
+            let Some((token, len)) = read_token(src).map_err(io::Error::other)? else {
+                return Ok(());
+            };
+            let gate = self
+                .gate
+                .take()
+                .ok_or_else(|| io::Error::other("the call was refused"))?;
+            self.gated = Some((gate(token).map_err(io::Error::other)?, len));
+        }
+        let head = self.gated.as_ref().map_or(0, |(_, len)| *len);
+        if src.len() - head > MAX_PARAMS {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("more than {MAX_PARAMS} bytes of parameters"),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Decoder for ForwardedDecoder {
+    type Item = (Gated, Bytes);
+    type Error = io::Error;
+
+    fn decode(&mut self, src: &mut BytesMut) -> io::Result<Option<Self::Item>> {
+        self.advance(src)?;
+        Ok(None)
+    }
+
+    fn decode_eof(&mut self, src: &mut BytesMut) -> io::Result<Option<Self::Item>> {
+        self.advance(src)?;
+        let Some((gated, len)) = self.gated.take() else {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "the parameters ended early",
+            ));
+        };
+        let mut params = src.split().freeze();
+        Ok(Some((gated, params.split_off(len))))
+    }
+}
+
+/// Decodes a value to its encoded bytes, all of them, at most `max`.
+pub(crate) struct Whole {
+    pub(crate) max: usize,
+}
+
+impl Whole {
+    fn check(&self, src: &BytesMut) -> io::Result<()> {
+        if src.len() > self.max {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("a reply longer than {} bytes", self.max),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Decoder for Whole {
+    type Item = Bytes;
+    type Error = io::Error;
+
+    fn decode(&mut self, src: &mut BytesMut) -> io::Result<Option<Self::Item>> {
+        self.check(src)?;
+        Ok(None)
+    }
+
+    fn decode_eof(&mut self, src: &mut BytesMut) -> io::Result<Option<Self::Item>> {
+        self.check(src)?;
+        Ok(Some(src.split().freeze()))
+    }
+}
+
+/// Neither carries a stream or a future: nothing a declared interface may
+/// use has one (`wit_value`), so data for one is refused.
+macro_rules! receives_nothing_more {
+    ($($decoder:ty),+) => {$(
+        impl Receive for $decoder {
+            fn poll_receive(
+                &mut self,
+                _cx: &mut Context<'_>,
+                _path: &[usize],
+                _src: &mut BytesMut,
+            ) -> Poll<Result<(), ReceiveError>> {
+                Poll::Ready(Err(ReceiveError::UnknownPath))
+            }
+
+            fn is_complete(&self) -> bool {
+                true
+            }
+        }
+    )+};
+}
+receives_nothing_more!(ForwardedDecoder, Whole);
 
 /// The token at the head of the parameters: a LEB128 length (at most
 /// [`MAX_TOKEN`], refused at the prefix) and that many bytes of UTF-8.
-/// Returns it and the bytes it took.
-async fn read_token(
-    rx: &mut wrpc_transport::frame::Incoming,
-    buf: &mut Vec<u8>,
-) -> anyhow::Result<(String, usize)> {
-    let cap = MAX_TOKEN + 2 + MAX_PARAMS;
-    loop {
-        // The length prefix: at most two bytes for anything up to 16383.
-        if let Some(&first) = buf.first() {
-            let (len, prefix) = if first & 0x80 == 0 {
-                (usize::from(first), 1)
-            } else if let Some(&second) = buf.get(1) {
-                anyhow::ensure!(second & 0x80 == 0, "a token longer than {MAX_TOKEN} bytes");
-                (usize::from(first & 0x7f) | usize::from(second) << 7, 2)
-            } else {
-                (0, 0)
-            };
-            if prefix > 0 {
-                anyhow::ensure!(len <= MAX_TOKEN, "a token longer than {MAX_TOKEN} bytes");
-                if buf.len() >= prefix + len {
-                    let token = std::str::from_utf8(&buf[prefix..prefix + len])
-                        .context("the token is not UTF-8")?;
-                    return Ok((token.to_string(), prefix + len));
-                }
-            }
+/// Returns it and the bytes it took, or `None` until they have all come.
+fn read_token(buf: &[u8]) -> anyhow::Result<Option<(&str, usize)>> {
+    // The length prefix: at most two bytes for anything up to 16383.
+    let (len, prefix) = match buf {
+        [first, ..] if first & 0x80 == 0 => (usize::from(*first), 1),
+        [first, second, ..] => {
+            anyhow::ensure!(second & 0x80 == 0, "a token longer than {MAX_TOKEN} bytes");
+            (usize::from(first & 0x7f) | usize::from(*second) << 7, 2)
         }
-        anyhow::ensure!(
-            fill(rx, buf, cap).await.context("read the token")?,
-            "the parameters ended early"
-        );
-    }
+        _ => return Ok(None),
+    };
+    anyhow::ensure!(len <= MAX_TOKEN, "a token longer than {MAX_TOKEN} bytes");
+    let Some(token) = buf.get(prefix..prefix + len) else {
+        return Ok(None);
+    };
+    let token = std::str::from_utf8(token).context("the token is not UTF-8")?;
+    Ok(Some((token, prefix + len)))
 }
 
-/// The parameters after the token, decoded by `tys`: buffered up to
-/// [`MAX_PARAMS`], decoded as bytes arrive, every byte consumed (trailing
-/// bytes refused). Returns the values and the bytes they took.
-async fn read_params(
-    rx: &mut wrpc_transport::frame::Incoming,
-    buf: &mut Vec<u8>,
-    from: usize,
-    tys: &[&Ty],
-) -> anyhow::Result<(Vec<wit_value::Value>, usize)> {
-    let cap = from + MAX_PARAMS;
-    for _ in 0..MAX_DECODE_ATTEMPTS {
-        match wit_value::decode_values(tys, &buf[from..]) {
-            Ok((values, used)) => {
-                anyhow::ensure!(
-                    from + used == buf.len(),
-                    "{} bytes past the parameters",
-                    buf.len() - from - used
-                );
-                return Ok((values, used));
-            }
-            Err(DecodeError::Invalid(why)) => anyhow::bail!("the parameters do not decode: {why}"),
-            Err(DecodeError::Incomplete) => {
-                anyhow::ensure!(
-                    fill(rx, buf, cap).await.context("read the parameters")?,
-                    "the parameters ended early"
-                );
-            }
-        }
-    }
-    anyhow::bail!("the parameters arrived in more than {MAX_DECODE_ATTEMPTS} pieces")
-}
-
-/// The provider's whole reply (until it ends its output), at most
-/// [`MAX_REPLY`] bytes, checked to be exactly one value of the function's
-/// result type.
-async fn read_reply(
-    rx: &mut wrpc_transport::frame::Incoming,
-    result: Option<&Ty>,
-) -> anyhow::Result<Vec<u8>> {
-    let mut reply = Vec::new();
-    while fill(rx, &mut reply, MAX_REPLY + 1)
-        .await
-        .context("read the reply")?
-    {
-        anyhow::ensure!(
-            reply.len() <= MAX_REPLY,
-            "a reply longer than {MAX_REPLY} bytes"
-        );
-    }
+/// Check that a provider's whole reply is exactly one value of the
+/// function's result type.
+fn check_reply(reply: &[u8], result: Option<&Ty>) -> anyhow::Result<()> {
     let tys: Vec<&Ty> = result.into_iter().collect();
     // Checked, not built: the value is never used here, and a 4 MiB reply
     // of one-byte elements is a large tree (item 7).
-    match wit_value::check_values(&tys, &reply) {
-        Ok(used) if used == reply.len() => Ok(reply),
+    match wit_value::check_values(&tys, reply) {
+        Ok(used) if used == reply.len() => Ok(()),
         Ok(used) => anyhow::bail!("{} bytes past the reply", reply.len() - used),
         Err(DecodeError::Incomplete) => anyhow::bail!("the provider's reply ended early"),
         Err(DecodeError::Invalid(why)) => {

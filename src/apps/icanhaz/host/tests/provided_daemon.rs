@@ -19,7 +19,6 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use futures::StreamExt as _;
 use icanhaz_client::{
     applications as apps, broker, CallContext, CallError, Client, FixedPin, Forwarded, MuxClient,
     ProvidedServer, Session,
@@ -55,58 +54,58 @@ fn pin_of(grant: &str) -> Result<String, String> {
         .ok_or_else(|| "no pin".to_string())
 }
 
-impl kv_provider::exports::kvapp::store::kv::Handler<Forwarded> for Kv {
+/// [`Kv`] answering one forwarded call.
+#[derive(Clone)]
+struct Answering {
+    kv: Kv,
+    cx: Forwarded,
+}
+
+impl kv_provider::exports::kvapp::store::kv::Handler for Answering {
     async fn get(
         &self,
-        _cx: Forwarded,
         grant: String,
         key: String,
-    ) -> anyhow::Result<Result<Option<String>, String>> {
-        Ok(pin_of(&grant).map(|pin| self.data.lock().unwrap().get(&(pin, key)).cloned()))
+    ) -> std::io::Result<Result<Option<String>, String>> {
+        Ok(pin_of(&grant).map(|pin| self.kv.data.lock().unwrap().get(&(pin, key)).cloned()))
     }
     async fn set(
         &self,
-        _cx: Forwarded,
         grant: String,
         key: String,
         value: String,
-    ) -> anyhow::Result<Result<(), String>> {
+    ) -> std::io::Result<Result<(), String>> {
         Ok(pin_of(&grant).map(|pin| {
-            self.data.lock().unwrap().insert((pin, key), value);
+            self.kv.data.lock().unwrap().insert((pin, key), value);
         }))
     }
     async fn put(
         &self,
-        _cx: Forwarded,
         _grant: String,
         _key: String,
         body: bytes::Bytes,
-    ) -> anyhow::Result<Result<u32, String>> {
+    ) -> std::io::Result<Result<u32, String>> {
         Ok(Ok(u32::try_from(body.len()).unwrap()))
     }
-    async fn whoami(
-        &self,
-        _cx: Forwarded,
-        grant: String,
-    ) -> anyhow::Result<Result<String, String>> {
+    async fn whoami(&self, grant: String) -> std::io::Result<Result<String, String>> {
         Ok(Ok(grant))
     }
-    async fn stall(&self, cx: Forwarded, _grant: String) -> anyhow::Result<Result<(), String>> {
-        self.stalled
+    async fn stall(&self, _grant: String) -> std::io::Result<Result<(), String>> {
+        self.kv
+            .stalled
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if self.announce {
+        if self.kv.announce {
             // The provider's process tells its parent (the caller's).
             println!("KV_STALLED");
         }
-        cx.reset().await;
+        self.cx.reset().await;
         Ok(Err("reset".to_string()))
     }
     async fn fetch(
         &self,
-        _cx: Forwarded,
         _grant: String,
         headers: Vec<(String, String)>,
-    ) -> anyhow::Result<Result<String, String>> {
+    ) -> std::io::Result<Result<String, String>> {
         Ok(headers
             .into_iter()
             .find(|(k, _)| k == "host")
@@ -181,22 +180,12 @@ async fn provider_at(
     key: &ezcap::Keypair,
     state: Kv,
 ) -> MuxClient {
-    let srv = Arc::new(ProvidedServer::default());
-    let invocations = kv_provider::serve(srv.as_ref(), state)
-        .await
-        .expect("serve");
-    tokio::spawn(async move {
-        let mut all = futures::stream::select_all(invocations.into_iter().map(|(_, _, s)| {
-            Box::pin(s) as std::pin::Pin<Box<dyn futures::Stream<Item = _> + Send>>
-        }));
-        while let Some(inv) = all.next().await {
-            if let Ok(fut) = inv {
-                tokio::spawn(async move {
-                    let _ = fut.await;
-                });
-            }
-        }
-    });
+    let srv = Arc::new(ProvidedServer::new().with(move |cx| {
+        kv_provider::Exports(Answering {
+            kv: state.clone(),
+            cx,
+        })
+    }));
     let mux = MuxClient::authenticated(url, Session::new("kvapp", key.clone(), FixedPin(identity)))
         .expect("url")
         .serving(srv);
@@ -206,7 +195,6 @@ async fn provider_at(
         .expect("parses");
     apps::declare(
         &mux,
-        (),
         &apps::Declaration {
             wit: bytes::Bytes::from(wit_component::encode(&resolve, pkg).expect("encodes")),
             kinds: vec![],
@@ -234,7 +222,7 @@ async fn grant(client: &Client, kind: &str, pinned: &str, allow: &str) -> String
         when: "true".to_string(),
         allow: allow.to_string(),
     };
-    broker::request_scoped(client, (), &want, &scope, "test", None)
+    broker::request_scoped(client, &want, &scope, "test", None)
         .await
         .expect("invoke")
         .expect("granted (consent auto)")
@@ -251,11 +239,11 @@ async fn a_second_process_uses_what_an_application_serves_through_icanhazd() {
     let caller = Client::from(MuxClient::connect(&d.url).await.expect("connect"));
 
     let writer = grant(&caller, KV, "plugin-a", "true").await;
-    Client::call(CALL, kv::set(&caller, (), &writer, "seen/a", "1"))
+    Client::call(CALL, kv::set(&caller, &writer, "seen/a", "1"))
         .await
         .expect("forwarded")
         .expect("set");
-    let got = Client::call(CALL, kv::get(&caller, (), &writer, "seen/a"))
+    let got = Client::call(CALL, kv::get(&caller, &writer, "seen/a"))
         .await
         .expect("forwarded")
         .expect("get");
@@ -269,14 +257,14 @@ async fn a_second_process_uses_what_an_application_serves_through_icanhazd() {
     )
     .await;
     assert_eq!(
-        Client::call(CALL, kv::get(&caller, (), &reader, "seen/a"))
+        Client::call(CALL, kv::get(&caller, &reader, "seen/a"))
             .await
             .expect("forwarded")
             .expect("get")
             .as_deref(),
         Some("1")
     );
-    let outside = Client::call(CALL, kv::get(&caller, (), &reader, "elsewhere")).await;
+    let outside = Client::call(CALL, kv::get(&caller, &reader, "elsewhere")).await;
     assert!(
         matches!(outside, Err(CallError::Unreachable(_))),
         "{outside:?}"
@@ -289,7 +277,7 @@ async fn a_second_process_uses_what_an_application_serves_through_icanhazd() {
         async move {
             let started = Instant::now();
             (
-                Client::call(CALL, kv::stall(&caller, (), &writer)).await,
+                Client::call(CALL, kv::stall(&caller, &writer)).await,
                 started.elapsed(),
             )
         }
@@ -408,12 +396,12 @@ async fn daemon_provider_and_caller_in_processes_of_their_own() {
 
     // Served across processes.
     let writer = grant(&caller, KV, "plugin-a", "true").await;
-    Client::call(CALL, kv::set(&caller, (), &writer, "seen/a", "1"))
+    Client::call(CALL, kv::set(&caller, &writer, "seen/a", "1"))
         .await
         .expect("forwarded")
         .expect("set");
     assert_eq!(
-        Client::call(CALL, kv::get(&caller, (), &writer, "seen/a"))
+        Client::call(CALL, kv::get(&caller, &writer, "seen/a"))
             .await
             .expect("forwarded")
             .expect("get")
@@ -433,19 +421,19 @@ async fn daemon_provider_and_caller_in_processes_of_their_own() {
             when: "true".to_string(),
             allow: "true".to_string(),
         };
-        let r = broker::request_scoped(&caller, (), &want, &scope, "t", None)
+        let r = broker::request_scoped(&caller, &want, &scope, "t", None)
             .await
             .expect("invoke");
         assert!(r.is_err(), "{kind} {pinned:?} is refused: {r:?}");
     }
-    let not_a_grant = Client::call(CALL, kv::get(&caller, (), "nope", "k")).await;
+    let not_a_grant = Client::call(CALL, kv::get(&caller, "nope", "k")).await;
     assert!(matches!(not_a_grant, Err(CallError::Unreachable(_))));
 
     // The deadline: a call the provider never answers fails at the
     // daemon's 10 s.
     let before = stalled.load(std::sync::atomic::Ordering::SeqCst);
     let started = Instant::now();
-    let r = Client::call(CALL, kv::stall(&caller, (), &writer)).await;
+    let r = Client::call(CALL, kv::stall(&caller, &writer)).await;
     assert!(matches!(r, Err(CallError::Unreachable(_))), "{r:?}");
     let took = started.elapsed();
     assert!(
@@ -466,7 +454,7 @@ async fn daemon_provider_and_caller_in_processes_of_their_own() {
         let c = callers[i % 4].clone();
         let t = tokens[i % 4].clone();
         stalls.push(tokio::spawn(async move {
-            Client::call(CALL, kv::stall(&c, (), &t)).await
+            Client::call(CALL, kv::stall(&c, &t)).await
         }));
     }
     // Every stall at the provider (its process says so for each), then one
@@ -479,7 +467,7 @@ async fn daemon_provider_and_caller_in_processes_of_their_own() {
     .await
     .expect("the stalls reached the provider's process");
     let started = Instant::now();
-    let r = Client::call(Duration::from_secs(5), kv::get(&caller, (), &writer, "k")).await;
+    let r = Client::call(Duration::from_secs(5), kv::get(&caller, &writer, "k")).await;
     let refused_at_once = if r.is_err() && started.elapsed() < Duration::from_secs(2) {
         Ok(())
     } else {

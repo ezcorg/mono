@@ -121,12 +121,8 @@ async fn a_pairing_heard_on_the_port_buys_no_grant() {
 
     // The secret the squatter was sent, said again.
     let replayed = unattended
-        .request(
-            page(NOTES),
-            terminal(),
-            "replayed".to_string(),
-            Some(HEARD.to_string()),
-        )
+        .called_by(page(NOTES))
+        .request(terminal(), "replayed".to_string(), Some(HEARD.to_string()))
         .await
         .expect("wrpc ok");
     assert!(
@@ -143,18 +139,15 @@ async fn a_pairing_heard_on_the_port_buys_no_grant() {
     // either.
     let attended = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
     let first = attended
-        .request(page(NOTES), terminal(), "first".to_string(), None)
+        .called_by(page(NOTES))
+        .request(terminal(), "first".to_string(), None)
         .await
         .expect("wrpc ok")
         .expect("approved");
     if let Some(returned) = first.pairing {
         let again = unattended
-            .request(
-                page(NOTES),
-                terminal(),
-                "again".to_string(),
-                Some(returned.clone()),
-            )
+            .called_by(page(NOTES))
+            .request(terminal(), "again".to_string(), Some(returned.clone()))
             .await
             .expect("wrpc ok");
         assert!(
@@ -207,7 +200,8 @@ async fn a_proof_counts_once_here_from_its_origin_while_fresh() {
         let unattended = &unattended;
         async move {
             unattended
-                .request(from, terminal(), "again".to_string(), pairing)
+                .called_by(from)
+                .request(terminal(), "again".to_string(), pairing)
                 .await
                 .expect("wrpc ok")
                 .is_ok()
@@ -217,7 +211,8 @@ async fn a_proof_counts_once_here_from_its_origin_while_fresh() {
     // The person approves once and chooses to remember: for the key that
     // asked. The reply says so with a marker.
     let first = attended
-        .request(page(NOTES), terminal(), "first".to_string(), notes.proof())
+        .called_by(page(NOTES))
+        .request(terminal(), "first".to_string(), notes.proof())
         .await
         .expect("wrpc ok")
         .expect("approved");
@@ -296,12 +291,8 @@ async fn a_proof_counts_once_here_from_its_origin_while_fresh() {
     assert!(!ask(NOTES, Some(fields.join("."))).await, "a proof altered");
     // Another capability: the key holds an approval for the terminal only.
     let other = unattended
-        .request(
-            page(NOTES),
-            jailed(true),
-            "other".to_string(),
-            notes.proof(),
-        )
+        .called_by(page(NOTES))
+        .request(jailed(true), "other".to_string(), notes.proof())
         .await
         .expect("wrpc ok");
     assert!(other.is_err(), "a pairing covers what was approved");
@@ -312,8 +303,8 @@ async fn a_proof_counts_once_here_from_its_origin_while_fresh() {
     // fresh key, so nothing but the origin in the signature stands
     // between the other origin and pairing it as its own.)
     let stolen = attended
+        .called_by(page(EVIL))
         .request(
-            page(EVIL),
             terminal(),
             "heard".to_string(),
             Page::new(&store, NOTES).proof(),
@@ -326,7 +317,8 @@ async fn a_proof_counts_once_here_from_its_origin_while_fresh() {
     // A request that proved no key is remembered for nobody, whatever the
     // person chose: the next one is asked again.
     let old_client = attended
-        .request(page(EVIL), terminal(), "first".to_string(), None)
+        .called_by(page(EVIL))
+        .request(terminal(), "first".to_string(), None)
         .await
         .expect("wrpc ok")
         .expect("approved");
@@ -366,7 +358,8 @@ async fn remember_is_offered_only_to_a_page_that_proved_its_key() {
                     when: "true".to_string(),
                     allow: allow.to_string(),
                 };
-                let request = broker.request_scoped(cx, want, scope, "why".to_string(), pairing);
+                let broker = broker.called_by(cx);
+                let request = broker.request_scoped(want, scope, "why".to_string(), pairing);
                 let person = async {
                     let parked = tokio::time::timeout(Duration::from_secs(30), async {
                         loop {
@@ -777,8 +770,7 @@ fn agrees(steps: Vec<Step>) -> bool {
             &world.unattended
         };
         let reply = runtime
-            .block_on(broker.request(
-                cx,
+            .block_on(broker.called_by(cx).request(
                 jailed(step.jailed),
                 "step".to_string(),
                 presented.map(|(text, _)| text),
@@ -860,7 +852,8 @@ async fn a_loopback_origins_proof_counts_only_while_this_user_holds_its_port() {
         let (unattended, dev) = (&unattended, &dev);
         async move {
             unattended
-                .request(page(DEV), want, "again".to_string(), dev.proof())
+                .called_by(page(DEV))
+                .request(want, "again".to_string(), dev.proof())
                 .await
                 .expect("wrpc ok")
                 .is_ok()
@@ -869,7 +862,8 @@ async fn a_loopback_origins_proof_counts_only_while_this_user_holds_its_port() {
 
     // This user's server on the port: approved once, remembered, ridden.
     let first = attended
-        .request(page(DEV), terminal(), "first".to_string(), dev.proof())
+        .called_by(page(DEV))
+        .request(terminal(), "first".to_string(), dev.proof())
         .await
         .expect("wrpc ok")
         .expect("approved");
@@ -885,7 +879,8 @@ async fn a_loopback_origins_proof_counts_only_while_this_user_holds_its_port() {
         "a remembered approval was ridden from a port this user does not hold"
     );
     let asked = attended
-        .request(page(DEV), jailed(true), "other".to_string(), dev.proof())
+        .called_by(page(DEV))
+        .request(jailed(true), "other".to_string(), dev.proof())
         .await
         .expect("wrpc ok")
         .expect("approved");
@@ -908,7 +903,8 @@ async fn a_loopback_origins_proof_counts_only_while_this_user_holds_its_port() {
     HOLDER.store(1, Ordering::SeqCst);
     let notes = Page::new(&store, NOTES);
     let elsewhere = attended
-        .request(page(NOTES), terminal(), "first".to_string(), notes.proof())
+        .called_by(page(NOTES))
+        .request(terminal(), "first".to_string(), notes.proof())
         .await
         .expect("wrpc ok")
         .expect("approved");

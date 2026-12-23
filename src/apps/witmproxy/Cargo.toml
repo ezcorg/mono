@@ -45,8 +45,8 @@ time = { version = "0.3", features = ["macros"] }
 # wasmtime-wasi{,-http} stay pinned here to the same exact version: wasip3 is
 # outside semver, so upgrades are deliberate and gated on the adversarial suite.
 wasmtime = { workspace = true }
-wasmtime-wasi = { features = ["p3"], version = "=48.0.1" }
-wasmtime-wasi-http = { features = ["p3"], version = "=48.0.1" }
+wasmtime-wasi = { features = ["p3"], version = "=51.0.2" }
+wasmtime-wasi-http = { features = ["p3"], version = "=51.0.2" }
 wit-bindgen = { version = "0.61.1", features = ["default"] }
 # WASM signature verification
 wasmsign2 = "0.2.6"
@@ -149,7 +149,7 @@ arc-swap = "1.9"
 annotate-core = { version = "0.1.0", path = "../icanhaz/capabilities/annotate/core" }
 # The handlers of what witmproxy serves through the daemon (`witmproxy:host`,
 # `wit/host`): generated as the daemon's other providers' are.
-wit-bindgen-wrpc = { version = "0.11.0", path = "../../rust/wrpc/crates/wit-bindgen" }
+wit-bindgen-wrpc = { path = "../../rust/wrpc/crates/wit-bindgen" }
 local-ip-address = "0.6.10"
 wasmparser = "0.254"
 
@@ -161,7 +161,7 @@ libc = "0.2"
 [dev-dependencies]
 tempfile = "3.8"
 reqwest = { version = "0.13.2", default-features = false, features = ["rustls"] }
-wrpc-transport = { path = "../../rust/wrpc/crates/transport", features = ["net"] }
+wrpc-core = { path = "../../rust/wrpc/crates/core" }
 # The daemon's applications interface served over loopback TCP in-process
 # (`serve_tcp_session`), for the tests of the grants witmproxy holds there.
 icanhaz-broker = { path = "../icanhaz/broker", features = ["test-helpers"] }

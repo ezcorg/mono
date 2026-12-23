@@ -21,11 +21,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use bytes::Bytes;
 use futures::StreamExt as _;
 use tokio::io::DuplexStream;
 use tokio::sync::mpsc;
-use wrpc_transport::Invoke;
+
+use crate::dial::{dialled, invoke_by_dialling, BoxRx, BoxTx, Dial, Dialled};
 
 /// The per-invocation buffer each direction of a duplex holds before a
 /// writer waits for the reader. Large enough that a 64 KiB argument is one
@@ -103,33 +103,26 @@ impl LocalProvider {
     }
 }
 
-impl Invoke for LocalProvider {
-    type Context = ();
-
-    async fn invoke<P>(
-        &self,
-        (): Self::Context,
-        instance: &str,
-        func: &str,
-        params: Bytes,
-        paths: impl AsRef<[P]> + Send,
-    ) -> anyhow::Result<(
-        wrpc_transport::frame::Outgoing,
-        wrpc_transport::frame::Incoming,
-    )>
-    where
-        P: AsRef<[Option<usize>]> + Send + Sync,
-    {
-        anyhow::ensure!(self.is_serving(), "the embedder serves nothing");
-        let (ours, theirs) = tokio::io::duplex(DUPLEX_BUFFER);
-        // `try_send`: a full queue is an embedder not keeping up, a failed
-        // call now rather than a daemon task parked on it.
-        self.to_client
-            .try_send(theirs)
-            .map_err(|_| anyhow::anyhow!("the embedder is not taking forwarded calls"))?;
-        let (rx, tx) = tokio::io::split(ours);
-        wrpc_transport::frame::invoke(tx, rx, instance, func, params, paths).await
+impl Dial for LocalProvider {
+    fn dial(&self) -> Dialled {
+        let this = self.clone();
+        dialled(async move {
+            anyhow::ensure!(this.is_serving(), "the embedder serves nothing");
+            let (ours, theirs) = tokio::io::duplex(DUPLEX_BUFFER);
+            // `try_send`: a full queue is an embedder not keeping up, a failed
+            // call now rather than a daemon task parked on it.
+            this.to_client
+                .try_send(theirs)
+                .map_err(|_| anyhow::anyhow!("the embedder is not taking forwarded calls"))?;
+            Ok(halves(ours))
+        })
     }
+}
+
+/// A duplex's two halves, boxed.
+fn halves(stream: LocalStream) -> (BoxTx, BoxRx) {
+    let (rx, tx) = tokio::io::split(stream);
+    (Box::new(tx), Box::new(rx))
 }
 
 impl LocalClient {
@@ -153,13 +146,7 @@ impl LocalClient {
             .take()
             .ok_or_else(|| anyhow::anyhow!("this in-memory client already serves"))?;
         self.serving.store(true, Ordering::Release);
-        let streams = tokio_stream::wrappers::ReceiverStream::new(from_daemon).map(|stream| {
-            let (rx, tx) = tokio::io::split(stream);
-            (
-                Box::new(rx) as crate::ProvidedRx,
-                Box::new(tx) as crate::ProvidedTx,
-            )
-        });
+        let streams = tokio_stream::wrappers::ReceiverStream::new(from_daemon).map(halves);
         let serving = Arc::clone(&self.serving);
         Ok(tokio_util::task::AbortOnDropHandle::new(tokio::spawn(
             async move {
@@ -170,29 +157,18 @@ impl LocalClient {
     }
 }
 
-impl Invoke for LocalClient {
-    type Context = ();
-
-    async fn invoke<P>(
-        &self,
-        (): Self::Context,
-        instance: &str,
-        func: &str,
-        params: Bytes,
-        paths: impl AsRef<[P]> + Send,
-    ) -> anyhow::Result<(
-        wrpc_transport::frame::Outgoing,
-        wrpc_transport::frame::Incoming,
-    )>
-    where
-        P: AsRef<[Option<usize>]> + Send + Sync,
-    {
-        let (ours, theirs) = tokio::io::duplex(DUPLEX_BUFFER);
-        self.to_daemon
-            .send(theirs)
-            .await
-            .map_err(|_| anyhow::anyhow!("the embedded daemon is not running"))?;
-        let (rx, tx) = tokio::io::split(ours);
-        wrpc_transport::frame::invoke(tx, rx, instance, func, params, paths).await
+impl Dial for LocalClient {
+    fn dial(&self) -> Dialled {
+        let to_daemon = self.to_daemon.clone();
+        dialled(async move {
+            let (ours, theirs) = tokio::io::duplex(DUPLEX_BUFFER);
+            to_daemon
+                .send(theirs)
+                .await
+                .map_err(|_| anyhow::anyhow!("the embedded daemon is not running"))?;
+            Ok(halves(ours))
+        })
     }
 }
+
+invoke_by_dialling!(LocalClient, LocalProvider);

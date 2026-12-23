@@ -29,7 +29,7 @@ use crate::broker::{
     denied_text, grant_handle, lock_store, rescope_and_unpair, revoke_and_unpair, CapabilityKind,
     GrantKind as _, GrantStore, GrantView, ScopeText,
 };
-use crate::{operator_only, AsOrigin};
+use crate::{operator_only, Called};
 
 /// The `operator-wrpc` bindings, generated once in `icanhaz-client`.
 pub mod bindings {
@@ -277,53 +277,55 @@ fn entry(view: GrantView, kind: &CapabilityKind) -> GrantEntry {
     }
 }
 
-impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::operator::Handler<C>
-    for Operator
-{
-    async fn grants(&self, cx: C) -> anyhow::Result<Result<Vec<GrantEntry>, String>> {
-        Ok(operator_only(&cx, "listing grants").map(|()| self.list()))
+impl bindings::exports::icanhaz::nocap::operator::Handler for Called<Operator> {
+    async fn grants(&self) -> std::io::Result<Result<Vec<GrantEntry>, String>> {
+        let cx = &self.cx;
+        Ok(operator_only(cx, "listing grants").map(|()| self.list()))
     }
 
     async fn check_narrowing(
         &self,
-        cx: C,
         handle: String,
         clause: String,
-    ) -> anyhow::Result<Result<ScopeView, String>> {
-        Ok(operator_only(&cx, "narrowing grants").and_then(|()| self.check(&handle, &clause)))
+    ) -> std::io::Result<Result<ScopeView, String>> {
+        let cx = &self.cx;
+        Ok(operator_only(cx, "narrowing grants").and_then(|()| self.check(&handle, &clause)))
     }
 
     async fn narrow(
         &self,
-        cx: C,
         handle: String,
         clause: String,
-    ) -> anyhow::Result<Result<ScopeView, String>> {
-        if let Err(e) = operator_only(&cx, "narrowing grants") {
+    ) -> std::io::Result<Result<ScopeView, String>> {
+        let cx = &self.cx;
+        if let Err(e) = operator_only(cx, "narrowing grants") {
             return Ok(Err(e));
         }
-        Ok(Operator::narrow(self, &handle, &clause).await)
+        Ok(Operator::narrow(&self.provider, &handle, &clause).await)
     }
 
-    async fn revoke(&self, cx: C, handle: String) -> anyhow::Result<Result<bool, String>> {
-        if let Err(e) = operator_only(&cx, "revoking grants") {
+    async fn revoke(&self, handle: String) -> std::io::Result<Result<bool, String>> {
+        let cx = &self.cx;
+        if let Err(e) = operator_only(cx, "revoking grants") {
             return Ok(Err(e));
         }
-        Ok(Operator::revoke(self, &handle).await)
+        Ok(Operator::revoke(&self.provider, &handle).await)
     }
 
-    async fn applications(&self, cx: C) -> anyhow::Result<Result<Vec<ApplicationEntry>, String>> {
-        Ok(operator_only(&cx, "listing applications").map(|()| Operator::applications(self)))
+    async fn applications(&self) -> std::io::Result<Result<Vec<ApplicationEntry>, String>> {
+        let cx = &self.cx;
+        Ok(operator_only(cx, "listing applications")
+            .map(|()| Operator::applications(&self.provider)))
     }
 
     async fn discover_models(
         &self,
-        cx: C,
         backend: String,
-    ) -> anyhow::Result<Result<Vec<DiscoveredModel>, String>> {
+    ) -> std::io::Result<Result<Vec<DiscoveredModel>, String>> {
+        let cx = &self.cx;
         // The backend's key is used and what its account can see is told:
         // the operator's only, like everything here.
-        if let Err(e) = operator_only(&cx, "discovering a backend's models") {
+        if let Err(e) = operator_only(cx, "discovering a backend's models") {
             return Ok(Err(e));
         }
         Ok(match self.apps.discovery() {
@@ -339,13 +341,13 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::ope
 
     async fn declared_wit(
         &self,
-        cx: C,
         application: String,
         interface: String,
-    ) -> anyhow::Result<Result<ServingDeclaration, String>> {
+    ) -> std::io::Result<Result<ServingDeclaration, String>> {
+        let cx = &self.cx;
         // What an application serves is the operator's to see (the window
         // lists it); a page, a peer or an application learns none of it.
-        if let Err(e) = operator_only(&cx, "reading what an application serves") {
+        if let Err(e) = operator_only(cx, "reading what an application serves") {
             return Ok(Err(e));
         }
         Ok(self
@@ -360,11 +362,11 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::ope
 
     async fn set_application_remote(
         &self,
-        cx: C,
         name: String,
         remote: bool,
-    ) -> anyhow::Result<Result<(), String>> {
-        if let Err(e) = operator_only(&cx, "changing an application's remote binding") {
+    ) -> std::io::Result<Result<(), String>> {
+        let cx = &self.cx;
+        if let Err(e) = operator_only(cx, "changing an application's remote binding") {
             return Ok(Err(e));
         }
         Ok(self.apps.set_remote(&name, remote).await)
@@ -421,7 +423,8 @@ mod discovery_tests {
         ];
         for cx in refused {
             let answer = op
-                .discover_models(cx, "work".into())
+                .called_by(cx)
+                .discover_models("work".into())
                 .await
                 .expect("answered");
             assert!(answer.expect_err("refused").contains("the operator's"));
@@ -436,7 +439,8 @@ mod discovery_tests {
             ..ReqCtx::default()
         };
         let answer = op
-            .discover_models(operator, "work".into())
+            .called_by(operator)
+            .discover_models("work".into())
             .await
             .expect("answered");
         let models = answer.expect("listed");

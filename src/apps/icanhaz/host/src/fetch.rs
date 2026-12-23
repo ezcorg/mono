@@ -342,7 +342,7 @@ impl Fetcher {
             .as_ref()
             .context("no peer endpoint: this daemon cannot reach other daemons")?;
         let client = remotes.client(locator).await?;
-        let bytes = crate::components::client::get(&client, (), hash)
+        let bytes = crate::components::client::get(&client, hash)
             .await
             .with_context(|| format!("components.get at {locator}"))?
             .map_err(|e| anyhow::anyhow!("{locator} has no component {hash}: {e}"))?;

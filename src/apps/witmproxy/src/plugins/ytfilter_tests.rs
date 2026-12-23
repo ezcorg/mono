@@ -319,7 +319,7 @@ async fn configure_rubric_on(configure: &Configure, policy: &str, down: Option<&
                 });
                 let grant = Client::call(
                     EVENT_DEADLINE,
-                    icanhaz_client::broker::request(operator, (), &want, "the test", None),
+                    icanhaz_client::broker::request(operator, &want, "the test", None),
                 )
                 .await
                 .expect("the operator reaches the daemon")
@@ -327,7 +327,7 @@ async fn configure_rubric_on(configure: &Configure, policy: &str, down: Option<&
                 .token;
                 let set = Client::call(
                     EVENT_DEADLINE,
-                    configuration_editor::set(operator, (), &grant, instance, &inputs),
+                    configuration_editor::set(operator, &grant, instance, &inputs),
                 )
                 .await
                 .expect("the operator reaches the daemon");
@@ -348,7 +348,6 @@ async fn set_plugin(under: &Under, registry: &PluginRegistry, subject: &str, mod
         EVENT_DEADLINE,
         configuration::configure(
             &under.tray,
-            (),
             &icanhaz::capability_name(subject),
             "",
             &[
@@ -384,7 +383,6 @@ async fn set_cap(under: &Under, registry: &PluginRegistry, subject: &str, n: f64
         EVENT_DEADLINE,
         configuration::configure(
             &under.tray,
-            (),
             &icanhaz::capability_name(subject),
             "",
             &[

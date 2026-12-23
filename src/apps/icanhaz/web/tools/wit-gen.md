@@ -31,7 +31,7 @@ Rather than reverse-engineer the wire format from the types we happened to use
 - **IR schema** — `wit-parser`'s `TypeDefKind` / `Type`. The complete kind set is
   enumerated in the generator; any unhandled kind is a *named error at generation
   time*, never silent output.
-- **Wire codec** — `wrpc-transport`'s `value.rs`, cross-checked byte-for-byte
+- **Wire codec** — `wrpc-core`'s `value.rs`, cross-checked byte-for-byte
   against the maintainer's JS codec ([wrpc#1345](https://github.com/bytecodealliance/wrpc/pull/1345)).
   That comparison caught four bugs our reverse-engineered codec shipped (`u8`/`s8`
   ≥128, `u64`, `flags`, `char`):
@@ -63,14 +63,11 @@ Rather than reverse-engineer the wire format from the types we happened to use
   (`src/wrpc.browser.test.ts`): the generated `broker` client round-trips
   ("GENERATED broker bindings round-trip"), and the generated `terminal` session
   opens a PTY + echoes ("GENERATED streaming terminal session opens + echoes").
-  A `wasi:io` **input-stream** returned in a result is mapped by wRPC to a native
-  stream too, so it's emitted as the same readable session (`ioStreamDir` detects
-  the handle) — proven by the `wasi:filesystem` test streaming a file via
-  `descriptorReadViaStream`. **Output-streams** (`write-via-stream`) are *not*
-  streamable over wRPC — `wrpc-wasmtime`'s codec bridges only `DynInputStream`, so
-  a returned output-stream traps server-side — they stay handles; write via the
-  non-streaming `descriptor.write` (which returns a `filesize` commit ack). The
-  generator keeps a writable-session branch ready behind `ioStreamDir==="output"`.)
+  A function whose types name a **`wasi:io` resource** (`read-via-stream`,
+  `write-via-stream`, `append-via-stream`, `filesystem-error-code`) gets no stub,
+  and the generator says so: wRPC carries handles only of what a component itself
+  exports, so the daemon serves none of them. Read and write with
+  `descriptor.read` and `descriptor.write` (which returns a `filesize` commit ack).
   Also **resource** methods / constructors / statics. A resource function arrives
   name-mangled (`[method]res.fn`, `[constructor]res`, `[static]res.fn`); the wire
   name is the **prefix-stripped** form (`res.fn` / `res` / `res.fn`) — verified

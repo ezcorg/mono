@@ -113,7 +113,7 @@ async fn start_with(
         .expect("a unix: endpoint")
         .to_string();
     let operator = Client::mux(&unix).expect("url");
-    let locator = Client::call(DEADLINE, broker::locator(&operator, ()))
+    let locator = Client::call(DEADLINE, broker::locator(&operator))
         .await
         .expect("the daemon's locator");
     // Its direct addresses, made loopback: the test dials 127.0.0.1 only
@@ -144,10 +144,7 @@ async fn client(locator: &str, key: &ezcap::Keypair, session: Option<&str>) -> I
 }
 
 async fn held(client: &IrohClient) -> bool {
-    matches!(
-        Client::call(DEADLINE, apps::held(client, ())).await,
-        Ok(Ok(_))
-    )
+    matches!(Client::call(DEADLINE, apps::held(client)).await, Ok(Ok(_)))
 }
 
 #[tokio::test]
@@ -174,7 +171,6 @@ async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains
         DEADLINE,
         configuration::declare(
             &stranger,
-            (),
             &configuration::Declared {
                 capability: "notes:x".to_string(),
                 instance_noun: "configuration".to_string(),
@@ -205,7 +201,7 @@ async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains
     let nonce_a = [6u8; 32];
     let asked = Client::call(
         DEADLINE,
-        apps::hello(&stranger, (), "notes", &Bytes::copy_from_slice(&nonce_a)),
+        apps::hello(&stranger, "notes", &Bytes::copy_from_slice(&nonce_a)),
     )
     .await
     .expect("reachable");
@@ -222,7 +218,7 @@ async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains
     // own. Only the channel binding can refuse it.
     let hello = Client::call(
         DEADLINE,
-        apps::hello(&stranger, (), "other", &Bytes::copy_from_slice(&nonce_a)),
+        apps::hello(&stranger, "other", &Bytes::copy_from_slice(&nonce_a)),
     )
     .await
     .expect("reachable")
@@ -238,7 +234,7 @@ async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains
     );
     let replayed = Client::call(
         DEADLINE,
-        apps::prove(&stranger, (), &Bytes::copy_from_slice(&elsewhere)),
+        apps::prove(&stranger, &Bytes::copy_from_slice(&elsewhere)),
     )
     .await
     .expect("reachable");
@@ -248,16 +244,9 @@ async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains
     );
     assert!(!held(&stranger).await);
     // The same, over its own channel, binds: it was the channel.
-    icanhaz_client::session::session(
-        &stranger,
-        (),
-        "other",
-        &other,
-        &pin,
-        &Channel::iroh(&own, &pin),
-    )
-    .await
-    .expect("its own session binds");
+    icanhaz_client::session::session(&stranger, "other", &other, &pin, &Channel::iroh(&own, &pin))
+        .await
+        .expect("its own session binds");
     assert!(held(&stranger).await);
 
     // An unapproved peer's `register` raises no prompt (consent `deny`
@@ -266,7 +255,6 @@ async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains
         DEADLINE,
         apps::register(
             &stranger,
-            (),
             "stranger",
             &other.public().to_string(),
             "let me in",
@@ -302,12 +290,12 @@ async fn a_remote_application_binds_over_iroh_and_a_peer_without_a_session_gains
     let mut child = daemon.child;
     let poll = tokio::spawn({
         let notes = notes.clone();
-        async move { Client::call(DEADLINE, apps::changes(&notes, (), None, 5_000)).await }
+        async move { Client::call(DEADLINE, apps::changes(&notes, None, 5_000)).await }
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
     child.kill().await.expect("kill");
     let t = std::time::Instant::now();
-    let after = Client::call(Duration::from_secs(8), apps::held(&notes, ())).await;
+    let after = Client::call(Duration::from_secs(8), apps::held(&notes)).await;
     assert!(
         matches!(after, Err(CallError::Unreachable(_))),
         "unreachable, not a deadline: {after:?}"
@@ -360,14 +348,14 @@ async fn a_daemon_that_stops_closes_its_iroh_connections_at_once() {
     let notes = client(&daemon.locator, &key, Some("notes")).await;
     assert!(held(&notes).await, "bound");
     // A long-poll from the current cursor: it waits.
-    let cursor = Client::call(DEADLINE, apps::changes(&notes, (), None, 0))
+    let cursor = Client::call(DEADLINE, apps::changes(&notes, None, 0))
         .await
         .expect("reachable")
         .expect("a cursor")
         .cursor;
     let poll = tokio::spawn({
         let notes = notes.clone();
-        async move { Client::call(DEADLINE, apps::changes(&notes, (), Some(cursor), 5_000)).await }
+        async move { Client::call(DEADLINE, apps::changes(&notes, Some(cursor), 5_000)).await }
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
     let t = std::time::Instant::now();

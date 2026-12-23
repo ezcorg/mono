@@ -108,7 +108,7 @@ fn terminal() -> CapabilityKind {
 async fn granted(
     client: &Client,
 ) -> Result<Vec<crate::broker::bindings::icanhaz::nocap::types::GrantInfo>, CallError> {
-    Client::call(Duration::from_secs(10), broker_client::granted(client, ())).await
+    Client::call(Duration::from_secs(10), broker_client::granted(client)).await
 }
 
 #[tokio::test]
@@ -120,7 +120,7 @@ async fn an_embedded_daemon_names_its_application_and_refuses_browsers_and_stran
     // name): it may use `applications.*`, and holds nothing there yet.
     let held = Client::call(
         Duration::from_secs(10),
-        icanhaz_client::applications::held(&daemon.local, ()),
+        icanhaz_client::applications::held(&daemon.local),
     )
     .await
     .expect("reachable");
@@ -129,7 +129,7 @@ async fn an_embedded_daemon_names_its_application_and_refuses_browsers_and_stran
     // The embedder, over the in-memory transport, is `proxy`.
     let reply = Client::call(
         Duration::from_secs(10),
-        broker_client::request(&daemon.local, (), &terminal(), "a shell", None),
+        broker_client::request(&daemon.local, &terminal(), "a shell", None),
     )
     .await
     .expect("reachable");
@@ -150,7 +150,7 @@ async fn an_embedded_daemon_names_its_application_and_refuses_browsers_and_stran
     // would need the key).
     let refused = Client::call(
         Duration::from_secs(10),
-        icanhaz_client::applications::held(&stranger, ()),
+        icanhaz_client::applications::held(&stranger),
     )
     .await
     .expect("reachable");
@@ -162,7 +162,6 @@ async fn an_embedded_daemon_names_its_application_and_refuses_browsers_and_stran
         Duration::from_secs(10),
         icanhaz_client::applications::hello(
             &stranger,
-            (),
             "proxy",
             &bytes::Bytes::from_static(&[7; 32]),
         ),
@@ -308,12 +307,12 @@ async fn a_socket_opening_too_many_streams_is_closed() {
         .await
         .expect("upgrade");
     // Each frame opens a stream whose invocation header never completes
-    // (version 0, then an instance name of length 5 and no name): it stays
+    // (wRPC's version, then an instance name of length 5 and no name): it stays
     // open, waiting.
     let open = |id: u32| {
         let mut frame = id.to_le_bytes().to_vec();
         // kind DATA, then the payload.
-        frame.extend_from_slice(&[0, 0, 5]);
+        frame.extend_from_slice(&[0, 1, 5]);
         tokio_websockets::Message::binary(bytes::Bytes::from(frame))
     };
     // An anonymous socket's share (host review of provided, item 2); a
@@ -377,7 +376,7 @@ async fn every_socket_proves_again_and_a_daemon_that_fails_the_check_gets_nothin
     let held = |client: Client| async move {
         Client::call(
             Duration::from_secs(10),
-            icanhaz_client::applications::held(&client, ()),
+            icanhaz_client::applications::held(&client),
         )
         .await
     };
@@ -419,7 +418,7 @@ async fn every_socket_proves_again_and_a_daemon_that_fails_the_check_gets_nothin
     assert_ne!(impostor.ready.identity, pinned);
     let asked = Client::call(
         Duration::from_secs(10),
-        broker_client::request(&client, (), &terminal(), "a shell", None),
+        broker_client::request(&client, &terminal(), "a shell", None),
     )
     .await;
     let Err(CallError::Unreachable(err)) = asked else {
@@ -550,7 +549,6 @@ async fn a_relayed_handshake_binds_nobody() {
     let nonce_a = [3u8; 32];
     let hello = icanhaz_client::applications::hello(
         &relayed,
-        (),
         "notes",
         &bytes::Bytes::copy_from_slice(&nonce_a),
     )
@@ -562,14 +560,14 @@ async fn a_relayed_handshake_binds_nobody() {
         &[b"notes", hello.nonce.as_ref(), &nonce_a, seen.as_bytes()],
     );
     let proved =
-        icanhaz_client::applications::prove(&relayed, (), &bytes::Bytes::copy_from_slice(&proof))
+        icanhaz_client::applications::prove(&relayed, &bytes::Bytes::copy_from_slice(&proof))
             .await
             .expect("invoke");
     assert!(
         proved.is_err(),
         "the relay's socket is not bound: {proved:?}"
     );
-    assert!(icanhaz_client::applications::held(&relayed, ())
+    assert!(icanhaz_client::applications::held(&relayed)
         .await
         .expect("invoke")
         .is_err());
@@ -630,7 +628,7 @@ async fn the_accept_goes_by_the_owner_of_the_peers_socket() {
     let asked = |client: MuxClient| async move {
         tokio::time::timeout(
             wait,
-            broker_client::request(&client, (), &terminal(), "a shell", None),
+            broker_client::request(&client, &terminal(), "a shell", None),
         )
         .await
         .expect("answered")
@@ -642,9 +640,11 @@ async fn the_accept_goes_by_the_owner_of_the_peers_socket() {
     crate::serve::stand_in::set(port, PeerOwner::NotThisUser);
     // No origin: a stranger. Its calls are reset unanswered, all but the
     // application handshake.
-    let refused = asked(local())
-        .await
-        .expect_err("a stranger's call was served");
+    let refused = anyhow::Error::from(
+        asked(local())
+            .await
+            .expect_err("a stranger's call was served"),
+    );
     assert!(
         format!("{refused:#}").contains("reset"),
         "not the refusal of a stranger's call: {refused:#}"
@@ -653,7 +653,6 @@ async fn the_accept_goes_by_the_owner_of_the_peers_socket() {
         wait,
         icanhaz_client::applications::hello(
             &local(),
-            (),
             "proxy",
             &bytes::Bytes::from_static(&[7; 32]),
         ),

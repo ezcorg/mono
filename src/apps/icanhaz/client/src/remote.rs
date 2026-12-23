@@ -17,21 +17,20 @@
 //! ([`Channel::iroh`]): both node ids QUIC proved on *that* connection, so
 //! a proof made on another binds nobody.
 //!
-//! Each invocation is one QUIC bi-stream (`wrpc-transport-iroh`), not the
+//! Each invocation is one QUIC bi-stream, not the
 //! WebSocket mux: QUIC multiplexes streams itself, and resets them. Streams
 //! the daemon opens towards the application (a capability the application
 //! provides) are not served here yet; doing so is accepting bi-streams on
 //! the connection this client opened and handing them to a
-//! `wrpc_transport::Server`, which the mux's `serving` does for sockets.
+//! [`crate::ProvidedServer`], which the mux's `serving` does for sockets.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use bytes::Bytes;
-use wrpc_transport::Invoke;
 
+use crate::dial::{dialled, invoke_by_dialling, BoxRx, BoxTx, Dial, Dialled};
 use crate::session::{Channel, Session};
 
 /// The ALPN icanhaz serves wRPC under on iroh.
@@ -106,9 +105,9 @@ pub const REDIAL_AFTER: Duration = Duration::from_secs(5);
 /// mapper **off** (host review of the iroh stream, item 4: with it on,
 /// `bind` asked the router, by UPnP, PCP and NAT-PMP, to open a public port
 /// to this machine). Disabled in configuration rather than by building iroh
-/// without its `portmapper` feature: another crate in the build (the vendored
-/// `wrpc-transport-iroh`) depends on iroh with default features, and cargo's
-/// feature unification would turn it back on. What remains on is iroh's net
+/// without its `portmapper` feature: any other crate in the build that depends
+/// on iroh with default features would, by cargo's feature unification, turn
+/// it back on. What remains on is iroh's net
 /// report over relays, which with no relays configured does nothing.
 /// `bind`: one address to bind (an interface, or a fixed port), else any.
 pub fn endpoint_builder(
@@ -175,7 +174,7 @@ struct Inner {
     addr: iroh::EndpointAddr,
     daemon: ezcap::PublicKey,
     session: Option<Arc<Session>>,
-    conn: tokio::sync::Mutex<Option<wrpc_transport_iroh::Client>>,
+    conn: tokio::sync::Mutex<Option<OnConnection>>,
     closed: AtomicBool,
     opened: AtomicU64,
     /// When the last dial failed, if it did and none succeeded since.
@@ -244,11 +243,11 @@ impl IrohClient {
     pub async fn close(&self) {
         self.inner.closed.store(true, Ordering::Release);
         if let Some(conn) = self.inner.conn.lock().await.take() {
-            conn.connection().close(0u32.into(), b"closed");
+            conn.0.close(0u32.into(), b"closed");
         }
     }
 
-    async fn conn(&self) -> anyhow::Result<wrpc_transport_iroh::Client> {
+    async fn conn(&self) -> anyhow::Result<OnConnection> {
         let locator = &self.inner.locator;
         anyhow::ensure!(
             !self.inner.closed.load(Ordering::Acquire),
@@ -263,7 +262,7 @@ impl IrohClient {
             *at.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
         };
         if let Some(conn) = slot.take() {
-            match conn.connection().close_reason() {
+            match conn.0.close_reason() {
                 None => {
                     *slot = Some(conn.clone());
                     return Ok(conn);
@@ -312,7 +311,7 @@ impl IrohClient {
             .failed_at
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = None;
-        let client = wrpc_transport_iroh::Client::from(connection);
+        let client = OnConnection(connection);
         // The session first, on this connection, while the slot is held: no
         // other call goes out on a connection that has not proved who is at
         // each end.
@@ -323,7 +322,7 @@ impl IrohClient {
                 Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + '_>,
             > = Box::pin(session.establish(&client, &channel));
             if let Err(err) = established.await {
-                client.connection().close(0u32.into(), b"refused");
+                client.0.close(0u32.into(), b"refused");
                 // A daemon that connects and then fails the session is as
                 // unreachable as one that does not answer: the next calls
                 // fail at once rather than each dialling it again (host
@@ -343,27 +342,39 @@ impl IrohClient {
     }
 }
 
-impl Invoke for IrohClient {
-    type Context = ();
+/// One connection: each invocation a bi-stream of its own on it.
+#[derive(Clone, Debug)]
+pub struct OnConnection(pub iroh::endpoint::Connection);
 
-    async fn invoke<P>(
-        &self,
-        (): Self::Context,
-        instance: &str,
-        func: &str,
-        params: Bytes,
-        paths: impl AsRef<[P]> + Send,
-    ) -> anyhow::Result<(
-        wrpc_transport::frame::Outgoing,
-        wrpc_transport::frame::Incoming,
-    )>
-    where
-        P: AsRef<[Option<usize>]> + Send + Sync,
-    {
-        let conn = Box::pin(self.conn()).await.context("reach the daemon")?;
-        conn.invoke((), instance, func, params, paths).await
+impl OnConnection {
+    async fn stream(&self) -> anyhow::Result<(BoxTx, BoxRx)> {
+        let (tx, rx) = self
+            .0
+            .open_bi()
+            .await
+            .context("open a stream on the connection")?;
+        Ok((Box::new(tx), Box::new(rx)))
     }
 }
+
+impl Dial for OnConnection {
+    fn dial(&self) -> Dialled {
+        let this = self.clone();
+        dialled(async move { this.stream().await })
+    }
+}
+
+impl Dial for IrohClient {
+    fn dial(&self) -> Dialled {
+        let this = self.clone();
+        dialled(async move {
+            let conn = this.conn().await.context("reach the daemon")?;
+            conn.stream().await
+        })
+    }
+}
+
+invoke_by_dialling!(OnConnection, IrohClient);
 
 #[cfg(test)]
 mod locator_tests {
@@ -377,5 +388,125 @@ mod locator_tests {
         assert!(super::parse_locator(&format!("iroh:{key}?addr=nowhere")).is_err());
         assert!(super::parse_locator("ws://127.0.0.1:1").is_err());
         assert!(super::parse_locator("iroh:not-a-key").is_err());
+    }
+}
+
+/// Calls over real loopback connections, one bi-stream each.
+#[cfg(test)]
+mod connection_tests {
+    use super::*;
+    use crate::{Bounds, Services};
+    use bytes::Bytes;
+    use iroh::endpoint::presets;
+    use std::future::Future;
+
+    const ALPN: &[u8] = b"icanhaz-test/0";
+    const WAIT: Duration = Duration::from_secs(30);
+
+    /// `echo: func(bytes: list<u8>) -> list<u8>`, whatever the instance.
+    #[derive(Clone)]
+    struct Echo;
+
+    impl wrpc_core::Exports for Echo {
+        fn handle<T: wrpc_core::Serve + Send>(
+            &self,
+            _instance: &str,
+            func: &str,
+            srv: T,
+        ) -> Result<impl Future<Output = Result<T::Output, wrpc_core::ServeError>> + Send + use<T>, T>
+        {
+            if func != "echo" {
+                return Err(srv);
+            }
+            Ok(wrpc_core::serve::<(Bytes,), (Bytes,), _, _>(
+                srv,
+                |params| async move { Ok(params) },
+            ))
+        }
+    }
+
+    async fn endpoint(alpns: Vec<Vec<u8>>) -> iroh::Endpoint {
+        iroh::Endpoint::builder(presets::Minimal)
+            .alpns(alpns)
+            .bind()
+            .await
+            .expect("bind an endpoint")
+    }
+
+    async fn echo(client: &OnConnection, body: Bytes) -> anyhow::Result<Bytes> {
+        let ((reply,), io) =
+            wrpc_core::invoke::<_, (Bytes,), _>(client, "test:echo/echo", "echo", (body,))
+                .await
+                .context("invoke echo")?;
+        io.await.context("finish echo")?;
+        Ok(reply)
+    }
+
+    /// Many calls at once on one connection, and one of 5 MiB each way: more
+    /// than any window or buffer on the path, so it is carried in pieces.
+    #[tokio::test]
+    async fn calls_share_a_connection_and_a_large_one_arrives_whole() {
+        let (server, dialler) = (endpoint(vec![ALPN.to_vec()]).await, endpoint(vec![]).await);
+        let addr = server.addr();
+        let serving = tokio::spawn(async move {
+            let incoming = server.accept().await.expect("incoming");
+            let conn = incoming.await.expect("a connection");
+            let echo = Services::<()>::new()
+                .with(|()| Echo)
+                .with_max_params(Bounds::default().max_params.max(6 << 20));
+            while let Ok((tx, rx)) = conn.accept_bi().await {
+                let echo = echo.clone();
+                tokio::spawn(async move {
+                    echo.serve((), Box::new(tx), Box::new(rx), None)
+                        .await
+                        .expect("served");
+                });
+            }
+        });
+        let conn = dialler.connect(addr, ALPN).await.expect("connect");
+        let client = OnConnection(conn);
+        tokio::time::timeout(WAIT, async {
+            let calls = (0..16).map(|i| {
+                let client = client.clone();
+                async move {
+                    let body = Bytes::from(format!("call {i}"));
+                    assert_eq!(echo(&client, body.clone()).await.expect("echoed"), body);
+                }
+            });
+            futures::future::join_all(calls).await;
+            let body: Bytes = (0..5u32 << 20)
+                .map(|i| (i % 251) as u8)
+                .collect::<Vec<_>>()
+                .into();
+            assert!(echo(&client, body.clone()).await.expect("echoed") == body);
+        })
+        .await
+        .expect("in time");
+        serving.abort();
+    }
+
+    /// The peer going away under a call is an error there, not a hang.
+    #[tokio::test]
+    async fn a_peer_that_goes_away_mid_call_is_an_error() {
+        let (server, dialler) = (endpoint(vec![ALPN.to_vec()]).await, endpoint(vec![]).await);
+        let addr = server.addr();
+        let serving = tokio::spawn(async move {
+            let incoming = server.accept().await.expect("incoming");
+            let conn = incoming.await.expect("a connection");
+            // The call arrived: its stream is accepted, and never answered.
+            let _stream = conn.accept_bi().await.expect("a stream");
+            conn.close(0u32.into(), b"gone");
+            // Until the close is sent.
+            server.close().await;
+        });
+        let conn = dialler.connect(addr, ALPN).await.expect("connect");
+        let result = tokio::time::timeout(
+            WAIT,
+            echo(&OnConnection(conn), Bytes::from_static(b"doomed")),
+        )
+        .await
+        .expect("no hang");
+        assert!(result.is_err(), "{result:?}");
+        serving.await.expect("the server ends");
     }
 }

@@ -26,13 +26,11 @@
 
 use std::sync::Arc;
 
-use anyhow::Context as _;
-use futures::stream::select_all;
-use futures::StreamExt as _;
+#[cfg(any(test, feature = "test-helpers"))]
 use tokio::net::TcpListener;
 
 use crate::configuration::{Declared, Field, InputType, Registry, UserInput, Value};
-use crate::AsOrigin;
+use crate::{AsOrigin, Called};
 
 /// The `configuration-wrpc` bindings, generated once in `icanhaz-client`.
 pub mod bindings {
@@ -264,11 +262,10 @@ fn user_input_to_wire(u: UserInput) -> UserInputWire {
     }
 }
 
-impl<C: AsOrigin + Send + Sync + 'static>
-    bindings::exports::icanhaz::nocap::configuration::Handler<C> for ConfigurationProvider
-{
-    async fn declare(&self, cx: C, declared: DeclaredWire) -> anyhow::Result<Result<(), String>> {
-        let app = match Self::caller(&cx) {
+impl bindings::exports::icanhaz::nocap::configuration::Handler for Called<ConfigurationProvider> {
+    async fn declare(&self, declared: DeclaredWire) -> std::io::Result<Result<(), String>> {
+        let cx = &self.cx;
+        let app = match ConfigurationProvider::caller(cx) {
             Ok(app) => app.to_string(),
             Err(e) => return Ok(Err(e)),
         };
@@ -320,8 +317,9 @@ impl<C: AsOrigin + Send + Sync + 'static>
             .map_err(|e| e.to_string()))
     }
 
-    async fn undeclare(&self, cx: C, capability: String) -> anyhow::Result<Result<bool, String>> {
-        let app = match Self::caller(&cx) {
+    async fn undeclare(&self, capability: String) -> std::io::Result<Result<bool, String>> {
+        let cx = &self.cx;
+        let app = match ConfigurationProvider::caller(cx) {
             Ok(app) => app.to_string(),
             Err(e) => return Ok(Err(e)),
         };
@@ -337,10 +335,10 @@ impl<C: AsOrigin + Send + Sync + 'static>
 
     async fn configured(
         &self,
-        cx: C,
         owner_prefix: String,
-    ) -> anyhow::Result<Result<SnapshotWire, String>> {
-        let app = match Self::caller(&cx) {
+    ) -> std::io::Result<Result<SnapshotWire, String>> {
+        let cx = &self.cx;
+        let app = match ConfigurationProvider::caller(cx) {
             Ok(app) => app.to_string(),
             Err(e) => return Ok(Err(e)),
         };
@@ -365,12 +363,12 @@ impl<C: AsOrigin + Send + Sync + 'static>
 
     async fn configure(
         &self,
-        cx: C,
         capability: String,
         instance: String,
         inputs: Vec<UserInputWire>,
-    ) -> anyhow::Result<Result<(), String>> {
-        let app = match Self::caller(&cx) {
+    ) -> std::io::Result<Result<(), String>> {
+        let cx = &self.cx;
+        let app = match ConfigurationProvider::caller(cx) {
             Ok(app) => app.to_string(),
             Err(e) => return Ok(Err(e)),
         };
@@ -392,11 +390,11 @@ impl<C: AsOrigin + Send + Sync + 'static>
 
     async fn unconfigure(
         &self,
-        cx: C,
         capability: String,
         instance: String,
-    ) -> anyhow::Result<Result<bool, String>> {
-        let app = match Self::caller(&cx) {
+    ) -> std::io::Result<Result<bool, String>> {
+        let cx = &self.cx;
+        let app = match ConfigurationProvider::caller(cx) {
             Ok(app) => app.to_string(),
             Err(e) => return Ok(Err(e)),
         };
@@ -480,21 +478,17 @@ impl ConfigurationProvider {
     }
 }
 
-impl<C: AsOrigin + Send + Sync + 'static>
-    bindings::exports::icanhaz::nocap::configuration_editor::Handler<C> for ConfigurationProvider
+impl bindings::exports::icanhaz::nocap::configuration_editor::Handler
+    for Called<ConfigurationProvider>
 {
-    async fn fields(
-        &self,
-        _cx: C,
-        grant: String,
-    ) -> anyhow::Result<Result<Vec<SchemaWire>, String>> {
+    async fn fields(&self, grant: String) -> std::io::Result<Result<Vec<SchemaWire>, String>> {
         Ok(self
             .editor_target(&grant, "fields", None, false)
             .await
             .map(|declared| declared.fields.into_iter().map(field_to_wire).collect()))
     }
 
-    async fn get(&self, _cx: C, grant: String) -> anyhow::Result<Result<SnapshotWire, String>> {
+    async fn get(&self, grant: String) -> std::io::Result<Result<SnapshotWire, String>> {
         let declared = match self.editor_target(&grant, "get", None, false).await {
             Ok(d) => d,
             Err(e) => return Ok(Err(e)),
@@ -517,11 +511,10 @@ impl<C: AsOrigin + Send + Sync + 'static>
 
     async fn set(
         &self,
-        _cx: C,
         grant: String,
         instance: String,
         inputs: Vec<UserInputWire>,
-    ) -> anyhow::Result<Result<(), String>> {
+    ) -> std::io::Result<Result<(), String>> {
         let declared = match self
             .editor_target(&grant, "set", Some(&instance), true)
             .await
@@ -544,10 +537,9 @@ impl<C: AsOrigin + Send + Sync + 'static>
 
     async fn remove(
         &self,
-        _cx: C,
         grant: String,
         instance: String,
-    ) -> anyhow::Result<Result<bool, String>> {
+    ) -> std::io::Result<Result<bool, String>> {
         let declared = match self
             .editor_target(&grant, "remove", Some(&instance), true)
             .await
@@ -568,51 +560,19 @@ impl<C: AsOrigin + Send + Sync + 'static>
     }
 }
 
+/// Configuration, answering each invocation for its caller.
+pub fn services(provider: ConfigurationProvider) -> crate::Services {
+    crate::Services::new().with(move |cx| bindings::Exports(provider.called_by(cx)))
+}
+
 /// Serve the configuration interface alone over wRPC/TCP on `listener`
 /// (tests; the daemon serves it beside everything else).
+#[cfg(any(test, feature = "test-helpers"))]
 pub async fn serve_tcp(
     listener: TcpListener,
     provider: ConfigurationProvider,
 ) -> anyhow::Result<()> {
-    let srv = Arc::new(wrpc_transport::Server::default());
-    let accept = tokio::spawn({
-        let srv = Arc::clone(&srv);
-        async move {
-            loop {
-                match listener.accept().await {
-                    Ok((stream, _addr)) => {
-                        let (rx, tx) = stream.into_split();
-                        if let Err(err) = srv.accept((), tx, rx).await {
-                            tracing::error!(?err, "failed to serve TCP connection");
-                        }
-                    }
-                    Err(err) => tracing::error!(?err, "failed to accept TCP connection"),
-                }
-            }
-        }
-    });
-    let invocations = bindings::serve(srv.as_ref(), provider)
-        .await
-        .context("failed to serve configuration")?;
-    let mut invocations = select_all(
-        invocations
-            .into_iter()
-            .map(|(instance, name, invocations)| invocations.map(move |res| (instance, name, res))),
-    );
-    while let Some((instance, name, res)) = invocations.next().await {
-        match res {
-            Ok(fut) => {
-                tokio::spawn(async move {
-                    if let Err(err) = fut.await {
-                        tracing::warn!(?err, instance, name, "invocation failed");
-                    }
-                });
-            }
-            Err(err) => tracing::warn!(?err, instance, name, "failed to accept invocation"),
-        }
-    }
-    accept.abort();
-    Ok(())
+    crate::serve_tcp_as(listener, services(provider), crate::ReqCtx::default).await
 }
 
 /// Serve the broker and the configuration interface together over
@@ -620,60 +580,16 @@ pub async fn serve_tcp(
 /// daemon serves both on one endpoint. Every invocation carries `cx`: a test
 /// standing in for an application session names it there, as the daemon's
 /// in-process transport does (configuration answers nobody else).
+#[cfg(any(test, feature = "test-helpers"))]
 pub async fn serve_tcp_all(
     listener: TcpListener,
     broker_p: crate::broker::BrokerProvider,
     cfg_p: ConfigurationProvider,
     cx: crate::ReqCtx,
 ) -> anyhow::Result<()> {
-    use futures::FutureExt as _;
-    let srv = Arc::new(wrpc_transport::Server::<crate::ReqCtx, _, _>::default());
-    let accept = tokio::spawn({
-        let srv = Arc::clone(&srv);
-        async move {
-            loop {
-                match listener.accept().await {
-                    Ok((stream, _addr)) => {
-                        let (rx, tx) = stream.into_split();
-                        if let Err(err) = srv.accept(cx.clone(), tx, rx).await {
-                            tracing::error!(?err, "failed to serve TCP connection");
-                        }
-                    }
-                    Err(err) => tracing::error!(?err, "failed to accept TCP connection"),
-                }
-            }
-        }
-    });
-    let broker_invs = crate::broker::bindings::serve(srv.as_ref(), broker_p)
-        .await
-        .context("failed to serve broker")?;
-    let cfg_invs = bindings::serve(srv.as_ref(), cfg_p)
-        .await
-        .context("failed to serve configuration")?;
-    let mut invocations = select_all(
-        broker_invs
-            .into_iter()
-            .map(|(i, n, s)| s.map(move |r| (i, n, r.map(|f| f.boxed()))).boxed())
-            .chain(
-                cfg_invs
-                    .into_iter()
-                    .map(|(i, n, s)| s.map(move |r| (i, n, r.map(|f| f.boxed()))).boxed()),
-            ),
-    );
-    while let Some((instance, name, res)) = invocations.next().await {
-        match res {
-            Ok(fut) => {
-                tokio::spawn(async move {
-                    if let Err(err) = fut.await {
-                        tracing::warn!(?err, instance, name, "invocation failed");
-                    }
-                });
-            }
-            Err(err) => tracing::warn!(?err, instance, name, "failed to accept invocation"),
-        }
-    }
-    accept.abort();
-    Ok(())
+    let services =
+        crate::broker::services(broker_p).with(move |cx| bindings::Exports(cfg_p.called_by(cx)));
+    crate::serve_tcp_as(listener, services, move || cx.clone()).await
 }
 
 #[cfg(test)]
@@ -765,13 +681,14 @@ mod tests {
             ),
         ] {
             let read = provider
-                .configured(cx.clone(), "annotate/".to_string())
+                .called_by(cx.clone())
+                .configured("annotate/".to_string())
                 .await
                 .expect("handled");
             assert!(read.is_err(), "{who} read annotate: {read:?}");
             let write = provider
+                .called_by(cx.clone())
                 .configure(
-                    cx.clone(),
                     "annotate".to_string(),
                     "default".to_string(),
                     vec![str_input("model", "the-most-expensive-one")],
@@ -780,7 +697,8 @@ mod tests {
                 .expect("handled");
             assert!(write.is_err(), "{who} wrote annotate");
             let removed = provider
-                .unconfigure(cx.clone(), "annotate".to_string(), "default".to_string())
+                .called_by(cx.clone())
+                .unconfigure("annotate".to_string(), "default".to_string())
                 .await
                 .expect("handled");
             assert!(removed.is_err(), "{who} removed annotate");
@@ -835,7 +753,8 @@ mod tests {
         let ok = |r: &Result<(), String>| r.is_ok();
         let mine = declared("proxy:@ezco/noshorts", "proxy/@ezco/noshorts/");
         assert!(ok(&provider
-            .declare(app("proxy"), mine.clone())
+            .called_by(app("proxy"))
+            .declare(mine.clone())
             .await
             .unwrap()));
         // An unbound local process, a peer and a page declare nothing.
@@ -844,7 +763,8 @@ mod tests {
             ..Default::default()
         };
         assert!(provider
-            .declare(local.clone(), mine.clone())
+            .called_by(local.clone())
+            .declare(mine.clone())
             .await
             .unwrap()
             .is_err());
@@ -856,24 +776,23 @@ mod tests {
             ("annotate", "proxy/annotate/"),
         ] {
             let res = provider
-                .declare(app("proxy"), declared(capability, prefix))
+                .called_by(app("proxy"))
+                .declare(declared(capability, prefix))
                 .await
                 .unwrap();
             assert!(res.is_err(), "{capability} under {prefix}");
         }
         // Another application cannot take the name over.
         assert!(provider
-            .declare(
-                app("other"),
-                declared("proxy:@ezco/noshorts", "proxy/@ezco/noshorts/")
-            )
+            .called_by(app("other"))
+            .declare(declared("proxy:@ezco/noshorts", "proxy/@ezco/noshorts/"))
             .await
             .unwrap()
             .is_err());
 
         let set = provider
+            .called_by(app("proxy"))
             .configure(
-                app("proxy"),
                 "proxy:@ezco/noshorts".into(),
                 String::new(),
                 vec![str_input("css", "on")],
@@ -882,19 +801,21 @@ mod tests {
             .unwrap();
         assert!(set.is_ok(), "{set:?}");
         let read = provider
-            .configured(app("proxy"), "proxy/@ezco/noshorts/".into())
+            .called_by(app("proxy"))
+            .configured("proxy/@ezco/noshorts/".into())
             .await
             .unwrap();
         assert_eq!(read.expect("its own").instances.len(), 1);
         for who in [app("other"), local] {
             assert!(provider
-                .configured(who.clone(), "proxy/@ezco/noshorts/".into())
+                .called_by(who.clone())
+                .configured("proxy/@ezco/noshorts/".into())
                 .await
                 .unwrap()
                 .is_err());
             assert!(provider
+                .called_by(who.clone())
                 .configure(
-                    who.clone(),
                     "proxy:@ezco/noshorts".into(),
                     String::new(),
                     vec![str_input("css", "off")]
@@ -903,12 +824,14 @@ mod tests {
                 .unwrap()
                 .is_err());
             assert!(provider
-                .unconfigure(who.clone(), "proxy:@ezco/noshorts".into(), String::new())
+                .called_by(who.clone())
+                .unconfigure("proxy:@ezco/noshorts".into(), String::new())
                 .await
                 .unwrap()
                 .is_err());
             assert!(provider
-                .undeclare(who, "proxy:@ezco/noshorts".into())
+                .called_by(who)
+                .undeclare("proxy:@ezco/noshorts".into())
                 .await
                 .unwrap()
                 .is_err());
@@ -920,7 +843,8 @@ mod tests {
             ..app("proxy")
         };
         assert!(provider
-            .configured(page, "proxy/@ezco/noshorts/".into())
+            .called_by(page)
+            .configured("proxy/@ezco/noshorts/".into())
             .await
             .unwrap()
             .is_err());
@@ -934,7 +858,8 @@ mod tests {
             ..app("proxy")
         };
         assert!(provider
-            .configured(remote, "proxy/@ezco/noshorts/".into())
+            .called_by(remote)
+            .configured("proxy/@ezco/noshorts/".into())
             .await
             .unwrap()
             .is_ok());
@@ -944,7 +869,8 @@ mod tests {
             ..Default::default()
         };
         assert!(provider
-            .configured(unproved, "proxy/@ezco/noshorts/".into())
+            .called_by(unproved)
+            .configured("proxy/@ezco/noshorts/".into())
             .await
             .unwrap()
             .is_err());
@@ -980,15 +906,14 @@ mod tests {
             .unwrap();
         let provider = ConfigurationProvider::new(Arc::clone(&registry));
         provider
-            .declare(
-                app("proxy"),
-                declared("proxy:@ezco/noshorts", "proxy/@ezco/noshorts/"),
-            )
+            .called_by(app("proxy"))
+            .declare(declared("proxy:@ezco/noshorts", "proxy/@ezco/noshorts/"))
             .await
             .unwrap()
             .expect("the application declares its own name");
         let read = provider
-            .configured(app("proxy"), "proxy/@ezco/noshorts/".into())
+            .called_by(app("proxy"))
+            .configured("proxy/@ezco/noshorts/".into())
             .await
             .unwrap()
             .expect("its own now");
@@ -1049,7 +974,7 @@ mod tests {
         };
 
         let read = grant(&grants, "annotate", false);
-        let snapshot = Editor::get(&provider, cx(), read.clone())
+        let snapshot = Editor::get(&provider.called_by(cx()), read.clone())
             .await
             .unwrap()
             .expect("a read grant reads");
@@ -1060,8 +985,7 @@ mod tests {
             "the private value is left out: {values:?}"
         );
         let refused = Editor::set(
-            &provider,
-            cx(),
+            &provider.called_by(cx()),
             read.clone(),
             "default".into(),
             vec![str_input("model", "big")],
@@ -1073,7 +997,7 @@ mod tests {
             "{refused:?}"
         );
         assert!(
-            Editor::remove(&provider, cx(), read.clone(), "default".into())
+            Editor::remove(&provider.called_by(cx()), read.clone(), "default".into())
                 .await
                 .unwrap()
                 .is_err()
@@ -1081,8 +1005,7 @@ mod tests {
 
         let write = grant(&grants, "annotate", true);
         Editor::set(
-            &provider,
-            cx(),
+            &provider.called_by(cx()),
             write.clone(),
             "default".into(),
             vec![str_input("model", "small")],
@@ -1108,7 +1031,9 @@ mod tests {
         // A grant for another declaration does not reach annotate, and a
         // grant of another kind, or none, reaches nothing.
         let inference = grant(&grants, "inference", true);
-        let other = Editor::get(&provider, cx(), inference).await.unwrap();
+        let other = Editor::get(&provider.called_by(cx()), inference)
+            .await
+            .unwrap();
         assert!(
             other.is_err(),
             "inference is not declared in this registry: {other:?}"
@@ -1122,11 +1047,11 @@ mod tests {
             std::time::Duration::from_secs(60),
             anonymous_principal(),
         );
-        assert!(Editor::get(&provider, cx(), terminal)
+        assert!(Editor::get(&provider.called_by(cx()), terminal)
             .await
             .unwrap()
             .is_err());
-        assert!(Editor::get(&provider, cx(), "nonsense".into())
+        assert!(Editor::get(&provider.called_by(cx()), "nonsense".into())
             .await
             .unwrap()
             .is_err());
@@ -1137,22 +1062,24 @@ mod tests {
             .unwrap()
             .narrow_grant(&write, Narrowing::allow(r#"call.method == "get""#))
             .expect("narrowed");
-        assert!(Editor::get(&provider, cx(), narrowed.clone())
+        assert!(Editor::get(&provider.called_by(cx()), narrowed.clone())
             .await
             .unwrap()
             .is_ok());
-        assert!(
-            Editor::set(&provider, cx(), narrowed, "default".into(), vec![])
-                .await
-                .unwrap()
-                .is_err()
-        );
+        assert!(Editor::set(
+            &provider.called_by(cx()),
+            narrowed,
+            "default".into(),
+            vec![]
+        )
+        .await
+        .unwrap()
+        .is_err());
 
         // Revoked, it stops.
         assert!(grants.lock().unwrap().revoke(&write));
         assert!(Editor::set(
-            &provider,
-            cx(),
+            &provider.called_by(cx()),
             write,
             "default".into(),
             vec![str_input("model", "x")]

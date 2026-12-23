@@ -34,9 +34,8 @@
 
 use std::sync::{Arc, RwLock, Weak};
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use bytes::Bytes;
-use futures::StreamExt as _;
 use icanhaz_client::applications::Served as ServedWire;
 use icanhaz_client::{CallContext, Forwarded, ProvidedServer};
 use tracing::debug;
@@ -112,14 +111,12 @@ fn bounded(text: String) -> String {
 // ==============================================================================
 
 /// witmproxy's server for the daemon's forwarded calls: the generated
-/// handlers registered on a [`ProvidedServer`], their invocations driven on
-/// a task, and the slot the plugin registry is attached to once it exists.
-/// Dropped with the last [`crate::plugins::icanhaz::Icanhaz`] holding it,
-/// which stops the task.
+/// handlers registered on a [`ProvidedServer`], and the slot the plugin
+/// registry is attached to once it exists. The daemon's client answers each
+/// call on its own task, so a slow one delays no other.
 pub struct Serving {
     server: Arc<ProvidedServer>,
     handlers: Handlers,
-    _driver: tokio_util::task::AbortOnDropHandle<()>,
 }
 
 impl std::fmt::Debug for Serving {
@@ -128,42 +125,32 @@ impl std::fmt::Debug for Serving {
     }
 }
 
+impl Default for Serving {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Serving {
-    /// Register the handlers and start driving their invocations. The
-    /// registry is attached later ([`Serving::attach`]): the daemon's client
-    /// exists before the registry does, and a call before then is an error
-    /// result ("witmproxy is starting").
-    pub async fn start() -> Result<Self> {
-        let server = Arc::new(ProvidedServer::default().with_max_params(MAX_PARAMS));
+    /// Register the handlers. The registry is attached later
+    /// ([`Serving::attach`]): the daemon's client exists before the registry
+    /// does, and a call before then is an error result ("witmproxy is
+    /// starting").
+    pub fn new() -> Self {
         let handlers = Handlers::default();
-        let invocations = bindings::serve(server.as_ref(), handlers.clone())
-            .await
-            .context("register witmproxy's served interfaces")?;
-        // One stream per function; each item is one invocation whose
-        // parameters were read, to be answered on its own task so a slow
-        // call delays no other.
-        let mut all = futures::stream::select_all(invocations.into_iter().map(|(_, _, s)| {
-            Box::pin(s) as std::pin::Pin<Box<dyn futures::Stream<Item = _> + Send>>
-        }));
-        let driver = tokio::spawn(async move {
-            while let Some(invocation) = all.next().await {
-                match invocation {
-                    Ok(answer) => {
-                        tokio::spawn(async move {
-                            if let Err(err) = answer.await {
-                                debug!(?err, "a forwarded call was not answered");
-                            }
-                        });
-                    }
-                    Err(err) => debug!(?err, "a forwarded call did not decode"),
-                }
-            }
-        });
-        Ok(Self {
-            server,
+        let answering = handlers.clone();
+        let server = ProvidedServer::new()
+            .with_max_params(MAX_PARAMS)
+            .with(move |cx| {
+                bindings::Exports(Answering {
+                    handlers: answering.clone(),
+                    cx,
+                })
+            });
+        Self {
+            server: Arc::new(server),
             handlers,
-            _driver: tokio_util::task::AbortOnDropHandle::new(driver),
-        })
+        }
     }
 
     /// The server to hand the daemon's client.
@@ -239,6 +226,13 @@ impl Default for Handlers {
     }
 }
 
+/// The handlers answering one forwarded call.
+#[derive(Clone)]
+struct Answering {
+    handlers: Handlers,
+    cx: Forwarded,
+}
+
 impl Handlers {
     fn registry(&self) -> Result<Arc<PluginRegistry>, String> {
         self.registry
@@ -246,53 +240,6 @@ impl Handlers {
             .unwrap_or_else(|e| e.into_inner())
             .upgrade()
             .ok_or_else(|| "witmproxy is starting or stopping: no plugins to serve".to_string())
-    }
-
-    /// Run one call's work, unless the daemon resets the stream first (its
-    /// caller went, its deadline passed): then the work is dropped where it
-    /// stands and nothing more is done for it.
-    async fn run<T>(
-        &self,
-        cx: &Forwarded,
-        function: &str,
-        work: impl Future<Output = Result<T, String>>,
-    ) -> anyhow::Result<Result<T, String>> {
-        // A permit for the call's life, or a refusal now: never a queue a
-        // sender could grow.
-        let Ok(_permit) = self.in_flight.try_acquire() else {
-            debug!(
-                function,
-                "a forwarded call refused: {MAX_IN_FLIGHT} in flight"
-            );
-            return Ok(Err(format!(
-                "witmproxy is busy: {MAX_IN_FLIGHT} forwarded calls in flight"
-            )));
-        };
-        // Tests hold calls here (`Serving::stall`), before they act.
-        #[cfg(test)]
-        let work = async {
-            self.stalled
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let _held = self.stall.read().await;
-            self.stalled
-                .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-            work.await
-        };
-        tokio::select! {
-            biased;
-            () = cx.reset() => {
-                #[cfg(test)]
-                self.resets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                debug!(function, "a forwarded call was reset by the daemon");
-                Ok(Err("reset by the daemon".to_string()))
-            }
-            answer = work => {
-                if let Err(why) = &answer {
-                    debug!(function, %why, "a forwarded call failed");
-                }
-                Ok(answer)
-            }
-        }
     }
 
     /// The storage the call's pin names: the context's, never an argument's.
@@ -312,15 +259,64 @@ fn context(grant: &str) -> Result<CallContext, String> {
     CallContext::parse(grant).map_err(|e| format!("not a call context from the daemon: {e:#}"))
 }
 
-impl plugin_storage::Handler<Forwarded> for Handlers {
+impl Answering {
+    /// Run one call's work, unless the daemon resets the stream first (its
+    /// caller went, its deadline passed): then the work is dropped where it
+    /// stands and nothing more is done for it.
+    async fn run<T>(
+        &self,
+        function: &str,
+        work: impl Future<Output = Result<T, String>>,
+    ) -> std::io::Result<Result<T, String>> {
+        // A permit for the call's life, or a refusal now: never a queue a
+        // sender could grow.
+        let Ok(_permit) = self.handlers.in_flight.try_acquire() else {
+            debug!(
+                function,
+                "a forwarded call refused: {MAX_IN_FLIGHT} in flight"
+            );
+            return Ok(Err(format!(
+                "witmproxy is busy: {MAX_IN_FLIGHT} forwarded calls in flight"
+            )));
+        };
+        // Tests hold calls here (`Serving::stall`), before they act.
+        #[cfg(test)]
+        let work = async {
+            self.handlers
+                .stalled
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _held = self.handlers.stall.read().await;
+            self.handlers
+                .stalled
+                .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            work.await
+        };
+        tokio::select! {
+            biased;
+            () = self.cx.reset() => {
+                #[cfg(test)]
+                self.handlers.resets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                debug!(function, "a forwarded call was reset by the daemon");
+                Ok(Err("reset by the daemon".to_string()))
+            }
+            answer = work => {
+                if let Err(why) = &answer {
+                    debug!(function, %why, "a forwarded call failed");
+                }
+                Ok(answer)
+            }
+        }
+    }
+}
+
+impl plugin_storage::Handler for Answering {
     async fn get(
         &self,
-        cx: Forwarded,
         grant: String,
         key: String,
-    ) -> anyhow::Result<Result<Option<Bytes>, String>> {
-        self.run(&cx, "plugin-storage.get", async {
-            let value = self.storage(&grant)?.get(&key).await;
+    ) -> std::io::Result<Result<Option<Bytes>, String>> {
+        self.run("plugin-storage.get", async {
+            let value = self.handlers.storage(&grant)?.get(&key).await;
             match value {
                 Some(v) if v.len() > MAX_REPLY => Err(format!(
                     "the value is {} bytes, more than a call can carry",
@@ -334,13 +330,12 @@ impl plugin_storage::Handler<Forwarded> for Handlers {
 
     async fn set(
         &self,
-        cx: Forwarded,
         grant: String,
         key: String,
         value: Bytes,
-    ) -> anyhow::Result<Result<(), String>> {
-        self.run(&cx, "plugin-storage.set", async {
-            let storage = self.storage(&grant)?;
+    ) -> std::io::Result<Result<(), String>> {
+        self.run("plugin-storage.set", async {
+            let storage = self.handlers.storage(&grant)?;
             // The plugin's own quotas, as for its own `set`: a refusal is
             // recorded as a breach under the plugin's subject and said to
             // the caller, as the plugin's own `set` says it to the plugin.
@@ -353,26 +348,20 @@ impl plugin_storage::Handler<Forwarded> for Handlers {
         .await
     }
 
-    async fn delete(
-        &self,
-        cx: Forwarded,
-        grant: String,
-        key: String,
-    ) -> anyhow::Result<Result<bool, String>> {
-        self.run(&cx, "plugin-storage.delete", async {
-            Ok(self.storage(&grant)?.delete(&key).await)
+    async fn delete(&self, grant: String, key: String) -> std::io::Result<Result<bool, String>> {
+        self.run("plugin-storage.delete", async {
+            Ok(self.handlers.storage(&grant)?.delete(&key).await)
         })
         .await
     }
 
     async fn keys(
         &self,
-        cx: Forwarded,
         grant: String,
         prefix: String,
-    ) -> anyhow::Result<Result<Vec<String>, String>> {
-        self.run(&cx, "plugin-storage.keys", async {
-            let keys = self.storage(&grant)?.keys(&prefix).await;
+    ) -> std::io::Result<Result<Vec<String>, String>> {
+        self.run("plugin-storage.keys", async {
+            let keys = self.handlers.storage(&grant)?.keys(&prefix).await;
             let bytes: usize = keys.iter().map(|k| k.len() + 5).sum();
             if bytes > MAX_REPLY {
                 return Err(format!(
@@ -386,17 +375,16 @@ impl plugin_storage::Handler<Forwarded> for Handlers {
     }
 }
 
-impl plugins::Handler<Forwarded> for Handlers {
+impl plugins::Handler for Answering {
     async fn installed(
         &self,
-        cx: Forwarded,
         grant: String,
-    ) -> anyhow::Result<Result<Vec<plugins::Plugin>, String>> {
-        self.run(&cx, "plugins.installed", async {
+    ) -> std::io::Result<Result<Vec<plugins::Plugin>, String>> {
+        self.run("plugins.installed", async {
             // Any well-formed context: this interface has no pin, and the
             // daemon admitted the call.
             context(&grant)?;
-            let registry = self.registry()?;
+            let registry = self.handlers.registry()?;
             // A manifest's strings are the plugin's to choose: each is cut
             // to `MAX_FIELD` bytes, so one plugin cannot make the list too
             // large to carry (the daemon would drop it, for every caller).

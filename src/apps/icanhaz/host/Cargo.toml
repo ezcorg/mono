@@ -18,33 +18,30 @@ notify = "8"
 tracing = "0.1"
 futures = "0.3"
 
-# wasmtime MUST resolve to the exact version `wrpc-wasmtime` uses (pinned to 48
+# wasmtime MUST resolve to the exact version `wrpc-wasmtime` uses (pinned to 51
 # in the vendored wrpc workspace) — a version/source mismatch across the
 # path-dep boundary yields two incompatible `wasmtime` crates and the
 # component-model types won't unify.
 # (Version and default feature set from the workspace root.)
 wasmtime = { workspace = true, features = ["component-model-bytes"] }
-wasmtime-wasi = { version = "48", features = ["p2"] }
+wasmtime-wasi = { version = "51", features = ["p2"] }
 # Opening a grant's root directory on the host for `jail.open` (what wasmtime-wasi uses for preopens).
 cap-primitives = "4"
 
 # Vendored wrpc (submodule at src/rust/wrpc), referenced by path. Its own
 # [workspace] governs these crates; the mono workspace excludes that subtree.
-wrpc-transport = { path = "../../../../src/rust/wrpc/crates/transport", features = ["net"] }
+wrpc-core = { path = "../../../../src/rust/wrpc/crates/core" }
 wrpc-wasmtime = { path = "../../../../src/rust/wrpc/crates/wasmtime" }
-# tokio-websockets refuses to build without a SHA1 + RNG backend; wrpc selects
-# these at its own root, so depending on wrpc-websockets directly we must too.
-wrpc-websockets = { path = "../../../../src/rust/wrpc/crates/websockets", features = ["ring", "rand"] }
 wit-bindgen-wrpc = { path = "../../../../src/rust/wrpc/crates/wit-bindgen" }
-wrpc-webtransport = { path = "../../../../src/rust/wrpc/crates/webtransport" }
 # The peer path: wRPC over iroh QUIC, the remote endpoint id authenticated by
 # the handshake and handed to every invocation as its context.
-wrpc-transport-iroh = { path = "../../../rust/wrpc-transport-iroh" }
 iroh = "1"
+# The WebSocket transport. It refuses to build without a SHA1 and an RNG backend.
+tokio-websockets = { version = "0.13", default-features = false, features = ["server", "ring", "rand"] }
 wtransport = { version = "0.7.0", features = ["self-signed"] }
 portable-pty = "0.9"
 tokio-stream = "0.1"
-tokio-util = { version = "0.7", features = ["io", "rt"] }
+tokio-util = { version = "0.7", features = ["codec", "io", "rt"] }
 bytes = "1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1", features = ["v4"] }
@@ -90,6 +87,8 @@ tokio-websockets = { version = "0.13", default-features = false, features = ["cl
 wit-component = { version = "0.254", features = ["dummy-module"] }
 # serve.rs: who a listener admits, against the rule it replaced.
 quickcheck = { version = "1.1", default-features = false }
+# `ReqCtx::default()`, a caller of no origin, which only tests may make up.
+icanhaz-broker = { path = "../broker", features = ["test-helpers"] }
 
 # This crate does not inherit [workspace.lints]: that set denies
 # unwrap/expect/panic, which the daemon uses throughout. These two are the

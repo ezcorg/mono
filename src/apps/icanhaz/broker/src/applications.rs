@@ -47,8 +47,6 @@ use std::time::Duration;
 use anyhow::{bail, Context as _};
 use base64::Engine as _;
 use bytes::Bytes;
-use futures::stream::select_all;
-use futures::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -56,7 +54,7 @@ use crate::broker::{
     provided_env_key, scope_from_wire, BrokerProvider, CapabilityKind, Change, ForApplication,
     GrantStore, HeldGrant, Holder, ProvidedRequest, Want,
 };
-use crate::{AppSessions, AsOrigin};
+use crate::{AppSessions, AsOrigin, Called};
 
 /// The `applications-wrpc` bindings, generated once in `icanhaz-client`
 /// (sharing the broker's `capability-kind`, `denied` and `scope`), so the
@@ -1868,17 +1866,15 @@ async fn durable(
 // The handler
 // ==============================================================================
 
-impl<C: AsOrigin + Send + Sync + 'static>
-    bindings::exports::icanhaz::nocap::applications::Handler<C> for Applications
-{
+impl bindings::exports::icanhaz::nocap::applications::Handler for Called<Applications> {
     async fn hello(
         &self,
-        cx: C,
         name: String,
         nonce: Bytes,
-    ) -> anyhow::Result<Result<DaemonHello, Denied>> {
+    ) -> std::io::Result<Result<DaemonHello, Denied>> {
+        let cx = &self.cx;
         let own = self.store().identity();
-        let (conn, channel) = match handshake_conn(&cx, &own) {
+        let (conn, channel) = match handshake_conn(cx, &own) {
             Ok(conn) => conn,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -1910,7 +1906,9 @@ impl<C: AsOrigin + Send + Sync + 'static>
         if !known {
             return Ok(Err(Denied::NotAuthorized));
         }
-        let nonce_d = random_nonce().context("mint the daemon's nonce")?;
+        let nonce_d = random_nonce()
+            .context("mint the daemon's nonce")
+            .map_err(std::io::Error::other)?;
         let (identity, signature) = {
             let grants = self.store();
             (
@@ -1945,9 +1943,10 @@ impl<C: AsOrigin + Send + Sync + 'static>
         }))
     }
 
-    async fn prove(&self, cx: C, signature: Bytes) -> anyhow::Result<Result<(), Denied>> {
+    async fn prove(&self, signature: Bytes) -> std::io::Result<Result<(), Denied>> {
+        let cx = &self.cx;
         let own = self.store().identity();
-        let (conn, channel) = match handshake_conn(&cx, &own) {
+        let (conn, channel) = match handshake_conn(cx, &own) {
             Ok(conn) => conn,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -2025,12 +2024,12 @@ impl<C: AsOrigin + Send + Sync + 'static>
 
     async fn register(
         &self,
-        cx: C,
         name: String,
         public_key: String,
         reason: String,
         nonce: Bytes,
-    ) -> anyhow::Result<Result<Registration, Denied>> {
+    ) -> std::io::Result<Result<Registration, Denied>> {
+        let cx = &self.cx;
         if cx.origin().is_some() {
             return Ok(Err(Denied::NotAuthorized));
         }
@@ -2108,7 +2107,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
             Some(peer) => crate::broker::peer_principal(peer)
                 .display_name
                 .unwrap_or_else(|| peer.to_string()),
-            None => crate::broker::principal_label_of(&cx),
+            None => crate::broker::principal_label_of(cx),
         };
         if !self.inner.broker.ask(&want, &reason, &requester).await {
             return Ok(Err(Denied::UserRejected));
@@ -2135,7 +2134,8 @@ impl<C: AsOrigin + Send + Sync + 'static>
                 remote,
                 registered_unix: Some(registered_at),
             })
-            .context("encode a registration")?;
+            .context("encode a registration")
+            .map_err(std::io::Error::other)?;
             if let Err(err) = db.state_set("broker", &format!("app:{name}"), &row).await {
                 // Not durable: undo, so nothing stands that a restart forgets.
                 self.registry().by_name.remove(&name);
@@ -2146,12 +2146,9 @@ impl<C: AsOrigin + Send + Sync + 'static>
         Ok(Ok(identity))
     }
 
-    async fn declare(
-        &self,
-        cx: C,
-        declaration: Declaration,
-    ) -> anyhow::Result<Result<String, Denied>> {
-        let (app, generation) = match self.session(&cx) {
+    async fn declare(&self, declaration: Declaration) -> std::io::Result<Result<String, Denied>> {
+        let cx = &self.cx;
+        let (app, generation) = match self.session(cx) {
             Ok(session) => session,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -2425,7 +2422,9 @@ impl<C: AsOrigin + Send + Sync + 'static>
         // The rows of what was forgotten before deciding (U3 fix 1).
         self.delete_rows(&app, forgotten).await;
         if let (Some(decl), Some(db)) = (&decl, self.db()) {
-            let row = serde_json::to_vec(decl).context("encode a declaration")?;
+            let row = serde_json::to_vec(decl)
+                .context("encode a declaration")
+                .map_err(std::io::Error::other)?;
             if let Err(err) = db
                 .state_set("broker", &format!("appdecl:{app}:{digest}"), &row)
                 .await
@@ -2508,13 +2507,13 @@ impl<C: AsOrigin + Send + Sync + 'static>
 
     async fn request_for(
         &self,
-        cx: C,
         subject: String,
         mut want: CapabilityKind,
         scope: ScopeWire,
         reason: String,
-    ) -> anyhow::Result<Result<HeldWire, Denied>> {
-        let (app, generation) = match self.session(&cx) {
+    ) -> std::io::Result<Result<HeldWire, Denied>> {
+        let cx = &self.cx;
+        let (app, generation) = match self.session(cx) {
             Ok(session) => session,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -2605,11 +2604,11 @@ impl<C: AsOrigin + Send + Sync + 'static>
 
     async fn restrict(
         &self,
-        cx: C,
         token: String,
         extra: ScopeWire,
-    ) -> anyhow::Result<Result<HeldWire, Denied>> {
-        let (app, _) = match self.session(&cx) {
+    ) -> std::io::Result<Result<HeldWire, Denied>> {
+        let cx = &self.cx;
+        let (app, _) = match self.session(cx) {
             Ok(session) => session,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -2634,8 +2633,9 @@ impl<C: AsOrigin + Send + Sync + 'static>
         Ok(held.map(|h| self.held_wire(h)).ok_or(Denied::Revoked))
     }
 
-    async fn release(&self, cx: C, token: String) -> anyhow::Result<Result<bool, Denied>> {
-        let (app, _) = match self.session(&cx) {
+    async fn release(&self, token: String) -> std::io::Result<Result<bool, Denied>> {
+        let cx = &self.cx;
+        let (app, _) = match self.session(cx) {
             Ok(session) => session,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -2650,8 +2650,9 @@ impl<C: AsOrigin + Send + Sync + 'static>
         Ok(durable(flush).await.map(|()| released))
     }
 
-    async fn release_subject(&self, cx: C, subject: String) -> anyhow::Result<Result<u32, Denied>> {
-        let (app, _) = match self.session(&cx) {
+    async fn release_subject(&self, subject: String) -> std::io::Result<Result<u32, Denied>> {
+        let cx = &self.cx;
+        let (app, _) = match self.session(cx) {
             Ok(session) => session,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -2669,8 +2670,9 @@ impl<C: AsOrigin + Send + Sync + 'static>
         Ok(durable(flush).await.map(|()| count))
     }
 
-    async fn revoke_pinned(&self, cx: C, pin: String) -> anyhow::Result<Result<u32, Denied>> {
-        let (app, _) = match self.session(&cx) {
+    async fn revoke_pinned(&self, pin: String) -> std::io::Result<Result<u32, Denied>> {
+        let cx = &self.cx;
+        let (app, _) = match self.session(cx) {
             Ok(session) => session,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -2694,8 +2696,9 @@ impl<C: AsOrigin + Send + Sync + 'static>
         Ok(durable(flush).await.map(|()| count))
     }
 
-    async fn held(&self, cx: C) -> anyhow::Result<Result<Holdings, Denied>> {
-        let (app, _) = match self.session(&cx) {
+    async fn held(&self) -> std::io::Result<Result<Holdings, Denied>> {
+        let cx = &self.cx;
+        let (app, _) = match self.session(cx) {
             Ok(session) => session,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -2708,11 +2711,11 @@ impl<C: AsOrigin + Send + Sync + 'static>
 
     async fn changes(
         &self,
-        cx: C,
         after: Option<CursorWire>,
         wait_ms: u32,
-    ) -> anyhow::Result<Result<ChangeBatch, Denied>> {
-        let (app, _) = match self.session(&cx) {
+    ) -> std::io::Result<Result<ChangeBatch, Denied>> {
+        let cx = &self.cx;
+        let (app, _) = match self.session(cx) {
             Ok(session) => session,
             Err(denied) => return Ok(Err(denied)),
         };
@@ -2746,7 +2749,7 @@ impl<C: AsOrigin + Send + Sync + 'static>
         // Woken by a removal (or a key change): the waiter is no one now,
         // and says so, rather than hand back an empty batch a holder would
         // take for "nothing changed" (second host review, 1).
-        if let Err(denied) = self.session(&cx) {
+        if let Err(denied) = self.session(cx) {
             return Ok(Err(denied));
         }
         let read = self.store().changes_after(&app, &after);
@@ -2758,34 +2761,9 @@ impl<C: AsOrigin + Send + Sync + 'static>
 // Serving
 // ==============================================================================
 
-/// Drive every `applications` invocation arriving at `srv` until the stream
-/// ends.
-pub async fn drive_applications<C, S>(srv: &S, provider: Applications) -> anyhow::Result<()>
-where
-    C: AsOrigin + Send + Sync + 'static,
-    S: wrpc_transport::Serve<Context = C>,
-{
-    let invocations = bindings::serve(srv, provider)
-        .await
-        .context("serve applications")?;
-    let mut invocations = select_all(
-        invocations
-            .into_iter()
-            .map(|(instance, name, invocations)| invocations.map(move |res| (instance, name, res))),
-    );
-    while let Some((instance, name, res)) = invocations.next().await {
-        match res {
-            Ok(fut) => {
-                tokio::spawn(async move {
-                    if let Err(err) = fut.await {
-                        tracing::warn!(?err, instance, name, "invocation failed");
-                    }
-                });
-            }
-            Err(err) => tracing::warn!(?err, instance, name, "failed to accept invocation"),
-        }
-    }
-    Ok(())
+/// `applications`, answering each invocation for its caller.
+pub fn services(provider: Applications) -> crate::Services {
+    crate::Services::new().with(move |cx| bindings::Exports(provider.called_by(cx)))
 }
 
 /// Serve the broker and `applications` over wRPC/TCP on `listener`, as one
@@ -2806,58 +2784,15 @@ pub async fn serve_tcp_session(
     broker: BrokerProvider,
     apps: Applications,
 ) -> anyhow::Result<()> {
-    use futures::FutureExt as _;
-    let srv = Arc::new(wrpc_transport::Server::<crate::ReqCtx, _, _>::default());
-    let accept = tokio::spawn({
-        let srv = Arc::clone(&srv);
-        async move {
-            loop {
-                match listener.accept().await {
-                    Ok((stream, _addr)) => {
-                        let cx = crate::ReqCtx {
-                            app: template.conn.and_then(|c| sessions.app_of(c)),
-                            ..template.clone()
-                        };
-                        let (rx, tx) = stream.into_split();
-                        if let Err(err) = srv.accept(cx, tx, rx).await {
-                            tracing::error!(?err, "failed to serve TCP connection");
-                        }
-                    }
-                    Err(err) => tracing::error!(?err, "failed to accept TCP connection"),
-                }
-            }
-        }
-    });
-    let broker_invs = crate::broker::bindings::serve(srv.as_ref(), broker)
-        .await
-        .context("serve the broker")?;
-    let app_invs = bindings::serve(srv.as_ref(), apps)
-        .await
-        .context("serve applications")?;
-    let mut invocations = select_all(
-        broker_invs
-            .into_iter()
-            .map(|(i, n, s)| s.map(move |r| (i, n, r.map(|f| f.boxed()))).boxed())
-            .chain(
-                app_invs
-                    .into_iter()
-                    .map(|(i, n, s)| s.map(move |r| (i, n, r.map(|f| f.boxed()))).boxed()),
-            ),
-    );
-    while let Some((instance, name, res)) = invocations.next().await {
-        match res {
-            Ok(fut) => {
-                tokio::spawn(async move {
-                    if let Err(err) = fut.await {
-                        tracing::warn!(?err, instance, name, "invocation failed");
-                    }
-                });
-            }
-            Err(err) => tracing::warn!(?err, instance, name, "failed to accept invocation"),
-        }
-    }
-    accept.abort();
-    Ok(())
+    let services =
+        crate::broker::services(broker).with(move |cx| bindings::Exports(apps.called_by(cx)));
+    // Bound per invocation, as the daemon reads it: a session may be proved
+    // after the first of them.
+    crate::serve_tcp_as(listener, services, move || crate::ReqCtx {
+        app: template.conn.and_then(|c| sessions.app_of(c)),
+        ..template.clone()
+    })
+    .await
 }
 
 #[cfg(test)]

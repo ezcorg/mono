@@ -24,7 +24,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let page = MuxClient::as_page(url, origin).context("read the daemon's address")?;
     let pairing = if args.iter().any(|arg| arg == "--key") {
-        let identity: ezcap::PublicKey = broker::identity(&page, ())
+        let identity: ezcap::PublicKey = broker::identity(&page)
             .await
             .context("ask the daemon who it is")?
             .parse()
@@ -46,7 +46,6 @@ async fn main() -> anyhow::Result<()> {
     });
     let reply = broker::request(
         &page,
-        (),
         &want,
         "open a terminal beside the note",
         pairing.as_deref(),

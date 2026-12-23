@@ -32,9 +32,7 @@
 //! they generate random WIT signatures, build a dummy component from the WIT
 //! (`wit-component`), take the wasmtime component types of its export, and
 //! check that this decoder and `wrpc_wasmtime`'s encoder/decoder agree on
-//! random values and on mutated bytes. Where this decoder deliberately refuses
-//! more than the oracle (unknown flag bits, a truncated string), the tests
-//! name the difference.
+//! random values and on mutated bytes: both accept the same ones.
 //!
 //! # The encoding, as wRPC writes it
 //!
@@ -44,8 +42,8 @@
 //! | `u8`, `s8` | one raw byte (not LEB128) |
 //! | `u16`..`u64` | unsigned LEB128, at most `ceil(bits/7)` bytes, the last byte range-checked; non-minimal padding (`0x80 0x00`) within that length is accepted, as `leb128-tokio` does |
 //! | `s16`..`s64` | signed LEB128, same length rule; the unused bits of the last byte must all equal the sign |
-//! | `f32`, `f64` | IEEE 754, little-endian |
-//! | `char` | its UTF-8 encoding, decoded as `utf8-tokio` does (continuation bytes checked, scalar value checked; overlong forms are accepted, as the oracle and the provider's `wit-bindgen-wrpc` stubs both accept them) |
+//! | `f32`, `f64` | IEEE 754, little-endian; every NaN is written as the canonical one |
+//! | `char` | its UTF-8 encoding, decoded as `utf8-tokio` does (continuation bytes checked, scalar value checked; overlong forms refused, as they are there) |
 //! | `string` | `u32` LEB128 byte length, then UTF-8 |
 //! | `list<T>` | `u32` LEB128 element count, then the elements |
 //! | record, tuple | the fields in order, no framing |
@@ -498,9 +496,7 @@ impl<'a> Reader<'a> {
     }
 
     /// One `char`, decoded the way `utf8-tokio` does (the oracle and the
-    /// provider's stubs). TODO: refuse overlong forms (`0xC0 0x80` is
-    /// U+0000 here) once wRPC does; refusing alone would make the daemon
-    /// refuse calls the provider accepts, not close a hole.
+    /// provider's stubs).
     fn char(&mut self) -> Result<char, DecodeError> {
         let cont = |b: u8| {
             if b & 0xC0 == 0x80 {
@@ -510,20 +506,30 @@ impl<'a> Reader<'a> {
             }
         };
         let b = self.byte()?;
-        let cp = if b & 0x80 == 0 {
-            u32::from(b)
+        // The value, and the least one that needs this many bytes.
+        let (cp, least) = if b & 0x80 == 0 {
+            (u32::from(b), 0)
         } else if b & 0xE0 == 0xC0 {
             let [b2] = self.array()?;
-            u32::from(b & 0x1f) << 6 | cont(b2)?
+            (u32::from(b & 0x1f) << 6 | cont(b2)?, 0x80)
         } else if b & 0xF0 == 0xE0 {
             let [b2, b3] = self.array()?;
-            u32::from(b & 0x0f) << 12 | cont(b2)? << 6 | cont(b3)?
+            (
+                u32::from(b & 0x0f) << 12 | cont(b2)? << 6 | cont(b3)?,
+                0x800,
+            )
         } else if b & 0xF8 == 0xF0 {
             let [b2, b3, b4] = self.array()?;
-            u32::from(b & 0x07) << 18 | cont(b2)? << 12 | cont(b3)? << 6 | cont(b4)?
+            (
+                u32::from(b & 0x07) << 18 | cont(b2)? << 12 | cont(b3)? << 6 | cont(b4)?,
+                0x1_0000,
+            )
         } else {
             return Err(invalid("invalid UTF-8 in char"));
         };
+        if cp < least {
+            return Err(invalid("overlong UTF-8 in char"));
+        }
         char::from_u32(cp).ok_or_else(|| invalid(format!("{cp:#x} is not a Unicode scalar value")))
     }
 
@@ -617,9 +623,8 @@ impl<'a> Reader<'a> {
             }
             Ty::Flags(names) => {
                 let bytes = self.take(flag_bytes(names.len()))?;
-                // Bits beyond the last flag are refused. The wasmtime oracle
-                // ignores them, but the provider's `wit-bindgen-wrpc` stubs
-                // refuse them (`bitflags::from_bits`), so accepting them here
+                // Bits beyond the last flag are refused, as by the oracle and
+                // the provider's `wit-bindgen-wrpc` stubs: accepting them here
                 // would admit a call the provider then fails to decode.
                 let unknown = bytes.iter().enumerate().any(|(i, b)| {
                     (0..8).any(|bit| b & (1 << bit) != 0 && i * 8 + bit >= names.len())
@@ -767,6 +772,14 @@ pub fn try_encode_value(ty: &Ty, value: &Value, out: &mut Vec<u8>) -> Result<(),
         (Ty::S16, Value::S16(v)) => put_sleb(out, i64::from(*v)),
         (Ty::S32, Value::S32(v)) => put_sleb(out, i64::from(*v)),
         (Ty::S64, Value::S64(v)) => put_sleb(out, *v),
+        // Every NaN is written as the canonical one, as wRPC writes it: the
+        // Component Model promises no payload.
+        (Ty::F32, Value::F32(v)) if v.is_nan() => {
+            out.extend_from_slice(&0x7fc0_0000_u32.to_le_bytes())
+        }
+        (Ty::F64, Value::F64(v)) if v.is_nan() => {
+            out.extend_from_slice(&0x7ff8_0000_0000_0000_u64.to_le_bytes())
+        }
         (Ty::F32, Value::F32(v)) => out.extend_from_slice(&v.to_le_bytes()),
         (Ty::F64, Value::F64(v)) => out.extend_from_slice(&v.to_le_bytes()),
         (Ty::Char, Value::Char(c)) => {
@@ -1142,15 +1155,13 @@ fn list_of(elem: &Ty, value: &Value) -> Option<Val> {
 mod tests {
     use super::*;
     use bytes::BytesMut;
-    use std::path::PathBuf;
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
-    use tokio_util::codec::Encoder as _;
+    use tokio_util::codec::{Decoder as _, Encoder as _};
     use wasmtime::component::types::ComponentItem;
-    use wasmtime::component::{Component, ResourceTable, Type as WasmType, Val as WasmVal};
-    use wasmtime::{Engine, Store};
-    use wrpc_wasmtime::{
-        read_value, Direct, SharedResourceTable, ValEncoder, WrpcCtxView, WrpcView,
-    };
+    use wasmtime::component::{Component, Type as WasmType, Val as WasmVal};
+    use wasmtime::Engine;
+    use wrpc_wasmtime::{TupleDecoder, TupleEncoder};
 
     // --------------------------------------------------------------------------
     // A seeded PRNG (SplitMix64) and generators
@@ -1465,43 +1476,8 @@ mod tests {
     // The oracle: a dummy component and wrpc-wasmtime's codec
     // --------------------------------------------------------------------------
 
-    type NoClient = wrpc_transport::unix::Client<PathBuf>;
-
-    /// What `ValEncoder`/`read_value` need from a store. Value types never
-    /// touch it: the client is never invoked and no resource is minted.
-    struct OracleState {
-        table: ResourceTable,
-        rpc: OracleRpc,
-    }
-
-    struct OracleRpc {
-        client: NoClient,
-        shared: SharedResourceTable,
-    }
-
-    impl wrpc_wasmtime::WrpcCtx<NoClient> for OracleRpc {
-        fn context(&self) {}
-        fn client(&self) -> &NoClient {
-            &self.client
-        }
-        fn shared_resources(&mut self) -> &mut SharedResourceTable {
-            &mut self.shared
-        }
-    }
-
-    impl WrpcView for OracleState {
-        type Invoke = NoClient;
-        fn wrpc(&mut self) -> WrpcCtxView<'_, NoClient> {
-            WrpcCtxView {
-                ctx: &mut self.rpc,
-                table: &mut self.table,
-            }
-        }
-    }
-
     struct Oracle {
         resolve: Resolve,
-        store: Store<OracleState>,
         /// The wasmtime types of each `op<i>`'s parameters after `grant`.
         params: Vec<Vec<WasmType>>,
     }
@@ -1553,67 +1529,33 @@ mod tests {
                     f.params().skip(1).map(|(_, t)| t).collect()
                 })
                 .collect();
-            let store = Store::new(
-                &engine,
-                OracleState {
-                    table: ResourceTable::new(),
-                    rpc: OracleRpc {
-                        client: PathBuf::from("/nonexistent").into(),
-                        shared: SharedResourceTable::default(),
-                    },
-                },
-            );
-            Oracle {
-                resolve,
-                store,
-                params,
-            }
+            Oracle { resolve, params }
         }
 
-        fn encode(&mut self, ty: &WasmType, val: &WasmVal) -> Vec<u8> {
-            let mut access = Direct(&mut self.store);
-            let mut enc = ValEncoder::new(&mut access, None, ty, &[], &[]);
+        fn encode(&self, ty: &WasmType, val: &WasmVal) -> Vec<u8> {
             let mut buf = BytesMut::new();
-            enc.encode(val, &mut buf)
+            TupleEncoder::new(Arc::from([ty.clone()]))
+                .encode(std::slice::from_ref(val), &mut buf)
                 .expect("the oracle encodes a well-typed value");
-            assert!(enc.deferred.is_none(), "value types defer nothing");
             buf.to_vec()
         }
 
         /// Decode `bytes` as the parameters `tys` the way the daemon's
-        /// served components do (one root frame through `Incoming`). Also
-        /// says whether the stream was exhausted afterwards.
-        async fn decode(
-            &mut self,
-            tys: &[WasmType],
-            bytes: &[u8],
-        ) -> std::io::Result<(Vec<WasmVal>, bool)> {
-            let mut framed = BytesMut::new();
-            if !bytes.is_empty() {
-                wrpc_transport::FrameEncoder.encode(
-                    wrpc_transport::FrameRef {
-                        path: &[],
-                        data: bytes,
-                    },
-                    &mut framed,
-                )?;
-            }
-            let incoming = wrpc_transport::frame::Incoming::new(
-                std::io::Cursor::new(framed.to_vec()),
-                Vec::<Vec<Option<usize>>>::new(),
-                |_, _| async {},
-            );
-            let mut incoming = std::pin::pin!(incoming);
-            let mut access = Direct(&mut self.store);
-            let mut out = Vec::with_capacity(tys.len());
-            for ty in tys {
-                let mut v = WasmVal::Bool(false);
-                read_value(&mut access, None, &mut incoming, &[], &[], &mut v, ty, &[]).await?;
-                out.push(v);
-            }
-            let mut rest = [0u8; 1];
-            let n = tokio::io::AsyncReadExt::read(&mut incoming, &mut rest).await?;
-            Ok((out, n == 0))
+        /// served components do (everything of a call's root, then its
+        /// end). Also says whether every byte was taken.
+        fn decode(&self, tys: &[WasmType], bytes: &[u8]) -> std::io::Result<(Vec<WasmVal>, bool)> {
+            let mut buf = BytesMut::from(bytes);
+            let mut dec = TupleDecoder::new(Arc::from(tys));
+            let vals = match dec.decode(&mut buf)? {
+                Some(vals) => Some(vals),
+                None => dec.decode_eof(&mut buf)?,
+            };
+            let vals = vals
+                .ok_or(std::io::ErrorKind::UnexpectedEof)?
+                .into_iter()
+                .map(|v| WasmVal::try_from(v).expect("a value type"))
+                .collect();
+            Ok((vals, buf.is_empty()))
         }
     }
 
@@ -1710,7 +1652,7 @@ mod tests {
         let mut checked = 0;
         for _ in 0..30 {
             let sigs = random_sigs(&mut rng, 40);
-            let mut oracle = Oracle::build(&sigs);
+            let oracle = Oracle::build(&sigs);
             for (i, tys) in sigs.iter().enumerate() {
                 let func = function(&oracle.resolve, "api", &format!("op{i}"));
                 let sig = sig_of(&oracle.resolve, func).expect("generated signatures are values");
@@ -1756,7 +1698,6 @@ mod tests {
 
                     let (oracle_vals, exhausted) = oracle
                         .decode(&wasm_tys, &mine)
-                        .await
                         .unwrap_or_else(|e| panic!("(c) oracle decode {tys:?}: {e}, seed {seed}"));
                     assert!(exhausted, "(c) the oracle consumed everything, seed {seed}");
                     assert_eq!(
@@ -1774,22 +1715,16 @@ mod tests {
     }
 
     /// Mutated encodings (a byte changed, inserted or dropped, the input cut
-    /// short): whatever we accept the oracle accepts as the same value, and
-    /// whatever the oracle refuses we refuse. We refuse more in exactly two
-    /// named places: flag bits beyond the declared flags, and a string cut
-    /// short by the end of the input (which the oracle reads as a shorter
-    /// string). Where the oracle would reserve a mutated length prefix it is
-    /// not asked (it would abort the test binary); those are counted.
+    /// short): we and the oracle accept the same ones, as the same values.
     #[tokio::test]
     async fn decoder_refuses_what_the_oracle_refuses() {
         let seed = seed() ^ 0x5EED;
         let mut rng = Rng(seed);
         let started = Instant::now();
-        let (mut both_ok, mut both_refused, mut flag_bits, mut cut_string) = (0, 0, 0, 0);
-        let mut oracle_skipped = 0;
+        let (mut both_ok, mut both_refused) = (0, 0);
         for _ in 0..30 {
             let sigs = random_sigs(&mut rng, 40);
-            let mut oracle = Oracle::build(&sigs);
+            let oracle = Oracle::build(&sigs);
             for (i, tys) in sigs.iter().enumerate() {
                 let wasm_tys = oracle.params[i].clone();
                 let tys_ref: Vec<&Ty> = tys.iter().collect();
@@ -1806,24 +1741,7 @@ mod tests {
                         _ => bytes.push(0xff),
                     }
                     let ours = decode_values(&tys_ref, &bytes);
-                    // The oracle reserves whatever length prefix it reads
-                    // (`Vec::with_capacity(n)`; a mutated prefix aborted this
-                    // test with a 103 GB allocation). Where we found a length
-                    // larger than the input, the oracle is not asked: only a
-                    // cut input, whose prefixes are all still true, is safe.
-                    if ours == Err(DecodeError::Incomplete) && mutation != 1 {
-                        oracle_skipped += 1;
-                        continue;
-                    }
-                    // Likewise past unknown flag bits, where we stop and the
-                    // oracle reads on into mutated bytes (it accepts them:
-                    // `malformed_bytes_are_invalid_and_the_oracle_agrees`).
-                    if matches!(&ours, Err(DecodeError::Invalid(why)) if why.contains("flag bits"))
-                    {
-                        flag_bits += 1;
-                        continue;
-                    }
-                    let theirs = oracle.decode(&wasm_tys, &bytes).await;
+                    let theirs = oracle.decode(&wasm_tys, &bytes);
                     match (ours, theirs) {
                         (Ok((vals, _)), Ok((theirs, _))) => {
                             let ours: Vec<WasmVal> =
@@ -1835,7 +1753,6 @@ mod tests {
                             panic!("we accept {vals:?} as {tys:?} from {bytes:x?}; the oracle refuses: {e}, seed {seed}")
                         }
                         (Err(_), Err(_)) => both_refused += 1,
-                        (Err(DecodeError::Incomplete), Ok(_)) => cut_string += 1,
                         (Err(e), Ok((theirs, _))) => {
                             panic!("we refuse {tys:?} from {bytes:x?} ({e}); the oracle reads {theirs:?}, seed {seed}")
                         }
@@ -1844,30 +1761,23 @@ mod tests {
             }
         }
         eprintln!(
-            "mutations: {both_ok} accepted by both, {both_refused} refused by both, \
-             {flag_bits} unknown flag bits and {cut_string} cut strings refused only by us, \
-             {oracle_skipped} incomplete (oracle not asked), in {:?}",
+            "mutations: {both_ok} accepted by both, {both_refused} refused by both, in {:?}",
             started.elapsed()
         );
         assert!(both_refused > 100, "the mutations exercise refusals");
     }
 
-    /// A truncated string at the end of the input: the oracle (wasm-tokio's
-    /// `read_core_name`, `take(n).read_to_string`) returns the shorter
-    /// string; we say more bytes are needed.
+    /// A string cut short by the end of the input is not a shorter string,
+    /// here or to the oracle.
     #[tokio::test]
-    async fn the_oracle_accepts_a_cut_string_and_we_do_not() {
-        let mut oracle = Oracle::build(&[vec![Ty::String]]);
+    async fn a_cut_string_is_refused() {
+        let oracle = Oracle::build(&[vec![Ty::String]]);
         let bytes = [5, b'a', b'b'];
         assert_eq!(
             decode_value(&Ty::String, &bytes),
             Err(DecodeError::Incomplete)
         );
-        let (vals, _) = oracle
-            .decode(&oracle.params[0].clone(), &bytes)
-            .await
-            .expect("the oracle reads a cut string");
-        assert_eq!(vals, vec![WasmVal::String("ab".to_string())]);
+        assert!(oracle.decode(&oracle.params[0], &bytes).is_err());
     }
 
     // --------------------------------------------------------------------------
@@ -2137,20 +2047,19 @@ mod tests {
     }
 
     /// Malformed bytes are `Invalid` with a reason, and the oracle refuses
-    /// each of them too, except unknown flag bits (which only the provider's
-    /// stubs and we refuse). The forms both accept are pinned alongside.
+    /// each of them too. The forms both accept are pinned alongside.
     #[tokio::test]
     async fn malformed_bytes_are_invalid_and_the_oracle_agrees() {
         let two = || vec!["a".to_string(), "b".to_string()];
-        let refused: Vec<(Ty, Vec<u8>, &str, bool)> = vec![
-            (Ty::String, vec![2, 0xff, 0xfe], "UTF-8", true),
-            (Ty::String, vec![3, 0xe2, 0x82, 0x28], "UTF-8", true),
-            (Ty::Char, vec![0xed, 0xa0, 0x80], "scalar", true),
-            (Ty::Char, vec![0xf4, 0x90, 0x80, 0x80], "scalar", true),
-            (Ty::Char, vec![0xff], "UTF-8", true),
-            (Ty::Char, vec![0xc3, 0x28], "UTF-8", true),
-            (Ty::Bool, vec![2], "bool", true),
-            (Ty::Option(Box::new(Ty::U8)), vec![2, 0], "option", true),
+        let refused: Vec<(Ty, Vec<u8>, &str)> = vec![
+            (Ty::String, vec![2, 0xff, 0xfe], "UTF-8"),
+            (Ty::String, vec![3, 0xe2, 0x82, 0x28], "UTF-8"),
+            (Ty::Char, vec![0xed, 0xa0, 0x80], "scalar"),
+            (Ty::Char, vec![0xf4, 0x90, 0x80, 0x80], "scalar"),
+            (Ty::Char, vec![0xff], "UTF-8"),
+            (Ty::Char, vec![0xc3, 0x28], "UTF-8"),
+            (Ty::Bool, vec![2], "bool"),
+            (Ty::Option(Box::new(Ty::U8)), vec![2, 0], "option"),
             (
                 Ty::Result {
                     ok: None,
@@ -2158,71 +2067,47 @@ mod tests {
                 },
                 vec![2],
                 "result",
-                true,
             ),
-            (Ty::Enum(two()), vec![2], "discriminant", true),
+            (Ty::Enum(two()), vec![2], "discriminant"),
             (
                 Ty::Enum(two()),
                 vec![0x80, 0x80, 0x80, 0x80, 0x01],
                 "discriminant",
-                true,
             ),
             (
                 Ty::Variant(vec![("a".into(), None), ("b".into(), Some(Ty::U8))]),
                 vec![5, 0],
                 "discriminant",
-                true,
             ),
             (
                 Ty::U32,
                 vec![0x80, 0x80, 0x80, 0x80, 0x80, 0x01],
                 "overflows",
-                true,
             ),
-            (
-                Ty::U32,
-                vec![0xff, 0xff, 0xff, 0xff, 0x10],
-                "overflows",
-                true,
-            ),
-            (Ty::U16, vec![0xff, 0xff, 0x04], "overflows", true),
-            (
-                Ty::U64,
-                [vec![0xff; 9], vec![0x02]].concat(),
-                "overflows",
-                true,
-            ),
-            (Ty::S16, vec![0x80, 0x80, 0x02], "overflows", true),
-            (
-                Ty::S32,
-                vec![0xff, 0xff, 0xff, 0xff, 0x4f],
-                "overflows",
-                true,
-            ),
-            (
-                Ty::S64,
-                [vec![0x80; 9], vec![0x02]].concat(),
-                "overflows",
-                true,
-            ),
-            (Ty::S64, vec![0x80; 10], "overflows", true),
+            (Ty::U32, vec![0xff, 0xff, 0xff, 0xff, 0x10], "overflows"),
+            (Ty::U16, vec![0xff, 0xff, 0x04], "overflows"),
+            (Ty::U64, [vec![0xff; 9], vec![0x02]].concat(), "overflows"),
+            (Ty::S16, vec![0x80, 0x80, 0x02], "overflows"),
+            (Ty::S32, vec![0xff, 0xff, 0xff, 0xff, 0x4f], "overflows"),
+            (Ty::S64, [vec![0x80; 9], vec![0x02]].concat(), "overflows"),
+            (Ty::S64, vec![0x80; 10], "overflows"),
             (
                 Ty::List(Box::new(Ty::U8)),
                 vec![0x80, 0x80, 0x80, 0x80, 0x10],
                 "overflows",
-                true,
             ),
+            (Ty::Char, vec![0xc0, 0x80], "overlong"),
+            (Ty::Char, vec![0xe0, 0x9f, 0xbf], "overlong"),
+            (Ty::Char, vec![0xf0, 0x8f, 0xbf, 0xbf], "overlong"),
             (
                 Ty::Flags(vec!["a".into(), "b".into(), "c".into()]),
                 vec![0x08],
                 "flag bits",
-                false,
             ),
             (
                 Ty::Flags((0..9).map(|i| format!("f{i}")).collect()),
                 vec![0, 0x02],
                 "flag bits",
-                false,
             ),
         ];
         let accepted: Vec<(Ty, Vec<u8>, Value)> = vec![
@@ -2241,35 +2126,28 @@ mod tests {
                 Value::S64(-1),
             ),
             (Ty::Enum(two()), vec![0x81, 0x00], Value::Enum(1)),
-            // An overlong char, as utf8-tokio (see `Reader::char`).
-            (Ty::Char, vec![0xc0, 0x80], Value::Char('\0')),
         ];
         let sigs: Vec<Vec<Ty>> = refused
             .iter()
             .map(|(t, ..)| vec![t.clone()])
             .chain(accepted.iter().map(|(t, ..)| vec![t.clone()]))
             .collect();
-        let mut oracle = Oracle::build(&sigs);
-        for (i, (ty, bytes, why, oracle_refuses)) in refused.iter().enumerate() {
+        let oracle = Oracle::build(&sigs);
+        for (i, (ty, bytes, why)) in refused.iter().enumerate() {
             match decode_value(ty, bytes) {
                 Err(DecodeError::Invalid(got)) => {
                     assert!(got.contains(why), "{ty:?} {bytes:x?}: {got}")
                 }
                 other => panic!("{ty:?} {bytes:x?}: {other:?}"),
             }
-            let theirs = oracle.decode(&oracle.params[i].clone(), bytes).await;
-            assert_eq!(
-                theirs.is_err(),
-                *oracle_refuses,
-                "oracle on {ty:?} {bytes:x?}: {theirs:?}"
-            );
+            let theirs = oracle.decode(&oracle.params[i].clone(), bytes);
+            assert!(theirs.is_err(), "oracle on {ty:?} {bytes:x?}: {theirs:?}");
         }
         for (j, (ty, bytes, want)) in accepted.iter().enumerate() {
             let (got, used) = decode_value(ty, bytes).expect("accepted");
             assert_eq!((&got, used), (want, bytes.len()), "{ty:?} {bytes:x?}");
             let (theirs, _) = oracle
                 .decode(&oracle.params[refused.len() + j].clone(), bytes)
-                .await
                 .expect("the oracle accepts it too");
             assert_eq!(theirs, vec![to_wasm(ty, want)]);
         }

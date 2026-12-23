@@ -793,13 +793,10 @@ impl Link {
     /// (the daemon's whole tree to write is another grant, a person's
     /// explicit choice, and is not taken for a glance).
     async fn held_look(&self, client: &Client) -> Result<Option<String>, Failure> {
-        let held = Client::call(
-            icanhaz_client::CONTROL_DEADLINE,
-            applications::held(client, ()),
-        )
-        .await
-        .map_err(|err| Failure::away(format!("{err}")))?
-        .map_err(|denied| denied_failure("look", &denied))?;
+        let held = Client::call(icanhaz_client::CONTROL_DEADLINE, applications::held(client))
+            .await
+            .map_err(|err| Failure::away(format!("{err}")))?
+            .map_err(|denied| denied_failure("look", &denied))?;
         Ok(held
             .grants
             .into_iter()
@@ -898,13 +895,10 @@ impl Link {
         // What is held already is used: an application's grants last
         // until revoked, so the tray asks once, not at every start.
         if kind != "look" {
-            let held = Client::call(
-                icanhaz_client::CONTROL_DEADLINE,
-                applications::held(client, ()),
-            )
-            .await
-            .map_err(|err| Failure::away(format!("{err}")))?
-            .map_err(|denied| denied_failure(kind, &denied))?;
+            let held = Client::call(icanhaz_client::CONTROL_DEADLINE, applications::held(client))
+                .await
+                .map_err(|err| Failure::away(format!("{err}")))?
+                .map_err(|denied| denied_failure(kind, &denied))?;
             let found = held.grants.into_iter().find(|grant| {
                 grant.subject.as_deref() == Some(SUBJECT) && covers(&grant.kind, &want)
             });
@@ -917,7 +911,7 @@ impl Link {
             when: "true".to_string(),
             allow: "true".to_string(),
         };
-        let asked = applications::request_for(client, (), SUBJECT, &want, &scope, reason);
+        let asked = applications::request_for(client, SUBJECT, &want, &scope, reason);
         match Client::call(self.consent_wait, asked).await {
             Ok(Ok(grant)) => Ok(grant.token),
             Ok(Err(denied)) => Err(denied_failure(kind, &denied)),
@@ -932,7 +926,7 @@ impl Link {
     async fn release_on(&self, client: &Client, token: &str) -> Result<(), Failure> {
         Client::call(
             icanhaz_client::CONTROL_DEADLINE,
-            applications::release(client, (), token),
+            applications::release(client, token),
         )
         .await
         .map_err(|err| Failure::away(format!("{err}")))?

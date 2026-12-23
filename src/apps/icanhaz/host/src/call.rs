@@ -23,10 +23,8 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use bytes::Bytes;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use wasm_wave::wasm::{WasmType, WasmTypeKind, WasmValue, WasmValueError};
-use wrpc_transport::Invoke as _;
+use wrpc_core::Invoke as _;
 
 use crate::wit_value::{self, FuncSig, Ty, Value};
 
@@ -685,7 +683,7 @@ pub async fn call(
 ) -> Result<Vec<String>, Failure> {
     // The types: the application's current declaration serving the
     // interface, from the operator interface.
-    let declared = crate::operator::client::declared_wit(client, (), &request.application, &request.interface)
+    let declared = crate::operator::client::declared_wit(client, &request.application, &request.interface)
         .await
         .map_err(|e| {
             Failure::said(format!(
@@ -738,7 +736,7 @@ async fn grant(
     );
     let asked = tokio::time::timeout(
         request.consent_timeout,
-        broker_client::request_scoped(client, (), &want, &scope, &reason, None),
+        broker_client::request_scoped(client, &want, &scope, &reason, None),
     )
     .await
     .map_err(|_elapsed| Failure {
@@ -772,25 +770,21 @@ async fn invoke(
         let mut params = Vec::with_capacity(token.len() + 5 + args.len());
         wit_value::encode_value(&Ty::String, &Value::String(token.to_string()), &mut params);
         params.extend_from_slice(&args);
-        let paths: &[&[Option<usize>]] = &[];
-        let (mut tx, mut rx) = client
-            .invoke((), interface, &request.function, Bytes::from(params), paths)
+        let codec = wrpc_core::Codec {
+            enc: wrpc_core::RawCodec,
+            dec: crate::provided_serve::Whole { max: MAX_RESULT },
+        };
+        let (reply, io) = client
+            .invoke_with(
+                codec,
+                &icanhaz_client::canonical_instance(interface),
+                &request.function,
+                params,
+            )
             .await
             .context("invoke through the daemon")?;
-        tx.shutdown().await.context("finish the arguments")?;
-        let mut reply = Vec::new();
-        let mut chunk = vec![0u8; 64 << 10];
-        loop {
-            let n = rx.read(&mut chunk).await.context("read the reply")?;
-            if n == 0 {
-                break;
-            }
-            reply.extend_from_slice(&chunk[..n]);
-            anyhow::ensure!(
-                reply.len() <= MAX_RESULT,
-                "the result passed {MAX_RESULT} bytes; abandoned"
-            );
-        }
+        // The whole reply is here; nothing of it is asynchronous.
+        drop(io);
         anyhow::Ok(reply)
     };
     let reply = tokio::time::timeout(request.timeout, run)
@@ -828,7 +822,7 @@ async fn invoke(
 async fn release(client: &icanhaz_client::MuxClient, token: &str) {
     match tokio::time::timeout(
         RELEASE_TIMEOUT,
-        crate::broker::client::revoke(client, (), token),
+        crate::broker::client::revoke(client, token),
     )
     .await
     {

@@ -35,6 +35,7 @@
 //! counters are written with the grant at settlement when the grant
 //! persists (`GrantStore::persist_counters`), so its `state.tokens` does
 //! too. A daemon stopped mid-call loses that call's charge.
+use icanhaz_client::Dial as _;
 use std::sync::{Arc, Mutex};
 
 use futures::StreamExt as _;
@@ -378,30 +379,34 @@ impl InferenceProvider {
         // The peer's own refusal is the peer's word, not this daemon's
         // gate's: said as from the peer, so a client reading the gate's
         // words (an application) does not take it for this daemon's.
-        let session = client::open(&client, (), &remote.token)
+        let session = client::open(&client, &remote.token)
             .await
             .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?
             .map_err(|e| format!("inference: {} refused: {e}", remote.locator))?;
         let request = to_client(request);
-        let (res, io) = client::Session::complete(&client, (), &session.as_borrow(), &request)
+        let (res, io) = client::Session::complete(client.dial(), &session.as_borrow(), &request)
             .await
             .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?;
         // The session served one completion; the frames come on their own stream.
         crate::remote::release(&client, AsRef::<Bytes>::as_ref(&session).clone()).await;
-        if let Some(io) = io {
-            tokio::spawn(async move {
-                if let Err(err) = io.await {
-                    tracing::debug!(?err, "remote inference io driver ended");
-                }
-            });
-        }
+        // The frames end with the call: a peer that goes away mid-stream must
+        // not leave the caller waiting. A cut completion is known by the
+        // last frame it lacks.
+        let over = tokio_util::sync::CancellationToken::new();
+        let ended = over.clone().drop_guard();
+        tokio::spawn(async move {
+            let _ended = ended;
+            if let Err(err) = io.await {
+                tracing::debug!(?err, "remote inference io driver ended");
+            }
+        });
         let upstream = res.map_err(|e| format!("inference: {} refused: {e}", remote.locator))?;
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
         let grants = self.store.clone();
         let providers = self.providers.clone();
         let token = grant.to_string();
         tokio::spawn(async move {
-            let mut upstream = upstream;
+            let mut upstream = Box::pin(icanhaz_client::until_over(upstream, over));
             let mut decoder = FrameDecoder::default();
             while let Some(chunk) = upstream.next().await {
                 for tokens in decoder.usage_in(&chunk) {
@@ -447,11 +452,11 @@ impl InferenceProvider {
         // The peer's own refusal is the peer's word, not this daemon's
         // gate's: said as from the peer, so a client reading the gate's
         // words (an application) does not take it for this daemon's.
-        let session = client::open(&client, (), &remote.token)
+        let session = client::open(&client, &remote.token)
             .await
             .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?
             .map_err(|e| format!("inference: {} refused: {e}", remote.locator))?;
-        let list = client::Session::models(&client, (), &session.as_borrow()).await;
+        let list = client::Session::models(&client, &session.as_borrow()).await;
         crate::remote::release(&client, AsRef::<Bytes>::as_ref(&session).clone()).await;
         let list = list
             .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?

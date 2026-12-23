@@ -30,6 +30,7 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use icanhaz_client::inference::{self, CompletionRequest, Message, Session};
+use icanhaz_client::Dial as _;
 use icanhaz_host::broker::bindings::ezco::ezcap::types::Scope as ScopeWire;
 use icanhaz_host::broker::{client as broker, CapabilityKind, ComponentRequest, InferenceRequest};
 use icanhaz_host::operator::client as operator;
@@ -170,9 +171,7 @@ fn scope(allow: &str) -> ScopeWire {
 /// One `echo` completion on `grant` asking for `max_tokens`: `Ok` with the
 /// tokens its usage frame reported (input plus output), or the refusal.
 async fn complete(client: &MuxClient, grant: &str, max_tokens: u32) -> Result<i64, String> {
-    let opened = inference::open(client, (), grant)
-        .await
-        .expect("invoke open")?;
+    let opened = inference::open(client, grant).await.expect("invoke open")?;
     let request = CompletionRequest {
         model: "echo".to_string(),
         messages: vec![Message {
@@ -186,14 +185,12 @@ async fn complete(client: &MuxClient, grant: &str, max_tokens: u32) -> Result<i6
         temperature: None,
         system: None,
     };
-    let (res, io) = Session::complete(client, (), &opened.as_borrow(), &request)
+    let (res, io) = Session::complete(client.dial(), &opened.as_borrow(), &request)
         .await
         .expect("invoke complete");
-    if let Some(io) = io {
-        tokio::spawn(async move {
-            let _ = io.await;
-        });
-    }
+    tokio::spawn(async move {
+        let _ = io.await;
+    });
     let stream = res?;
     let frames: Vec<u8> = tokio::time::timeout(DEADLINE, stream.collect::<Vec<_>>())
         .await
@@ -275,7 +272,6 @@ async fn the_operator_lists_narrows_and_revokes_from_the_command_line() {
     // shipped annotate capability, lent the inference grant).
     let inference_grant = broker::request_scoped(
         &op,
-        (),
         &CapabilityKind::Inference(InferenceRequest { models: vec![] }),
         &scope("state.tokens < 100000"),
         "label content",
@@ -287,7 +283,6 @@ async fn the_operator_lists_narrows_and_revokes_from_the_command_line() {
     .token;
     let annotate_grant = broker::request_scoped(
         &op,
-        (),
         &CapabilityKind::Component(ComponentRequest {
             provides: icanhaz_client::ANNOTATE_INTERFACE.to_string(),
             provider: None,
@@ -310,7 +305,6 @@ async fn the_operator_lists_narrows_and_revokes_from_the_command_line() {
     let app = MuxClient::connect(&daemon.url).await.expect("connect");
     icanhaz_host::applications::session(
         &app,
-        (),
         "alpha",
         &alpha,
         &daemon.identity,
@@ -320,7 +314,6 @@ async fn the_operator_lists_narrows_and_revokes_from_the_command_line() {
     .expect("alpha's session");
     let held = icanhaz_host::applications::client::request_for(
         &app,
-        (),
         NOSHORTS,
         &CapabilityKind::Inference(InferenceRequest { models: vec![] }),
         &scope("state.day_tokens < 50000"),
@@ -494,7 +487,7 @@ async fn the_operator_lists_narrows_and_revokes_from_the_command_line() {
 
     // Revoke the plugin's grant: alpha's feed hears it, and the grant is
     // refused from then on.
-    let cursor = icanhaz_host::applications::client::changes(&app, (), None, 0)
+    let cursor = icanhaz_host::applications::client::changes(&app, None, 0)
         .await
         .expect("invoke")
         .expect("changes")
@@ -508,7 +501,7 @@ async fn the_operator_lists_narrows_and_revokes_from_the_command_line() {
     let heard = tokio::time::timeout(DEADLINE, async {
         let mut after = cursor;
         loop {
-            let batch = icanhaz_host::applications::client::changes(&app, (), Some(after), 5000)
+            let batch = icanhaz_host::applications::client::changes(&app, Some(after), 5000)
                 .await
                 .expect("invoke")
                 .expect("changes");
@@ -580,7 +573,6 @@ async fn only_the_operator_reaches_the_operator_interface() {
     let op = operator_client(&daemon).await;
     let token = broker::request_scoped(
         &op,
-        (),
         &CapabilityKind::Inference(InferenceRequest { models: vec![] }),
         &scope("state.tokens < 100000"),
         "label content",
@@ -590,7 +582,7 @@ async fn only_the_operator_reaches_the_operator_interface() {
     .expect("invoke")
     .expect("granted")
     .token;
-    let mine = operator::grants(&op, ())
+    let mine = operator::grants(&op)
         .await
         .expect("invoke")
         .expect("the operator lists");
@@ -627,7 +619,6 @@ async fn only_the_operator_reaches_the_operator_interface() {
     let app = MuxClient::connect(&daemon.unix).await.expect("connect");
     icanhaz_host::applications::session(
         &app,
-        (),
         "alpha",
         &alpha,
         &daemon.identity,
@@ -636,7 +627,7 @@ async fn only_the_operator_reaches_the_operator_interface() {
     .await
     .expect("alpha's session");
     let loopback = MuxClient::connect(&daemon.url).await.expect("connect");
-    let locator = broker::locator(&loopback, ()).await.expect("locator");
+    let locator = broker::locator(&loopback).await.expect("locator");
     let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
         .bind()
         .await
@@ -651,26 +642,26 @@ async fn only_the_operator_reaches_the_operator_interface() {
     .await
     .expect("dialled in time")
     .expect("the daemon accepts the peer");
-    let peer = wrpc_transport_iroh::Client::from(conn);
+    let peer = icanhaz_client::remote::OnConnection(conn);
 
     macro_rules! refused {
         ($client:expr, $who:literal) => {{
             let c = $client;
-            let listed = operator::grants(c, ()).await.expect("invoke");
+            let listed = operator::grants(c).await.expect("invoke");
             assert!(listed.is_err(), "{} lists grants", $who);
-            let checked = operator::check_narrowing(c, (), &handle, "true")
+            let checked = operator::check_narrowing(c, &handle, "true")
                 .await
                 .expect("invoke");
             assert!(checked.is_err(), "{} checks a narrowing", $who);
-            let narrowed = operator::narrow(c, (), &handle, "call.args.request.max_tokens <= 1")
+            let narrowed = operator::narrow(c, &handle, "call.args.request.max_tokens <= 1")
                 .await
                 .expect("invoke");
             assert!(narrowed.is_err(), "{} narrows", $who);
-            let revoked = operator::revoke(c, (), &handle).await.expect("invoke");
+            let revoked = operator::revoke(c, &handle).await.expect("invoke");
             assert!(revoked.is_err(), "{} revokes", $who);
-            let apps = operator::applications(c, ()).await.expect("invoke");
+            let apps = operator::applications(c).await.expect("invoke");
             assert!(apps.is_err(), "{} lists applications", $who);
-            let remote = operator::set_application_remote(c, (), "alpha", true)
+            let remote = operator::set_application_remote(c, "alpha", true)
                 .await
                 .expect("invoke");
             assert!(remote.is_err(), "{} flips the remote switch", $who);
@@ -687,7 +678,7 @@ async fn only_the_operator_reaches_the_operator_interface() {
 
     // Nothing changed: the grant is live, its scope as it was, alpha
     // still local-only.
-    let after = operator::grants(&op, ())
+    let after = operator::grants(&op)
         .await
         .expect("invoke")
         .expect("the operator lists");
@@ -700,7 +691,7 @@ async fn only_the_operator_reaches_the_operator_interface() {
         before
     );
     complete(&op, &token, 16).await.expect("still live");
-    let apps = operator::applications(&op, ())
+    let apps = operator::applications(&op)
         .await
         .expect("invoke")
         .expect("the operator lists");
@@ -797,11 +788,11 @@ async fn a_bare_value_takes_its_declared_type() {
 }
 
 /// Whether `client`'s session answers `held()`: the application is there.
-async fn holds(client: &impl wrpc_transport::Invoke<Context = ()>) -> bool {
+async fn holds(client: &impl icanhaz_client::Dial) -> bool {
     matches!(
         tokio::time::timeout(
             DEADLINE,
-            icanhaz_host::applications::client::held(client, ())
+            icanhaz_host::applications::client::held(client.dial())
         )
         .await,
         Ok(Ok(Ok(_)))
@@ -824,7 +815,6 @@ async fn turning_remote_off_unbinds_a_live_iroh_session() {
     let local = MuxClient::connect(&daemon.url).await.expect("connect");
     let registered = icanhaz_client::applications::register(
         &local,
-        (),
         "beta",
         &beta.public().to_string(),
         "sync notes",
@@ -835,7 +825,6 @@ async fn turning_remote_off_unbinds_a_live_iroh_session() {
     assert!(registered.is_ok(), "{registered:?}");
     icanhaz_host::applications::session(
         &local,
-        (),
         "beta",
         &beta,
         &daemon.identity,
@@ -852,7 +841,7 @@ async fn turning_remote_off_unbinds_a_live_iroh_session() {
         &mut seen,
     );
     assert!(ran.ok, "{}", ran.stderr);
-    let locator = broker::locator(&local, ()).await.expect("locator");
+    let locator = broker::locator(&local).await.expect("locator");
     let (id, query) = locator.split_once('?').expect("direct addresses");
     let port = query
         .split('&')

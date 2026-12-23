@@ -46,7 +46,7 @@ mod wit_tests;
 /// because a browser sets it* (page JS can't forge it): it labels the
 /// requester, it does not authenticate that the peer is a browser. It feeds
 /// the consent decision; it is not itself the gate.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ReqCtx {
     pub origin: Option<String>,
     /// The peer's Ed25519 key when the transport authenticated one (the iroh
@@ -108,9 +108,99 @@ impl ReqCtx {
     /// operator (see [`ReqCtx::operator`]).
     pub fn operator() -> Self {
         ReqCtx {
+            origin: None,
+            peer: None,
+            conn: None,
+            app: None,
+            channel: None,
+            remote: false,
             operator: true,
-            ..Default::default()
+            reset: None,
         }
+    }
+}
+
+/// **Tests only** (and an embedding host's, with `test-helpers`). The
+/// default is an anonymous program on this machine: a caller with rights. In
+/// the daemon every field is written out where a transport builds the
+/// context, so one that is forgotten does not compile, rather than making a
+/// stranger local.
+#[cfg(any(test, feature = "test-helpers"))]
+#[allow(clippy::derivable_impls)] // Derived, it would be there in production.
+impl Default for ReqCtx {
+    fn default() -> Self {
+        ReqCtx {
+            operator: false,
+            ..Self::operator()
+        }
+    }
+}
+
+/// A provider answering one invocation, for the caller `cx`: what the
+/// generated handlers are implemented for. There is no way to reach a
+/// handler without saying who is calling, and one made for a caller answers
+/// nobody else.
+#[derive(Clone, Debug)]
+pub struct Called<P> {
+    pub provider: P,
+    pub cx: ReqCtx,
+}
+
+macro_rules! called_by {
+    ($($provider:ty),+ $(,)?) => {$(
+        impl $provider {
+            /// This provider, answering `cx`.
+            pub fn called_by(&self, cx: ReqCtx) -> Called<Self> {
+                Called {
+                    provider: self.clone(),
+                    cx,
+                }
+            }
+        }
+    )+};
+}
+called_by!(
+    broker::BrokerProvider,
+    applications::Applications,
+    configuration_serve::ConfigurationProvider,
+    operator::Operator,
+);
+
+impl<P> std::ops::Deref for Called<P> {
+    type Target = P;
+    fn deref(&self) -> &P {
+        &self.provider
+    }
+}
+
+/// The interfaces a server answers for its callers.
+pub type Services = icanhaz_client::Services<ReqCtx>;
+
+/// Serve `services` over wRPC/TCP on `listener`, one invocation a
+/// connection, each for the caller `caller` returns when it arrives.
+///
+/// **Tests only** (here, and an embedding host's with `test-helpers`): a
+/// caller is whoever the test says, not anything a transport proved.
+#[cfg(any(test, feature = "test-helpers"))]
+pub async fn serve_tcp_as(
+    listener: tokio::net::TcpListener,
+    services: Services,
+    caller: impl Fn() -> ReqCtx,
+) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    // Owned here, so what is being answered ends with the server.
+    let mut calls = tokio::task::JoinSet::new();
+    loop {
+        let (stream, _addr) = listener.accept().await.context("accept a connection")?;
+        while calls.try_join_next().is_some() {}
+        stream.set_nodelay(true).context("set TCP_NODELAY")?;
+        let (rx, tx) = stream.into_split();
+        let (services, cx) = (services.clone(), caller());
+        calls.spawn(async move {
+            if let Err(err) = services.serve(cx, Box::new(tx), Box::new(rx), None).await {
+                tracing::warn!("invocation failed: {err:#}");
+            }
+        });
     }
 }
 

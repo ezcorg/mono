@@ -129,16 +129,17 @@ async fn granted_lists_only_the_callers_own_holder() {
     // The application's session lists what it holds for itself, not what it
     // holds for a subject (those it reads through `applications.held`), and
     // `local` lists neither.
-    let listed = provider.granted(app.clone()).await.unwrap();
+    let listed = provider.called_by(app.clone()).granted().await.unwrap();
     assert!(listed.iter().all(|g| g.id != for_subject));
     assert!(provider
-        .granted(crate::ReqCtx::default())
+        .called_by(crate::ReqCtx::default())
+        .granted()
         .await
         .unwrap()
         .is_empty());
     let own = provider
+        .called_by(app.clone())
         .request(
-            app.clone(),
             CapabilityKind::Inference(InferenceRequest { models: vec![] }),
             "r".into(),
             None,
@@ -146,7 +147,7 @@ async fn granted_lists_only_the_callers_own_holder() {
         .await
         .unwrap()
         .expect("granted");
-    let listed = provider.granted(app).await.unwrap();
+    let listed = provider.called_by(app).granted().await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, own.token);
 }
@@ -1427,13 +1428,15 @@ async fn one_anonymous_connection_cannot_fill_the_shared_quota() {
     };
     for _ in 0..MAX_ANONYMOUS_GRANTS_PER_CONNECTION {
         provider
-            .request(on(1), shell(), "r".to_string(), None)
+            .called_by(on(1))
+            .request(shell(), "r".to_string(), None)
             .await
             .unwrap()
             .expect("within the connection's share");
     }
     let over = provider
-        .request(on(1), shell(), "r".to_string(), None)
+        .called_by(on(1))
+        .request(shell(), "r".to_string(), None)
         .await
         .unwrap();
     assert!(
@@ -1442,7 +1445,8 @@ async fn one_anonymous_connection_cannot_fill_the_shared_quota() {
         over.map(|g| g.token)
     );
     assert!(provider
-        .request(on(2), shell(), "r".to_string(), None)
+        .called_by(on(2))
+        .request(shell(), "r".to_string(), None)
         .await
         .unwrap()
         .is_ok());
@@ -1475,8 +1479,8 @@ async fn narrowing_cannot_fill_the_shared_anonymous_quota() {
         let provider = provider.clone();
         async move {
             provider
+                .called_by(on(1))
                 .narrow(
-                    on(1),
                     token,
                     ScopeWire {
                         when: "true".into(),
@@ -1488,7 +1492,8 @@ async fn narrowing_cannot_fill_the_shared_anonymous_quota() {
         }
     };
     let root = provider
-        .request(on(1), shell(), "r".to_string(), None)
+        .called_by(on(1))
+        .request(shell(), "r".to_string(), None)
         .await
         .unwrap()
         .expect("granted")
@@ -1504,7 +1509,8 @@ async fn narrowing_cannot_fill_the_shared_anonymous_quota() {
     let mut refused = false;
     for _ in 0..MAX_ANONYMOUS_GRANTS_PER_CONNECTION {
         let Ok(another) = provider
-            .request(on(1), shell(), "r".to_string(), None)
+            .called_by(on(1))
+            .request(shell(), "r".to_string(), None)
             .await
             .unwrap()
         else {
@@ -1521,7 +1527,8 @@ async fn narrowing_cannot_fill_the_shared_anonymous_quota() {
         "the connection's share bounds roots and children together"
     );
     assert!(provider
-        .request(on(2), shell(), "r".to_string(), None)
+        .called_by(on(2))
+        .request(shell(), "r".to_string(), None)
         .await
         .unwrap()
         .is_ok());

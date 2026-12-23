@@ -178,9 +178,8 @@ describe("icanhaz browser consumer", () => {
         expect(new TextDecoder().decode(bytes)).toContain("hello");
 
         // Write: the non-streaming `write` returns the bytes-written (a commit ack),
-        // so the read-back is deterministic — no polling. (write-via-stream returns
-        // a wasi:io output-stream, which wRPC's wasmtime bridge doesn't serve; the
-        // non-streaming write is the correct path over wRPC.)
+        // so the read-back is deterministic — no polling. (The `-via-stream`
+        // functions deal in `wasi:io` resources, which are not served.)
         const created = await wasifs.descriptorOpenAt(t, root, {}, "written.txt", { create: true, truncate: true }, { read: true, write: true });
         expect(created.tag, `create denied: ${JSON.stringify(created)}`).toBe("ok");
         if (created.tag !== "ok") return;
@@ -191,20 +190,5 @@ describe("icanhaz browser consumer", () => {
         expect(rb.tag, `read-back denied: ${rb.tag === "err" ? rb.val : ""}`).toBe("ok");
         if (rb.tag !== "ok") return;
         expect(new TextDecoder().decode(rb.val[0])).toContain("plain-write-works");
-
-        // Streaming read LAST: read-via-stream rides a NATIVE wRPC stream (the
-        // file's bytes flow on a sub-channel). Kept last because its mid-stream
-        // close races the server's stream teardown and can stall a following call.
-        const stream = await wasifs.descriptorReadViaStream(t, opened.val, 0n);
-        const dec = new TextDecoder();
-        let streamed = "";
-        const sdone = new Promise<void>((resolve) => {
-            stream.onData((chunk) => (chunk ? (streamed += dec.decode(chunk)) : resolve()));
-            stream.onError(() => resolve());
-            setTimeout(resolve, 5000);
-        });
-        await sdone;
-        stream.close();
-        expect(streamed).toContain("hello");
     });
 });

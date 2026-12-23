@@ -17,6 +17,7 @@
 //! would corrupt the caller's byte protocol (LSP's `Content-Length` framing).
 
 use core::pin::Pin;
+use icanhaz_client::Dial as _;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
@@ -126,23 +127,26 @@ impl ProcessProvider {
             .client(&remote.locator)
             .await
             .map_err(|e| format!("process: {}: {e:#}", remote.locator))?;
-        let process = client::open(&client, (), &remote.token)
+        let process = client::open(&client, &remote.token)
             .await
             .map_err(|e| format!("process: {}: {e:#}", remote.locator))??;
         let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-        let (res, io) = client::Process::spawn(&client, (), &process.as_borrow(), &argv, stdin)
+        let (res, io) = client::Process::spawn(client.dial(), &process.as_borrow(), &argv, stdin)
             .await
             .map_err(|e| format!("process: {}: {e:#}", remote.locator))?;
         // The object served one spawn; the session lives on its own streams.
         crate::remote::release(&client, AsRef::<Bytes>::as_ref(&process).clone()).await;
-        if let Some(io) = io {
-            tokio::spawn(async move {
-                if let Err(err) = io.await {
-                    tracing::debug!(?err, "remote process io driver ended");
-                }
-            });
-        }
-        let output = res?;
+        // The output ends with the call: a peer that goes away mid-stream
+        // must not leave the caller waiting on it.
+        let over = tokio_util::sync::CancellationToken::new();
+        let ended = over.clone().drop_guard();
+        tokio::spawn(async move {
+            let _ended = ended;
+            if let Err(err) = io.await {
+                tracing::debug!(?err, "remote process io driver ended");
+            }
+        });
+        let output = Box::pin(icanhaz_client::until_over(res?, over));
         let revocation = self.store.lock().unwrap().revocation(grant);
         Ok(crate::session::grant_scoped(output, revocation, ()))
     }

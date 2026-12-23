@@ -71,7 +71,7 @@ use tokio::net::TcpListener;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // Tracing off unless RUST_LOG is set (e.g. `wrpc_transport::frame::conn=trace`).
+    // Tracing off unless RUST_LOG is set (e.g. `wrpc_core=trace`).
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

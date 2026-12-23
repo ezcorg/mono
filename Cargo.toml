@@ -21,14 +21,13 @@ members = [
     "src/apps/icanhaz/app/src-tauri",
     "src/rust/ezcap",
     "src/rust/ezdb",
-    "src/rust/wrpc-transport-iroh",
     "src/rust/iroh-web",
 ]
 exclude = [
     # Vendored upstream workspace (bytecodealliance/wrpc). It defines its own
-    # [workspace]; we depend on its crates by path (wrpc-transport, wrpc-wasmtime,
-    # wrpc-websockets, wit-bindgen-wrpc). Excluded so Cargo doesn't try to pull
-    # them into the mono workspace.
+    # [workspace]; we depend on its crates by path (wrpc-core, wrpc-wasmtime,
+    # wit-bindgen-wrpc). Excluded so Cargo doesn't try to pull them into the
+    # mono workspace.
     "src/rust/wrpc",
     # Shipped capability components and the host tests' fixture crates are
     # wasm32-wasip2 guests (cdylib); keep them out of the host workspace so a
@@ -60,7 +59,7 @@ exclude = [
 # need on top (`component-model-bytes` in icanhaz-host).
 # ---------------------------------------------------------------------------
 [workspace.dependencies]
-wasmtime = { version = "=48.0.1", default-features = false, features = [
+wasmtime = { version = "=51.0.2", default-features = false, features = [
     "anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "wat",
     "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line",
     "coredump", "debug-builtins", "runtime", "component-model", "component-model-async",

@@ -125,12 +125,8 @@ fn the_host_world() -> Declaration {
 /// pinned when `pinned`.
 async fn stranger_grant(d: &Daemon, kind: &str, pinned: Option<&str>) -> String {
     d.broker
-        .request(
-            ReqCtx::default(),
-            provided("proxy", kind, pinned),
-            "r".into(),
-            None,
-        )
+        .called_by(ReqCtx::default())
+        .request(provided("proxy", kind, pinned), "r".into(), None)
         .await
         .expect("invoke request")
         .expect("granted (consent auto)")
@@ -162,7 +158,6 @@ fn forwards(d: &Daemon, token: &str, interface: &str) -> bool {
 async fn own_grant(s: &Socket, kind: &str) -> Result<String, Denied> {
     client::request_for(
         s,
-        (),
         "p",
         &provided("proxy", kind, Some("p")),
         &scope("true"),
@@ -180,7 +175,6 @@ async fn own_grant(s: &Socket, kind: &str) -> Result<String, Denied> {
 async fn own_token(s: &Socket, kind: &str) -> String {
     client::request_for(
         s,
-        (),
         "p",
         &provided("proxy", kind, Some("p")),
         &scope("true"),
@@ -201,7 +195,7 @@ async fn own_token(s: &Socket, kind: &str) -> String {
 async fn a_held_grant_on_one_world_forwards_across_a_change_of_another() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    let host = client::declare(&s, (), &the_host_world())
+    let host = client::declare(&s, &the_host_world())
         .await
         .unwrap()
         .unwrap();
@@ -209,12 +203,12 @@ async fn a_held_grant_on_one_world_forwards_across_a_change_of_another() {
     assert_eq!(digest_of(&d, &held), host);
     assert!(forwards(&d, &held, PLUGINS), "before world A");
 
-    let a1 = client::declare(&s, (), &plugin_world(PLUGIN_WORLD))
+    let a1 = client::declare(&s, &plugin_world(PLUGIN_WORLD))
         .await
         .unwrap()
         .unwrap();
     assert!(forwards(&d, &held, PLUGINS), "after world A is declared");
-    let a2 = client::declare(&s, (), &plugin_world(PLUGIN_WORLD_2))
+    let a2 = client::declare(&s, &plugin_world(PLUGIN_WORLD_2))
         .await
         .unwrap()
         .unwrap();
@@ -238,11 +232,11 @@ async fn a_held_grant_on_one_world_forwards_across_a_change_of_another() {
 async fn two_worlds_are_current_at_once_and_each_is_replaced_alone() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    let a = client::declare(&s, (), &plugin_world(PLUGIN_WORLD))
+    let a = client::declare(&s, &plugin_world(PLUGIN_WORLD))
         .await
         .unwrap()
         .unwrap();
-    let b = client::declare(&s, (), &the_host_world())
+    let b = client::declare(&s, &the_host_world())
         .await
         .unwrap()
         .unwrap();
@@ -255,26 +249,18 @@ async fn two_worlds_are_current_at_once_and_each_is_replaced_alone() {
     // for it, and the old grant on it is not forwarded; storage moves to
     // the new digest (the old grant on it stops, as at any change of its
     // own world); world A is untouched.
-    let b2 = client::declare(
-        &s,
-        (),
-        &host_world(HOST_WORLD_STORAGE_ONLY, &[(STORAGE, true)]),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let b2 = client::declare(&s, &host_world(HOST_WORLD_STORAGE_ONLY, &[(STORAGE, true)]))
+        .await
+        .unwrap()
+        .unwrap();
     assert_ne!(b, b2);
     assert!(d.apps.provider(PLUGINS).is_none());
     assert!(!forwards(&d, &plugins, PLUGINS));
     assert!(!forwards(&d, &storage, STORAGE));
     assert!(matches!(
         d.broker
-            .request(
-                ReqCtx::default(),
-                provided("proxy", PLUGINS, None),
-                "r".into(),
-                None
-            )
+            .called_by(ReqCtx::default())
+            .request(provided("proxy", PLUGINS, None), "r".into(), None)
             .await
             .unwrap(),
         Err(Denied::Unsupported(_))
@@ -287,7 +273,7 @@ async fn two_worlds_are_current_at_once_and_each_is_replaced_alone() {
 
     // World A again, other bytes: world B's new grants still forward.
     let fresh = stranger_grant(&d, STORAGE, Some("p")).await;
-    let a2 = client::declare(&s, (), &plugin_world(PLUGIN_WORLD_2))
+    let a2 = client::declare(&s, &plugin_world(PLUGIN_WORLD_2))
         .await
         .unwrap()
         .unwrap();
@@ -305,7 +291,7 @@ async fn a_name_in_two_current_worlds_goes_to_the_later_and_is_said_once() {
     let warned = |d: &Daemon| d.apps.hooks().shared.lock().unwrap().clone();
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    let host = client::declare(&s, (), &the_host_world())
+    let host = client::declare(&s, &the_host_world())
         .await
         .unwrap()
         .unwrap();
@@ -320,7 +306,7 @@ async fn a_name_in_two_current_worlds_goes_to_the_later_and_is_said_once() {
         ),
     );
     plugin.kinds.push(PLUGINS.into());
-    let a = client::declare(&s, (), &plugin).await.unwrap().unwrap();
+    let a = client::declare(&s, &plugin).await.unwrap().unwrap();
     assert_eq!(warned(&d), [vec![PLUGINS.to_string()]]);
     assert_eq!(own_grant(&s, PLUGINS).await.unwrap(), a);
     assert!(d.apps.provider(PLUGINS).is_none());
@@ -329,11 +315,11 @@ async fn a_name_in_two_current_worlds_goes_to_the_later_and_is_said_once() {
         "only the shared name moved"
     );
     // The same bytes again: nothing moves, nothing is said.
-    client::declare(&s, (), &plugin).await.unwrap().unwrap();
+    client::declare(&s, &plugin).await.unwrap().unwrap();
     assert_eq!(warned(&d).len(), 1);
     // The host world declared again (the same bytes, a reconnect): the
     // later of the two again, so the list is served by it again, and said.
-    client::declare(&s, (), &the_host_world())
+    client::declare(&s, &the_host_world())
         .await
         .unwrap()
         .unwrap();
@@ -354,7 +340,7 @@ async fn a_name_in_two_current_worlds_goes_to_the_later_and_is_said_once() {
 async fn a_function_belongs_to_the_world_its_interface_belongs_to() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &the_host_world())
+    client::declare(&s, &the_host_world())
         .await
         .unwrap()
         .unwrap();
@@ -367,17 +353,13 @@ async fn a_function_belongs_to_the_world_its_interface_belongs_to() {
         ),
     );
     plugin.kinds.push(STORAGE.into());
-    client::declare(&s, (), &plugin).await.unwrap().unwrap();
+    client::declare(&s, &plugin).await.unwrap().unwrap();
     assert!(d.apps.provider(STORAGE).is_none());
     for kind in [STORAGE.to_string(), format!("{STORAGE}.get")] {
         let asked = d
             .broker
-            .request(
-                ReqCtx::default(),
-                provided("proxy", &kind, Some("p")),
-                "r".into(),
-                None,
-            )
+            .called_by(ReqCtx::default())
+            .request(provided("proxy", &kind, Some("p")), "r".into(), None)
             .await
             .unwrap();
         assert!(
@@ -407,23 +389,16 @@ async fn the_old_daemon_probe_is_refused_before_consent_either_way() {
         allow: "true".into(),
     };
     let probe = async |s: &Socket| {
-        client::request_for(
-            s,
-            (),
-            "probe",
-            &provided("proxy", PLUGINS, None),
-            &never,
-            "r",
-        )
-        .await
-        .expect("invoke request-for")
+        client::request_for(s, "probe", &provided("proxy", PLUGINS, None), &never, "r")
+            .await
+            .expect("invoke request-for")
     };
-    client::declare(&s, (), &plugin_world(PLUGIN_WORLD))
+    client::declare(&s, &plugin_world(PLUGIN_WORLD))
         .await
         .unwrap()
         .unwrap();
     assert!(matches!(probe(&s).await, Err(Denied::Unsupported(_))));
-    client::declare(&s, (), &the_host_world())
+    client::declare(&s, &the_host_world())
         .await
         .unwrap()
         .unwrap();
@@ -446,25 +421,25 @@ async fn the_ninth_world_is_refused() {
         serve: vec![],
     };
     for n in 0..MAX_CURRENT_WORLDS {
-        client::declare(&s, (), &world(n, ""))
+        client::declare(&s, &world(n, ""))
             .await
             .unwrap()
             .unwrap_or_else(|e| panic!("world {n}: {e:?}"));
     }
     refused_because(
-        client::declare(&s, (), &world(MAX_CURRENT_WORLDS, ""))
+        client::declare(&s, &world(MAX_CURRENT_WORLDS, ""))
             .await
             .unwrap(),
         "worlds",
     )
     .expect("the ninth world");
-    client::declare(&s, (), &world(0, "g: func();"))
+    client::declare(&s, &world(0, "g: func();"))
         .await
         .unwrap()
         .expect("a current world, other bytes");
     // Another application has worlds of its own.
     let (beta, _) = d.app("beta").await;
-    client::declare(&beta, (), &declaration(STORE_WIT))
+    client::declare(&beta, &declaration(STORE_WIT))
         .await
         .unwrap()
         .expect("beta's first world");
@@ -543,7 +518,7 @@ async fn twenty_worlds_rotated_three_at_a_time_are_never_refused() {
     let mut held = None;
     for n in 0..20 {
         let world = slot_world(n, n % 3);
-        client::declare(&s, (), &world)
+        client::declare(&s, &world)
             .await
             .unwrap()
             .unwrap_or_else(|e| panic!("world {n}: {e:?}"));
@@ -611,14 +586,14 @@ async fn worlds_that_own_names_still_meet_the_ninth_refused() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
     for n in 0..MAX_CURRENT_WORLDS {
-        client::declare(&s, (), &slot_world(n, n))
+        client::declare(&s, &slot_world(n, n))
             .await
             .unwrap()
             .unwrap_or_else(|e| panic!("world {n}: {e:?}"));
     }
     for slot in [MAX_CURRENT_WORLDS, 0] {
         refused_because(
-            client::declare(&s, (), &slot_world(MAX_CURRENT_WORLDS, slot))
+            client::declare(&s, &slot_world(MAX_CURRENT_WORLDS, slot))
                 .await
                 .unwrap(),
             "worlds",
@@ -627,7 +602,7 @@ async fn worlds_that_own_names_still_meet_the_ninth_refused() {
     }
     // World 1 takes world 0's only name: world 0 retires.
     let both = slots_world(1, &[1, 0]);
-    client::declare(&s, (), &both)
+    client::declare(&s, &both)
         .await
         .unwrap()
         .expect("world 1 again");
@@ -635,7 +610,7 @@ async fn worlds_that_own_names_still_meet_the_ninth_refused() {
         !kept(&d, "proxy").contains(&digest_of_bytes(&slot_world(0, 0))),
         "world 0 retired"
     );
-    client::declare(&s, (), &slot_world(MAX_CURRENT_WORLDS, MAX_CURRENT_WORLDS))
+    client::declare(&s, &slot_world(MAX_CURRENT_WORLDS, MAX_CURRENT_WORLDS))
         .await
         .unwrap()
         .expect("the ninth fits once world 0 retired");
@@ -652,15 +627,15 @@ async fn a_world_retired_by_a_revoke_does_not_come_back() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
     let r = slot_world(0, 0);
-    client::declare(&s, (), &r).await.unwrap().expect("R");
+    client::declare(&s, &r).await.unwrap().expect("R");
     let g = stranger_grant(&d, &slot_iface(0), None).await;
-    client::declare(&s, (), &slots_world(1, &[0, 1]))
+    client::declare(&s, &slots_world(1, &[0, 1]))
         .await
         .unwrap()
         .expect("T");
     assert!(kept(&d, "proxy").contains(&digest_of_bytes(&r)), "R held");
     assert!(d.grants.lock().unwrap().revoke(&g));
-    client::declare(&s, (), &slots_world(1, &[1]))
+    client::declare(&s, &slots_world(1, &[1]))
         .await
         .unwrap()
         .expect("T'");
@@ -690,14 +665,14 @@ async fn a_revoke_frees_a_slot_and_the_old_bytes_meet_the_bound() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
     for n in 0..MAX_CURRENT_WORLDS {
-        client::declare(&s, (), &slot_world(n, n))
+        client::declare(&s, &slot_world(n, n))
             .await
             .unwrap()
             .unwrap_or_else(|e| panic!("world {n}: {e:?}"));
     }
     let seven = slot_world(7, 7);
     let g = stranger_grant(&d, &slot_iface(7), None).await;
-    client::declare(&s, (), &slots_world(0, &[0, 7]))
+    client::declare(&s, &slots_world(0, &[0, 7]))
         .await
         .unwrap()
         .expect("world 0 takes slot 7");
@@ -708,7 +683,7 @@ async fn a_revoke_frees_a_slot_and_the_old_bytes_meet_the_bound() {
     let saved = d.apps.state().declarations["proxy"][&digest_of_bytes(&seven)].clone();
     assert!(d.grants.lock().unwrap().revoke(&g));
     // The revoke freed world 7's slot: a ninth world fits, at once.
-    client::declare(&s, (), &slot_world(8, 8))
+    client::declare(&s, &slot_world(8, 8))
         .await
         .unwrap()
         .expect("a ninth world, world 7's slot freed by the revoke");
@@ -720,7 +695,7 @@ async fn a_revoke_frees_a_slot_and_the_old_bytes_meet_the_bound() {
         .get_mut("proxy")
         .expect("proxy's")
         .insert(saved.digest.clone(), saved);
-    refused_because(client::declare(&s, (), &seven).await.unwrap(), "worlds")
+    refused_because(client::declare(&s, &seven).await.unwrap(), "worlds")
         .expect("world 7's old bytes are a ninth world");
 }
 
@@ -739,11 +714,11 @@ async fn a_restart_keeps_both_worlds_current() {
     let configured = [("proxy", key.public())];
     let mut d = start(&db, &identity, &configured, Consent::AutoApprove).await;
     let s = bind(&mut d, "proxy", &key).await;
-    let a = client::declare(&s, (), &plugin_world(PLUGIN_WORLD))
+    let a = client::declare(&s, &plugin_world(PLUGIN_WORLD))
         .await
         .unwrap()
         .unwrap();
-    let b = client::declare(&s, (), &the_host_world())
+    let b = client::declare(&s, &the_host_world())
         .await
         .unwrap()
         .unwrap();
@@ -768,12 +743,12 @@ async fn a_restart_keeps_both_worlds_current() {
     assert_eq!(digest_of(&d, &stranger_grant(&d, PLUGINS, None).await), b);
     // The route comes back with the host world's declare, and the grant
     // held across the restart forwards, whatever world A does after.
-    client::declare(&s, (), &the_host_world())
+    client::declare(&s, &the_host_world())
         .await
         .unwrap()
         .unwrap();
     assert!(forwards(&d, &held, PLUGINS));
-    client::declare(&s, (), &plugin_world(PLUGIN_WORLD_2))
+    client::declare(&s, &plugin_world(PLUGIN_WORLD_2))
         .await
         .unwrap()
         .unwrap();
@@ -796,18 +771,12 @@ async fn restore_retires_a_world_whose_last_grant_went() {
     let mut d = start(&db, &identity, &configured, Consent::AutoApprove).await;
     let s = bind(&mut d, "proxy", &key).await;
     let zero = slot_world(0, 0);
-    client::declare(&s, (), &zero)
-        .await
-        .unwrap()
-        .expect("world 0");
+    client::declare(&s, &zero).await.unwrap().expect("world 0");
     let held = own_token(&s, &slot_iface(0)).await;
     let one = slots_world(1, &[0, 1]);
-    client::declare(&s, (), &one)
-        .await
-        .unwrap()
-        .expect("world 1");
+    client::declare(&s, &one).await.unwrap().expect("world 1");
     assert!(kept(&d, "proxy").contains(&digest_of_bytes(&zero)), "held");
-    assert!(client::release(&s, (), &held).await.unwrap().unwrap());
+    assert!(client::release(&s, &held).await.unwrap().unwrap());
     // Nothing pruned yet: world 0 is retired, and kept until a declare.
     assert!(kept(&d, "proxy").contains(&digest_of_bytes(&zero)));
     drop(d);
@@ -848,13 +817,13 @@ async fn a_held_superseded_world_is_counted_across_a_restart_and_retires_after()
     let mut d = start(&db, &identity, &configured, Consent::AutoApprove).await;
     let s = bind(&mut d, "proxy", &key).await;
     let old = slot_world(0, 0);
-    client::declare(&s, (), &old)
+    client::declare(&s, &old)
         .await
         .unwrap()
         .expect("the old world");
     let held = own_token(&s, &slot_iface(0)).await;
     let successor = slots_world(1, &[0, 1]);
-    client::declare(&s, (), &successor)
+    client::declare(&s, &successor)
         .await
         .unwrap()
         .expect("its successor, another world");
@@ -879,8 +848,8 @@ async fn a_held_superseded_world_is_counted_across_a_restart_and_retires_after()
         Some(digest_of_bytes(&successor)),
         "the successor owns slot 0"
     );
-    assert!(client::release(&s, (), &held).await.unwrap().unwrap());
-    client::declare(&s, (), &successor)
+    assert!(client::release(&s, &held).await.unwrap().unwrap());
+    client::declare(&s, &successor)
         .await
         .unwrap()
         .expect("the successor again");
@@ -965,19 +934,16 @@ world declaration {
             pin_required: false,
         },
     ];
-    assert_eq!(
-        client::declare(&s, (), &old).await.unwrap().unwrap(),
-        combined
-    );
+    assert_eq!(client::declare(&s, &old).await.unwrap().unwrap(), combined);
     let held = stranger_grant(&d, PLUGINS, None).await;
     assert!(forwards(&d, &held, PLUGINS));
 
     // The switch: the plugin world first, then the host world.
-    let a = client::declare(&s, (), &plugin_world(PLUGIN_WORLD))
+    let a = client::declare(&s, &plugin_world(PLUGIN_WORLD))
         .await
         .unwrap()
         .unwrap();
-    let b = client::declare(&s, (), &the_host_world())
+    let b = client::declare(&s, &the_host_world())
         .await
         .unwrap()
         .unwrap();
@@ -987,7 +953,7 @@ world declaration {
     let fresh = stranger_grant(&d, PLUGINS, None).await;
     assert_eq!(digest_of(&d, &fresh), b);
     assert!(forwards(&d, &fresh, PLUGINS));
-    client::declare(&s, (), &plugin_world(PLUGIN_WORLD_2))
+    client::declare(&s, &plugin_world(PLUGIN_WORLD_2))
         .await
         .unwrap()
         .unwrap();
@@ -1267,7 +1233,7 @@ fn forwarded_iff_the_latest_naming_world_serves(case: Declares) -> quickcheck::T
                             })
                             .collect(),
                     };
-                    match d.apps.declare(cx.clone(), declaration).await {
+                    match d.apps.called_by(cx.clone()).declare(declaration).await {
                         Ok(Ok(got)) if got == digest(w, v) => {}
                         other => {
                             return quickcheck::TestResult::error(format!(
@@ -1283,8 +1249,7 @@ fn forwarded_iff_the_latest_naming_world_serves(case: Declares) -> quickcheck::T
                         {
                             let token = d
                                 .broker
-                                .request(
-                                    ReqCtx::default(),
+                                .called_by(ReqCtx::default()).request(
                                     provided("proxy", &iface(i), None),
                                     "held".into(),
                                     None,

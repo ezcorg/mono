@@ -19,6 +19,7 @@ use wit_bindgen_wrpc::bytes::Bytes;
 use crate::broker::GrantKind as _;
 use crate::store::Store;
 use crate::AsOrigin;
+use icanhaz_broker::Called;
 // The operator's, and nobody else's: the broker's one gate for every
 // operator function (this store's and the operator interface's).
 use icanhaz_broker::operator_only;
@@ -873,6 +874,14 @@ impl ComponentsProvider {
         self
     }
 
+    /// This provider answering one call, from `cx`.
+    pub fn called_by(&self, cx: crate::ReqCtx) -> Called<Self> {
+        Called {
+            provider: self.clone(),
+            cx,
+        }
+    }
+
     fn may_install(&self, cx: &impl AsOrigin) -> Result<(), String> {
         match &self.install {
             Some(gate) => gate(&crate::broker::principal_of(cx)),
@@ -1023,16 +1032,14 @@ impl crate::broker::ComponentResolver for ComponentsProvider {
     }
 }
 
-impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::components::Handler<C>
-    for ComponentsProvider
-{
+impl bindings::exports::icanhaz::nocap::components::Handler for Called<ComponentsProvider> {
     async fn add(
         &self,
-        cx: C,
         bytes: Bytes,
         provenance: Option<ProvenanceWire>,
-    ) -> anyhow::Result<Result<InfoWire, String>> {
-        if let Err(e) = self.may_install(&cx) {
+    ) -> std::io::Result<Result<InfoWire, String>> {
+        let cx = &self.cx;
+        if let Err(e) = self.may_install(cx) {
             return Ok(Err(e));
         }
         Ok(self
@@ -1040,8 +1047,9 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
             .await)
     }
 
-    async fn fetch(&self, cx: C, source: String) -> anyhow::Result<Result<InfoWire, String>> {
-        if let Err(e) = self.may_install(&cx) {
+    async fn fetch(&self, source: String) -> std::io::Result<Result<InfoWire, String>> {
+        let cx = &self.cx;
+        if let Err(e) = self.may_install(cx) {
             return Ok(Err(e));
         }
         let Some(fetcher) = &self.fetcher else {
@@ -1060,20 +1068,22 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
         Ok(self.land(&bytes, Some(provenance)).await)
     }
 
-    async fn all(&self, cx: C) -> anyhow::Result<Vec<InfoWire>> {
+    async fn all(&self) -> std::io::Result<Vec<InfoWire>> {
+        let cx = &self.cx;
         let mut shown = Vec::new();
         for info in self.components.list().await {
-            if self.shown_to(&cx, &info.hash).await {
+            if self.shown_to(cx, &info.hash).await {
                 shown.push(to_wire(info));
             }
         }
         Ok(shown)
     }
 
-    async fn get(&self, cx: C, hash: String) -> anyhow::Result<Result<Bytes, String>> {
+    async fn get(&self, hash: String) -> std::io::Result<Result<Bytes, String>> {
+        let cx = &self.cx;
         // A private component, to anyone but the operator, is answered
         // exactly as a hash the store does not hold.
-        if !self.shown_to(&cx, &hash).await || self.components.visibility(&hash).await.is_none() {
+        if !self.shown_to(cx, &hash).await || self.components.visibility(&hash).await.is_none() {
             return Ok(Err(not_found(&hash)));
         }
         Ok(self
@@ -1085,10 +1095,10 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
 
     async fn get_visibility(
         &self,
-        cx: C,
         hash: String,
-    ) -> anyhow::Result<Result<VisibilityWire, String>> {
-        if !self.shown_to(&cx, &hash).await {
+    ) -> std::io::Result<Result<VisibilityWire, String>> {
+        let cx = &self.cx;
+        if !self.shown_to(cx, &hash).await {
             return Ok(Err(not_found(&hash)));
         }
         Ok(match self.components.visibility(&hash).await {
@@ -1099,12 +1109,12 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
 
     async fn set_visibility(
         &self,
-        cx: C,
         grant: String,
         hash: String,
         visibility: VisibilityWire,
-    ) -> anyhow::Result<Result<(), String>> {
-        if let Err(e) = self.may_set_visibility(&cx, &grant, &hash) {
+    ) -> std::io::Result<Result<(), String>> {
+        let cx = &self.cx;
+        if let Err(e) = self.may_set_visibility(cx, &grant, &hash) {
             return Ok(Err(e));
         }
         Ok(self
@@ -1114,8 +1124,9 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
             .map_err(|_| not_found(&hash)))
     }
 
-    async fn remove(&self, cx: C, hash: String) -> anyhow::Result<Result<bool, String>> {
-        if let Err(e) = operator_only(&cx, "removing components") {
+    async fn remove(&self, hash: String) -> std::io::Result<Result<bool, String>> {
+        let cx = &self.cx;
+        if let Err(e) = operator_only(cx, "removing components") {
             return Ok(Err(e));
         }
         Ok(self
@@ -1127,11 +1138,11 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
 
     async fn publish(
         &self,
-        cx: C,
         hash: String,
         reference: String,
-    ) -> anyhow::Result<Result<PublishedWire, String>> {
-        if let Err(e) = operator_only(&cx, "publishing") {
+    ) -> std::io::Result<Result<PublishedWire, String>> {
+        let cx = &self.cx;
+        if let Err(e) = operator_only(cx, "publishing") {
             return Ok(Err(e));
         }
         let Some(registry) = &self.registry else {
@@ -1146,8 +1157,9 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
             .map_err(|e| format!("{e:#}")))
     }
 
-    async fn unpublish(&self, cx: C, reference: String) -> anyhow::Result<Result<bool, String>> {
-        if let Err(e) = operator_only(&cx, "publishing") {
+    async fn unpublish(&self, reference: String) -> std::io::Result<Result<bool, String>> {
+        let cx = &self.cx;
+        if let Err(e) = operator_only(cx, "publishing") {
             return Ok(Err(e));
         }
         let Some(registry) = &self.registry else {
@@ -1159,7 +1171,8 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
             .map_err(|e| format!("{e:#}")))
     }
 
-    async fn published(&self, cx: C) -> anyhow::Result<Vec<PublishedWire>> {
+    async fn published(&self) -> std::io::Result<Vec<PublishedWire>> {
+        let cx = &self.cx;
         let Some(registry) = &self.registry else {
             return Ok(Vec::new());
         };
@@ -1168,7 +1181,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::com
         // tags would reveal it to whoever may not see the component.
         let mut shown = Vec::new();
         for p in registry.published().await {
-            if self.shown_to(&cx, &p.hash).await {
+            if self.shown_to(cx, &p.hash).await {
                 shown.push(published_to_wire(p));
             }
         }
@@ -1420,11 +1433,8 @@ mod tests {
         let store = Arc::new(ComponentStore::new(dir.path().join("components"), None));
         let provider = ComponentsProvider::new(Arc::clone(&store));
         let refused = provider
-            .add(
-                crate::ReqCtx::operator(),
-                Bytes::from(workspace.clone()),
-                None,
-            )
+            .called_by(crate::ReqCtx::operator())
+            .add(Bytes::from(workspace.clone()), None)
             .await
             .expect("wrpc ok");
         assert!(refused.is_err(), "{refused:?}");
@@ -1434,7 +1444,8 @@ mod tests {
             .expect("reader.wasm fixture");
         assert!(check_brought_imports(&validate(&reader).unwrap().imports).is_ok());
         assert!(provider
-            .add(crate::ReqCtx::operator(), Bytes::from(reader), None)
+            .called_by(crate::ReqCtx::operator())
+            .add(Bytes::from(reader), None)
             .await
             .expect("wrpc ok")
             .is_ok());
@@ -1623,21 +1634,28 @@ mod tests {
         for cx in [peer, page, application, loopback] {
             assert!(refused(
                 &provider
-                    .remove(cx.clone(), "sha256:00".into())
+                    .called_by(cx.clone())
+                    .remove("sha256:00".into())
                     .await
                     .unwrap()
             ));
             assert!(refused(
-                &provider.unpublish(cx.clone(), "a:b".into()).await.unwrap()
+                &provider
+                    .called_by(cx.clone())
+                    .unpublish("a:b".into())
+                    .await
+                    .unwrap()
             ));
             let published = provider
-                .publish(cx, "sha256:00".into(), "a:b".into())
+                .called_by(cx)
+                .publish("sha256:00".into(), "a:b".into())
                 .await
                 .unwrap();
             assert!(matches!(&published, Err(e) if e.contains("the operator's")));
         }
         let local = provider
-            .remove(crate::ReqCtx::operator(), "sha256:00".into())
+            .called_by(crate::ReqCtx::operator())
+            .remove("sha256:00".into())
             .await
             .unwrap();
         assert!(
@@ -1670,7 +1688,8 @@ mod tests {
         let grants = crate::broker::GrantStore::shared();
         let provider = ComponentsProvider::new(Arc::clone(&store)).with_grants(Arc::clone(&grants));
         let hash = provider
-            .add(crate::ReqCtx::operator(), greeter.into(), None)
+            .called_by(crate::ReqCtx::operator())
+            .add(greeter.into(), None)
             .await
             .unwrap()
             .expect("the local user adds")
@@ -1749,12 +1768,17 @@ mod tests {
             let hash = hash.clone();
             async move {
                 for (who, cx) in callers() {
-                    let all = provider.all(cx.clone()).await.unwrap();
+                    let all = provider.called_by(cx.clone()).all().await.unwrap();
                     assert_eq!(listed(all), shared, "{who} listing, shared: {shared}");
-                    let got = provider.get(cx.clone(), hash.clone()).await.unwrap();
+                    let got = provider
+                        .called_by(cx.clone())
+                        .get(hash.clone())
+                        .await
+                        .unwrap();
                     assert_eq!(got.is_ok(), shared, "{who} get, shared: {shared}");
                     let seen = provider
-                        .get_visibility(cx.clone(), hash.clone())
+                        .called_by(cx.clone())
+                        .get_visibility(hash.clone())
                         .await
                         .unwrap();
                     assert_eq!(
@@ -1764,14 +1788,19 @@ mod tests {
                     );
                     if !shared {
                         // Not told apart from a hash the store does not hold.
-                        let none = provider.get(cx.clone(), absent.to_string()).await.unwrap();
+                        let none = provider
+                            .called_by(cx.clone())
+                            .get(absent.to_string())
+                            .await
+                            .unwrap();
                         assert_eq!(
                             got.err().map(|e| e.replace(&hash, "H")),
                             none.err().map(|e| e.replace(absent, "H")),
                             "{who}"
                         );
                         let none = provider
-                            .get_visibility(cx, absent.to_string())
+                            .called_by(cx)
+                            .get_visibility(absent.to_string())
                             .await
                             .unwrap();
                         assert_eq!(
@@ -1784,39 +1813,32 @@ mod tests {
         };
         check(false).await;
         assert!(
-            listed(provider.all(operator.clone()).await.unwrap()),
+            listed(provider.called_by(operator.clone()).all().await.unwrap()),
             "the operator sees it"
         );
         assert!(provider
-            .get(operator.clone(), hash.clone())
+            .called_by(operator.clone())
+            .get(hash.clone())
             .await
             .unwrap()
             .is_ok());
 
         let write = components_grant(&grants, "components", true);
         provider
-            .set_visibility(
-                operator.clone(),
-                write.clone(),
-                hash.clone(),
-                VisibilityWire::Shared,
-            )
+            .called_by(operator.clone())
+            .set_visibility(write.clone(), hash.clone(), VisibilityWire::Shared)
             .await
             .unwrap()
             .expect("the operator shares it");
         check(true).await;
         provider
-            .set_visibility(
-                operator.clone(),
-                write,
-                hash.clone(),
-                VisibilityWire::Private,
-            )
+            .called_by(operator.clone())
+            .set_visibility(write, hash.clone(), VisibilityWire::Private)
             .await
             .unwrap()
             .expect("and makes it private again");
         check(false).await;
-        assert!(listed(provider.all(operator).await.unwrap()));
+        assert!(listed(provider.called_by(operator).all().await.unwrap()));
     }
 
     /// Access round 3, E7: `published` lists a publication only to whoever
@@ -1856,13 +1878,19 @@ mod tests {
         };
         for (who, cx) in callers() {
             assert_eq!(
-                tags(provider.published(cx).await.unwrap()),
+                tags(provider.called_by(cx).published().await.unwrap()),
                 vec!["acme/shared:v1".to_string()],
                 "{who}"
             );
         }
         assert_eq!(
-            tags(provider.published(crate::ReqCtx::operator()).await.unwrap()),
+            tags(
+                provider
+                    .called_by(crate::ReqCtx::operator())
+                    .published()
+                    .await
+                    .unwrap()
+            ),
             vec!["acme/private:v1".to_string(), "acme/shared:v1".to_string()]
         );
     }
@@ -1878,7 +1906,8 @@ mod tests {
         let write = components_grant(&grants, "components", true);
         for (who, cx) in callers() {
             let res = provider
-                .set_visibility(cx, write.clone(), hash.clone(), VisibilityWire::Shared)
+                .called_by(cx)
+                .set_visibility(write.clone(), hash.clone(), VisibilityWire::Shared)
                 .await
                 .unwrap();
             assert!(res.is_err(), "{who} set visibility");
@@ -1896,12 +1925,8 @@ mod tests {
             ),
         ] {
             let res = provider
-                .set_visibility(
-                    operator.clone(),
-                    grant,
-                    hash.clone(),
-                    VisibilityWire::Shared,
-                )
+                .called_by(operator.clone())
+                .set_visibility(grant, hash.clone(), VisibilityWire::Shared)
                 .await
                 .unwrap();
             assert!(res.is_err(), "the operator with {why}");
@@ -1914,7 +1939,8 @@ mod tests {
             ..Default::default()
         };
         assert!(provider
-            .set_visibility(remote, write, hash.clone(), VisibilityWire::Shared)
+            .called_by(remote)
+            .set_visibility(write, hash.clone(), VisibilityWire::Shared)
             .await
             .unwrap()
             .is_err());
@@ -2041,12 +2067,14 @@ mod tests {
         };
         for cx in [peer, page] {
             assert!(provider
-                .add(cx.clone(), greeter.clone().into(), None)
+                .called_by(cx.clone())
+                .add(greeter.clone().into(), None)
                 .await
                 .unwrap()
                 .is_err());
             let fetched = provider
-                .fetch(cx, "oci://ghcr.io/acme/greeter:latest".to_string())
+                .called_by(cx)
+                .fetch("oci://ghcr.io/acme/greeter:latest".to_string())
                 .await
                 .unwrap();
             assert!(
@@ -2055,7 +2083,8 @@ mod tests {
             );
         }
         assert!(provider
-            .add(crate::ReqCtx::operator(), greeter.into(), None)
+            .called_by(crate::ReqCtx::operator())
+            .add(greeter.into(), None)
             .await
             .unwrap()
             .is_ok());
@@ -2090,19 +2119,22 @@ mod tests {
             reset: None,
         };
         let refused = provider
-            .add(page.clone(), greeter.clone().into(), None)
+            .called_by(page.clone())
+            .add(greeter.clone().into(), None)
             .await
             .unwrap()
             .unwrap_err();
         assert!(refused.contains("not an approved host"), "{refused}");
         let refused = provider
-            .fetch(page, "oci://ghcr.io/acme/greeter:latest".to_string())
+            .called_by(page)
+            .fetch("oci://ghcr.io/acme/greeter:latest".to_string())
             .await
             .unwrap()
             .unwrap_err();
         assert!(refused.contains("not an approved host"), "{refused}");
         let added = provider
-            .add(crate::ReqCtx::operator(), greeter.into(), None)
+            .called_by(crate::ReqCtx::operator())
+            .add(greeter.into(), None)
             .await
             .unwrap()
             .expect("the local user may add");

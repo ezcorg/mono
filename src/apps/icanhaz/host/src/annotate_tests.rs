@@ -13,7 +13,6 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::net::TcpListener;
 use wit_bindgen_wrpc::bytes::Bytes;
 
 use crate::annotate::client::{self as annotate, Session};
@@ -22,13 +21,13 @@ use crate::annotate::INTERFACE;
 use crate::broker::{
     CapabilityKind, ComponentRequest, GrantStore, InferenceRequest, Principal, PrincipalKind,
 };
-use crate::component_serve::{component_router, serve_interface, Handles};
+use crate::component_serve::{component_router, Handles, Routers};
 use crate::components::ComponentStore;
 use crate::configuration::{Registry, UserInput, Value};
 use crate::owned_state::{OwnedState, Space};
 use crate::store::Store as Db;
 
-type Client = wrpc_transport::tcp::Client<String>;
+use icanhaz_client::Client;
 
 /// A shipped capability component, as the daemon finds it.
 fn shipped(name: &str) -> Vec<u8> {
@@ -104,46 +103,30 @@ async fn serve_iface(
     raw: &Arc<crate::raw::Raw>,
     bytes: &[u8],
 ) -> Served {
-    let srv = Arc::new(wrpc_transport::Server::default());
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap().to_string();
-    let accept = {
-        let srv = Arc::clone(&srv);
-        tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                let (rx, tx) = stream.into_split();
-                let _ = srv.accept((), tx, rx).await;
-            }
-        })
-    };
+    let routers = Routers::new(Handles::new());
     let router = component_router(
         interface,
         Arc::clone(components),
-        Client::from(addr.clone()),
-        (),
         grants.clone(),
         Arc::clone(raw),
-        Handles::new(),
+        Arc::clone(routers.handles()),
     )
     .unwrap();
     let ty = wasmtime::component::Component::new(router.engine(), bytes)
         .unwrap()
         .component_type();
-    let handlers = serve_interface(srv.as_ref(), &router, &ty, interface)
-        .await
-        .unwrap();
+    routers.serve(&router, &ty, Some(interface));
+    let (client, listening) = crate::serve::testing::serve(&routers, None).await;
     Served {
-        client: Client::from(addr),
-        _accept: accept,
-        _handlers: handlers,
+        client,
+        _listening: listening,
     }
 }
 
 /// A server and a client to it.
 struct Served {
     client: Client,
-    _accept: tokio::task::JoinHandle<()>,
-    _handlers: tokio::task::JoinSet<()>,
+    _listening: crate::serve::testing::Listening,
 }
 
 impl Harness {
@@ -236,11 +219,9 @@ impl Harness {
         let inference = self.inference("https://ready.example", "true");
         let grant = self.annotate_grant("https://ready.example", &inference, None);
         for _ in 0..100 {
-            let attempt = tokio::time::timeout(
-                Duration::from_millis(500),
-                annotate::open(client, (), &grant),
-            )
-            .await;
+            let attempt =
+                tokio::time::timeout(Duration::from_millis(500), annotate::open(client, &grant))
+                    .await;
             if let Ok(Ok(Ok(_))) = attempt {
                 return;
             }
@@ -316,8 +297,8 @@ impl Harness {
             .unwrap_or(0)
     }
 
-    async fn open(&self, grant: &str) -> wrpc_transport::ResourceOwn<Session> {
-        annotate::open(&self.client, (), grant)
+    async fn open(&self, grant: &str) -> wrpc_core::ResourceOwn<Session> {
+        annotate::open(&self.client, grant)
             .await
             .expect("served")
             .expect("opened")
@@ -325,17 +306,17 @@ impl Harness {
 
     async fn annotate(
         &self,
-        session: &wrpc_transport::ResourceOwn<Session>,
+        session: &wrpc_core::ResourceOwn<Session>,
         items: &[Item],
         mode: Mode,
     ) -> Result<Vec<Outcome>, Error> {
-        Session::annotate(&self.client, (), &session.as_borrow(), items, mode)
+        Session::annotate(&self.client, &session.as_borrow(), items, mode)
             .await
             .expect("served")
     }
 
-    async fn rubric_version(&self, session: &wrpc_transport::ResourceOwn<Session>) -> String {
-        Session::rubric(&self.client, (), &session.as_borrow())
+    async fn rubric_version(&self, session: &wrpc_core::ResourceOwn<Session>) -> String {
+        Session::rubric(&self.client, &session.as_borrow())
             .await
             .expect("served")
             .expect("a rubric")
@@ -752,7 +733,7 @@ async fn an_error_frame_is_failed_with_the_provider_tag_and_a_bad_reply_is_not()
                         crate::providers::Frame::Error("HTTP 500 Internal Server Error".into())
                             .encode(),
                     ];
-                Ok(Box::pin(futures::stream::iter(frames)) as wrpc_wasmtime::stream::BoxStream)
+                Ok(Box::pin(futures::stream::iter(frames)) as crate::guest_stream::BoxStream)
             })
         })
     };
@@ -941,7 +922,7 @@ async fn a_component_under_another_hash_gets_no_rubric_and_its_own_state() {
 
     let hostile_grant = h.annotate_grant(READER, &inference, Some(&h.hostile));
     let hostile = h.open(&hostile_grant).await;
-    match Session::rubric(&h.client, (), &hostile.as_borrow())
+    match Session::rubric(&h.client, &hostile.as_borrow())
         .await
         .unwrap()
     {
@@ -1426,7 +1407,7 @@ async fn five_items_through_a_real_model() {
                         seen.lock().unwrap()[slot].extend_from_slice(&chunk);
                         chunk
                     });
-                    Ok(Box::pin(teed) as wrpc_wasmtime::stream::BoxStream)
+                    Ok(Box::pin(teed) as crate::guest_stream::BoxStream)
                 })
             })
         }
@@ -1527,30 +1508,24 @@ impl Harness {
 }
 
 async fn probe(client: &Client, func: &str, args: Vec<String>) -> String {
-    use wrpc_transport::InvokeExt as _;
-    let no_paths: [&[Option<usize>]; 0] = [];
     let call = async {
         match args.as_slice() {
-            [grant] => client
-                .invoke_values::<_, (String,), (String,), _>(
-                    (),
-                    PROBE,
-                    func,
-                    (grant.clone(),),
-                    no_paths,
-                )
-                .await
-                .map(|((r,), _)| r),
-            [grant, other] => client
-                .invoke_values::<_, (String, String), (String,), _>(
-                    (),
-                    PROBE,
-                    func,
-                    (grant.clone(), other.clone()),
-                    no_paths,
-                )
-                .await
-                .map(|((r,), _)| r),
+            [grant] => crate::serve::testing::call::<(String,), (String,)>(
+                client,
+                PROBE,
+                func,
+                (grant.clone(),),
+            )
+            .await
+            .map(|(r,)| r),
+            [grant, other] => crate::serve::testing::call::<(String, String), (String,)>(
+                client,
+                PROBE,
+                func,
+                (grant.clone(), other.clone()),
+            )
+            .await
+            .map(|(r,)| r),
             _ => panic!("one or two arguments"),
         }
     };
@@ -1619,7 +1594,7 @@ async fn a_component_composed_into_a_chain_reaches_no_state_or_settings() {
         vec![h.shipped.clone(), spy.clone()],
     );
     let session = h.open(&wrapped).await;
-    match Session::rubric(&h.client, (), &session.as_borrow())
+    match Session::rubric(&h.client, &session.as_borrow())
         .await
         .unwrap()
     {
@@ -1769,13 +1744,12 @@ async fn the_annotator_id_is_per_holder_unless_the_store_is_shared() {
     // A new router over the same store: a fresh instance, no cache.
     let restarted = serve_iface(INTERFACE, &h.components, &h.grants, &h.raw, &h.bytes).await;
     h.wait_ready(&restarted.client).await;
-    let session = annotate::open(&restarted.client, (), &reader_grant)
+    let session = annotate::open(&restarted.client, &reader_grant)
         .await
         .unwrap()
         .unwrap();
     let after = Session::annotate(
         &restarted.client,
-        (),
         &session.as_borrow(),
         &feed()[2..],
         Mode::Complete,
@@ -1939,7 +1913,7 @@ async fn the_in_flight_mark_holds_across_two_grants_of_one_principal() {
     let first = {
         let (client, items) = (h.client.clone(), items.clone());
         tokio::spawn(async move {
-            Session::annotate(&client, (), &s1.as_borrow(), &items, Mode::Complete)
+            Session::annotate(&client, &s1.as_borrow(), &items, Mode::Complete)
                 .await
                 .unwrap()
                 .unwrap()

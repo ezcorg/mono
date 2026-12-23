@@ -18,11 +18,11 @@ use std::sync::{Arc, Mutex};
 use futures::future::BoxFuture;
 use std::path::PathBuf;
 
+use crate::guest_stream::{drain, BoxStream, BytesProducer};
 use wasmtime::component::{Accessor, Linker, Resource, ResourceTable, StreamReader};
 use wasmtime::AsContextMut as _;
 use wasmtime_wasi::filesystem::{Descriptor, Dir};
 use wasmtime_wasi::{FsPerms, OpenMode};
-use wrpc_wasmtime::stream::{drain, BoxStream, BytesProducer};
 
 use crate::broker::{denied_text, AdmitCall, CapabilityKind, GrantStore};
 

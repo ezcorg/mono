@@ -14,7 +14,7 @@
 //   • IR schema  — wit-parser's `TypeDefKind` / `Type` (the exact shape of
 //     `wasm-tools component wit --json`). The full kind set is enumerated below;
 //     anything unhandled is a *named* error, never silent.
-//   • Wire codec — wrpc-transport's `value.rs`, cross-checked against the
+//   • Wire codec — wrpc-core's `value.rs`, cross-checked against the
 //     maintainer's JS codec (bytecodealliance/wrpc#1345). bool/u8/s8 = one raw
 //     byte; u16..u64 = unsigned LEB128 (64-bit decodes to a JS bigint); s16..s64 =
 //     signed LEB128; f32/f64 = fixed little-endian; strings/lists = LEB128-len +
@@ -24,7 +24,7 @@
 //
 // Emits typed codecs + client stubs for an interface's functions, riding the
 // runtime in ../wrpc: simple (request/response) calls, streaming calls
-// (stream/future params/results → a session object over Conn-frame sub-channels),
+// (stream/future params/results → a session object over sub-channels),
 // and resource methods / constructors / statics (dispatched by the prefix-stripped
 // wire name over opaque handles — see `fnNames`).
 
@@ -67,23 +67,30 @@ const pascal = (s) => {
 };
 
 // A `stream`/`future` value isn't a plain codec — it's an async sub-channel.
-// A wasi:io INPUT-stream resource handle is mapped by wRPC to a native wRPC
-// stream (a readable byte sub-channel: the server streams bytes → onData), so for
-// codegen it's a "stream" like a wit `stream<u8>`. OUTPUT-streams are NOT
-// streamable over wRPC: wrpc-wasmtime's codec bridges only `DynInputStream`
-// (`crates/wasmtime/src/codec.rs`), so a *returned* output-stream fails server-side
-// ("channel closed") — it stays an opaque handle (write via the non-streaming
-// `descriptor.write`, which also returns a commit ack). `emitStreamFn` keeps a
-// writable branch, ready behind `ioStreamDir==="output"` if wRPC ever bridges them.
-function ioStreamDir(ref) {
-    if (isPrim(ref) || kindTag(ref) !== "handle") return null;
+const isStream = (ref) => !isPrim(ref) && /^(stream|future)$/.test(kindTag(ref));
+
+// A function whose types name a resource of `wasi:io` (its streams, its error)
+// gets no stub: those are resources the *host* gives a component, wRPC carries
+// handles only of what the component itself exports, and the daemon serves no
+// such function. Files are read and written with `read` and `write`.
+function isIoHandle(ref) {
+    if (isPrim(ref) || kindTag(ref) !== "handle") return false;
     const h = def(ref).kind.handle;
-    const target = h.own ?? h.borrow;
-    if (target == null || isPrim(target)) return null;
-    const name = def(target).name;
-    return name === "input-stream" ? "input" : name === "output-stream" ? "output" : null;
+    let target = h.own ?? h.borrow;
+    while (def(target).kind.type != null) target = def(target).kind.type; // `use` aliases
+    const owner = def(target).owner?.interface;
+    return owner != null && ir.packages[ir.interfaces[owner].package].name.startsWith("wasi:io@");
 }
-const isStream = (ref) => !isPrim(ref) && (/^(stream|future)$/.test(kindTag(ref)) || ioStreamDir(ref) === "input");
+function namesIo(ref) {
+    if (ref == null || isPrim(ref)) return false;
+    if (isIoHandle(ref)) return true;
+    const k = def(ref).kind;
+    if (k.record) return k.record.fields.some((f) => namesIo(f.type));
+    if (k.variant) return k.variant.cases.some((c) => namesIo(c.type));
+    if (k.tuple) return k.tuple.types.some(namesIo);
+    if (k.result) return namesIo(k.result.ok) || namesIo(k.result.err);
+    return namesIo(k.option ?? k.list ?? k.type);
+}
 
 // ---- reachable closure, split by direction (param ⇒ encode, result ⇒ decode) -
 const encReach = new Set();
@@ -128,6 +135,10 @@ function visitNonStream(ref, set) {
 const streamingFns = [];
 const simpleFns = [];
 for (const [name, sig] of Object.entries(iface.functions)) {
+    if (sig.params.some((p) => namesIo(p.type)) || namesIo(sig.result)) {
+        console.error(`no stub for '${name}': its types name a wasi:io resource, which is not served`);
+        continue;
+    }
     const streaming = sig.params.some((p) => isStream(p.type)) || resultHasStream(sig.result);
     if (streaming) {
         streamingFns.push([name, sig]);
@@ -196,8 +207,8 @@ function tsKind(k) {
 function unsupportedKind(tag) {
     const why = {
         resource: "a resource definition — served as method-functions over opaque handles, not a value",
-        future: "an async future — needs the Conn-frame sub-channel path",
-        stream: "an async stream — needs the Conn-frame sub-channel path",
+        future: "an async future — needs a sub-channel",
+        stream: "an async stream — needs a sub-channel",
         map: "wasm-tokio encodes it as a LEB128-len list of (key,value) pairs; add when first needed",
         "fixed-length-list": "a fixed-length list — like list<T> without the length prefix; add when first needed",
         "error-context": "wasi:io error-context handle; add when first needed",
@@ -365,8 +376,8 @@ function emitFn(name, sig) {
 
 // ---- streaming function stubs (session objects) -----------------------------
 // An input `stream` param rides path [its param index]; an output stream in the
-// result rides [0]; the main channel carries the result frame. Riding the
-// runtime's `streamingCall` (which does the duplex + Conn-frame routing).
+// result rides [0]; the root carries the result itself. Riding the
+// runtime's `streamingCall` (which does the duplex and frame routing).
 function emitStreamFn(name, sig) {
     const { wireName, tsName } = fnNames(name, sig);
     const P = pascal(tsName);
@@ -393,27 +404,20 @@ function emitStreamFn(name, sig) {
     }
 
     const res = sig.result;
-    let writable = false; // a writable result stream (output-stream) → the client writes
     if (res != null && !isPrim(res) && kindTag(res) === "result") {
         const rk = def(res).kind.result;
         if (!(rk.ok != null && isStream(rk.ok))) throw new Error(`unsupported streaming result for '${name}' (ok arm isn't a stream)`);
         const errTs = rk.err != null ? tsType(rk.err) : "void";
-        // The error arm rides the main result frame (disc 1), shared by both directions.
+        // The error arm is the result's own value (disc 1), on the root.
         members.push(`onError(cb: (err: ${errTs}) => void): void`);
         impls.push(`onError(cb) { errCb = cb; }`);
         setup.push(`let errCb: ((e: ${errTs}) => void) | undefined;`);
         const errDec = rk.err != null ? `const [e] = ${decCall(rk.err, "v", "1")}; errCb?.(e);` : `errCb?.(undefined as never);`;
         setup.push(`call.onResult((v) => { if (v[0] === 1) { ${errDec} } });`);
-        if (ioStreamDir(rk.ok) === "output") {
-            writable = true; // client streams bytes to the returned output-stream (path 0)
-            members.push(`write(bytes: Uint8Array): void`);
-            impls.push(`write(bytes) { call.send(0, bytes); }`);
-        } else {
-            members.push(`onData(cb: (chunk: Uint8Array | null) => void): void`);
-            impls.push(`onData(cb) { dataCb = cb; }`);
-            setup.push(`let dataCb: ((c: Uint8Array | null) => void) | undefined;`);
-            setup.push(`call.onStream(0, (c) => dataCb?.(c));`);
-        }
+        members.push(`onData(cb: (chunk: Uint8Array | null) => void): void`);
+        impls.push(`onData(cb) { dataCb = cb; }`);
+        setup.push(`let dataCb: ((c: Uint8Array | null) => void) | undefined;`);
+        setup.push(`call.onStream(0, (c) => dataCb?.(c));`);
     } else if (res != null && !isPrim(res) && kindTag(res) === "stream") {
         members.push(`onData(cb: (chunk: Uint8Array | null) => void): void`);
         impls.push(`onData(cb) { dataCb = cb; }`);
@@ -429,10 +433,7 @@ function emitStreamFn(name, sig) {
     members.push(`onClose(cb: () => void): void`);
     impls.push(`onClose(cb) { call.onClose(cb); }`);
     members.push(`close(): void`);
-    // A writable result stream signals EOF on its sub-channel (→ the server reads
-    // end-of-input, commits the write, and closes the duplex itself). Tearing down
-    // the duplex here instead would race that commit ("channel closed").
-    impls.push(writable ? `close() { call.closeStream(0); }` : `close() { call.close(); }`);
+    impls.push(`close() { call.close(); }`);
 
     const sigParams = ["t: WrpcTransport", ...nonStreamParams].join(", ");
     return `export interface ${P}Session {\n    ${members.join(";\n    ")};\n}

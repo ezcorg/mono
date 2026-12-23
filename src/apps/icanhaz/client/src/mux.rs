@@ -5,10 +5,9 @@
 //! `icanhaz-host`), framed as [`crate::wire`] describes: an id per stream,
 //! data, end and reset frames, client-initiated ids in the low half and the
 //! daemon's in the high half. The browser speaks the same framing (it never
-//! accepts a daemon stream). `wrpc-websockets` implements one socket per
-//! invocation instead, which this daemon does not serve, so this is that
-//! framing's native client: one socket, an id per invocation, each
-//! invocation a virtual duplex the wRPC frame codec runs over.
+//! accepts a daemon stream). wRPC has no WebSocket transport of its own, so
+//! this is that framing's native client: one socket, an id per invocation,
+//! each invocation a virtual duplex wRPC's own frames run over.
 //!
 //! An application that serves an interface through the daemon
 //! ([`MuxClient::serving`]) also accepts the daemon's streams, on a socket
@@ -47,8 +46,8 @@ use tokio::net::TcpStream;
 use tokio::task::AbortHandle;
 use tokio_websockets::WebSocketStream;
 use tokio_websockets::{ClientBuilder, Message};
-use wrpc_transport::Invoke;
 
+use crate::dial::{dialled, invoke_by_dialling, BoxRx, BoxTx, Dial, Dialled};
 use crate::provide::{Forwarded, ProvidedServer};
 use crate::session::Session;
 use crate::wire::{self, Delivery, Link, Side};
@@ -68,7 +67,7 @@ pub struct MuxClient {
 struct Inner {
     url: String,
     /// What the connection is made to.
-    dial: Dial,
+    dial: Address,
     /// Run on every socket before anything else is sent on it.
     session: Option<Arc<Session>>,
     /// An `Origin` header to present in the WebSocket handshake, as a
@@ -160,6 +159,16 @@ impl Drop for Unadopted {
 }
 
 impl Conn {
+    /// A new stream on this socket, for one invocation.
+    fn stream(&self) -> anyhow::Result<(BoxTx, BoxRx)> {
+        let stream = self
+            .shared
+            .link
+            .open()
+            .context("open a stream on the daemon's websocket")?;
+        Ok((Box::new(stream.tx), Box::new(stream.rx)))
+    }
+
     fn is_open(&self) -> bool {
         !self.shared.link.is_closed()
     }
@@ -167,7 +176,7 @@ impl Conn {
 
 /// Where a socket is opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Dial {
+enum Address {
     /// The address of a `ws://` URL: an IP literal, dialled exactly (a name
     /// could resolve to several addresses, `localhost` to `::1` before
     /// `127.0.0.1`, any of them held by someone else).
@@ -182,7 +191,7 @@ const UNIX_HANDSHAKE_URI: &str = "ws://localhost/";
 
 /// What a daemon address says to dial, and the URI the WebSocket handshake
 /// names: `ws://host[:port][/path]` or `unix:/path`.
-fn dial_of(url: &str) -> anyhow::Result<(Dial, String)> {
+fn dial_of(url: &str) -> anyhow::Result<(Address, String)> {
     if let Some(path) = url.strip_prefix("unix:") {
         anyhow::ensure!(
             cfg!(unix),
@@ -190,12 +199,12 @@ fn dial_of(url: &str) -> anyhow::Result<(Dial, String)> {
         );
         anyhow::ensure!(!path.is_empty(), "`{url}` names no socket");
         return Ok((
-            Dial::Unix(std::path::PathBuf::from(path)),
+            Address::Unix(std::path::PathBuf::from(path)),
             UNIX_HANDSHAKE_URI.to_string(),
         ));
     }
     Ok((
-        Dial::Tcp(ip_literal(url).context("read the daemon's ws:// url")?),
+        Address::Tcp(ip_literal(url).context("read the daemon's ws:// url")?),
         url.to_string(),
     ))
 }
@@ -224,7 +233,7 @@ fn ip_literal(url: &str) -> anyhow::Result<std::net::SocketAddr> {
 /// process was started in.
 pub fn normalized_address(url: &str) -> anyhow::Result<String> {
     Ok(match dial_of(url).context("read the daemon's address")?.0 {
-        Dial::Unix(path) => {
+        Address::Unix(path) => {
             anyhow::ensure!(
                 path.is_absolute(),
                 "`{url}`: a socket is named by an absolute path; a relative one names a \
@@ -238,7 +247,7 @@ pub fn normalized_address(url: &str) -> anyhow::Result<String> {
             };
             format!("unix:{}", canonical.display())
         }
-        Dial::Tcp(addr) => format!("ws://{addr}"),
+        Address::Tcp(addr) => format!("ws://{addr}"),
     })
 }
 
@@ -247,8 +256,8 @@ pub fn normalized_address(url: &str) -> anyhow::Result<String> {
 /// address here at all.)
 pub fn is_loopback(url: &str) -> anyhow::Result<bool> {
     Ok(match dial_of(url).context("read the daemon's address")?.0 {
-        Dial::Unix(_) => true,
-        Dial::Tcp(addr) => addr.ip().is_loopback(),
+        Address::Unix(_) => true,
+        Address::Tcp(addr) => addr.ip().is_loopback(),
     })
 }
 
@@ -527,7 +536,7 @@ impl MuxClient {
                 > = Box::pin(async {
                     tokio::time::timeout(
                         crate::session::HANDSHAKE_DEADLINE,
-                        crate::applications::declare(&on_socket, (), declaration),
+                        crate::applications::declare(&on_socket, declaration),
                     )
                     .await
                     .map_err(|_| anyhow::anyhow!("no answer to `declare`"))?
@@ -547,7 +556,7 @@ impl MuxClient {
 
     async fn open(&self) -> anyhow::Result<Conn> {
         match &self.inner.dial {
-            Dial::Tcp(addr) => {
+            Address::Tcp(addr) => {
                 // Dial the socket ourselves: exactly the address that was
                 // checked (no resolution), with TCP_NODELAY (every
                 // invocation is a few small frames each way, and with Nagle
@@ -568,7 +577,7 @@ impl MuxClient {
                 self.handshake(tcp, &self.inner.url, channel).await
             }
             #[cfg(unix)]
-            Dial::Unix(path) => {
+            Address::Unix(path) => {
                 // The canonical path, as the daemon names its own socket.
                 let path = std::fs::canonicalize(path)
                     .with_context(|| format!("find {}", path.display()))?;
@@ -599,7 +608,7 @@ impl MuxClient {
             }
             // `dial_of` refuses a `unix:` address where there are none.
             #[cfg(not(unix))]
-            Dial::Unix(path) => {
+            Address::Unix(path) => {
                 anyhow::bail!("cannot dial {}: no Unix sockets here", path.display())
             }
         }
@@ -688,11 +697,17 @@ impl MuxClient {
                                 continue;
                             };
                             let server = Arc::clone(server);
-                            let cx = Forwarded::new(stream.reset_token());
+                            let reset = stream.reset_token();
+                            let cx = Forwarded::new(reset);
                             let wire::Stream { tx, rx, id } = stream;
                             served.spawn(async move {
+                                // A reset is the handler's to hear, through
+                                // `cx`: given to the invocation as well, it
+                                // would drop the handler where it stands,
+                                // which a provider halfway through a change
+                                // of its own state must be able to finish.
                                 if let Err(err) =
-                                    server.accept(cx, Box::new(tx), Box::new(rx)).await
+                                    server.serve(cx, Box::new(tx), Box::new(rx), None).await
                                 {
                                     tracing::warn!(?err, id, "a forwarded call was not served");
                                 }
@@ -740,83 +755,39 @@ impl MuxClient {
     }
 }
 
-impl Invoke for MuxClient {
-    type Context = ();
-
-    async fn invoke<P>(
-        &self,
-        (): Self::Context,
-        instance: &str,
-        func: &str,
-        params: Bytes,
-        paths: impl AsRef<[P]> + Send,
-    ) -> anyhow::Result<(
-        wrpc_transport::frame::Outgoing,
-        wrpc_transport::frame::Incoming,
-    )>
-    where
-        P: AsRef<[Option<usize>]> + Send + Sync,
-    {
-        let conn = self.conn().await.context("reach the daemon")?;
-        invoke_on(&conn, instance, func, params, paths).await
+impl Dial for MuxClient {
+    /// A stream of its own on the client's socket, opened (and proved) first
+    /// if there is none. Dropping the reply's reader before the daemon ended
+    /// it (the caller gave up at its deadline) resets the stream, which stops
+    /// the daemon's handler.
+    fn dial(&self) -> Dialled {
+        let this = self.clone();
+        dialled(async move {
+            let conn = this.conn().await.context("reach the daemon")?;
+            conn.stream()
+        })
     }
 }
 
-/// One invocation on `conn`: a stream of its own, the frame codec over it.
-/// Dropping the reply's reader before the daemon ended it (the caller gave
-/// up at its deadline) resets the stream, which stops the daemon's handler.
-async fn invoke_on<P>(
-    conn: &Conn,
-    instance: &str,
-    func: &str,
-    params: Bytes,
-    paths: impl AsRef<[P]> + Send,
-) -> anyhow::Result<(
-    wrpc_transport::frame::Outgoing,
-    wrpc_transport::frame::Incoming,
-)>
-where
-    P: AsRef<[Option<usize>]> + Send + Sync,
-{
-    let stream = conn
-        .shared
-        .link
-        .open()
-        .context("open a stream on the daemon's websocket")?;
-    wrpc_transport::frame::invoke(stream.tx, stream.rx, instance, func, params, paths).await
-}
-
-/// The socket being established, as an [`Invoke`] for the session's
-/// handshake alone: its calls go on this socket, never through the slot
-/// (which the handshake holds) and never on a socket it has not checked.
+/// The socket being established, for the session's handshake alone: its
+/// calls go on this socket, never through the slot (which the handshake
+/// holds) and never on a socket it has not checked.
 struct OnSocket {
     conn: Conn,
 }
 
-impl Invoke for OnSocket {
-    type Context = ();
-
-    async fn invoke<P>(
-        &self,
-        (): Self::Context,
-        instance: &str,
-        func: &str,
-        params: Bytes,
-        paths: impl AsRef<[P]> + Send,
-    ) -> anyhow::Result<(
-        wrpc_transport::frame::Outgoing,
-        wrpc_transport::frame::Incoming,
-    )>
-    where
-        P: AsRef<[Option<usize>]> + Send + Sync,
-    {
-        invoke_on(&self.conn, instance, func, params, paths).await
+impl Dial for OnSocket {
+    fn dial(&self) -> Dialled {
+        let conn = self.conn.clone();
+        dialled(async move { conn.stream() })
     }
 }
 
+invoke_by_dialling!(MuxClient, OnSocket);
+
 #[cfg(test)]
 mod authority_tests {
-    use super::{authority_of, dial_of, Dial};
+    use super::{authority_of, dial_of, Address};
 
     #[test]
     fn a_unix_address_names_a_socket() {
@@ -824,7 +795,7 @@ mod authority_tests {
         if cfg!(unix) {
             assert_eq!(
                 dial,
-                Dial::Unix(std::path::PathBuf::from("/run/icanhaz/icanhazd.sock"))
+                Address::Unix(std::path::PathBuf::from("/run/icanhaz/icanhazd.sock"))
             );
             assert_eq!(uri, "ws://localhost/");
         }
@@ -867,7 +838,7 @@ mod authority_tests {
         assert!(super::is_loopback("ws://localhost:7777").is_err());
         assert_eq!(
             dial_of("ws://127.0.0.1:9").expect("valid").0,
-            Dial::Tcp("127.0.0.1:9".parse().expect("an address"))
+            Address::Tcp("127.0.0.1:9".parse().expect("an address"))
         );
     }
 

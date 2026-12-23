@@ -147,7 +147,7 @@ async fn grant(client: &MuxClient, capability: &str, write: bool) -> String {
         capability: capability.to_string(),
         write,
     });
-    broker::request(client, (), &want, "test", None)
+    broker::request(client, &want, "test", None)
         .await
         .expect("invoke")
         .expect("granted (consent auto)")
@@ -157,7 +157,7 @@ async fn grant(client: &MuxClient, capability: &str, write: bool) -> String {
 /// The model annotate is configured with, read through a fresh read grant.
 async fn annotate_model(client: &MuxClient) -> Option<String> {
     let read = grant(client, "annotate", false).await;
-    let snapshot = editor::get(client, (), &read).await.unwrap().expect("read");
+    let snapshot = editor::get(client, &read).await.unwrap().expect("read");
     snapshot
         .instances
         .iter()
@@ -196,26 +196,22 @@ async fn a_real_daemon_answers_configuration_only_to_sessions_and_grants() {
     // A local process with no grant: nothing of annotate's, read or write,
     // and the editor wants a grant.
     let local = connect(&daemon).await;
-    let read = configuration::configured(&local, (), "annotate/")
+    let read = configuration::configured(&local, "annotate/")
         .await
         .unwrap();
     assert!(
         matches!(&read, Err(e) if e.starts_with("not-authorized")),
         "{read:?}"
     );
-    let write =
-        configuration::configure(&local, (), "annotate", "default", &[text("model", "big")])
-            .await
-            .unwrap();
+    let write = configuration::configure(&local, "annotate", "default", &[text("model", "big")])
+        .await
+        .unwrap();
     assert!(write.is_err(), "{write:?}");
-    let removed = configuration::unconfigure(&local, (), "annotate", "default")
+    let removed = configuration::unconfigure(&local, "annotate", "default")
         .await
         .unwrap();
     assert!(removed.is_err());
-    assert!(editor::get(&local, (), "no-such-grant")
-        .await
-        .unwrap()
-        .is_err());
+    assert!(editor::get(&local, "no-such-grant").await.unwrap().is_err());
 
     // The command line asks for a write grant and configures; a read shows
     // the model and leaves the goals out.
@@ -250,14 +246,14 @@ async fn a_real_daemon_answers_configuration_only_to_sessions_and_grants() {
 
     // A read grant cannot write.
     let read = grant(&local, "annotate", false).await;
-    let refused = editor::set(&local, (), &read, "default", &[text("model", "big")])
+    let refused = editor::set(&local, &read, "default", &[text("model", "big")])
         .await
         .unwrap();
     assert!(
         matches!(&refused, Err(e) if e.starts_with("not-authorized")),
         "{refused:?}"
     );
-    assert!(editor::remove(&local, (), &read, "default")
+    assert!(editor::remove(&local, &read, "default")
         .await
         .unwrap()
         .is_err());
@@ -266,25 +262,23 @@ async fn a_real_daemon_answers_configuration_only_to_sessions_and_grants() {
     // inference's, and annotate's model is unchanged.
     let before = annotate_model(&local).await;
     let inference = grant(&local, "inference", true).await;
-    let _ = editor::set(&local, (), &inference, "default", &[text("model", "big")])
+    let _ = editor::set(&local, &inference, "default", &[text("model", "big")])
         .await
         .unwrap();
-    let _ = editor::remove(&local, (), &inference, "default")
-        .await
-        .unwrap();
+    let _ = editor::remove(&local, &inference, "default").await.unwrap();
     assert_eq!(annotate_model(&local).await, before);
     assert!(before.is_some_and(|m| m.contains("small")));
 
     // A revoked grant stops working.
     let write = grant(&local, "annotate", true).await;
     assert!(
-        editor::set(&local, (), &write, "default", &[text("model", "medium")])
+        editor::set(&local, &write, "default", &[text("model", "medium")])
             .await
             .unwrap()
             .is_ok()
     );
-    broker::revoke(&local, (), &write).await.expect("revoke");
-    let after = editor::set(&local, (), &write, "default", &[text("model", "big")])
+    broker::revoke(&local, &write).await.expect("revoke");
+    let after = editor::set(&local, &write, "default", &[text("model", "big")])
         .await
         .unwrap();
     assert!(after.is_err(), "{after:?}");
@@ -293,7 +287,6 @@ async fn a_real_daemon_answers_configuration_only_to_sessions_and_grants() {
     let a = connect(&daemon).await;
     icanhaz_host::applications::session(
         &a,
-        (),
         "alpha",
         &alpha,
         &daemon.identity,
@@ -304,7 +297,6 @@ async fn a_real_daemon_answers_configuration_only_to_sessions_and_grants() {
     let b = connect(&daemon).await;
     icanhaz_host::applications::session(
         &b,
-        (),
         "beta",
         &beta,
         &daemon.identity,
@@ -326,12 +318,12 @@ async fn a_real_daemon_answers_configuration_only_to_sessions_and_grants() {
         }],
         description: None,
     };
-    configuration::declare(&a, (), &declared)
+    configuration::declare(&a, &declared)
         .await
         .unwrap()
         .expect("alpha declares");
     // A local process cannot declare at all.
-    assert!(configuration::declare(&local, (), &declared)
+    assert!(configuration::declare(&local, &declared)
         .await
         .unwrap()
         .is_err());
@@ -339,11 +331,11 @@ async fn a_real_daemon_answers_configuration_only_to_sessions_and_grants() {
         name: "token".to_string(),
         value: ActualInput::Secret("alpha-secret".to_string()),
     };
-    configuration::configure(&a, (), "alpha:settings", "", &[secret])
+    configuration::configure(&a, "alpha:settings", "", &[secret])
         .await
         .unwrap()
         .expect("alpha configures its own");
-    let own = configuration::configured(&a, (), "alpha/settings/")
+    let own = configuration::configured(&a, "alpha/settings/")
         .await
         .unwrap()
         .expect("its own");
@@ -352,21 +344,21 @@ async fn a_real_daemon_answers_configuration_only_to_sessions_and_grants() {
         "the consumer reads its secret"
     );
     for who in [&b, &local] {
-        assert!(configuration::configured(who, (), "alpha/settings/")
+        assert!(configuration::configured(who, "alpha/settings/")
             .await
             .unwrap()
             .is_err());
-        assert!(configuration::configure(who, (), "alpha:settings", "", &[])
+        assert!(configuration::configure(who, "alpha:settings", "", &[])
             .await
             .unwrap()
             .is_err());
-        assert!(configuration::undeclare(who, (), "alpha:settings")
+        assert!(configuration::undeclare(who, "alpha:settings")
             .await
             .unwrap()
             .is_err());
     }
     // Nor does an application session reach the daemon's own.
-    assert!(configuration::configured(&a, (), "annotate/")
+    assert!(configuration::configured(&a, "annotate/")
         .await
         .unwrap()
         .is_err());
@@ -394,7 +386,6 @@ async fn a_page_and_a_peer_are_refused_by_a_real_daemon() {
     let a = connect(&daemon).await;
     icanhaz_host::applications::session(
         &a,
-        (),
         "alpha",
         &alpha,
         &daemon.identity,
@@ -416,14 +407,14 @@ async fn a_page_and_a_peer_are_refused_by_a_real_daemon() {
         }],
         description: None,
     };
-    configuration::declare(&a, (), &declared)
+    configuration::declare(&a, &declared)
         .await
         .unwrap()
         .expect("alpha declares");
 
     // The page.
     let page = MuxClient::as_page(&daemon.url, "https://evil.example").expect("url");
-    let read = configuration::configured(&page, (), "annotate/")
+    let read = configuration::configured(&page, "annotate/")
         .await
         .expect("the page is served");
     assert!(matches!(&read, Err(e) if e.contains("pages")), "{read:?}");
@@ -431,22 +422,22 @@ async fn a_page_and_a_peer_are_refused_by_a_real_daemon() {
         ("annotate", "annotate/"),
         ("alpha:settings", "alpha/settings/"),
     ] {
-        assert!(configuration::configured(&page, (), prefix)
+        assert!(configuration::configured(&page, prefix)
             .await
             .unwrap()
             .is_err());
         assert!(
-            configuration::configure(&page, (), capability, "default", &[text("css", "x")])
+            configuration::configure(&page, capability, "default", &[text("css", "x")])
                 .await
                 .unwrap()
                 .is_err()
         );
-        assert!(configuration::unconfigure(&page, (), capability, "default")
+        assert!(configuration::unconfigure(&page, capability, "default")
             .await
             .unwrap()
             .is_err());
     }
-    assert!(configuration::declare(&page, (), &declared)
+    assert!(configuration::declare(&page, &declared)
         .await
         .unwrap()
         .is_err());
@@ -454,14 +445,14 @@ async fn a_page_and_a_peer_are_refused_by_a_real_daemon() {
     // editor it names, never the application interface.
     let _held = grant(&page, "annotate", true).await;
     assert!(
-        configuration::configure(&page, (), "annotate", "default", &[text("model", "x")])
+        configuration::configure(&page, "annotate", "default", &[text("model", "x")])
             .await
             .unwrap()
             .is_err()
     );
 
     // The peer, dialled where the daemon says it is.
-    let locator = broker::locator(&connect(&daemon).await, ())
+    let locator = broker::locator(&connect(&daemon).await)
         .await
         .expect("locator");
     let addr = icanhaz_host::remote::parse_locator(&locator).expect("a locator");
@@ -476,8 +467,8 @@ async fn a_page_and_a_peer_are_refused_by_a_real_daemon() {
     .await
     .expect("dialled in time")
     .expect("the daemon accepts the peer");
-    let peer = wrpc_transport_iroh::Client::from(conn);
-    let read = configuration::configured(&peer, (), "annotate/")
+    let peer = icanhaz_client::remote::OnConnection(conn);
+    let read = configuration::configured(&peer, "annotate/")
         .await
         .expect("the peer is served");
     assert!(matches!(&read, Err(e) if e.contains("peers")), "{read:?}");
@@ -485,22 +476,22 @@ async fn a_page_and_a_peer_are_refused_by_a_real_daemon() {
         ("annotate", "annotate/"),
         ("alpha:settings", "alpha/settings/"),
     ] {
-        assert!(configuration::configured(&peer, (), prefix)
+        assert!(configuration::configured(&peer, prefix)
             .await
             .unwrap()
             .is_err());
         assert!(
-            configuration::configure(&peer, (), capability, "default", &[text("css", "x")])
+            configuration::configure(&peer, capability, "default", &[text("css", "x")])
                 .await
                 .unwrap()
                 .is_err()
         );
-        assert!(configuration::unconfigure(&peer, (), capability, "default")
+        assert!(configuration::unconfigure(&peer, capability, "default")
             .await
             .unwrap()
             .is_err());
     }
-    assert!(configuration::declare(&peer, (), &declared)
+    assert!(configuration::declare(&peer, &declared)
         .await
         .unwrap()
         .is_err());
@@ -547,7 +538,7 @@ async fn a_remote_anonymous_caller_is_refused_on_every_interface() {
 
     let stranger = connect(&daemon).await;
     let call = Duration::from_secs(10);
-    let granted = tokio::time::timeout(call, broker::granted(&stranger, ()))
+    let granted = tokio::time::timeout(call, broker::granted(&stranger))
         .await
         .expect("answered");
     assert!(
@@ -558,22 +549,22 @@ async fn a_remote_anonymous_caller_is_refused_on_every_interface() {
         capability: "annotate".to_string(),
         write: false,
     });
-    let asked = tokio::time::timeout(call, broker::request(&stranger, (), &want, "r", None))
+    let asked = tokio::time::timeout(call, broker::request(&stranger, &want, "r", None))
         .await
         .expect("answered");
     assert!(asked.is_err(), "broker.request served: {asked:?}");
-    let listed = tokio::time::timeout(call, icanhaz_host::components::client::all(&stranger, ()))
+    let listed = tokio::time::timeout(call, icanhaz_host::components::client::all(&stranger))
         .await
         .expect("answered");
     assert!(listed.is_err(), "components.all served: {listed:?}");
     let removed = tokio::time::timeout(
         call,
-        icanhaz_host::components::client::remove(&stranger, (), "sha256:00"),
+        icanhaz_host::components::client::remove(&stranger, "sha256:00"),
     )
     .await
     .expect("answered");
     assert!(removed.is_err(), "components.remove served: {removed:?}");
-    let read = tokio::time::timeout(call, configuration::configured(&stranger, (), "annotate/"))
+    let read = tokio::time::timeout(call, configuration::configured(&stranger, "annotate/"))
         .await
         .expect("answered");
     assert!(read.is_err(), "configuration served: {read:?}");
@@ -583,7 +574,6 @@ async fn a_remote_anonymous_caller_is_refused_on_every_interface() {
     let app = connect(&daemon).await;
     icanhaz_host::applications::session(
         &app,
-        (),
         "alpha",
         &alpha,
         &daemon.identity,
@@ -591,7 +581,7 @@ async fn a_remote_anonymous_caller_is_refused_on_every_interface() {
     )
     .await
     .expect("alpha's session over a remote socket");
-    let held = tokio::time::timeout(call, broker::granted(&app, ()))
+    let held = tokio::time::timeout(call, broker::granted(&app))
         .await
         .expect("answered");
     assert!(held.is_ok(), "the session is refused: {held:?}");
@@ -653,7 +643,7 @@ async fn a_private_component_is_hidden_from_a_page_and_a_peer() {
 
     let absent = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
     let page = MuxClient::as_page(&daemon.url, "https://notes.example.com").expect("url");
-    let locator = broker::locator(&connect(&daemon).await, ())
+    let locator = broker::locator(&connect(&daemon).await)
         .await
         .expect("locator");
     let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
@@ -670,11 +660,11 @@ async fn a_private_component_is_hidden_from_a_page_and_a_peer() {
     .await
     .expect("dialled in time")
     .expect("the daemon accepts the peer");
-    let peer = wrpc_transport_iroh::Client::from(conn);
+    let peer = icanhaz_client::remote::OnConnection(conn);
 
     macro_rules! sees {
         ($client:expr, $who:literal) => {{
-            let all = components::all($client, ()).await.expect("all");
+            let all = components::all($client).await.expect("all");
             assert!(
                 !all.iter().any(|c| c.hash == private),
                 "{} lists the private one",
@@ -686,24 +676,21 @@ async fn a_private_component_is_hidden_from_a_page_and_a_peer() {
                 $who
             );
             assert!(
-                components::get($client, (), &shared).await.unwrap().is_ok(),
+                components::get($client, &shared).await.unwrap().is_ok(),
                 $who
             );
-            let hidden = components::get($client, (), &private)
+            let hidden = components::get($client, &private)
                 .await
                 .unwrap()
                 .unwrap_err();
-            let none = components::get($client, (), absent)
-                .await
-                .unwrap()
-                .unwrap_err();
+            let none = components::get($client, absent).await.unwrap().unwrap_err();
             assert_eq!(
                 hidden.replace(&private, "H"),
                 none.replace(absent, "H"),
                 $who
             );
             assert!(
-                components::get_visibility($client, (), &private)
+                components::get_visibility($client, &private)
                     .await
                     .unwrap()
                     .is_err(),
@@ -721,12 +708,12 @@ async fn a_private_component_is_hidden_from_a_page_and_a_peer() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let all = components::all(&page, ()).await.expect("all");
+    let all = components::all(&page).await.expect("all");
     assert!(
         !all.iter().any(|c| c.hash == shared),
         "made private, still listed"
     );
-    assert!(components::get(&peer, (), &shared).await.unwrap().is_err());
+    assert!(components::get(&peer, &shared).await.unwrap().is_err());
 
     daemon.child.kill().await.expect("stop icanhazd");
 }
@@ -747,7 +734,7 @@ async fn a_loopback_caller_is_not_the_operator() {
         std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/greeter.wasm"))
             .expect("greeter");
     let op = operator(&daemon).await;
-    let hash = components::add(&op, (), &greeter.into(), None)
+    let hash = components::add(&op, &greeter.into(), None)
         .await
         .unwrap()
         .expect("the operator adds")
@@ -756,34 +743,28 @@ async fn a_loopback_caller_is_not_the_operator() {
     let mine = grant(&op, "annotate", false).await;
 
     let loopback = connect(&daemon).await;
-    let all = components::all(&loopback, ()).await.expect("all");
+    let all = components::all(&loopback).await.expect("all");
     assert!(
         !all.iter().any(|c| c.hash == hash),
         "a loopback caller lists a private component"
     );
     assert!(
-        components::get(&loopback, (), &hash)
-            .await
-            .unwrap()
-            .is_err(),
+        components::get(&loopback, &hash).await.unwrap().is_err(),
         "and downloads it"
     );
     assert!(
-        components::remove(&loopback, (), &hash)
-            .await
-            .unwrap()
-            .is_err(),
+        components::remove(&loopback, &hash).await.unwrap().is_err(),
         "and removes it"
     );
     assert!(
-        components::publish(&loopback, (), &hash, "x:1")
+        components::publish(&loopback, &hash, "x:1")
             .await
             .unwrap()
             .is_err(),
         "and publishes it"
     );
     assert!(
-        components::unpublish(&loopback, (), "x:1")
+        components::unpublish(&loopback, "x:1")
             .await
             .unwrap()
             .is_err(),
@@ -791,20 +772,20 @@ async fn a_loopback_caller_is_not_the_operator() {
     );
     let write = grant(&loopback, "components", true).await;
     let shared =
-        components::set_visibility(&loopback, (), &write, &hash, components::Visibility::Shared)
+        components::set_visibility(&loopback, &write, &hash, components::Visibility::Shared)
             .await
             .unwrap();
     assert!(shared.is_err(), "a loopback caller sets visibility");
-    let theirs = broker::granted(&loopback, ()).await.expect("granted");
+    let theirs = broker::granted(&loopback).await.expect("granted");
     assert!(
         !theirs.iter().any(|g| g.id == mine),
         "a loopback caller lists the operator's grants"
     );
 
     // The operator, on the socket, sees and does all of it.
-    let all = components::all(&op, ()).await.expect("all");
+    let all = components::all(&op).await.expect("all");
     assert!(all.iter().any(|c| c.hash == hash));
-    assert!(broker::granted(&op, ())
+    assert!(broker::granted(&op)
         .await
         .expect("granted")
         .iter()
@@ -833,7 +814,7 @@ async fn a_loopback_caller_is_not_the_operator() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(components::remove(&op, (), &hash).await.unwrap().is_ok());
+    assert!(components::remove(&op, &hash).await.unwrap().is_ok());
 
     daemon.child.kill().await.expect("stop icanhazd");
 }
@@ -861,12 +842,12 @@ async fn the_sockets_peer_and_owner_are_checked() {
         std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/greeter.wasm"))
             .expect("greeter");
     let op = operator(&daemon).await;
-    let hash = components::add(&op, (), &greeter.into(), None)
+    let hash = components::add(&op, &greeter.into(), None)
         .await
         .unwrap()
         .expect("the operator adds")
         .hash;
-    assert!(components::all(&op, ())
+    assert!(components::all(&op)
         .await
         .unwrap()
         .iter()
@@ -977,7 +958,7 @@ async fn an_origin_claimed_from_another_machine_is_refused() {
     .await;
     let page = MuxClient::as_page(&daemon.url, "https://notes.example.com").expect("url");
     let call = Duration::from_secs(10);
-    let granted = tokio::time::timeout(call, broker::granted(&page, ()))
+    let granted = tokio::time::timeout(call, broker::granted(&page))
         .await
         .expect("answered");
     assert!(
@@ -988,7 +969,7 @@ async fn an_origin_claimed_from_another_machine_is_refused() {
         capability: "annotate".to_string(),
         write: false,
     });
-    let asked = tokio::time::timeout(call, broker::request(&page, (), &want, "r", None))
+    let asked = tokio::time::timeout(call, broker::request(&page, &want, "r", None))
         .await
         .expect("answered");
     assert!(asked.is_err(), "and could ask for grants: {asked:?}");
@@ -1429,7 +1410,6 @@ async fn another_account_on_loopback_tcp_registers_and_is_granted_nothing() {
     let local = connect(&daemon).await;
     let mine = icanhaz_client::applications::register(
         &local,
-        (),
         "this-users",
         &squatter.public().to_string(),
         "sync notes",
@@ -1450,7 +1430,6 @@ async fn another_account_on_loopback_tcp_registers_and_is_granted_nothing() {
                 call,
                 icanhaz_client::applications::register(
                     &client,
-                    (),
                     "notes",
                     &squatter_key,
                     "sync notes",
@@ -1463,7 +1442,7 @@ async fn another_account_on_loopback_tcp_registers_and_is_granted_nothing() {
                 capability: "annotate".to_string(),
                 write: false,
             });
-            let asked = tokio::time::timeout(call, broker::request(&client, (), &want, "r", None))
+            let asked = tokio::time::timeout(call, broker::request(&client, &want, "r", None))
                 .await
                 .expect("answered");
             // The handshake, on a fresh socket (the daemon may have closed the
@@ -1473,14 +1452,7 @@ async fn another_account_on_loopback_tcp_registers_and_is_granted_nothing() {
             let channel = client.channel().await.expect("the socket");
             let session = tokio::time::timeout(
                 call,
-                icanhaz_host::applications::session(
-                    &client,
-                    (),
-                    "alpha",
-                    &known,
-                    &identity,
-                    &channel,
-                ),
+                icanhaz_host::applications::session(&client, "alpha", &known, &identity, &channel),
             )
             .await
             .expect("answered");
@@ -1519,7 +1491,7 @@ async fn another_account_on_loopback_tcp_registers_and_is_granted_nothing() {
         );
     }
     let op = operator(&daemon).await;
-    let apps = operator::applications(&op, ())
+    let apps = operator::applications(&op)
         .await
         .expect("invoke")
         .expect("the operator lists");
@@ -1528,7 +1500,7 @@ async fn another_account_on_loopback_tcp_registers_and_is_granted_nothing() {
         "the daemon holds the other account's registration: {:?}",
         apps.iter().map(|a| &a.name).collect::<Vec<_>>()
     );
-    let grants = operator::grants(&op, ())
+    let grants = operator::grants(&op)
         .await
         .expect("invoke")
         .expect("the operator lists");
@@ -1566,7 +1538,7 @@ async fn an_origin_claimed_by_another_account_is_refused() {
     // The origin from this user's own socket, first, and whoever runs the
     // test: a page, as before, and granted (consent is `auto`).
     let page = MuxClient::as_page(&daemon.url, ORIGIN).expect("url");
-    let mine = tokio::time::timeout(call, broker::request(&page, (), &want(), "r", None))
+    let mine = tokio::time::timeout(call, broker::request(&page, &want(), "r", None))
         .await
         .expect("answered")
         .expect("invoke");
@@ -1577,10 +1549,10 @@ async fn an_origin_claimed_by_another_account_is_refused() {
         "an_origin_claimed_by_another_account_is_refused",
         move || async move {
             let page = MuxClient::as_page(&url, ORIGIN).expect("url");
-            let asked = tokio::time::timeout(call, broker::request(&page, (), &want(), "r", None))
+            let asked = tokio::time::timeout(call, broker::request(&page, &want(), "r", None))
                 .await
                 .expect("answered");
-            let listed = tokio::time::timeout(call, broker::granted(&page, ()))
+            let listed = tokio::time::timeout(call, broker::granted(&page))
                 .await
                 .expect("answered");
             (
@@ -1608,7 +1580,7 @@ async fn an_origin_claimed_by_another_account_is_refused() {
         "the socket was not closed unanswered (a handler ran and denied): {asked}"
     );
     let op = operator(&daemon).await;
-    let grants = operator::grants(&op, ())
+    let grants = operator::grants(&op)
         .await
         .expect("invoke")
         .expect("the operator lists");
@@ -1674,8 +1646,18 @@ async fn webtransport_serves_this_users_socket_and_not_another_accounts() {
             .await
             .map_err(|_| "the session was not answered".to_string())?
             .map_err(|e| format!("connect: {e:#}"))?;
-        let client = wrpc_webtransport::Client::from(session);
-        let held = tokio::time::timeout(wait, broker::granted(&client, ()))
+        // One bidirectional stream per call, as a page opens them.
+        // The session outlives the dial: dropping it closes the connection.
+        let session = std::sync::Arc::new(session);
+        let dialling = std::sync::Arc::clone(&session);
+        let call = icanhaz_client::dial::dialled(async move {
+            let (tx, rx) = dialling.open_bi().await?.await?;
+            Ok((
+                Box::new(tx) as icanhaz_client::BoxTx,
+                Box::new(rx) as icanhaz_client::BoxRx,
+            ))
+        });
+        let held = tokio::time::timeout(wait, broker::granted(call))
             .await
             .map_err(|_| "the call was not answered".to_string())?
             .map_err(|e| format!("call: {e:#}"))?;
@@ -1907,7 +1889,7 @@ async fn a_loopback_origin_is_remembered_only_while_this_user_holds_its_port() {
                 capability: capability.to_string(),
                 write: false,
             });
-            broker::request(page, (), &want, "r", Some(&proof))
+            broker::request(page, &want, "r", Some(&proof))
                 .await
                 .expect("invoke")
                 .expect("approved (consent auto)")

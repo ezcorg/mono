@@ -397,7 +397,7 @@ pub struct Run {
 /// Ask for the grants, run, revoke them; the JSON lines to print.
 pub async fn run<C>(client: &C, run: &Run) -> anyhow::Result<Vec<serde_json::Value>>
 where
-    C: wrpc_transport::Invoke<Context = ()>,
+    C: icanhaz_client::Dial,
 {
     use crate::broker::bindings::ezco::ezcap::types::Scope as ScopeWire;
     use crate::broker::{client as broker, CapabilityKind, ComponentRequest, InferenceRequest};
@@ -408,8 +408,7 @@ where
     };
     let denied = |what: &str, d| anyhow::anyhow!("{what} not granted: {d:?}");
     let inference = broker::request_scoped(
-        client,
-        (),
+        client.dial(),
         &CapabilityKind::Inference(InferenceRequest { models: vec![] }),
         &scope(if run.inference_allow.is_empty() {
             "true"
@@ -424,8 +423,7 @@ where
     .map_err(|d| denied("inference", d))?
     .token;
     let granted = broker::request_scoped(
-        client,
-        (),
+        client.dial(),
         &CapabilityKind::Component(ComponentRequest {
             provides: INTERFACE.to_string(),
             provider: None,
@@ -444,14 +442,14 @@ where
     let (outcome, revoked) = match granted {
         Ok(grant) => {
             let out = session(client, &grant.token, run).await;
-            let revoked = broker::revoke(client, (), &grant.token)
+            let revoked = broker::revoke(client.dial(), &grant.token)
                 .await
                 .context("revoke the annotate grant");
             (out, revoked)
         }
         Err(e) => (Err(e), Ok(())),
     };
-    let revoked_inference = broker::revoke(client, (), &inference)
+    let revoked_inference = broker::revoke(client.dial(), &inference)
         .await
         .context("revoke the inference grant");
     let lines = outcome?;
@@ -462,14 +460,14 @@ where
 
 async fn session<C>(client: &C, token: &str, run: &Run) -> anyhow::Result<Vec<serde_json::Value>>
 where
-    C: wrpc_transport::Invoke<Context = ()>,
+    C: icanhaz_client::Dial,
 {
-    let session = client::open(client, (), token)
+    let session = client::open(client.dial(), token)
         .await
         .context("open an annotate session")?
         .map_err(|e| anyhow::anyhow!("annotate refused the session: {e}"))?;
     if run.rubric {
-        let info = client::Session::rubric(client, (), &session.as_borrow())
+        let info = client::Session::rubric(client.dial(), &session.as_borrow())
             .await
             .context("read the rubric")?
             .map_err(|e| anyhow::anyhow!("{}", error_text(&e)))?;
@@ -488,7 +486,7 @@ where
     } else {
         types::Mode::Complete
     };
-    let outcomes = client::Session::annotate(client, (), &session.as_borrow(), &items, mode)
+    let outcomes = client::Session::annotate(client.dial(), &session.as_borrow(), &items, mode)
         .await
         .context("annotate the items")?
         .map_err(|e| anyhow::anyhow!("{}", error_text(&e)))?;
@@ -628,10 +626,10 @@ fn describe(asked: usize, bound: u32, frames: &[u8], cut: bool) {
 pub(crate) fn observe_reply(
     asked: usize,
     bound: u32,
-    frames: wrpc_wasmtime::stream::BoxStream,
-) -> wrpc_wasmtime::stream::BoxStream {
+    frames: crate::guest_stream::BoxStream,
+) -> crate::guest_stream::BoxStream {
     struct Observed {
-        inner: wrpc_wasmtime::stream::BoxStream,
+        inner: crate::guest_stream::BoxStream,
         asked: usize,
         bound: u32,
         kept: Vec<u8>,

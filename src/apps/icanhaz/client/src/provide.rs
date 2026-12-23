@@ -27,19 +27,16 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::sync::CancellationToken;
 
-/// The read half of a forwarded invocation, whichever transport carried it.
-pub type ProvidedRx = Box<dyn AsyncRead + Send + Sync + Unpin>;
-/// The write half of a forwarded invocation.
-pub type ProvidedTx = Box<dyn AsyncWrite + Send + Sync + Unpin>;
+use crate::dial::{BoxRx, BoxTx};
+use crate::invocation::Services;
 
-/// The server an application answers the daemon's forwarded calls with.
-/// Build one (`ProvidedServer::default()`), register the generated handlers
-/// on it, drive their invocation streams, and hand it to
-/// [`crate::MuxClient::serving`] or [`crate::LocalClient::serve`].
-pub type ProvidedServer = wrpc_transport::Server<Forwarded, ProvidedRx, ProvidedTx>;
+/// What an application answers the daemon's forwarded calls with: a handler
+/// per call, made from its [`Forwarded`] context.
+/// `ProvidedServer::new().with(|cx| bindings::Exports(Host { cx, .. }))`,
+/// handed to [`crate::MuxClient::serving`] or [`crate::LocalClient::serve`].
+pub type ProvidedServer = Services<Forwarded>;
 
 /// The per-invocation context a [`ProvidedServer`]'s handlers receive.
 #[derive(Clone, Debug)]
@@ -128,16 +125,16 @@ impl CallContext {
 /// each on its own task, until `streams` ends.
 pub(crate) async fn serve_streams<S>(server: Arc<ProvidedServer>, mut streams: S)
 where
-    S: futures::Stream<Item = (ProvidedRx, ProvidedTx)> + Unpin,
+    S: futures::Stream<Item = (BoxTx, BoxRx)> + Unpin,
 {
     use futures::StreamExt as _;
     let mut served = tokio::task::JoinSet::new();
-    while let Some((rx, tx)) = streams.next().await {
+    while let Some((tx, rx)) = streams.next().await {
         while served.try_join_next().is_some() {}
         let server = Arc::clone(&server);
         served.spawn(async move {
             if let Err(err) = server
-                .accept(Forwarded::new(CancellationToken::new()), tx, rx)
+                .serve(Forwarded::new(CancellationToken::new()), tx, rx, None)
                 .await
             {
                 tracing::warn!(?err, "a forwarded call was not served");

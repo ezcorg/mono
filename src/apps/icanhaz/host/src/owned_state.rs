@@ -435,7 +435,8 @@ mod private_tests {
         );
         let provider = ConfigurationProvider::new(Arc::clone(&registry)).with_grants(grants);
         let read = provider
-            .get(crate::ReqCtx::default(), token)
+            .called_by(crate::ReqCtx::default())
+            .get(token)
             .await
             .unwrap()
             .expect("a read grant reads");

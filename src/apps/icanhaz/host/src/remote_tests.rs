@@ -12,7 +12,6 @@ use bytes::Bytes;
 use futures::StreamExt as _;
 use iroh::endpoint::presets::Minimal;
 use iroh::Endpoint;
-use tokio::task::JoinSet;
 
 use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
 use crate::broker::bindings::icanhaz::nocap::types::Denied;
@@ -20,13 +19,14 @@ use crate::broker::{
     anonymous_principal, BrokerProvider, CapabilityKind, Consent, GrantStore, InferenceRequest,
     Pairings, ProcessRequest,
 };
-use crate::component_serve::{serve_capability, serve_resource_drop, Handles};
+use crate::component_serve::{serve_capability, Handles, Routers};
 use crate::inference::InferenceProvider;
 use crate::iroh::{accept_iroh, IROH_ALPN};
 use crate::process::ProcessProvider;
 use crate::providers::{ProviderConfig, ProviderKind, Providers};
 use crate::raw::{ClientMessage, ClientRequest, Raw};
 use crate::remote::{locator_of, parse_locator, Remotes};
+use crate::serve::Daemon;
 use crate::ReqCtx;
 
 fn echo() -> Arc<Providers> {
@@ -61,53 +61,21 @@ fn serve(
     store: Arc<std::sync::Mutex<GrantStore>>,
     raw: Arc<Raw>,
 ) {
-    use futures::FutureExt as _;
     tokio::spawn(async move {
-        let srv = Arc::new(wrpc_transport_iroh::Server::<ReqCtx>::new());
-        let handles = Handles::new();
-        let accept = tokio::spawn(accept_iroh::<()>(
-            endpoint,
-            Arc::clone(&srv),
-            Arc::clone(&handles),
-            crate::AppSessions::new(),
-        ));
-        let b = crate::broker::bindings::serve(srv.as_ref(), broker)
-            .await
-            .expect("serve broker");
-        let mut capability_handlers = Vec::new();
+        let routers = Routers::new(Handles::new());
         for name in ["process", "inference"] {
-            let set = serve_capability(
-                srv.as_ref(),
+            serve_capability(
+                &routers,
                 &shipped(name),
-                wrpc_transport::tcp::Client::from("127.0.0.1:1".to_string()),
-                (),
                 Arc::clone(&store),
                 None,
                 Arc::clone(&raw),
-                Arc::clone(&handles),
             )
             .await
             .unwrap_or_else(|e| panic!("serve the {name} capability: {e:#}"));
-            capability_handlers.push(set);
         }
-        let mut drops = JoinSet::new();
-        serve_resource_drop(srv.as_ref(), handles, &mut drops)
-            .await
-            .expect("serve resources.drop");
-        let mut invs = futures::stream::select_all(
-            b.into_iter()
-                .map(|(_, _, s)| s.map(|r| r.map(|f| f.boxed())).boxed()),
-        );
-        while let Some(res) = invs.next().await {
-            if let Ok(fut) = res {
-                tokio::spawn(async move {
-                    let _ = fut.await;
-                });
-            }
-        }
-        accept.abort();
-        drop(capability_handlers);
-        drop(drops);
+        let daemon = Daemon::of(crate::broker::services(broker), routers, None);
+        accept_iroh(endpoint, daemon, crate::AppSessions::new()).await;
     });
 }
 
@@ -251,7 +219,8 @@ async fn a_certificate_from_another_daemon_redeems_over_iroh_and_forwards_calls(
             Pairings::shared(),
         );
         let refused = plain
-            .redeem_at(ReqCtx::default(), locator.clone(), for_l.clone())
+            .called_by(ReqCtx::default())
+            .redeem_at(locator.clone(), for_l.clone())
             .await
             .unwrap();
         assert!(
@@ -261,12 +230,14 @@ async fn a_certificate_from_another_daemon_redeems_over_iroh_and_forwards_calls(
 
         // The wrong audience is refused by R; L's own redeems.
         let refused = broker_l
-            .redeem_at(ReqCtx::default(), locator.clone(), for_other)
+            .called_by(ReqCtx::default())
+            .redeem_at(locator.clone(), for_other)
             .await
             .unwrap();
         assert!(matches!(refused, Err(Denied::NotAuthorized)), "{refused:?}");
         let proxied = broker_l
-            .redeem_at(ReqCtx::default(), locator.clone(), for_l)
+            .called_by(ReqCtx::default())
+            .redeem_at(locator.clone(), for_l)
             .await
             .unwrap()
             .expect("redeemed at R")
@@ -341,7 +312,8 @@ async fn a_certificate_from_another_daemon_redeems_over_iroh_and_forwards_calls(
             )
             .unwrap();
         let cat_l = broker_l
-            .redeem_at(ReqCtx::default(), locator.clone(), cat_cert)
+            .called_by(ReqCtx::default())
+            .redeem_at(locator.clone(), cat_cert)
             .await
             .unwrap()
             .expect("cat redeemed")
@@ -384,8 +356,6 @@ async fn a_certificate_from_another_daemon_redeems_over_iroh_and_forwards_calls(
 /// provenance. Bytes that do not hash as asked are refused.
 #[tokio::test]
 async fn a_component_is_fetched_from_a_peer_by_hash() {
-    use futures::FutureExt as _;
-
     tokio::time::timeout(Duration::from_secs(60), async {
         let greeter = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -418,28 +388,10 @@ async fn a_component_is_fetched_from_a_peer_by_hash() {
             .expect("shared at R");
         let provider = crate::components::ComponentsProvider::new(Arc::clone(&store_r));
         tokio::spawn(async move {
-            let srv = Arc::new(wrpc_transport_iroh::Server::<ReqCtx>::new());
-            let accept = tokio::spawn(accept_iroh::<()>(
-                ep_r,
-                Arc::clone(&srv),
-                Handles::new(),
-                crate::AppSessions::new(),
-            ));
-            let c = crate::components::bindings::serve(srv.as_ref(), provider)
-                .await
-                .expect("serve components");
-            let mut invs = futures::stream::select_all(
-                c.into_iter()
-                    .map(|(_, _, s)| s.map(|r| r.map(|f| f.boxed())).boxed()),
-            );
-            while let Some(res) = invs.next().await {
-                if let Ok(fut) = res {
-                    tokio::spawn(async move {
-                        let _ = fut.await;
-                    });
-                }
-            }
-            accept.abort();
+            let control = icanhaz_broker::Services::new()
+                .with(move |cx| crate::components::bindings::Exports(provider.called_by(cx)));
+            let daemon = Daemon::of(control, Routers::new(Handles::new()), None);
+            accept_iroh(ep_r, daemon, crate::AppSessions::new()).await;
         });
 
         // L: reaches peers, holds nothing.

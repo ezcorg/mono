@@ -19,13 +19,11 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use anyhow::Context as _;
-use futures::stream::select_all;
-use futures::StreamExt as _;
+#[cfg(any(test, feature = "test-helpers"))]
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-use crate::AsOrigin;
+use crate::{AsOrigin, Called};
 
 /// The `broker-wrpc` bindings, generated once in `icanhaz-client` so the
 /// handler here and every client share their types.
@@ -4938,32 +4936,29 @@ impl BrokerProvider {
     }
 }
 
-impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::broker::Handler<C>
-    for BrokerProvider
-{
+impl bindings::exports::icanhaz::nocap::broker::Handler for Called<BrokerProvider> {
     async fn request(
         &self,
-        cx: C,
         want: CapabilityKind,
         reason: String,
         pairing: Option<String>,
-    ) -> anyhow::Result<Result<GrantReply, Denied>> {
+    ) -> std::io::Result<Result<GrantReply, Denied>> {
         let unrestricted = ScopeWire {
             when: "true".to_string(),
             allow: "true".to_string(),
         };
-        self.request_scoped(cx, want, unrestricted, reason, pairing)
+        self.request_scoped(want, unrestricted, reason, pairing)
             .await
     }
 
     async fn request_scoped(
         &self,
-        cx: C,
         want: CapabilityKind,
         scope: ScopeWire,
         reason: String,
         pairing: Option<String>,
-    ) -> anyhow::Result<Result<GrantReply, Denied>> {
+    ) -> std::io::Result<Result<GrantReply, Denied>> {
+        let cx = &self.cx;
         // The requesting principal comes from the transport, not the request body:
         // the browser-attested `Origin` (which page JS can't forge), never a value
         // the caller hands us. `None` ⇒ a non-browser / loopback peer.
@@ -4971,7 +4966,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
             Ok(scope) => scope,
             Err(denied) => return Ok(Err(denied)),
         };
-        let holder = Holder::of(&cx);
+        let holder = Holder::of(cx);
         // Every anonymous caller is one of two shared principals (the
         // operator's `local`, "a local program"): its share is counted per
         // connection too (F12).
@@ -5002,12 +4997,11 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
 
     async fn certify(
         &self,
-        _cx: C,
         token: String,
         audience: AudienceWire,
         ttl_secs: u64,
         extra: ScopeWire,
-    ) -> anyhow::Result<Result<String, Denied>> {
+    ) -> std::io::Result<Result<String, Denied>> {
         let audience = match audience {
             AudienceWire::Any => Audience::Any,
             AudienceWire::Origin(o) => Audience::Origin(o),
@@ -5023,11 +5017,12 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         Ok(lock_store(&self.store).certify(&token, audience, Duration::from_secs(ttl_secs), extra))
     }
 
-    async fn redeem(&self, cx: C, cert: String) -> anyhow::Result<Result<GrantReply, Denied>> {
+    async fn redeem(&self, cert: String) -> std::io::Result<Result<GrantReply, Denied>> {
+        let cx = &self.cx;
         // The redeemer is whoever the transport proved: the certificate's
         // audience is checked against exactly that, and the grant binds to it.
         let presented = cx.presented();
-        let holder = Holder::of(&cx);
+        let holder = Holder::of(cx);
         let anonymous_connection = cx.connection().filter(|_| {
             matches!(holder.principal.kind, PrincipalKind::Peer)
                 && [anonymous_principal().id, loopback_principal().id]
@@ -5043,15 +5038,15 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
 
     async fn consent(
         &self,
-        cx: C,
         capability: bindings::ezco::ezcap::types::Capability,
         summary: String,
         reason: String,
         requester: String,
-    ) -> anyhow::Result<Result<Approval, Denied>> {
+    ) -> std::io::Result<Result<Approval, Denied>> {
+        let cx = &self.cx;
         // Another host asks on behalf of its caller; the human decides here,
         // the asker enforces. The asker itself is gated like any requester.
-        let principal = principal_of(&cx);
+        let principal = principal_of(cx);
         if matches!(
             principal.kind,
             PrincipalKind::WebOrigin | PrincipalKind::Peer
@@ -5115,9 +5110,8 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
 
     async fn inspect(
         &self,
-        _cx: C,
         token: String,
-    ) -> anyhow::Result<Result<bindings::exports::icanhaz::nocap::broker::GrantDetail, Denied>>
+    ) -> std::io::Result<Result<bindings::exports::icanhaz::nocap::broker::GrantDetail, Denied>>
     {
         let inspected = lock_store(&self.store).inspect(&token);
         Ok(inspected.map(|(kind, scope, expires_in, summary)| {
@@ -5133,22 +5127,22 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         }))
     }
 
-    async fn locator(&self, _cx: C) -> anyhow::Result<String> {
+    async fn locator(&self) -> std::io::Result<String> {
         Ok(lock_store(&self.store).locator())
     }
 
     async fn redeem_at(
         &self,
-        cx: C,
         locator: String,
         cert: String,
-    ) -> anyhow::Result<Result<GrantReply, Denied>> {
+    ) -> std::io::Result<Result<GrantReply, Denied>> {
+        let cx = &self.cx;
         let Some(remote) = &self.remote else {
             return Ok(Err(Denied::Unsupported(
                 "no peer transport: this daemon cannot reach other brokers".to_string(),
             )));
         };
-        let holder = Holder::of(&cx);
+        let holder = Holder::of(cx);
         let (token, detail) = match remote.redeem_at(locator.clone(), cert).await {
             Ok(Ok(v)) => v,
             Ok(Err(denied)) => return Ok(Err(denied)),
@@ -5172,15 +5166,16 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         }))
     }
 
-    async fn identity(&self, _cx: C) -> anyhow::Result<String> {
+    async fn identity(&self) -> std::io::Result<String> {
         Ok(lock_store(&self.store).identity().to_string())
     }
 
-    async fn granted(&self, cx: C) -> anyhow::Result<Vec<GrantInfo>> {
+    async fn granted(&self) -> std::io::Result<Vec<GrantInfo>> {
+        let cx = &self.cx;
         // `grant-info.id` is the bearer token, so this lists only what the
         // caller's own principal holds: every principal's grants together
         // would hand any connected page every other origin's tokens.
-        let caller = Holder::of(&cx);
+        let caller = Holder::of(cx);
         let store = lock_store(&self.store);
         let now = Instant::now();
         Ok(store
@@ -5198,10 +5193,9 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
 
     async fn narrow(
         &self,
-        _cx: C,
         token: String,
         extra: ScopeWire,
-    ) -> anyhow::Result<Result<GrantReply, Denied>> {
+    ) -> std::io::Result<Result<GrantReply, Denied>> {
         let extra = match narrowing_from_wire(&extra) {
             Ok(extra) => extra,
             Err(denied) => return Ok(Err(denied)),
@@ -5213,7 +5207,7 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
         }))
     }
 
-    async fn revoke(&self, _cx: C, grant: String) -> anyhow::Result<()> {
+    async fn revoke(&self, grant: String) -> std::io::Result<()> {
         // Fires the grant's cancellation (tearing down live sessions) and drops
         // everything narrowed from it, like the app's "Revoke" button. Then
         // waits for its own deletes (m49/6): a revoke whose delete did not
@@ -5227,67 +5221,25 @@ impl<C: AsOrigin + Send + Sync + 'static> bindings::exports::icanhaz::nocap::bro
             store.writes_since(mark)
         };
         written.await.map_err(|e| {
-            anyhow::anyhow!(
+            std::io::Error::other(format!(
                 "the grant is revoked, but {}",
                 denied_text(&not_persisted(&e))
-            )
+            ))
         })
     }
 }
 
-/// Drive every broker invocation arriving at `srv` until the stream ends.
-pub async fn drive_broker<C, S>(srv: &S, provider: BrokerProvider) -> anyhow::Result<()>
-where
-    C: AsOrigin + Send + Sync + 'static,
-    S: wrpc_transport::Serve<Context = C>,
-{
-    let invocations = bindings::serve(srv, provider)
-        .await
-        .context("failed to serve broker")?;
-    let mut invocations = select_all(
-        invocations
-            .into_iter()
-            .map(|(instance, name, invocations)| invocations.map(move |res| (instance, name, res))),
-    );
-    while let Some((instance, name, res)) = invocations.next().await {
-        match res {
-            Ok(fut) => {
-                tokio::spawn(async move {
-                    if let Err(err) = fut.await {
-                        tracing::warn!(?err, instance, name, "invocation failed");
-                    }
-                });
-            }
-            Err(err) => tracing::warn!(?err, instance, name, "failed to accept invocation"),
-        }
-    }
-    Ok(())
+/// The broker, answering each invocation for its caller.
+pub fn services(provider: BrokerProvider) -> crate::Services {
+    crate::Services::new().with(move |cx| bindings::Exports(provider.called_by(cx)))
 }
 
-/// Serve the broker over wRPC/TCP on `listener` until cancelled — the minimal
-/// serve used by the roundtrip test. (The daemon serves it over WebSocket +
-/// WebTransport + iroh beside the capabilities; see [`crate::serve`].)
+/// Serve the broker over wRPC/TCP on `listener` until cancelled, to
+/// anonymous local callers: the roundtrip tests' serve. (The daemon serves
+/// it beside the capabilities on its own transports.)
+#[cfg(any(test, feature = "test-helpers"))]
 pub async fn serve_tcp(listener: TcpListener, provider: BrokerProvider) -> anyhow::Result<()> {
-    let srv = Arc::new(wrpc_transport::Server::default());
-    let accept = tokio::spawn({
-        let srv = Arc::clone(&srv);
-        async move {
-            loop {
-                match listener.accept().await {
-                    Ok((stream, _addr)) => {
-                        let (rx, tx) = stream.into_split();
-                        if let Err(err) = srv.accept((), tx, rx).await {
-                            tracing::error!(?err, "failed to serve TCP connection");
-                        }
-                    }
-                    Err(err) => tracing::error!(?err, "failed to accept TCP connection"),
-                }
-            }
-        }
-    });
-    let res = drive_broker(srv.as_ref(), provider).await;
-    accept.abort();
-    res
+    crate::serve_tcp_as(listener, services(provider), crate::ReqCtx::default).await
 }
 
 #[cfg(test)]
@@ -5352,36 +5304,32 @@ mod tests {
             reset: None,
         };
         provider
-            .request(
-                ctx.clone(),
-                terminal_want(),
-                "open a shell".to_string(),
-                None,
-            )
+            .called_by(ctx.clone())
+            .request(terminal_want(), "open a shell".to_string(), None)
             .await
             .unwrap()
             .expect("granted");
         // A request with no origin (loopback / non-browser) → an anonymous peer.
         provider
-            .request(
-                crate::ReqCtx::default(),
-                terminal_want(),
-                "open a shell".to_string(),
-                None,
-            )
+            .called_by(crate::ReqCtx::default())
+            .request(terminal_want(), "open a shell".to_string(), None)
             .await
             .unwrap()
             .expect("granted");
 
         // Each principal sees its own grant and nobody else's: `grant-info.id`
         // is the bearer token, so the audit list must never cross principals.
-        let mine = provider.granted(ctx.clone()).await.unwrap();
+        let mine = provider.called_by(ctx.clone()).granted().await.unwrap();
         assert_eq!(mine.len(), 1);
         assert!(
             matches!(mine[0].holder.kind, PrincipalKind::WebOrigin)
                 && mine[0].holder.id == "https://notes.example.com"
         );
-        let local = provider.granted(crate::ReqCtx::default()).await.unwrap();
+        let local = provider
+            .called_by(crate::ReqCtx::default())
+            .granted()
+            .await
+            .unwrap();
         assert_eq!(local.len(), 1);
         assert!(matches!(local[0].holder.kind, PrincipalKind::Peer));
         let stranger = crate::ReqCtx {
@@ -5394,7 +5342,12 @@ mod tests {
             operator: false,
             reset: None,
         };
-        assert!(provider.granted(stranger).await.unwrap().is_empty());
+        assert!(provider
+            .called_by(stranger)
+            .granted()
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     /// An application the transport established is an `installed-app`
@@ -5429,19 +5382,21 @@ mod tests {
             Pairings::shared(),
         );
         provider
-            .request(app.clone(), terminal_want(), "a shell".to_string(), None)
+            .called_by(app.clone())
+            .request(terminal_want(), "a shell".to_string(), None)
             .await
             .unwrap()
             .expect("granted");
-        let held = provider.granted(app).await.unwrap();
+        let held = provider.called_by(app).granted().await.unwrap();
         assert_eq!(held.len(), 1);
         assert!(matches!(held[0].holder.kind, PrincipalKind::InstalledApp));
         assert!(provider
-            .granted(crate::ReqCtx::default())
+            .called_by(crate::ReqCtx::default())
+            .granted()
             .await
             .unwrap()
             .is_empty());
-        assert!(provider.granted(both).await.unwrap().is_empty());
+        assert!(provider.called_by(both).granted().await.unwrap().is_empty());
     }
 
     /// A grant held at another broker stays remote through `narrow` and
@@ -5521,12 +5476,8 @@ mod tests {
         // Approve once to pair the page's key for `terminal`; a marker comes back.
         let approver = BrokerProvider::new(store.clone(), Consent::AutoApprove, pairings.clone());
         let paired = approver
-            .request(
-                origin.clone(),
-                terminal_want(),
-                "first".to_string(),
-                page.proof(),
-            )
+            .called_by(origin.clone())
+            .request(terminal_want(), "first".to_string(), page.proof())
             .await
             .unwrap()
             .expect("granted")
@@ -5538,12 +5489,8 @@ mod tests {
         // still gets a grant (consent skipped), proving the key carries trust.
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings);
         let g = denier
-            .request(
-                origin.clone(),
-                terminal_want(),
-                "second".to_string(),
-                page.proof(),
-            )
+            .called_by(origin.clone())
+            .request(terminal_want(), "second".to_string(), page.proof())
             .await
             .unwrap()
             .expect("a paired request must skip the (denying) consent");
@@ -5551,7 +5498,8 @@ mod tests {
 
         // Without a proof, the denier denies (consent runs).
         assert!(denier
-            .request(origin.clone(), terminal_want(), "n".to_string(), None)
+            .called_by(origin.clone())
+            .request(terminal_want(), "n".to_string(), None)
             .await
             .unwrap()
             .is_err());
@@ -5559,7 +5507,8 @@ mod tests {
         // approved ⇒ consent ⇒ denied.
         let fs = CapabilityKind::Filesystem(FsRequest { roots: vec![] });
         assert!(denier
-            .request(origin.clone(), fs, "n".to_string(), page.proof())
+            .called_by(origin.clone())
+            .request(fs, "n".to_string(), page.proof())
             .await
             .unwrap()
             .is_err());
@@ -5576,7 +5525,8 @@ mod tests {
             reset: None,
         };
         assert!(denier
-            .request(other, terminal_want(), "n".to_string(), page.proof())
+            .called_by(other)
+            .request(terminal_want(), "n".to_string(), page.proof())
             .await
             .unwrap()
             .is_err());
@@ -5635,12 +5585,8 @@ mod tests {
 
         // Paired for `process(sh)`.
         let paired = approver
-            .request(
-                origin.clone(),
-                process_want("sh"),
-                "lsp".to_string(),
-                page.proof(),
-            )
+            .called_by(origin.clone())
+            .request(process_want("sh"), "lsp".to_string(), page.proof())
             .await
             .unwrap()
             .expect("granted")
@@ -5649,24 +5595,16 @@ mod tests {
         assert_eq!(paired, PAIRED, "a marker, never a secret");
         // The same want (resolved the same way) skips the denying consent.
         denier
-            .request(
-                origin.clone(),
-                process_want("sh"),
-                "again".to_string(),
-                page.proof(),
-            )
+            .called_by(origin.clone())
+            .request(process_want("sh"), "again".to_string(), page.proof())
             .await
             .unwrap()
             .expect("the approved capability skips consent");
         // Another program of the same kind prompts: denied here.
         assert!(
             denier
-                .request(
-                    origin.clone(),
-                    process_want("ls"),
-                    "rm -rf".to_string(),
-                    page.proof(),
-                )
+                .called_by(origin.clone())
+                .request(process_want("ls"), "rm -rf".to_string(), page.proof(),)
                 .await
                 .unwrap()
                 .is_err(),
@@ -5675,12 +5613,8 @@ mod tests {
 
         // Filesystem: the same roots skip; other roots, or more rights, prompt.
         let g = approver
-            .request(
-                origin.clone(),
-                fs_roots(&["/a"]),
-                "read /a".to_string(),
-                page.proof(),
-            )
+            .called_by(origin.clone())
+            .request(fs_roots(&["/a"]), "read /a".to_string(), page.proof())
             .await
             .unwrap()
             .expect("granted");
@@ -5690,28 +5624,20 @@ mod tests {
             "this approval too is remembered, for the same key"
         );
         denier
-            .request(
-                origin.clone(),
-                fs_roots(&["/a"]),
-                "again".to_string(),
-                page.proof(),
-            )
+            .called_by(origin.clone())
+            .request(fs_roots(&["/a"]), "again".to_string(), page.proof())
             .await
             .unwrap()
             .expect("the approved roots skip consent");
         assert!(denier
-            .request(
-                origin.clone(),
-                fs_roots(&["/b"]),
-                "other roots".to_string(),
-                page.proof(),
-            )
+            .called_by(origin.clone())
+            .request(fs_roots(&["/b"]), "other roots".to_string(), page.proof(),)
             .await
             .unwrap()
             .is_err());
         assert!(denier
+            .called_by(origin.clone())
             .request(
-                origin.clone(),
                 fs_roots(&["/a", "/b"]),
                 "more roots".to_string(),
                 page.proof(),
@@ -5726,7 +5652,8 @@ mod tests {
             }],
         });
         assert!(denier
-            .request(origin.clone(), rw, "more rights".to_string(), page.proof())
+            .called_by(origin.clone())
+            .request(rw, "more rights".to_string(), page.proof())
             .await
             .unwrap()
             .is_err());
@@ -5756,8 +5683,8 @@ mod tests {
 
         let approved = r#"call.method == "x""#;
         let paired = approver
+            .called_by(origin.clone())
             .request_scoped(
-                origin.clone(),
                 terminal_want(),
                 wire_scope(approved),
                 "scoped".to_string(),
@@ -5772,8 +5699,8 @@ mod tests {
 
         // The same scope skips.
         denier
+            .called_by(origin.clone())
             .request_scoped(
-                origin.clone(),
                 terminal_want(),
                 wire_scope(approved),
                 "same".to_string(),
@@ -5785,8 +5712,8 @@ mod tests {
         // So does the same scope spelled otherwise: it is compared as
         // canonical text, which is the same.
         denier
+            .called_by(origin.clone())
             .request_scoped(
-                origin.clone(),
                 terminal_want(),
                 wire_scope("(call.method=='x')"),
                 "respelled".to_string(),
@@ -5801,8 +5728,8 @@ mod tests {
             EzScope::allow(approved).narrowed(&Narrowing::allow(r#"call.method != "y""#));
         assert!(
             denier
+                .called_by(origin.clone())
                 .request_scoped(
-                    origin.clone(),
                     terminal_want(),
                     wire_scope(&narrower.allow),
                     "narrower".to_string(),
@@ -5816,12 +5743,8 @@ mod tests {
         // Wider (unrestricted) prompts: denied here.
         assert!(
             denier
-                .request(
-                    origin.clone(),
-                    terminal_want(),
-                    "wider".to_string(),
-                    page.proof(),
-                )
+                .called_by(origin.clone())
+                .request(terminal_want(), "wider".to_string(), page.proof(),)
                 .await
                 .unwrap()
                 .is_err(),
@@ -5829,8 +5752,8 @@ mod tests {
         );
         // An unrelated clause prompts too.
         assert!(denier
+            .called_by(origin.clone())
             .request_scoped(
-                origin.clone(),
                 terminal_want(),
                 wire_scope(r#"call.method == "z""#),
                 "other".to_string(),
@@ -5882,8 +5805,8 @@ mod tests {
             format!("a{}", "&&a".repeat(50_000)),
         ] {
             let res = provider
+                .called_by(page.clone())
                 .request_scoped(
-                    page.clone(),
                     terminal_want(),
                     wire_scope(&allow),
                     "deep".to_string(),
@@ -5919,8 +5842,8 @@ mod tests {
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
         let approved = r#"call.method == "x" || 1.0 / -0.0 > 0.0"#;
         let paired = approver
+            .called_by(origin.clone())
             .request_scoped(
-                origin.clone(),
                 terminal_want(),
                 wire_scope(approved),
                 "scoped".to_string(),
@@ -5933,8 +5856,8 @@ mod tests {
             .expect("remembered for the page's key");
         assert_eq!(paired, PAIRED, "a marker, never a secret");
         let res = denier
+            .called_by(origin.clone())
             .request_scoped(
-                origin.clone(),
                 terminal_want(),
                 wire_scope(r#"call.method == "x" || 1.0 / 0.0 > 0.0"#),
                 "again".to_string(),
@@ -5948,8 +5871,8 @@ mod tests {
         );
         // The approved scope itself still rides it.
         let same = denier
+            .called_by(origin.clone())
             .request_scoped(
-                origin.clone(),
                 terminal_want(),
                 wire_scope(approved),
                 "same".to_string(),
@@ -5961,8 +5884,8 @@ mod tests {
         // A provably narrower re-request prompts too: no consent decision
         // rests on containment.
         let narrower = denier
+            .called_by(origin.clone())
             .request_scoped(
-                origin.clone(),
                 terminal_want(),
                 wire_scope(&format!(r#"({approved}) && (call.method != "y")"#)),
                 "narrower".to_string(),
@@ -5992,8 +5915,8 @@ mod tests {
         let want = || CapabilityKind::Inference(InferenceRequest { models: vec![] });
         let budget = "state.tokens < 100";
         let first = approver
+            .called_by(origin.clone())
             .request_scoped(
-                origin.clone(),
                 want(),
                 wire_scope(budget),
                 "first".to_string(),
@@ -6011,13 +5934,8 @@ mod tests {
             let proof = page.proof();
             async move {
                 denier
-                    .request_scoped(
-                        origin,
-                        want(),
-                        wire_scope(budget),
-                        reason.to_string(),
-                        proof,
-                    )
+                    .called_by(origin)
+                    .request_scoped(want(), wire_scope(budget), reason.to_string(), proof)
                     .await
                     .unwrap()
                     .expect("the pairing covers it")
@@ -6073,8 +5991,8 @@ mod tests {
         let denier = BrokerProvider::new(store, Consent::AutoDeny, pairings.clone());
         let approved = r#"call.method == "x""#;
         let paired = approver
+            .called_by(origin.clone())
             .request_scoped(
-                origin.clone(),
                 terminal_want(),
                 wire_scope(approved),
                 "scoped".to_string(),
@@ -6093,8 +6011,8 @@ mod tests {
             r#"call.method == "x" //"#,
         ] {
             let res = denier
+                .called_by(origin.clone())
                 .request_scoped(
-                    origin.clone(),
                     terminal_want(),
                     wire_scope(allow),
                     "again".to_string(),
@@ -6279,7 +6197,8 @@ mod tests {
 
         // Unapproved: refused *before* consent (even AutoApprove can't grant), and recorded.
         let denied = provider
-            .request(ctx.clone(), terminal_want(), "hi".to_string(), None)
+            .called_by(ctx.clone())
+            .request(terminal_want(), "hi".to_string(), None)
             .await
             .unwrap();
         assert!(
@@ -6299,7 +6218,8 @@ mod tests {
         // Approve it → the request now proceeds (AutoApprove grants), and it's no longer unknown.
         hosts.lock().unwrap().add("https://site.example");
         let granted = provider
-            .request(ctx, terminal_want(), "hi".to_string(), None)
+            .called_by(ctx)
+            .request(terminal_want(), "hi".to_string(), None)
             .await
             .unwrap();
         assert!(granted.is_ok(), "an approved host may request");
@@ -6465,24 +6385,24 @@ mod tests {
     async fn consent_gate_issues_validates_and_revokes() {
         let store = GrantStore::shared();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap().to_string();
+        let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(serve_tcp(
             listener,
             BrokerProvider::new(store.clone(), Consent::AutoApprove, Pairings::shared()),
         ));
         tokio::time::sleep(Duration::from_millis(150)).await;
-        let wrpc = wrpc_transport::tcp::Client::from(&addr);
+        let wrpc = icanhaz_client::Client::tcp(addr);
 
         let want = terminal_want();
 
         // Approve → a token; `granted()` lists it.
-        let token = client::request(&wrpc, (), &want, "open a shell", None)
+        let token = client::request(&wrpc, &want, "open a shell", None)
             .await
             .expect("invoke request")
             .expect("granted")
             .token;
         assert!(!token.is_empty());
-        let granted = client::granted(&wrpc, ()).await.expect("invoke granted");
+        let granted = client::granted(&wrpc).await.expect("invoke granted");
         assert_eq!(granted.len(), 1);
         assert!(granted[0].summary.contains("terminal"));
 
@@ -6503,10 +6423,8 @@ mod tests {
         }
 
         // Revoke → gone from both the audit view and the gate.
-        client::revoke(&wrpc, (), &token)
-            .await
-            .expect("invoke revoke");
-        assert_eq!(client::granted(&wrpc, ()).await.unwrap().len(), 0);
+        client::revoke(&wrpc, &token).await.expect("invoke revoke");
+        assert_eq!(client::granted(&wrpc).await.unwrap().len(), 0);
         assert!(store.lock().unwrap().validate(&token, |_| true).is_err());
 
         server.abort();
@@ -6516,15 +6434,15 @@ mod tests {
     async fn consent_denied_yields_no_grant() {
         let store = GrantStore::shared();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap().to_string();
+        let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(serve_tcp(
             listener,
             BrokerProvider::new(store.clone(), Consent::AutoDeny, Pairings::shared()),
         ));
         tokio::time::sleep(Duration::from_millis(150)).await;
-        let wrpc = wrpc_transport::tcp::Client::from(&addr);
+        let wrpc = icanhaz_client::Client::tcp(addr);
 
-        let denied = client::request(&wrpc, (), &terminal_want(), "open a shell", None)
+        let denied = client::request(&wrpc, &terminal_want(), "open a shell", None)
             .await
             .expect("invoke request");
         assert!(matches!(denied, Err(Denied::UserRejected)));
@@ -6546,12 +6464,8 @@ mod tests {
             Pairings::shared(),
         );
         let refused = provider
-            .request(
-                crate::ReqCtx::default(),
-                terminal_want(),
-                "a shell".to_string(),
-                None,
-            )
+            .called_by(crate::ReqCtx::default())
+            .request(terminal_want(), "a shell".to_string(), None)
             .await
             .unwrap();
         assert!(matches!(refused, Err(Denied::NotAuthorized)));
@@ -6564,8 +6478,8 @@ mod tests {
             },
         };
         let approved = provider
+            .called_by(crate::ReqCtx::default())
             .consent(
-                crate::ReqCtx::default(),
                 capability,
                 "logging for @ezco/noop".to_string(),
                 "log".to_string(),
@@ -6800,7 +6714,8 @@ mod tests {
         GrantStore::restore(&after, &db).await;
         let provider = BrokerProvider::new(after.clone(), Consent::AutoApprove, Pairings::shared());
         let redeemed = provider
-            .redeem(crate::ReqCtx::default(), cert.clone())
+            .called_by(crate::ReqCtx::default())
+            .redeem(cert.clone())
             .await
             .unwrap()
             .expect("redeems after restart");
@@ -6969,20 +6884,16 @@ mod tests {
 
         // Held: granted, the resolver consulted.
         let granted = provider
-            .request(
-                crate::ReqCtx::default(),
-                ask(Some("sha256:held"), None),
-                "x".into(),
-                None,
-            )
+            .called_by(crate::ReqCtx::default())
+            .request(ask(Some("sha256:held"), None), "x".into(), None)
             .await
             .unwrap();
         assert!(granted.is_ok(), "{granted:?}");
         assert_eq!(resolver.calls.load(Ordering::SeqCst), 1);
         // Missing with a source: fetched (the resolver says so), then granted.
         let granted = provider
+            .called_by(crate::ReqCtx::default())
             .request(
-                crate::ReqCtx::default(),
                 ask(Some("sha256:new"), Some("oci://ghcr.io/acme/greeter:1")),
                 "x".into(),
                 None,
@@ -6992,18 +6903,15 @@ mod tests {
         assert!(granted.is_ok(), "{granted:?}");
         // Missing and unfetchable: no provider, no prompt.
         let refused = provider
-            .request(
-                crate::ReqCtx::default(),
-                ask(Some("sha256:nope"), None),
-                "x".into(),
-                None,
-            )
+            .called_by(crate::ReqCtx::default())
+            .request(ask(Some("sha256:nope"), None), "x".into(), None)
             .await
             .unwrap();
         assert!(matches!(refused, Err(Denied::NoProvider)), "{refused:?}");
         // No provider named at all: nothing to resolve; consent decides.
         let granted = provider
-            .request(crate::ReqCtx::default(), ask(None, None), "x".into(), None)
+            .called_by(crate::ReqCtx::default())
+            .request(ask(None, None), "x".into(), None)
             .await
             .unwrap();
         assert!(granted.is_ok(), "{granted:?}");
@@ -7016,8 +6924,8 @@ mod tests {
             Pairings::shared(),
         );
         let refused = plain
+            .called_by(crate::ReqCtx::default())
             .request(
-                crate::ReqCtx::default(),
                 ask(Some("sha256:new"), Some("oci://ghcr.io/acme/greeter:1")),
                 "x".into(),
                 None,
@@ -7042,8 +6950,8 @@ mod tests {
         let store = GrantStore::shared();
         let broker = BrokerProvider::new(store.clone(), Consent::AutoApprove, Pairings::shared());
         let granted = broker
+            .called_by(crate::ReqCtx::default())
             .request_scoped(
-                crate::ReqCtx::default(),
                 CapabilityKind::Inference(InferenceRequest { models: vec![] }),
                 wire_scope(allow),
                 "budget".to_string(),

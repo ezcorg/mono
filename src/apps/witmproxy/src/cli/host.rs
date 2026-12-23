@@ -258,7 +258,7 @@ pub(crate) async fn call(url: &str, call: &Call, allow: &str, out: &mut dyn Writ
     let outcome: Result<()> = async {
         match call {
             Call::Get { key, .. } => {
-                match forwarded("get", plugin_storage::get(&client, (), &grant, key))
+                match forwarded("get", plugin_storage::get(&client, &grant, key))
                     .await
                     .context("read the value")?
                 {
@@ -268,18 +268,18 @@ pub(crate) async fn call(url: &str, call: &Call, allow: &str, out: &mut dyn Writ
             }
             Call::Set { key, value, .. } => {
                 let value = bytes::Bytes::from(value.clone().into_bytes());
-                forwarded("set", plugin_storage::set(&client, (), &grant, key, &value))
+                forwarded("set", plugin_storage::set(&client, &grant, key, &value))
                     .await
                     .context("write the value")?;
             }
             Call::Delete { key, .. } => {
-                let was = forwarded("delete", plugin_storage::delete(&client, (), &grant, key))
+                let was = forwarded("delete", plugin_storage::delete(&client, &grant, key))
                     .await
                     .context("delete the key")?;
                 writeln!(out, "{was}").context("write the answer")?;
             }
             Call::Keys { prefix, .. } => {
-                let keys = forwarded("keys", plugin_storage::keys(&client, (), &grant, prefix))
+                let keys = forwarded("keys", plugin_storage::keys(&client, &grant, prefix))
                     .await
                     .context("list the keys")?;
                 // A key is whatever the plugin wrote: newlines, terminal
@@ -291,7 +291,7 @@ pub(crate) async fn call(url: &str, call: &Call, allow: &str, out: &mut dyn Writ
                 }
             }
             Call::Plugins => {
-                let installed = forwarded("installed", plugins::installed(&client, (), &grant))
+                let installed = forwarded("installed", plugins::installed(&client, &grant))
                     .await
                     .context("list the plugins")?;
                 for p in installed {
@@ -328,7 +328,7 @@ fn storage(plugin: &str, function: &str) -> (String, Option<String>, String) {
 /// caller today (the call ends with no reply); the daemon's log says which.
 async fn forwarded<T>(
     function: &str,
-    call: impl std::future::Future<Output = anyhow::Result<Result<T, String>>>,
+    call: impl std::future::Future<Output = Result<Result<T, String>, icanhaz_client::InvokeError>>,
 ) -> Result<T> {
     let reply = tokio::time::timeout(FORWARDED_CALL, call)
         .await
@@ -367,7 +367,7 @@ async fn provided_grant(
     };
     let asked = tokio::time::timeout(
         CONSENT_CALL,
-        broker_client::request_scoped(client, (), &want, &scope, reason, None),
+        broker_client::request_scoped(client, &want, &scope, reason, None),
     )
     .await
     .map_err(|_elapsed| anyhow::anyhow!("no answer within {CONSENT_CALL:?}"))
@@ -395,7 +395,7 @@ async fn provided_grant(
 async fn release(client: &icanhaz_client::MuxClient, grant: &str) {
     match tokio::time::timeout(
         RELEASE_CALL,
-        icanhaz_broker::broker::client::revoke(client, (), grant),
+        icanhaz_broker::broker::client::revoke(client, grant),
     )
     .await
     {

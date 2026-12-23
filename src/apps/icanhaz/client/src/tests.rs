@@ -9,56 +9,61 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt as _;
-use tokio::io::{ReadHalf, WriteHalf};
 use tokio::net::TcpListener;
-use wrpc_transport::{InvokeExt as _, ServeExt as _};
 
 use super::*;
 
-type LocalServer = wrpc_transport::Server<(), ReadHalf<LocalStream>, WriteHalf<LocalStream>>;
+/// `test.echo(string) -> string`.
+#[derive(Clone)]
+struct Echo;
 
-/// Serve `test.echo(string) -> string` on `listener` until it closes.
-fn serve_echo(mut listener: LocalListener) -> tokio::task::JoinHandle<()> {
+impl wrpc_core::Exports for Echo {
+    fn handle<T>(
+        &self,
+        instance: &str,
+        func: &str,
+        srv: T,
+    ) -> Result<impl Future<Output = Result<T::Output, wrpc_core::ServeError>> + Send + use<T>, T>
+    where
+        T: wrpc_core::Serve + Send,
+    {
+        if (instance, func) != ("test", "echo") {
+            return Err(srv);
+        }
+        Ok(wrpc_core::serve::<(String,), (String,), _, _>(
+            srv,
+            |params| async move { Ok(params) },
+        ))
+    }
+}
+
+/// Answer `listener`'s invocations with `services` until it closes.
+fn serve_local(mut listener: LocalListener, services: Services<()>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let srv = Arc::new(LocalServer::default());
-        let invocations = srv
-            .serve_values::<(String,), (String,)>("test", "echo", Arc::from([]))
-            .await
-            .expect("serve echo");
-        let handler = tokio::spawn(async move {
-            let mut invocations = std::pin::pin!(invocations);
-            while let Some(Ok(((), (s,), _rx, reply))) = invocations.next().await {
-                tokio::spawn(async move {
-                    let _ = reply((s,)).await;
-                });
-            }
-        });
         while let Some(stream) = listener.accept().await {
             let (rx, tx) = tokio::io::split(stream);
-            let srv = Arc::clone(&srv);
+            let services = services.clone();
             tokio::spawn(async move {
-                let _ = srv.accept((), tx, rx).await;
+                let _ = services.serve((), Box::new(tx), Box::new(rx), None).await;
             });
         }
-        handler.abort();
     })
 }
 
+/// Serve `test.echo(string) -> string` on `listener` until it closes.
+fn serve_echo(listener: LocalListener) -> tokio::task::JoinHandle<()> {
+    serve_local(listener, Services::new().with(|()| Echo))
+}
+
+/// The echo call itself, no deadline around it.
+async fn invoke_echo(client: &Client, s: &str) -> anyhow::Result<String> {
+    let ((r,), io) = wrpc_core::invoke::<_, (String,), _>(client, "test", "echo", (s,)).await?;
+    io.await?;
+    Ok(r)
+}
+
 async fn echo(client: &Client, s: &str) -> Result<String, CallError> {
-    let no_paths: [&[Option<usize>]; 0] = [];
-    Client::call(Duration::from_secs(2), async {
-        client
-            .invoke_values_blocking::<_, (String,), (String,)>(
-                (),
-                "test",
-                "echo",
-                (s.to_string(),),
-                no_paths,
-            )
-            .await
-            .map(|(r,)| r)
-    })
-    .await
+    Client::call(Duration::from_secs(2), invoke_echo(client, s)).await
 }
 
 #[tokio::test]
@@ -125,18 +130,7 @@ async fn a_daemon_that_stalls_is_a_deadline() {
         }
     });
     let mux = Client::mux(&format!("ws://{addr}")).expect("a ws url");
-    let no_paths: [&[Option<usize>]; 0] = [];
-    let r = Client::call(
-        Duration::from_millis(200),
-        mux.invoke_values_blocking::<_, (String,), (String,)>(
-            (),
-            "test",
-            "echo",
-            ("x".to_string(),),
-            no_paths,
-        ),
-    )
-    .await;
+    let r = Client::call(Duration::from_millis(200), invoke_echo(&mux, "x")).await;
     assert!(matches!(r, Err(CallError::Deadline(_))), "{r:?}");
     // The connection was made (and is being held), so the deadline, not a
     // refusal, is what ended the call.
@@ -182,18 +176,7 @@ async fn a_call_abandoned_at_its_deadline_leaves_nothing_behind() {
     let mux = MuxClient::lazy(&format!("ws://{addr}")).expect("url");
     let client = Client::from(mux.clone());
     for _ in 0..3 {
-        let no_paths: [&[Option<usize>]; 0] = [];
-        let r = Client::call(
-            Duration::from_millis(100),
-            client.invoke_values_blocking::<_, (String,), (String,)>(
-                (),
-                "test",
-                "echo",
-                ("x".to_string(),),
-                no_paths,
-            ),
-        )
-        .await;
+        let r = Client::call(Duration::from_millis(100), invoke_echo(&client, "x")).await;
         assert!(matches!(r, Err(CallError::Deadline(_))), "{r:?}");
     }
     // The abandoned calls' I/O tasks are aborted when their futures drop,
@@ -216,19 +199,7 @@ async fn a_socket_that_stops_answering_pings_is_dropped_and_the_next_call_redial
         .expect("url")
         .with_keepalive(every);
     let client = Client::from(mux.clone());
-    let no_paths: [&[Option<usize>]; 0] = [];
-    let call = || {
-        Client::call(
-            Duration::from_secs(5),
-            client.invoke_values_blocking::<_, (String,), (String,)>(
-                (),
-                "test",
-                "echo",
-                ("x".to_string(),),
-                no_paths,
-            ),
-        )
-    };
+    let call = || Client::call(Duration::from_secs(5), invoke_echo(&client, "x"));
     // A call waiting on the silent socket fails once the keepalive gives
     // up on it (EOF), well before its own deadline.
     let t = std::time::Instant::now();
@@ -315,68 +286,75 @@ async fn a_registration_reply_the_pinned_key_did_not_sign_is_refused() {
         }
     }
 
+    /// Knows nobody, and answers `register` signed with its own key
+    /// whatever identity it names.
+    #[derive(Clone)]
+    struct StandIn {
+        answer_as: ezcap::PublicKey,
+        squatter: ezcap::Keypair,
+        registered: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl wrpc_core::Exports for StandIn {
+        fn handle<T>(
+            &self,
+            instance: &str,
+            func: &str,
+            srv: T,
+        ) -> Result<impl Future<Output = Result<T::Output, wrpc_core::ServeError>> + Send + use<T>, T>
+        where
+            T: wrpc_core::Serve + Send,
+        {
+            if !instance.starts_with("icanhaz:nocap/applications@")
+                || !matches!(func, "hello" | "register")
+            {
+                return Err(srv);
+            }
+            let (this, hello) = (self.clone(), func == "hello");
+            Ok(async move {
+                if hello {
+                    return wrpc_core::serve::<
+                        (String, Bytes),
+                        (Result<applications::DaemonHello, Denied>,),
+                        _,
+                        _,
+                    >(srv, |_| async {
+                        Ok((Err(Denied::NotAuthorized),))
+                    })
+                    .await;
+                }
+                wrpc_core::serve::<
+                    (String, String, String, Bytes),
+                    (Result<applications::Registration, Denied>,),
+                    _,
+                    _,
+                >(srv, |(name, key, _reason, nonce)| async move {
+                    this.registered
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let signature = this.squatter.sign_message(
+                        crate::session::REGISTER_DOMAIN,
+                        &[name.as_bytes(), key.as_bytes(), &nonce],
+                    );
+                    Ok((Ok(applications::Registration {
+                        identity: this.answer_as.to_string(),
+                        signature: Bytes::copy_from_slice(&signature),
+                    }),))
+                })
+                .await
+            })
+        }
+    }
+
     let pinned = ezcap::Keypair::generate().expect("a key").public();
     let squatter = ezcap::Keypair::generate().expect("a key");
     for answer_as in [pinned, squatter.public()] {
-        let (client, mut listener) = local_pair();
-        let srv = Arc::new(LocalServer::default());
-        let instance = "icanhaz:nocap/applications@0.1.0";
-        let hellos = srv
-            .serve_values::<(String, Bytes), (Result<applications::DaemonHello, Denied>,)>(
-                instance,
-                "hello",
-                Arc::from([]),
-            )
-            .await
-            .expect("serve hello");
-        let registers = srv
-            .serve_values::<(String, String, String, Bytes), (
-                Result<applications::Registration, Denied>,
-            )>(instance, "register", Arc::from([]))
-            .await
-            .expect("serve register");
+        let (client, listener) = local_pair();
         let registered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let handlers = tokio::spawn({
-            let registered = Arc::clone(&registered);
-            let squatter = squatter.clone();
-            async move {
-                let mut hellos = std::pin::pin!(hellos);
-                let mut registers = std::pin::pin!(registers);
-                loop {
-                    tokio::select! {
-                        Some(Ok(((), _, _rx, reply))) = hellos.next() => {
-                            let _ = reply((Err(Denied::NotAuthorized),)).await;
-                        }
-                        Some(Ok(((), (name, key, _reason, nonce), _rx, reply))) = registers.next() => {
-                            registered.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                            // Signed with the squatter's key whatever it names.
-                            let signature = squatter.sign_message(
-                                crate::session::REGISTER_DOMAIN,
-                                &[name.as_bytes(), key.as_bytes(), &nonce],
-                            );
-                            let _ = reply((Ok(applications::Registration {
-                                identity: answer_as.to_string(),
-                                signature: Bytes::copy_from_slice(&signature),
-                            }),))
-                            .await;
-                        }
-                        else => break,
-                    }
-                }
-            }
-        });
-        let accept = tokio::spawn({
-            let srv = Arc::clone(&srv);
-            async move {
-                while let Some(stream) = listener.accept().await {
-                    let (rx, tx) = tokio::io::split(stream);
-                    let srv = Arc::clone(&srv);
-                    tokio::spawn(async move {
-                        let _ = srv.accept((), tx, rx).await;
-                    });
-                }
-            }
-        });
+        let stand_in = StandIn {
+            answer_as,
+            squatter: squatter.clone(),
+            registered: Arc::clone(&registered),
+        };
+        let daemon = serve_local(listener, Services::new().with(move |()| stand_in.clone()));
         let key = ezcap::Keypair::generate().expect("a key");
         let pins = Arc::new(Recording(pinned, std::sync::Mutex::new(Vec::new())));
         struct Shared(Arc<Recording>);
@@ -396,8 +374,7 @@ async fn a_registration_reply_the_pinned_key_did_not_sign_is_refused() {
         assert!(is_refused(&err), "{err:#}");
         assert_eq!(registered.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert!(pins.1.lock().expect("lock").is_empty(), "nothing confirmed");
-        handlers.abort();
-        accept.abort();
+        daemon.abort();
     }
 }
 
@@ -455,4 +432,25 @@ async fn an_identity_file_is_believed_only_from_its_owner() {
     std::fs::create_dir(dir.path().join(IDENTITY_FILE)).expect("mkdir");
     let err = read_identity_file_owned_by(dir.path(), None).expect_err("a directory");
     assert!(format!("{err:#}").contains("regular file"), "{err:#}");
+}
+
+/// The cases `wasmparser::names::split_canonical_version` documents, which
+/// is what the generated bindings name their calls by.
+#[test]
+fn an_instance_is_named_by_its_compatible_version() {
+    for (full, canonical) in [
+        ("a:b/c", "a:b/c"),
+        ("a:b/c@1.2.3+abc", "a:b/c@1"),
+        ("a:b/c@0.2.1", "a:b/c@0.2"),
+        ("a:b/c@0.0.1", "a:b/c@0.0.1"),
+        ("a:b/c@0.0.1+b", "a:b/c@0.0.1"),
+        ("a:b/c@1.0.0-rc1", "a:b/c@1.0.0-rc1"),
+        ("a:b/c@1.2", "a:b/c@1.2"),
+        ("a:b/c@0.2", "a:b/c@0.2"),
+        ("a:b/c@01.2.3", "a:b/c@01.2.3"),
+    ] {
+        assert_eq!(crate::canonical_instance(full), canonical, "{full}");
+        let again = crate::canonical_instance(canonical);
+        assert_eq!(again, canonical, "canonical already");
+    }
 }

@@ -47,9 +47,6 @@ SPDX_ID="AGPL-3.0-only"
 #   package is not ours to license here: its LICENSE file is left alone, and
 #   its files get that expression as their header.
 declare -A EXCEPTIONS=(
-    # A port of wRPC's quinn transport (Apache-2.0 WITH LLVM-exception);
-    # the upstream text is LICENSE-APACHE beside it.
-    ["src/rust/wrpc-transport-iroh/Cargo.toml"]="AGPL-3.0-only AND Apache-2.0 WITH LLVM-exception"
 )
 
 # The SPDX id a manifest's `license` field must carry.

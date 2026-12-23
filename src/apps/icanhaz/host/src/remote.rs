@@ -13,12 +13,11 @@ use anyhow::Context as _;
 use futures::future::BoxFuture;
 use futures::FutureExt as _;
 use tokio::sync::Mutex;
-use wrpc_transport_iroh::Client;
 
 use crate::broker::{self, scope_from_wire, RemoteBroker, RemoteDetail};
-use crate::component_serve::RESOURCES_INSTANCE;
 use crate::iroh::IROH_ALPN;
 use icanhaz_broker::broker::bindings::icanhaz::nocap::types::Denied;
+use icanhaz_client::remote::OnConnection as Client;
 
 /// The locator of `endpoint`, with its direct addresses.
 pub fn locator_of(endpoint: &iroh::Endpoint, identity: &ezcap::PublicKey) -> String {
@@ -65,7 +64,7 @@ impl Remotes {
     pub async fn client(&self, locator: &str) -> anyhow::Result<Client> {
         let mut conns = self.inner.conns.lock().await;
         if let Some(c) = conns.get(locator) {
-            if c.connection().close_reason().is_none() {
+            if c.0.close_reason().is_none() {
                 return Ok(c.clone());
             }
             conns.remove(locator);
@@ -77,7 +76,7 @@ impl Remotes {
             .connect(addr, IROH_ALPN)
             .await
             .with_context(|| format!("connecting to {locator}"))?;
-        let client = Client::from(conn);
+        let client = Client(conn);
         conns.insert(locator.to_string(), client.clone());
         Ok(client)
     }
@@ -87,18 +86,7 @@ impl Remotes {
 /// object was opened for one call and is done with. Best effort: an
 /// unreleased object is reclaimed when the connection to the peer closes.
 pub async fn release(client: &Client, handle: bytes::Bytes) {
-    use wrpc_transport::InvokeExt as _;
-    let no_paths: [&[Option<usize>]; 0] = [];
-    if let Err(err) = client
-        .invoke_values::<_, (bytes::Bytes,), (bool,), _>(
-            (),
-            RESOURCES_INSTANCE,
-            "drop",
-            (handle,),
-            no_paths,
-        )
-        .await
-    {
+    if let Err(err) = icanhaz_client::release_handle(client, handle).await {
         tracing::debug!(?err, "releasing a remote handle failed");
     }
 }
@@ -112,11 +100,11 @@ impl RemoteBroker for Remotes {
         let remotes = self.clone();
         async move {
             let client = remotes.client(&locator).await?;
-            let token = match broker::client::redeem(&client, (), &cert).await? {
+            let token = match broker::client::redeem(&client, &cert).await? {
                 Ok(grant) => grant.token,
                 Err(denied) => return Ok(Err(denied)),
             };
-            let detail = match broker::client::inspect(&client, (), &token).await? {
+            let detail = match broker::client::inspect(&client, &token).await? {
                 Ok(d) => d,
                 Err(denied) => return Ok(Err(denied)),
             };

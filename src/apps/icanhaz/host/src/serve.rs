@@ -1,44 +1,49 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The daemon's serving layer: one wRPC `Server` per transport (WebSocket,
-//! WebTransport, iroh), serving everything on it. wRPC routes by the instance
-//! name in each invocation header, so one port covers the control plane (the
-//! broker, configuration and the component store, served by the daemon's own
-//! handlers) and every capability (the shipped components and the store's
-//! novel components, served through `component_serve`), with one
-//! resource-drop op beside them. They share one grant store and one handle
-//! registry, so a grant minted by `broker.request` is the one a capability's
-//! `open` checks, whichever transport either arrived on.
+//! The daemon's serving layer: one dispatcher ([`Daemon`]) behind every
+//! transport (WebSocket, WebTransport, iroh, in memory). Whatever a stream
+//! arrives on, its transport says who the caller is ([`ReqCtx`]) and the
+//! dispatcher does the rest: reads the call's header, judges whether this
+//! caller may make it, and finds who answers. That is the control plane (the
+//! broker, configuration and the component store, the daemon's own
+//! handlers), a component (the shipped capabilities and the store's novel
+//! ones, through `component_serve`), or an application (`provided_serve`).
+//! They share one grant store and one handle registry, so a grant minted by
+//! `broker.request` is the one a capability's `open` checks, whichever
+//! transport either arrived on.
 
 use core::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use futures::stream::select_all;
 use futures::StreamExt as _;
 use tokio::net::TcpListener;
-use tokio::select;
+use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-use crate::broker::{bindings as broker, BrokerProvider, GrantStore};
+use crate::broker::{self, BrokerProvider, GrantStore};
 use crate::component_serve::{
-    component_router, serve_capability, serve_interface, serve_resource_drop, ChainSource, Handles,
-    Router,
+    component_router, serve_capability, ChainSource, Handles, Router, Routers,
 };
-use crate::components::{bindings as components, ComponentsProvider};
+use crate::components::ComponentsProvider;
 use crate::peer_owner::PeerOwner;
+use crate::provided_serve::ProvidedServe;
 use crate::{AppSessions, AsOrigin, ReqCtx};
-use icanhaz_broker::applications::{bindings as applications, Applications};
-use icanhaz_broker::configuration_serve::{bindings as configuration, ConfigurationProvider};
-use icanhaz_broker::operator::{bindings as operator, Operator};
+use icanhaz_broker::applications::{self, Applications};
+use icanhaz_broker::configuration_serve::{self, ConfigurationProvider};
+use icanhaz_broker::operator::{self, Operator};
+use icanhaz_broker::Services;
+use icanhaz_client::invocation::is_busy;
+use icanhaz_client::{Bounds, BoxRx, BoxTx, Invocation};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 
-use bytes::Bytes;
-use tokio::io::{ReadHalf, WriteHalf};
+use bytes::{Bytes, BytesMut};
 use tokio::sync::oneshot;
+use tokio_util::codec::Decoder as _;
 use tokio_util::task::AbortOnDropHandle;
-use wrpc_websockets::tokio_websockets::WebSocketStream;
+use tokio_websockets::WebSocketStream;
+use wrpc_core::{Header, HeaderDecoder};
 
 /// The shipped capability components the daemon serves over wRPC, each
 /// through a router over the raw host layer: the filesystem, process,
@@ -54,130 +59,103 @@ pub struct CapabilitiesServe {
     pub chains: Option<ChainSource>,
     /// The raw host layer the components import.
     pub raw: Arc<crate::raw::Raw>,
-    /// The daemon's handle registry, shared with the store components' routers.
-    pub handles: Arc<Handles>,
 }
 
-/// The novel interfaces store components provide, served through routers
-/// shared by every transport: one [`Router`] per interface, created when the
-/// first transport serves it, chains keyed by the grants' `via`.
+/// The novel interfaces store components provide: one [`Router`] per
+/// interface, created when the first component providing it is served, chains
+/// keyed by the grants' `via`.
 #[derive(Clone)]
 pub struct ComponentsServe {
     pub components: Arc<crate::components::ComponentStore>,
     pub grants: Arc<std::sync::Mutex<GrantStore>>,
-    pub routers:
-        Arc<std::sync::Mutex<HashMap<String, Arc<Router<wrpc_transport::tcp::Client<String>>>>>>,
-    /// One per transport serving: called with every component added after
-    /// the transport came up, so its new interfaces are served there too.
-    sinks: Arc<std::sync::Mutex<Vec<crate::components::AfterAdd>>>,
+    interfaces: Arc<tokio::sync::Mutex<HashMap<String, Arc<Router>>>>,
     /// The raw host layer the shipped components a novel component composes with import.
     raw: Arc<crate::raw::Raw>,
-    /// The daemon's handle registry.
-    handles: Arc<Handles>,
+    /// Everything components serve, shipped ones included.
+    routers: Routers,
 }
 
 impl ComponentsServe {
+    /// Whose each interface is, to share with what applications serve.
+    pub fn names(&self) -> &crate::component_serve::Names {
+        self.routers.names()
+    }
+
     pub fn new(
         components: Arc<crate::components::ComponentStore>,
         grants: Arc<std::sync::Mutex<GrantStore>>,
         raw: Arc<crate::raw::Raw>,
-        handles: Arc<Handles>,
+        routers: Routers,
     ) -> Self {
         Self {
             components,
             grants,
-            routers: Arc::new(std::sync::Mutex::new(HashMap::new())),
-            sinks: Arc::new(std::sync::Mutex::new(Vec::new())),
+            interfaces: Arc::default(),
             raw,
-            handles,
+            routers,
         }
     }
 
     /// A component landed: give its novel interfaces their admission
-    /// environments, then serve them on every transport, and only then return,
-    /// so the `add` that brought it replies once the component is usable.
+    /// environments, then serve them, and only then return, so the `add`
+    /// that brought it replies once the component is usable.
     pub async fn added(&self, info: crate::components::ComponentInfo) {
         register_component_envs_for(&self.components, &self.grants, &info);
-        let sinks: Vec<crate::components::AfterAdd> =
-            self.sinks.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        for sink in sinks {
-            sink(info.clone()).await;
-        }
+        self.serve(&info).await;
     }
 
-    fn add_sink(&self, sink: crate::components::AfterAdd) {
-        self.sinks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(sink);
-    }
-
-    /// The router for `interface`, created on first use. Its chains have no
-    /// preopens; a component sees files only through the descriptor the
-    /// shipped filesystem capability composed in front of it yields for the
-    /// grant delegated to it.
-    fn router_for(
-        &self,
-        interface: &str,
-    ) -> anyhow::Result<Arc<Router<wrpc_transport::tcp::Client<String>>>> {
-        let mut routers = self.routers.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(r) = routers.get(interface) {
-            return Ok(Arc::clone(r));
-        }
-        let router = component_router(
-            interface,
-            Arc::clone(&self.components),
-            wrpc_transport::tcp::Client::from("127.0.0.1:1".to_string()),
-            (),
-            Arc::clone(&self.grants),
-            Arc::clone(&self.raw),
-            Arc::clone(&self.handles),
-        )?;
-        routers.insert(interface.to_string(), Arc::clone(&router));
-        Ok(router)
-    }
-
-    /// Serve every novel interface `info` exports on `srv` that `served` does
-    /// not yet list, and remember them there.
-    async fn serve_new<S>(
-        &self,
-        srv: &S,
-        info: &crate::components::ComponentInfo,
-        served: &mut HashSet<String>,
-        handlers: &mut tokio::task::JoinSet<()>,
-    ) -> anyhow::Result<()>
-    where
-        S: wrpc_transport::Serve,
-        S::Context: AsOrigin,
-    {
+    /// Serve every novel interface `info` exports that is not served yet.
+    /// One that cannot be is left out and logged: it is that component's
+    /// failure, not the daemon's.
+    async fn serve(&self, info: &crate::components::ComponentInfo) {
         for iface in &info.exports {
-            if crate::components::is_native_interface(iface) || served.contains(iface) {
+            if crate::components::is_native_interface(iface) {
                 continue;
             }
-            let router = self.router_for(iface)?;
-            let bytes = self
-                .components
-                .get(&info.hash)
-                .with_context(|| format!("read component {}", info.hash))?;
-            let engine = router.engine().clone();
-            let component = tokio::task::spawn_blocking(move || {
-                wasmtime::component::Component::new(&engine, &bytes)
-            })
-            .await
-            .context("compile component")?
-            .map_err(anyhow::Error::from)?;
-            let mut set = serve_interface(srv, &router, &component.component_type(), iface).await?;
-            while let Some(task) = set.try_join_next() {
-                let _ = task;
+            if let Err(err) = self.serve_interface(info, iface).await {
+                tracing::warn!(interface = %iface, hash = %info.hash, "store component not served: {err:#}");
             }
-            // Move the serving tasks onto the caller's set.
-            handlers.spawn(async move {
-                let mut set = set;
-                while set.join_next().await.is_some() {}
-            });
-            served.insert(iface.clone());
-            tracing::info!(interface = %iface, hash = %info.hash, "novel capability served from the store");
         }
+    }
+
+    async fn serve_interface(
+        &self,
+        info: &crate::components::ComponentInfo,
+        iface: &str,
+    ) -> anyhow::Result<()> {
+        // Held across the compilation: two components bringing one interface
+        // serve it once.
+        let mut interfaces = self.interfaces.lock().await;
+        if interfaces.contains_key(iface) {
+            return Ok(());
+        }
+        // Its chains have no preopens; a component sees files only through
+        // the descriptor the shipped filesystem capability composed in front
+        // of it yields for the grant delegated to it.
+        let router = component_router(
+            iface,
+            Arc::clone(&self.components),
+            Arc::clone(&self.grants),
+            Arc::clone(&self.raw),
+            Arc::clone(self.routers.handles()),
+        )
+        .context("create the interface's router")?;
+        let bytes = self
+            .components
+            .get(&info.hash)
+            .with_context(|| format!("read component {}", info.hash))?;
+        let engine = router.engine().clone();
+        let component = tokio::task::spawn_blocking(move || {
+            wasmtime::component::Component::new(&engine, &bytes)
+        })
+        .await
+        .context("compile the component on its thread")?
+        .map_err(anyhow::Error::from)
+        .context("compile the component")?;
+        self.routers
+            .serve(&router, &component.component_type(), Some(iface));
+        interfaces.insert(iface.to_string(), router);
+        tracing::info!(interface = %iface, hash = %info.hash, "novel capability served from the store");
         Ok(())
     }
 }
@@ -211,355 +189,264 @@ pub fn register_component_envs_for(
 }
 
 // ==============================================================================
-// Aborting a control-plane handler whose caller reset its stream
+// The dispatcher
 // ==============================================================================
-//
-// The generated `serve` hands back, per function, a stream of futures that
-// own the invocation's context: nothing outside them can see which
-// invocation a future is. But the generated code maps each item of wRPC's
-// decoded stream (`serve_values`) to one future, in order, and the decoded
-// stream tells its server each item as it yields it
-// (`Serve::decoded_hook`), so a `Serve` in front of the server that notes
-// each invocation's reset token there knows, for each future that comes
-// out, whose it is. A handler
-// waiting a long time for nothing (the `changes` long-poll, a consent prompt)
-// is dropped when its caller resets the stream instead of running to its
-// own end.
-
-/// The token of each invocation of one function, in the order taken.
-type ResetQueue =
-    Arc<std::sync::Mutex<std::collections::VecDeque<Option<tokio_util::sync::CancellationToken>>>>;
-
-/// A `Serve` in front of `S` that remembers every invocation's reset token
-/// ([`AsOrigin::reset`]) per function, for [`Resets::until_reset`].
-struct Resets<'a, S> {
-    inner: &'a S,
-    queues: std::sync::Mutex<HashMap<(String, String), ResetQueue>>,
-}
-
-impl<'a, S> Resets<'a, S>
-where
-    S: wrpc_transport::Serve,
-    S::Context: AsOrigin,
-{
-    fn new(inner: &'a S) -> Self {
-        Self {
-            inner,
-            queues: std::sync::Mutex::new(HashMap::new()),
-        }
-    }
-
-    fn queue(&self, instance: &str, func: &str) -> ResetQueue {
-        Arc::clone(
-            self.queues
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .entry((instance.to_string(), func.to_string()))
-                .or_default(),
-        )
-    }
-
-    /// The next token of `instance#func`: the invocation whose future (or
-    /// error) just came out of the generated stream.
-    fn next(&self, instance: &str, func: &str) -> Option<tokio_util::sync::CancellationToken> {
-        self.queue(instance, func)
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pop_front()
-            .flatten()
-    }
-
-    /// An invocation that failed before it became a future: its token is
-    /// not needed.
-    fn skip(&self, instance: &str, func: &str) {
-        let _ = self.next(instance, func);
-    }
-
-    /// `fut`, the handler of the next invocation of `instance#func`, until
-    /// it ends or its caller resets the stream.
-    fn until_reset<F>(
-        &self,
-        instance: &str,
-        func: &str,
-        fut: F,
-    ) -> impl std::future::Future<Output = ()> + Send + 'static
-    where
-        F: std::future::Future + Send + 'static,
-    {
-        let token = self.next(instance, func);
-        async move {
-            match token {
-                Some(token) => {
-                    tokio::select! {
-                        _ = fut => {}
-                        () = token.cancelled() => {
-                            tracing::debug!("a control-plane call was abandoned by its caller");
-                        }
-                    }
-                }
-                None => {
-                    let _ = fut.await;
-                }
-            }
-        }
-    }
-}
-
-impl<'a, S> wrpc_transport::Serve for Resets<'a, S>
-where
-    S: wrpc_transport::Serve,
-    S::Context: AsOrigin,
-{
-    type Context = S::Context;
-
-    async fn serve(
-        &self,
-        instance: &str,
-        func: &str,
-        paths: Arc<[Box<[Option<usize>]>]>,
-    ) -> anyhow::Result<
-        impl futures::Stream<
-                Item = anyhow::Result<(
-                    Self::Context,
-                    wrpc_transport::frame::Outgoing,
-                    wrpc_transport::frame::Incoming,
-                )>,
-            >
-            + Send
-            + 'static
-            + use<'a, S>,
-    > {
-        self.inner
-            .serve(instance, func, paths)
-            .await
-            .context("serve the function")
-    }
-
-    /// Each invocation's token, in the order the decoded stream yields it,
-    /// which is the order the generated code makes their futures.
-    fn decoded_hook(
-        &self,
-        instance: &str,
-        func: &str,
-    ) -> Option<wrpc_transport::DecodedHook<Self::Context>> {
-        let queue = self.queue(instance, func);
-        Some(Arc::new(move |cx: Option<&S::Context>| {
-            queue
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push_back(cx.and_then(AsOrigin::reset));
-        }))
-    }
-}
-
-/// Register every capability on a shared server and drive them until idle.
-/// `registered` fires once every handler is in place: a transport accepts
-/// nothing before it, so an invocation that arrives at start waits rather
-/// than finding no handler for its function.
-async fn drive<C, S>(
-    srv: Arc<S>,
-    broker_p: BrokerProvider,
-    apps_p: Applications,
-    cfg_p: ConfigurationProvider,
-    cmp_p: ComponentsProvider,
-    capabilities: CapabilitiesServe,
-    components: ComponentsServe,
-    provided: crate::provided_serve::ProvidedServe,
-    registered: oneshot::Sender<()>,
-) -> anyhow::Result<()>
-where
-    C: AsOrigin + Send + Sync + 'static,
-    S: wrpc_transport::Serve<Context = C> + Send + Sync + 'static,
-{
-    let srv_ref: &S = srv.as_ref();
-    // The control plane's handlers are served through `Resets`, which
-    // remembers each invocation's reset token in the order the generated
-    // code takes them, so each handler below runs until its caller resets
-    // the stream, and no longer (review finding A6).
-    let resets = Resets::new(srv_ref);
-    let broker_invs = broker::serve(&resets, broker_p)
-        .await
-        .context("failed to serve broker")?;
-    // Native applications register, prove a key per connection
-    // and hold their grants here, on every transport: the handshake refuses
-    // a page or a peer itself, so it needs no transport of its own.
-    let app_invs = applications::serve(&resets, apps_p.clone())
-        .await
-        .context("failed to serve applications")?;
-    // The operator's grants and applications (`icanhaz grants`): served on
-    // every transport, refused by its one gate on all but the operator's
-    // socket. Built over the same registry, so the same grant store.
-    let op_invs = operator::serve(&resets, Operator::new(apps_p.clone()))
-        .await
-        .context("failed to serve the operator interface")?;
-    let cfg_invs = configuration::serve(&resets, cfg_p)
-        .await
-        .context("failed to serve configuration")?;
-    let cmp_invs = components::serve(&resets, cmp_p)
-        .await
-        .context("failed to serve components")?;
-    // Every capability is a shipped component served through a router: the
-    // filesystem and the process, terminal, watch, workspace and inference
-    // components alike, each over the raw host layer, each with its chains
-    // composed in front of it. No store has preopens: the filesystem's root
-    // comes from the raw `jail.open(grant)`. The placeholder client is never
-    // invoked (no polyfill).
-    // Every served handle, from any capability or store component, is
-    // released through one drop service per server.
-    let mut _capability_handlers = Vec::new();
-    let mut drop_handlers = JoinSet::new();
-    serve_resource_drop(
-        srv_ref,
-        Arc::clone(&capabilities.handles),
-        &mut drop_handlers,
-    )
-    .await
-    .context("failed to serve the resource-drop op")?;
-    _capability_handlers.push(drop_handlers);
-    for (name, bytes) in &capabilities.components {
-        let handlers = serve_capability(
-            srv_ref,
-            bytes,
-            wrpc_transport::tcp::Client::from("127.0.0.1:1".to_string()),
-            (),
-            Arc::clone(&capabilities.grants),
-            capabilities.chains.clone(),
-            Arc::clone(&capabilities.raw),
-            Arc::clone(&capabilities.handles),
-        )
-        .await
-        .with_context(|| format!("failed to serve the {name} capability"))?;
-        _capability_handlers.push(handlers);
-    }
-    // Novel interfaces the store provides: every one present now, and every
-    // one a component adds later, served on this transport through the
-    // shared routers.
-    let mut served: HashSet<String> = HashSet::new();
-    let mut _component_handlers = tokio::task::JoinSet::new();
-    for info in components.components.list().await {
-        if let Err(e) = components
-            .serve_new(srv_ref, &info, &mut served, &mut _component_handlers)
-            .await
-        {
-            tracing::warn!(error = %e, hash = %info.hash, "store component not served");
-        }
-    }
-    // Components added from now on are served here before their `add` replies.
-    let sink_state = Arc::new(tokio::sync::Mutex::new((served, _component_handlers)));
-    components.add_sink({
-        let srv = Arc::clone(&srv);
-        let components = components.clone();
-        Arc::new(move |info: crate::components::ComponentInfo| {
-            let srv = Arc::clone(&srv);
-            let components = components.clone();
-            let state = Arc::clone(&sink_state);
-            Box::pin(async move {
-                let mut state = state.lock().await;
-                let (served, handlers) = &mut *state;
-                if let Err(e) = components
-                    .serve_new(srv.as_ref(), &info, served, handlers)
-                    .await
-                {
-                    tracing::warn!(error = %e, hash = %info.hash, "store component not served");
-                }
-            })
-        })
-    });
-    // The interfaces applications serve through the daemon: every one
-    // declared so far, and every one declared later, before its `declare`
-    // replies.
-    provided.attach(Arc::clone(&srv)).await;
-    let _ = registered.send(());
-    let mut broker_i = select_all(
-        broker_invs
-            .into_iter()
-            .map(|(i, n, s)| s.map(move |r| (i, n, r))),
-    );
-    let mut app_i = select_all(
-        app_invs
-            .into_iter()
-            .map(|(i, n, s)| s.map(move |r| (i, n, r))),
-    );
-    let mut cfg_i = select_all(
-        cfg_invs
-            .into_iter()
-            .map(|(i, n, s)| s.map(move |r| (i, n, r))),
-    );
-    let mut op_i = select_all(
-        op_invs
-            .into_iter()
-            .map(|(i, n, s)| s.map(move |r| (i, n, r))),
-    );
-    let mut cmp_i = select_all(
-        cmp_invs
-            .into_iter()
-            .map(|(i, n, s)| s.map(move |r| (i, n, r))),
-    );
-    let mut tasks = JoinSet::new();
-    loop {
-        select! {
-            Some((i, n, r)) = broker_i.next() => match r {
-                Ok(fut) => spawn_bounded(&mut tasks, &resets, i, n, fut),
-                Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "broker invocation") }
-            },
-            Some((i, n, r)) = app_i.next() => match r {
-                Ok(fut) => spawn_bounded(&mut tasks, &resets, i, n, fut),
-                Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "applications invocation") }
-            },
-            Some((i, n, r)) = cfg_i.next() => match r {
-                Ok(fut) => spawn_bounded(&mut tasks, &resets, i, n, fut),
-                Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "configuration invocation") }
-            },
-            Some((i, n, r)) = op_i.next() => match r {
-                Ok(fut) => spawn_bounded(&mut tasks, &resets, i, n, fut),
-                Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "operator invocation") }
-            },
-            Some((i, n, r)) = cmp_i.next() => match r {
-                Ok(fut) => spawn_bounded(&mut tasks, &resets, i, n, fut),
-                Err(err) => { resets.skip(i, n); tracing::warn!(?err, instance = i, name = n, "components invocation") }
-            },
-            Some(_) = tasks.join_next() => {}
-            else => break,
-        }
-    }
-    Ok(())
-}
 
 /// The most control-plane handlers running at once on one transport. Past
 /// it a new invocation is dropped at once (its caller sees the stream end)
 /// rather than queued without bound (host review of the iroh stream,
-/// item 3: the set was unbounded).
+/// item 3: the set was unbounded). A component's or an application's calls
+/// are not counted: a terminal is one for as long as it is open, and each
+/// has its own bounds (streams per socket and per daemon, handles per store,
+/// calls in flight per provider).
+///
+/// A handler counts from when its parameters are decoded: a call still
+/// sending them is bounded by the caps on streams and its deadline, and
+/// cannot keep the others' out.
 pub const MAX_DRIVEN: usize = 4096;
+
+/// The most bytes of parameters a [`stranger`]'s call may send. The two it
+/// may make carry a name, a nonce and a signature.
+const MAX_PARAMS_STRANGER: usize = 16 << 10;
 
 static DRIVEN_LOG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn spawn_bounded<S, F>(
-    tasks: &mut JoinSet<()>,
-    resets: &Resets<'_, S>,
-    instance: &str,
-    func: &str,
-    fut: F,
-) where
-    S: wrpc_transport::Serve,
-    S::Context: AsOrigin,
-    F: std::future::Future + Send + 'static,
-{
-    if tasks.len() >= MAX_DRIVEN {
-        resets.skip(instance, func);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or_default();
-        if DRIVEN_LOG.swap(now, std::sync::atomic::Ordering::Relaxed) != now {
-            tracing::warn!(
-                instance,
-                func,
-                "{MAX_DRIVEN} handlers running: an invocation was dropped"
-            );
+/// Everything the daemon answers, to anyone, on any transport.
+#[derive(Clone)]
+pub struct Daemon {
+    /// The daemon's own handlers, each made for the one call and its caller.
+    control: Services,
+    /// What components serve, and the registry of the handles they mint.
+    routers: Routers,
+    /// What applications serve through the daemon.
+    provided: Option<ProvidedServe>,
+    /// The control-plane handlers running on this transport.
+    driven: Arc<Semaphore>,
+}
+
+impl Daemon {
+    /// The daemon's whole surface.
+    pub async fn new(
+        broker_p: BrokerProvider,
+        apps_p: Applications,
+        cfg_p: ConfigurationProvider,
+        cmp_p: ComponentsProvider,
+        capabilities: CapabilitiesServe,
+        components: &ComponentsServe,
+        provided: ProvidedServe,
+    ) -> anyhow::Result<Self> {
+        // Native applications register, prove a key per connection and hold
+        // their grants on every transport: the handshake refuses a page or a
+        // peer itself, so it needs no transport of its own. The operator's
+        // grants and applications (`icanhaz grants`) are served everywhere
+        // too, refused by its one gate on all but the operator's socket.
+        let operator_p = Operator::new(apps_p.clone());
+        let control = broker::services(broker_p)
+            .with(move |cx| applications::bindings::Exports(apps_p.called_by(cx)))
+            .with(move |cx| operator::bindings::Exports(operator_p.called_by(cx)))
+            .with(move |cx| configuration_serve::bindings::Exports(cfg_p.called_by(cx)))
+            .with(move |cx| crate::components::bindings::Exports(cmp_p.called_by(cx)));
+        // Every capability is a shipped component served through a router
+        // over the raw host layer, its chains composed in front of it. No
+        // store has preopens: the filesystem's root comes from the raw
+        // `jail.open(grant)`.
+        let routers = components.routers.clone();
+        for (name, bytes) in &capabilities.components {
+            serve_capability(
+                &routers,
+                bytes,
+                Arc::clone(&capabilities.grants),
+                capabilities.chains.clone(),
+                Arc::clone(&capabilities.raw),
+            )
+            .await
+            .with_context(|| format!("serve the {name} capability"))?;
         }
-        return;
+        // Novel interfaces the store provides: every one present now; one a
+        // component adds later is served by `ComponentsServe::added`.
+        for info in components.components.list().await {
+            components.serve(&info).await;
+        }
+        Ok(Self::of(control, routers, Some(provided)))
     }
-    tasks.spawn(resets.until_reset(instance, func, fut));
+
+    /// A daemon answering just these: what tests stand up.
+    pub fn of(control: Services, routers: Routers, provided: Option<ProvidedServe>) -> Self {
+        Self {
+            control,
+            routers,
+            provided,
+            driven: Arc::new(Semaphore::new(MAX_DRIVEN)),
+        }
+    }
+
+    /// The same daemon for a transport of its own, counting its own handlers.
+    fn on_a_transport(&self) -> Self {
+        Self::of(
+            self.control.clone(),
+            self.routers.clone(),
+            self.provided.clone(),
+        )
+    }
+
+    /// The registry of the handles served.
+    pub fn handles(&self) -> &Arc<Handles> {
+        self.routers.handles()
+    }
+
+    /// Read the one invocation arriving on `rx` and answer it for `cx`, to
+    /// its end. An error is a stream that never became a call: no header, or
+    /// a call this caller may not make, or nobody serves. How a call then
+    /// went is logged here.
+    ///
+    /// The calls of one connection must be stopped before its handles are
+    /// released ([`Handles::forget_connection`]): one still running could
+    /// mint another after.
+    pub async fn answer(&self, cx: ReqCtx, tx: BoxTx, rx: BoxRx) -> anyhow::Result<()> {
+        let bounds = if stranger(&cx) {
+            Bounds {
+                max_params: MAX_PARAMS_STRANGER,
+                ..Bounds::default()
+            }
+        } else {
+            Bounds::default()
+        };
+        let accepted = Invocation::accept(tx, rx, cx.reset(), bounds)
+            .await
+            .context("read the invocation's header")?;
+        let Some((Header { instance, name }, call)) = accepted else {
+            return Ok(());
+        };
+        // Judged on the very header that is dispatched on. (The WebSocket
+        // judges its strangers a step earlier too, to count refusals.)
+        anyhow::ensure!(
+            anonymous_may_call(&cx, &instance, &name),
+            "refused: an anonymous caller from elsewhere may not call `{instance}#{name}`"
+        );
+        let conn = cx.connection();
+        let call = call.counted_by(Arc::clone(&self.driven));
+        let served = match self.control.handle(&cx, &instance, &name, call) {
+            Ok(handler) => handler.await,
+            // Only the control plane's handlers are counted: see `MAX_DRIVEN`.
+            Err(call) => match self
+                .routers
+                .answer(conn, &instance, &name, call.uncounted())
+            {
+                Ok(answer) => answer.await,
+                Err(call) => {
+                    let answer = self
+                        .provided
+                        .as_ref()
+                        .and_then(|provided| provided.answer(&instance, &name, call).ok())
+                        .with_context(|| format!("nothing serves `{instance}#{name}`"))?;
+                    answer.await
+                }
+            },
+        };
+        if let Err(err) = served {
+            // Said once a second at most: there may be thousands.
+            if is_busy(&err) {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or_default();
+                if DRIVEN_LOG.swap(now, std::sync::atomic::Ordering::Relaxed) != now {
+                    tracing::warn!(
+                        %instance,
+                        %name,
+                        "{MAX_DRIVEN} handlers running: an invocation was dropped"
+                    );
+                }
+                return Ok(());
+            }
+            let err = anyhow::Error::from(err);
+            #[cfg(test)]
+            eprintln!("invocation {instance}#{name} failed: {err:#}");
+            tracing::warn!(%instance, %name, conn, "invocation failed: {err:#}");
+        }
+        Ok(())
+    }
+}
+
+/// The dispatcher over plain TCP, one connection per call: what the tests of
+/// this crate drive components through, no transport's own rules between.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    use icanhaz_client::Client;
+
+    /// A listener, closed when dropped, and its calls stopped.
+    pub(crate) struct Listening(tokio::task::JoinHandle<()>);
+
+    impl Listening {
+        pub(crate) fn abort(&self) {
+            self.0.abort();
+        }
+    }
+
+    impl Drop for Listening {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+
+    /// Serve what `routers` serves; every call is connection `conn`'s.
+    pub(crate) async fn serve(routers: &Routers, conn: Option<u64>) -> (Client, Listening) {
+        serve_daemon(
+            Daemon::of(Services::new(), routers.clone(), None),
+            move || ReqCtx {
+                conn,
+                ..ReqCtx::default()
+            },
+        )
+        .await
+    }
+
+    /// Serve `daemon`, each call from whom `caller` says.
+    pub(crate) async fn serve_daemon(
+        daemon: Daemon,
+        caller: impl Fn() -> ReqCtx + Send + 'static,
+    ) -> (Client, Listening) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("the listener's address");
+        let task = tokio::spawn(async move {
+            let mut calls = JoinSet::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                while calls.try_join_next().is_some() {}
+                let (rx, tx) = stream.into_split();
+                let (daemon, cx) = (daemon.clone(), caller());
+                calls.spawn(async move {
+                    if let Err(err) = daemon.answer(cx, Box::new(tx), Box::new(rx)).await {
+                        eprintln!("not served: {err:#}");
+                    }
+                });
+            }
+        });
+        (Client::tcp(addr), Listening(task))
+    }
+
+    /// Call `instance#func` without a stub, to its end.
+    pub(crate) async fn call<P, R>(
+        client: &impl icanhaz_client::Dial,
+        instance: &str,
+        func: &str,
+        params: P,
+    ) -> anyhow::Result<R>
+    where
+        P: wrpc_core::Encode<Encoder: Send + 'static>,
+        R: wrpc_core::Decode<Decoder: Send> + Send,
+    {
+        let (results, io) = wrpc_core::invoke::<P, R, _>(
+            client.dial(),
+            &icanhaz_client::canonical_instance(instance),
+            func,
+            params,
+        )
+        .await
+        .context("invoke")?;
+        io.await.context("finish the call")?;
+        Ok(results)
+    }
 }
 
 // ==============================================================================
@@ -572,13 +459,8 @@ fn spawn_bounded<S, F>(
 // dominate. The framing, the id ranges, the reset frame and the bounds are
 // `icanhaz_client::wire`'s, shared with the client so both ends agree on
 // them. Here: a frame opening a client-range id is a new invocation, handed
-// to `srv.accept`; the daemon opens daemon-range ids itself on an
+// to [`Daemon::answer`]; the daemon opens daemon-range ids itself on an
 // application's proved socket, to forward calls to it (`provided_serve`).
-
-/// Virtual per-invocation read half (see `icanhaz_client::wire::StreamRx`).
-type MuxRx = icanhaz_client::wire::StreamRx;
-/// Virtual per-invocation write half (see `icanhaz_client::wire::StreamTx`).
-type MuxTx = icanhaz_client::wire::StreamTx;
 
 /// How many streams one WebSocket may have open at once (both directions,
 /// until both ended). Each holds a task and a buffer at the daemon; a frame
@@ -829,7 +711,11 @@ fn caller_context(locality: Locality, origin: Option<String>, app: Option<String
         app,
         remote: locality == Locality::Remote,
         operator: locality == Locality::Operator,
-        ..Default::default()
+        // Nothing the transport proved: it adds what it has.
+        peer: None,
+        conn: None,
+        channel: None,
+        reset: None,
     }
 }
 
@@ -952,61 +838,46 @@ pub fn channel_is_local(channel: &str) -> bool {
 /// another account on this one, as [`admit`] found), only the application
 /// handshake.
 pub fn anonymous_may_call(cx: &ReqCtx, instance: &str, name: &str) -> bool {
+    !stranger(cx)
+        || instance.starts_with("icanhaz:nocap/applications@") && matches!(name, "hello" | "prove")
+}
+
+/// Whether `cx` proves nothing: an anonymous caller from another machine, or
+/// from another account on this one.
+fn stranger(cx: &ReqCtx) -> bool {
     let anonymous = cx.origin.is_none() && cx.peer.is_none() && cx.app.is_none();
-    if !(anonymous && cx.remote) {
-        return true;
-    }
-    instance.starts_with("icanhaz:nocap/applications@") && matches!(name, "hello" | "prove")
+    anonymous && cx.remote
 }
 
 /// The instance and function a wRPC invocation names, read from its first
-/// frame (the header: a version byte `0`, then two length-prefixed names).
+/// frame.
 /// `None` when the frame does not hold a whole header; the caller then
 /// refuses whoever it would have to judge by it.
-fn invocation_target(first: &[u8]) -> Option<(String, String)> {
-    fn leb128(bytes: &[u8]) -> Option<(usize, &[u8])> {
-        let mut value = 0usize;
-        for (i, b) in bytes.iter().enumerate().take(5) {
-            value |= usize::from(b & 0x7f) << (7 * i);
-            if b & 0x80 == 0 {
-                return Some((value, bytes.get(i + 1..)?));
-            }
-        }
-        None
-    }
-    fn name(bytes: &[u8]) -> Option<(String, &[u8])> {
-        let (len, rest) = leb128(bytes)?;
-        let text = std::str::from_utf8(rest.get(..len)?).ok()?;
-        Some((text.to_string(), rest.get(len..)?))
-    }
-    let rest = first.strip_prefix(&[0u8])?;
-    let (instance, rest) = name(rest)?;
-    let (func, _) = name(rest)?;
-    Some((instance, func))
+fn invocation_target(first: &[u8]) -> Option<Header> {
+    HeaderDecoder::default()
+        .decode(&mut BytesMut::from(first))
+        .ok()
+        .flatten()
 }
 
 /// Demux one accepted WebSocket into many concurrent wRPC invocations. The
 /// writer task serializes every stream's output back onto the socket (the
 /// application's own calls ahead of the calls forwarded to it); the read loop
-/// routes inbound frames to their streams and spawns `srv.accept` for each
+/// routes inbound frames to their streams and answers each
 /// stream the client opens. While the socket lives, `links` can reach it, so
 /// the provided route can forward calls to the application bound to it.
 async fn serve_ws_mux<S>(
     ws: WebSocketStream<S>,
-    srv: Arc<wrpc_transport::Server<ReqCtx, MuxRx, MuxTx>>,
+    daemon: Daemon,
     origin: Option<String>,
     channel: String,
     locality: Locality,
-    handles: Arc<Handles>,
     sessions: AppSessions,
     links: crate::provided_serve::Links,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     use icanhaz_client::wire::{self, Delivery, Link, Side};
-    let mut ws = ws;
-    *ws.limits_mut() = wrpc_websockets::tokio_websockets::Limits::default()
-        .max_payload_len(Some(wire::MAX_MESSAGE));
     let (sink, mut stream) = ws.split();
     let (link, outbound) = Link::new(Side::Daemon, socket_limits());
     // A small share until a session is proved on the socket (item 2), and
@@ -1092,7 +963,7 @@ async fn serve_ws_mux<S>(
         let admitted = !judged
             || target
                 .as_ref()
-                .is_some_and(|(instance, name)| anonymous_may_call(&cx, instance, name));
+                .is_some_and(|Header { instance, name }| anonymous_may_call(&cx, instance, name));
         if !admitted {
             tracing::info!(
                 conn = conn_id,
@@ -1114,28 +985,23 @@ async fn serve_ws_mux<S>(
             }
             continue;
         }
-        let srv = Arc::clone(&srv);
+        let daemon = daemon.clone();
         let wire::Stream { id, tx, rx } = stream;
         invocations.spawn(async move {
-            // The header within a deadline (item 3): a stream that never
-            // sends one is given up, its slot freed once it lingers out.
-            let accepted = tokio::time::timeout(
-                wrpc_transport::serve::PARAMS_DEADLINE,
-                srv.accept(cx, tx, rx),
-            )
-            .await;
-            if let Ok(Err(err)) = accepted {
-                tracing::error!(?err, id, "WS mux invocation failed");
+            if let Err(err) = daemon.answer(cx, Box::new(tx), Box::new(rx)).await {
+                tracing::info!(conn = conn_id, id, "WebSocket stream not served: {err:#}");
             }
         });
     }
     link.kill();
     drop(writer);
     links.remove_socket(conn_id);
+    // Stopped before the handles are released, or one could mint another.
+    invocations.shutdown().await;
     // The socket is gone: so is every handle it held, and the application
     // it was bound to (a later socket with a recycled id is nobody).
     sessions.forget(conn_id);
-    handles.forget_connection(conn_id).await;
+    daemon.handles().forget_connection(conn_id).await;
 }
 
 /// Who the WebSocket port lets in, and how it names them.
@@ -1318,15 +1184,19 @@ async fn serve_ws_connection<S>(
     stream: S,
     channel: String,
     via: Via,
-    srv: Arc<wrpc_transport::Server<ReqCtx, MuxRx, MuxTx>>,
-    handles: Arc<Handles>,
+    daemon: Daemon,
     access: WsAccess,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let handshake = tokio::time::timeout(
         HANDSHAKE_DEADLINE,
-        wrpc_websockets::ServerBuilder::new().accept(stream),
+        tokio_websockets::ServerBuilder::new()
+            .limits(
+                tokio_websockets::Limits::default()
+                    .max_payload_len(Some(icanhaz_client::wire::MAX_MESSAGE)),
+            )
+            .accept(stream),
     )
     .await;
     let Ok(handshake) = handshake else {
@@ -1369,11 +1239,10 @@ async fn serve_ws_connection<S>(
             // One socket → many multiplexed invocations.
             serve_ws_mux(
                 ws,
-                srv,
+                daemon,
                 origin,
                 channel,
                 locality,
-                handles,
                 access.sessions,
                 access.links,
             )
@@ -1387,85 +1256,45 @@ async fn serve_ws_connection<S>(
 pub async fn serve_websocket_all(
     listener: WsListener,
     access: WsAccess,
-    broker_p: BrokerProvider,
-    apps_p: Applications,
-    cfg_p: ConfigurationProvider,
-    cmp_p: ComponentsProvider,
-    capabilities: CapabilitiesServe,
-    components: ComponentsServe,
-    provided: crate::provided_serve::ProvidedServe,
+    daemon: Daemon,
     serving: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
-    // The accept loop waits for every handler to be registered, then says
-    // the transport is serving.
-    let (registered, gate) = oneshot::channel::<()>();
-    let opened = async move {
-        let _ = gate.await;
-        if let Some(serving) = serving {
-            let _ = serving.send(());
-        }
-    };
-    let srv = Arc::new(
-        wrpc_transport::Server::<ReqCtx, MuxRx, MuxTx>::default()
-            .with_max_params(crate::component_serve::MAX_CALL_PARAMS),
-    );
-    let handles = Arc::clone(&capabilities.handles);
-    // The accept loop owns every connection's task, and this function owns
-    // the loop: when the daemon stops (this future returns or is dropped),
-    // the listener closes and every open socket with it, so a client sees
-    // its daemon go rather than a socket that silently stops answering.
-    let _accept = AbortOnDropHandle::new(tokio::spawn({
-        let srv = Arc::clone(&srv);
-        async move {
-            opened.await;
-            let mut connections = JoinSet::new();
-            loop {
-                // Reap the connections that ended, so the set holds live ones.
-                while connections.try_join_next().is_some() {}
-                match listener.accept().await {
-                    Ok(_) if connections.len() >= MAX_CONNECTIONS => {
-                        // Dropped, and so closed, unanswered.
-                        tracing::warn!("{MAX_CONNECTIONS} connections open: a new one was closed");
-                    }
-                    Ok(stream) => {
-                        let srv = Arc::clone(&srv);
-                        let handles = Arc::clone(&handles);
-                        let access = access.clone();
-                        connections.spawn(async move {
-                            match stream {
-                                Accepted::Tcp(s, channel, peer, local) => {
-                                    let via = tcp_peer(peer, local).await;
-                                    serve_ws_connection(s, channel, via, srv, handles, access).await
-                                }
-                                #[cfg(unix)]
-                                Accepted::Unix(s, channel, via) => {
-                                    serve_ws_connection(s, channel, via, srv, handles, access).await
-                                }
-                            }
-                        });
-                    }
-                    Err(err) => tracing::error!(?err, "failed to accept a WebSocket connection"),
-                }
+    let daemon = daemon.on_a_transport();
+    if let Some(serving) = serving {
+        let _ = serving.send(());
+    }
+    // This future owns every connection's task: when the daemon stops (it
+    // returns or is dropped), the listener closes and every open socket with
+    // it, so a client sees its daemon go rather than a socket that silently
+    // stops answering.
+    let mut connections = JoinSet::new();
+    loop {
+        // Reap the connections that ended, so the set holds live ones.
+        while connections.try_join_next().is_some() {}
+        match listener.accept().await {
+            Ok(_) if connections.len() >= MAX_CONNECTIONS => {
+                // Dropped, and so closed, unanswered.
+                tracing::warn!("{MAX_CONNECTIONS} connections open: a new one was closed");
             }
+            Ok(stream) => {
+                let (daemon, access) = (daemon.clone(), access.clone());
+                connections.spawn(async move {
+                    match stream {
+                        Accepted::Tcp(s, channel, peer, local) => {
+                            let via = tcp_peer(peer, local).await;
+                            serve_ws_connection(s, channel, via, daemon, access).await
+                        }
+                        #[cfg(unix)]
+                        Accepted::Unix(s, channel, via) => {
+                            serve_ws_connection(s, channel, via, daemon, access).await
+                        }
+                    }
+                });
+            }
+            Err(err) => tracing::error!(?err, "failed to accept a WebSocket connection"),
         }
-    }));
-    drive(
-        Arc::clone(&srv),
-        broker_p,
-        apps_p,
-        cfg_p,
-        cmp_p,
-        capabilities,
-        components,
-        provided,
-        registered,
-    )
-    .await
+    }
 }
-
-/// The server end of the in-memory transport.
-type LocalRx = ReadHalf<icanhaz_client::LocalStream>;
-type LocalTx = WriteHalf<icanhaz_client::LocalStream>;
 
 /// Serve every capability over the in-memory transport: each invocation a
 /// duplex [`icanhaz_client::LocalClient`] in this process handed over.
@@ -1480,82 +1309,46 @@ type LocalTx = WriteHalf<icanhaz_client::LocalStream>;
 pub async fn serve_local_all(
     mut listener: icanhaz_client::LocalListener,
     app: String,
-    broker_p: BrokerProvider,
-    apps_p: Applications,
-    cfg_p: ConfigurationProvider,
-    cmp_p: ComponentsProvider,
-    capabilities: CapabilitiesServe,
-    components: ComponentsServe,
-    provided: crate::provided_serve::ProvidedServe,
+    daemon: Daemon,
     serving: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
-    // The accept loop waits for every handler to be registered, then says
-    // the transport is serving.
-    let (registered, gate) = oneshot::channel::<()>();
-    let opened = async move {
-        let _ = gate.await;
-        if let Some(serving) = serving {
-            let _ = serving.send(());
-        }
-    };
-    let srv = Arc::new(
-        wrpc_transport::Server::<ReqCtx, LocalRx, LocalTx>::default()
-            .with_max_params(crate::component_serve::MAX_CALL_PARAMS),
-    );
+    let daemon = daemon.on_a_transport();
     // The embedder may serve interfaces of its own: calls forwarded to it go
     // back over this pair.
-    provided.links().add_local(&app, listener.provider());
-    let _accept = AbortOnDropHandle::new(tokio::spawn({
-        let srv = Arc::clone(&srv);
-        async move {
-            opened.await;
-            let mut invocations = JoinSet::new();
-            while let Some(stream) = listener.accept().await {
-                while invocations.try_join_next().is_some() {}
-                let (rx, tx) = tokio::io::split(stream);
-                let srv = Arc::clone(&srv);
-                // No connection id: that is how the applications provider
-                // knows the in-process transport (it named the application;
-                // there is no socket a handshake could have bound).
-                let cx = ReqCtx {
-                    channel: None,
-                    origin: None,
-                    peer: None,
-                    conn: None,
-                    app: Some(app.clone()),
-                    remote: false,
-                    operator: false,
-                    reset: None,
-                };
-                // Accept off the loop: reading the invocation's header waits
-                // on the client, and one slow client must not hold up the next.
-                invocations.spawn(async move {
-                    // The header within a deadline (item 3): a stream that never
-                    // sends one is given up, its slot freed once it lingers out.
-                    let accepted = tokio::time::timeout(
-                        wrpc_transport::serve::PARAMS_DEADLINE,
-                        srv.accept(cx, tx, rx),
-                    )
-                    .await;
-                    if let Ok(Err(err)) = accepted {
-                        tracing::error!(?err, "local invocation failed");
-                    }
-                });
+    if let Some(provided) = &daemon.provided {
+        provided.links().add_local(&app, listener.provider());
+    }
+    if let Some(serving) = serving {
+        let _ = serving.send(());
+    }
+    let mut invocations = JoinSet::new();
+    while let Some(stream) = listener.accept().await {
+        while invocations.try_join_next().is_some() {}
+        let (rx, tx) = tokio::io::split(stream);
+        let daemon = daemon.clone();
+        // No connection id: that is how the applications provider
+        // knows the in-process transport (it named the application;
+        // there is no socket a handshake could have bound).
+        let cx = ReqCtx {
+            channel: None,
+            origin: None,
+            peer: None,
+            conn: None,
+            app: Some(app.clone()),
+            remote: false,
+            operator: false,
+            reset: None,
+        };
+        invocations.spawn(async move {
+            if let Err(err) = daemon.answer(cx, Box::new(tx), Box::new(rx)).await {
+                tracing::error!("local stream not served: {err:#}");
             }
-        }
-    }));
-    drive(
-        Arc::clone(&srv),
-        broker_p,
-        apps_p,
-        cfg_p,
-        cmp_p,
-        capabilities,
-        components,
-        provided,
-        registered,
-    )
-    .await
+        });
+    }
+    // The embedder let go of its half: what it had asked for is still
+    // answered.
+    while invocations.join_next().await.is_some() {}
+    Ok(())
 }
 
 /// Serve every capability over wRPC/iroh on `endpoint`: the peer path, where
@@ -1564,77 +1357,25 @@ pub async fn serve_local_all(
 /// checked against exactly that).
 pub async fn serve_iroh_all(
     endpoint: iroh::Endpoint,
-    broker_p: BrokerProvider,
-    apps_p: Applications,
-    cfg_p: ConfigurationProvider,
-    cmp_p: ComponentsProvider,
-    capabilities: CapabilitiesServe,
-    components: ComponentsServe,
-    provided: crate::provided_serve::ProvidedServe,
+    daemon: Daemon,
     sessions: AppSessions,
     serving: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
-    // The accept loop waits for every handler to be registered, then says
-    // the transport is serving.
-    let (registered, gate) = oneshot::channel::<()>();
-    let opened = async move {
-        let _ = gate.await;
-        if let Some(serving) = serving {
-            let _ = serving.send(());
-        }
-    };
-    let srv = Arc::new(
-        wrpc_transport_iroh::Server::<ReqCtx>::new()
-            .with_max_params(crate::component_serve::MAX_CALL_PARAMS),
-    );
-    let _accept = AbortOnDropHandle::new(tokio::spawn({
-        let accept = crate::iroh::accept_iroh::<()>(
-            endpoint,
-            Arc::clone(&srv),
-            Arc::clone(&capabilities.handles),
-            sessions,
-        );
-        async move {
-            opened.await;
-            accept.await
-        }
-    }));
-    drive(
-        Arc::clone(&srv),
-        broker_p,
-        apps_p,
-        cfg_p,
-        cmp_p,
-        capabilities,
-        components,
-        provided,
-        registered,
-    )
-    .await
+    let daemon = daemon.on_a_transport();
+    if let Some(serving) = serving {
+        let _ = serving.send(());
+    }
+    crate::iroh::accept_iroh(endpoint, daemon, sessions).await;
+    Ok(())
 }
 
 /// Serve every capability over wRPC/WebTransport bound at `bind` with `identity`.
 pub async fn serve_webtransport_all(
     bind: SocketAddr,
     identity: wtransport::Identity,
-    broker_p: BrokerProvider,
-    apps_p: Applications,
-    cfg_p: ConfigurationProvider,
-    cmp_p: ComponentsProvider,
-    capabilities: CapabilitiesServe,
-    components: ComponentsServe,
-    provided: crate::provided_serve::ProvidedServe,
+    daemon: Daemon,
     serving: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
-    // The accept loop waits for every handler to be registered, then says
-    // the transport is serving.
-    let (registered, gate) = oneshot::channel::<()>();
-    let opened = async move {
-        let _ = gate.await;
-        if let Some(serving) = serving {
-            let _ = serving.send(());
-        }
-    };
     use core::time::Duration;
     use wtransport::{Endpoint, ServerConfig};
 
@@ -1650,118 +1391,100 @@ pub async fn serve_webtransport_all(
     )
     .context("failed to create WebTransport endpoint")?;
 
-    // Generic over the origin-bearing context — the `wrpc_webtransport::Server`
-    // alias pins `C=()`, so instantiate the generic directly (same codec/handler).
-    let srv = Arc::new(
-        wrpc_transport::Server::<
-            ReqCtx,
-            wtransport::RecvStream,
-            wtransport::SendStream,
-            wrpc_webtransport::ConnHandler,
-        >::new()
-        // m49/7: a call's parameters are capped on every transport (8 MiB,
-        // refused at the frame that would cross it).
-        .with_max_params(crate::component_serve::MAX_CALL_PARAMS),
-    );
-    let handles = Arc::clone(&capabilities.handles);
-    let _accept = AbortOnDropHandle::new(tokio::spawn({
-        let srv = Arc::clone(&srv);
-        async move {
-            opened.await;
-            loop {
-                let incoming = ep.accept().await;
-                let srv = Arc::clone(&srv);
-                let handles = Arc::clone(&handles);
-                tokio::spawn(async move {
-                    // The session's connection id, once it is established: its
-                    // handles are released when the session ends.
-                    let mut conn_id = None;
-                    let res = async {
-                        let req = incoming.await.context("accept WT session")?;
-                        // Browser-attested Origin (the WebTransport CONNECT carries it;
-                        // page JS can't forge it) → the requesting principal, shared by
-                        // every bidi stream on this session.
-                        let origin = req.origin().map(str::to_string);
-                        // Who this is, in the one place that decides
-                        // (`admit`): a stranger is refused whatever it
-                        // says, since WebTransport runs no application
-                        // handshake (C5) and an origin's name from another
-                        // machine or account is not identity (E5, E(a)).
-                        // This listener has no `browsers` switch: it is
-                        // bound for pages.
-                        //
-                        // Decided on the request, *before* the CONNECT is
-                        // answered (host review 25, finding 4): a refusal
-                        // is a 403, the page's `ready` rejects, and its
-                        // client falls back to the WebSocket. Answered
-                        // first and closed after, the page held a session
-                        // that looked open and never fell back.
-                        let peer = req.remote_address();
-                        let loopback = peer.ip().to_canonical().is_loopback();
-                        let via = Via::WebTransport {
-                            loopback,
-                            owner: if loopback {
-                                owner_of(crate::peer_owner::Protocol::Udp, peer, bind).await
-                            } else {
-                                PeerOwner::NotThisUser
-                            },
-                        };
-                        let arrival = Arrival {
-                            via,
-                            origin: origin.is_some(),
-                            browsers: true,
-                        };
-                        let locality = match admit(arrival) {
-                            Ok(locality) => locality,
-                            Err(refusal) => {
-                                tracing::info!(%peer, ?via, "WebTransport refused: {refusal}");
-                                req.forbidden().await;
-                                anyhow::bail!("refused: {refusal}");
-                            }
-                        };
-                        let conn = req.accept().await.context("establish WT session")?;
-                        // One connection id per session; its streams share it.
-                        let id = crate::next_connection();
-                        conn_id = Some(id);
-                        // Never the operator (access round 3): `admit`
-                        // gives this listener no such locality. No
-                        // application either: there is no handshake here.
-                        let template = ReqCtx {
-                            conn: Some(id),
-                            ..caller_context(locality, origin.clone(), None)
-                        };
-                        loop {
-                            let (tx, rx) = conn.accept_bi().await.context("accept bidi stream")?;
-                            srv.accept(template.clone(), tx, rx)
-                                .await
-                                .context("serve wRPC stream")?;
+    let daemon = daemon.on_a_transport();
+    if let Some(serving) = serving {
+        let _ = serving.send(());
+    }
+    // Every session's task, owned here: they end with the transport.
+    let mut sessions = JoinSet::new();
+    loop {
+        while sessions.try_join_next().is_some() {}
+        let incoming = ep.accept().await;
+        let daemon = daemon.clone();
+        sessions.spawn(async move {
+            // The session's connection id, once it is established: its
+            // handles are released when the session ends.
+            let mut conn_id = None;
+            let mut invocations = JoinSet::new();
+            let res = async {
+                let req = incoming.await.context("accept WT session")?;
+                // Browser-attested Origin (the WebTransport CONNECT carries it;
+                // page JS can't forge it) → the requesting principal, shared by
+                // every bidi stream on this session.
+                let origin = req.origin().map(str::to_string);
+                // Who this is, in the one place that decides
+                // (`admit`): a stranger is refused whatever it
+                // says, since WebTransport runs no application
+                // handshake (C5) and an origin's name from another
+                // machine or account is not identity (E5, E(a)).
+                // This listener has no `browsers` switch: it is
+                // bound for pages.
+                //
+                // Decided on the request, *before* the CONNECT is
+                // answered (host review 25, finding 4): a refusal
+                // is a 403, the page's `ready` rejects, and its
+                // client falls back to the WebSocket. Answered
+                // first and closed after, the page held a session
+                // that looked open and never fell back.
+                let peer = req.remote_address();
+                let loopback = peer.ip().to_canonical().is_loopback();
+                let via = Via::WebTransport {
+                    loopback,
+                    owner: if loopback {
+                        owner_of(crate::peer_owner::Protocol::Udp, peer, bind).await
+                    } else {
+                        PeerOwner::NotThisUser
+                    },
+                };
+                let arrival = Arrival {
+                    via,
+                    origin: origin.is_some(),
+                    browsers: true,
+                };
+                let locality = match admit(arrival) {
+                    Ok(locality) => locality,
+                    Err(refusal) => {
+                        tracing::info!(%peer, ?via, "WebTransport refused: {refusal}");
+                        req.forbidden().await;
+                        anyhow::bail!("refused: {refusal}");
+                    }
+                };
+                let conn = req.accept().await.context("establish WT session")?;
+                // One connection id per session; its streams share it.
+                let id = crate::next_connection();
+                conn_id = Some(id);
+                // Never the operator (access round 3): `admit`
+                // gives this listener no such locality. No
+                // application either: there is no handshake here.
+                let template = ReqCtx {
+                    conn: Some(id),
+                    ..caller_context(locality, origin.clone(), None)
+                };
+                loop {
+                    let (tx, rx) = conn.accept_bi().await.context("accept bidi stream")?;
+                    while invocations.try_join_next().is_some() {}
+                    let (daemon, cx) = (daemon.clone(), template.clone());
+                    invocations.spawn(async move {
+                        if let Err(err) = daemon.answer(cx, Box::new(tx), Box::new(rx)).await {
+                            tracing::info!(conn = id, "WebTransport stream not served: {err:#}");
                         }
-                        #[allow(unreachable_code)]
-                        anyhow::Ok(())
-                    }
-                    .await;
-                    if let Err(err) = res {
-                        tracing::debug!(?err, "WebTransport connection ended");
-                    }
-                    if let Some(id) = conn_id {
-                        handles.forget_connection(id).await;
-                    }
-                });
+                    });
+                }
+                #[allow(unreachable_code)]
+                anyhow::Ok(())
             }
-        }
-    }));
-    drive(
-        Arc::clone(&srv),
-        broker_p,
-        apps_p,
-        cfg_p,
-        cmp_p,
-        capabilities,
-        components,
-        provided,
-        registered,
-    )
-    .await
+            .await;
+            if let Err(err) = res {
+                tracing::debug!(?err, "WebTransport connection ended");
+            }
+            // Stopped before the handles are released, or one could
+            // mint another.
+            invocations.shutdown().await;
+            if let Some(id) = conn_id {
+                daemon.handles().forget_connection(id).await;
+            }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -1829,21 +1552,26 @@ mod locality_tests {
 
     #[test]
     fn the_invocation_header_is_read_from_the_first_frame() {
-        let mut frame = vec![0u8];
-        for name in ["icanhaz:nocap/broker@0.1.0", "granted"] {
-            frame.push(u8::try_from(name.len()).expect("short"));
-            frame.extend_from_slice(name.as_bytes());
-        }
+        use tokio_util::codec::Encoder as _;
+        let mut frame = BytesMut::new();
+        wrpc_core::HeaderEncoder
+            .encode(
+                wrpc_core::HeaderRef {
+                    instance: "icanhaz:nocap/broker@0.1",
+                    name: "granted",
+                },
+                &mut frame,
+            )
+            .expect("a header");
         frame.extend_from_slice(b"params");
-        assert_eq!(
-            invocation_target(&frame),
-            Some((
-                "icanhaz:nocap/broker@0.1.0".to_string(),
-                "granted".to_string()
-            ))
+        let header = invocation_target(&frame).expect("a whole header");
+        assert_eq!(&*header.instance, "icanhaz:nocap/broker@0.1");
+        assert_eq!(&*header.name, "granted");
+        assert!(invocation_target(&frame[..10]).is_none(), "a cut header");
+        assert!(
+            invocation_target(&[0xff, 0, 0]).is_none(),
+            "another version"
         );
-        assert_eq!(invocation_target(&frame[..10]), None, "a cut header");
-        assert_eq!(invocation_target(&[1, 0, 0]), None, "another version");
     }
 }
 

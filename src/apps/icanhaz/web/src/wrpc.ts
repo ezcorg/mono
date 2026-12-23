@@ -8,19 +8,25 @@
  *   - **WebSocket** — fallback (older iOS, etc.); one connection per invocation,
  *     EOF = an empty-text frame.
  *
- * Both speak the *identical* wRPC frame codec (`wrpc_transport::frame`, the same
- * one `wrpc-websockets` and `wrpc-webtransport` use) — they differ only in how a
- * duplex stream is obtained and how EOF is signalled. So all the encoding below
- * is shared; only the `Transport.exchange` adapters differ. The same code runs
- * in the browser and in Node ≥22 (which has `WebSocket` but not `WebTransport`,
- * so `connect()` falls back there automatically).
+ * Both speak the *identical* wRPC framing (`src/rust/wrpc/SPEC.md`, "Framed
+ * stream specification"); they differ only in how a duplex stream is obtained
+ * and how EOF is signalled. So all the encoding below is shared; only the
+ * `Transport.exchange` adapters differ. The same code runs in the browser and in
+ * Node ≥22 (which has `WebSocket` but not `WebTransport`, so `connect()` falls
+ * back there automatically).
  *
- *   request frame : [0x00 PROTOCOL][instance: name][func: name][0x00 paths][len][params]
- *   response frame: [0x00 paths][len][disc][payload]
+ *   request  : [0x01 VERSION][instance: name][func: name] then frames
+ *   response : frames
+ *   frame    : [path: list<u32>][data: list<u8>]; empty data closes the path
  *   name/string = LEB128+UTF-8 · list<u8> = LEB128+raw · result = 0x00 ok / 0x01 err
+ *
+ * The parameters (and the results) are the data of the root path `[]`, which is
+ * closed after them. wRPC lets a stream carry several invocations in turn; here,
+ * as at the daemon, one stream carries one.
  */
 
-const PROTOCOL = 0x00;
+/** The version byte a request begins with. */
+const VERSION = 0x01;
 
 // ---- codec (shared by both transports) -------------------------------------
 
@@ -77,7 +83,7 @@ export function readBytes(b: Uint8Array, o: number): [Uint8Array, number] {
 }
 
 // ---- additional primitive codecs (for generated bindings) ------------------
-// Wire format per wrpc-transport `value.rs`: bool/u8/s8 = one raw byte; u16..u64
+// Wire format per wrpc-core `value.rs`: bool/u8/s8 = one raw byte; u16..u64
 // = unsigned LEB128; s16..s64 = signed LEB128; char = raw UTF-8 (NOT a LEB128
 // code point); f32/f64 = fixed little-endian; flags = ceil(n/8) little-endian
 // bytes (emitted inline by the generator).
@@ -158,14 +164,36 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array<ArrayBuffer> {
     return out;
 }
 
-/** Build the wRPC request frame for `instance.func(params)`. */
-function requestFrame(instance: string, func: string, params: number[]): Uint8Array {
+/**
+ * `name`, an interface with its version (`wasi:filesystem/types@0.2.12`), as a
+ * call names it on the wire: the version's compatible part alone
+ * (`wasi:filesystem/types@0.2`). A pre-release, a `0.0.x` and anything that is
+ * not a version stay whole. (The daemon's `canonical_instance`, in TypeScript.)
+ */
+export function canonicalInstance(name: string): string {
+    const at = name.indexOf("@");
+    if (at < 0) return name;
+    const id = name.slice(0, at);
+    const release = name.slice(at + 1).split("+", 1)[0]!; // no build metadata
+    if (release.includes("-")) return `${id}@${release}`;
+    const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(release);
+    if (!version) return name;
+    const [, major, minor] = version;
+    if (major !== "0") return `${id}@${major}`;
+    return minor === "0" ? `${id}@${release}` : `${id}@0.${minor}`;
+}
+
+/** An invocation up to and including its parameters: the version, the header,
+ *  the root's data and the empty frame that closes it. (No parameters: the
+ *  closing frame alone, since an empty frame *is* the close.) */
+function requestHead(instance: string, func: string, params: number[]): Uint8Array {
+    const data = new Uint8Array(params);
     return new Uint8Array([
-        PROTOCOL,
-        ...encodeString(instance),
+        VERSION,
+        ...encodeString(canonicalInstance(instance)),
         ...encodeString(func),
-        0x00, // no async-subscription paths
-        ...encodeBytes(new Uint8Array(params)),
+        ...(data.length ? encodeFrame([], data) : []),
+        ...encodeFrame([], NOTHING),
     ]);
 }
 
@@ -213,12 +241,19 @@ export class NoReply extends Error {
     }
 }
 
-/** Unwrap a response frame `[0x00 paths][len][result-value]` → the result value.
- *  A reply always carries at least its paths byte, so nothing at all is [`NoReply`]. */
+/** The value a whole reply carries: the data of its root, which the reply must
+ *  close. One that ends before that (at once, or part-way) is [`NoReply`]: the
+ *  call was refused, or failed. */
 export function resultValue(resp: Uint8Array): Uint8Array {
-    if (resp.length === 0) throw new NoReply();
-    const [rv] = readBytes(resp, 1); // skip the paths byte; read the length-prefixed value
-    return rv;
+    const parser = new FrameParser();
+    parser.push(resp);
+    let value: Uint8Array = NOTHING;
+    for (const { path, data } of parser.frames()) {
+        if (path.length !== 0) throw new Error("the daemon sent a stream where a plain reply was due");
+        if (data.length === 0) return value;
+        value = value.length ? concat(value, data) : data;
+    }
+    throw new NoReply();
 }
 export function readList<T>(b: Uint8Array, o: number, readItem: (b: Uint8Array, o: number) => [T, number]): [T[], number] {
     const [len, p0] = readLeb128(b, o);
@@ -467,8 +502,11 @@ export class WebTransportTransport implements Transport {
     async exchange(frame: Uint8Array): Promise<Uint8Array> {
         const stream = await this.wt.createBidirectionalStream();
         const writer = stream.writable.getWriter();
-        await writer.write(frame);
-        await writer.close(); // FIN = end of request
+        // Not awaited: the daemon reads one invocation and lets go of its read
+        // side, which fails a FIN still on its way though the call was served.
+        // Whether it was is told by what comes back.
+        writer.write(frame).catch(() => {});
+        writer.close().catch(() => {}); // FIN = end of request
         const reader = stream.readable.getReader();
         let resp = new Uint8Array(0);
         for (;;) {
@@ -531,7 +569,7 @@ export async function connect(opts: ConnectOptions): Promise<Transport> {
 // ---- typed capability client ----------------------------------------------
 
 export function invoke(t: Transport, instance: string, func: string, params: number[]): Promise<Uint8Array> {
-    return t.exchange(requestFrame(instance, func, params));
+    return t.exchange(requestHead(instance, func, params));
 }
 
 // ---- consent broker --------------------------------------------------------
@@ -827,12 +865,15 @@ export async function brokerGranted(t: Transport): Promise<GrantInfo[]> {
 
 // ---- streaming ------------------------------------------------------------
 //
-// Streaming invocations multiplex sub-channels over one persistent duplex via
-// the wRPC "Conn frame": [path_len][path…][data_len][data] (all LEB128). The
-// main channel is path [] (params out, result back); each stream<u8> is a
-// sub-channel at path [0] whose chunks are frames, with a zero-length chunk =
-// end-of-stream. Same codec over WebSocket and WebTransport — only the duplex
-// differs. (A simple call is the degenerate case: one main-channel frame.)
+// A streaming invocation multiplexes its streams over one persistent duplex as
+// frames `[path_len][path…][data_len][data]` (all LEB128). The root is path []
+// (params out, result back); each pending `stream<u8>` has the path of its place
+// in the value, its data a sequence of `list<u8>` chunks, and ends with the
+// empty frame that closes the path. A frame on a closed path is an error, which
+// ends the call. Same framing over WebSocket and WebTransport: only the duplex
+// differs. (A simple call is the degenerate case: the root alone.)
+
+const NOTHING = new Uint8Array(0);
 
 function tryLeb(b: Uint8Array, o: number): [number, number] | null {
     let res = 0;
@@ -848,7 +889,7 @@ function tryLeb(b: Uint8Array, o: number): [number, number] | null {
     return [res >>> 0, p];
 }
 
-/** Encode a Conn frame: `[path_len][path…][data_len][data]`. */
+/** Encode a frame: `[path_len][path…][data_len][data]`. */
 function encodeFrame(path: number[], data: Uint8Array): Uint8Array {
     const head = [...leb128(path.length), ...path.flatMap(leb128), ...leb128(data.length)];
     const out = new Uint8Array(head.length + data.length);
@@ -862,7 +903,7 @@ interface Frame {
     data: Uint8Array;
 }
 
-/** Reassembles Conn frames from a byte stream (WS/WT messages aren't frame-aligned). */
+/** Reassembles frames from a byte stream (WS/WT messages aren't frame-aligned). */
 class FrameParser {
     private buf = new Uint8Array(0);
 
@@ -903,38 +944,32 @@ class FrameParser {
     }
 }
 
-/** Parses a `stream<u8>` sub-channel: a sequence of `[chunk_len][chunk_bytes]`;
- *  a zero-length chunk marks end-of-stream (yielded as `null`). */
+/** Parses a `stream<u8>`'s data: a sequence of `[chunk_len][chunk_bytes]`, cut
+ *  anywhere by the frames that carry it. An empty chunk is an empty chunk; the
+ *  end is the frame that closes the path. */
 class StreamChunkParser {
-    private buf = new Uint8Array(0);
+    private buf: Uint8Array = NOTHING;
 
     push(bytes: Uint8Array): void {
-        const next = new Uint8Array(this.buf.length + bytes.length);
-        next.set(this.buf);
-        next.set(bytes, this.buf.length);
-        this.buf = next;
+        this.buf = this.buf.length ? concat(this.buf, bytes) : bytes;
     }
 
-    *chunks(): Generator<Uint8Array | null> {
+    *chunks(): Generator<Uint8Array> {
         for (;;) {
             const cl = tryLeb(this.buf, 0);
             if (!cl) return; // incomplete length
             const [n, off] = cl;
-            if (n === 0) {
-                this.buf = this.buf.slice(off);
-                yield null; // end-of-stream
-                continue;
-            }
             if (off + n > this.buf.length) return; // chunk data incomplete
-            yield this.buf.slice(off, off + n);
+            const chunk = this.buf.slice(off, off + n);
             this.buf = this.buf.slice(off + n);
+            if (n) yield chunk;
         }
     }
 }
 
-/** Encode a `stream<u8>` chunk: `[chunk_len LEB][bytes]` (zero-length = end). */
+/** Encode a `stream<u8>` chunk: `[chunk_len LEB][bytes]`. */
 function encodeChunk(bytes: Uint8Array): Uint8Array {
-    return new Uint8Array([...leb128(bytes.length), ...bytes]);
+    return concat(new Uint8Array(leb128(bytes.length)), bytes);
 }
 
 
@@ -957,7 +992,8 @@ class WtDuplex implements Duplex {
     }
 
     write(bytes: Uint8Array): void {
-        void this.writer.write(bytes);
+        // A write that fails is told by the read side closing.
+        this.writer.write(bytes).catch(() => {});
     }
     onBytes(cb: (b: Uint8Array) => void): void {
         const pump = async () => {
@@ -979,11 +1015,12 @@ class WtDuplex implements Duplex {
         if (this.closed) cb();
     }
     closeWrite(): void {
-        void this.writer.close();
+        // Refused when already closed, or when the daemon is done reading.
+        this.writer.close().catch(() => {});
     }
     close(): void {
-        try { void this.writer.close(); } catch { /* ignore */ }
-        try { void this.reader.cancel(); } catch { /* ignore */ }
+        this.closeWrite();
+        this.reader.cancel().catch(() => {});
     }
 }
 
@@ -992,17 +1029,17 @@ class WtDuplex implements Duplex {
 // One persistent duplex per call, with the frames routed to sub-channels. Sub-channel paths follow
 // the value's *structural index* (verified against the wRPC server): an input
 // `stream` param rides path [its param index]; an output stream in the result
-// rides [0]; the main channel (path []) carries the result frame's non-stream
+// rides [0]; the root (path []) carries the result's non-stream
 // parts (e.g. the `result<…>` discriminant + an error payload).
 
 export interface StreamCall {
     /** Send a chunk to the input stream at `path`. */
     send(path: number, bytes: Uint8Array): void;
-    /** End the input stream at `path` (zero-length chunk). */
+    /** End the input stream at `path`; what is sent there afterwards is dropped. */
     closeStream(path: number): void;
     /** Subscribe to the output stream at `path` (`null` chunk = end-of-stream). */
     onStream(path: number, cb: (chunk: Uint8Array | null) => void): void;
-    /** The main-channel result frame value (`[disc][payload]`). */
+    /** The result's own value (`[disc][payload]`), once whole. */
     onResult(cb: (value: Uint8Array) => void): void;
     onClose(cb: () => void): void;
     close(): void;
@@ -1015,14 +1052,29 @@ export async function streamingCall(t: Transport, instance: string, func: string
     const subCbs = new Map<number, (c: Uint8Array | null) => void>();
     let resultCb: ((v: Uint8Array) => void) | undefined;
     let closeCb: (() => void) | undefined;
+    // The root's data, until it is whole: when the root closes, or when a stream
+    // the value carries begins (its value was then sent in full).
+    let result: Uint8Array | null = NOTHING;
+    const resultWhole = () => {
+        if (!result) return;
+        const value = result;
+        result = null;
+        resultCb?.(value);
+    };
 
     duplex.onBytes((bytes) => {
         parser.push(bytes);
         for (const { path, data } of parser.frames()) {
             if (path.length === 0) {
-                resultCb?.(data);
+                if (data.length === 0) resultWhole();
+                else if (result) result = result.length ? concat(result, data) : data;
             } else if (path.length === 1) {
+                resultWhole();
                 const p = path[0]!;
+                if (data.length === 0) {
+                    subCbs.get(p)?.(null);
+                    continue;
+                }
                 let sp = subParsers.get(p);
                 if (!sp) {
                     sp = new StreamChunkParser();
@@ -1035,15 +1087,20 @@ export async function streamingCall(t: Transport, instance: string, func: string
     });
     duplex.onClose(() => closeCb?.());
 
-    const preamble = [0x00, ...encodeString(instance), ...encodeString(func)];
-    duplex.write(new Uint8Array([...preamble, ...encodeFrame([], new Uint8Array(mainParams))]));
+    duplex.write(requestHead(instance, func, mainParams));
 
+    // The input streams already ended: one more frame there would be an error
+    // to the daemon, and end the call.
+    const ended = new Set<number>();
     return {
         send(path, bytes) {
+            if (ended.has(path) || bytes.length === 0) return;
             duplex.write(encodeFrame([path], encodeChunk(bytes)));
         },
         closeStream(path) {
-            duplex.write(encodeFrame([path], encodeChunk(new Uint8Array(0))));
+            if (ended.has(path)) return;
+            ended.add(path);
+            duplex.write(encodeFrame([path], NOTHING));
         },
         onStream(path, cb) {
             subCbs.set(path, cb);

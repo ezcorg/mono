@@ -105,7 +105,7 @@ fn nonce() -> Bytes {
 
 /// What a test socket is: a client whose every invocation carries one
 /// context, as all invocations on one socket do.
-type Socket = wrpc_transport::tcp::Client<std::net::SocketAddr>;
+type Socket = icanhaz_client::Client;
 
 impl Daemon {
     fn new(consent: Consent) -> Self {
@@ -143,9 +143,9 @@ impl Daemon {
         self.tasks.push(task);
         // The serve registers its handlers before it accepts; a connection
         // made before that would be refused, so wait for one to work.
-        let socket = wrpc_transport::tcp::Client::from(addr);
+        let socket = icanhaz_client::Client::tcp(addr);
         for _ in 0..200 {
-            if broker_client::identity(&socket, ()).await.is_ok() {
+            if broker_client::identity(&socket).await.is_ok() {
                 return socket;
             }
             tokio::task::yield_now().await;
@@ -174,7 +174,6 @@ impl Daemon {
         let nonce = [5u8; NONCE_LEN];
         let reply = client::register(
             &socket,
-            (),
             name,
             &key.public().to_string(),
             "test",
@@ -187,7 +186,7 @@ impl Daemon {
         // nonce under the identity it names.
         verify_registration(name, &key.public(), &nonce, &reply, &self.identity())
             .expect("a signed reply");
-        session(&socket, (), name, &key, &self.identity(), CHANNEL)
+        session(&socket, name, &key, &self.identity(), CHANNEL)
             .await
             .expect("session");
         (socket, key)
@@ -202,34 +201,34 @@ impl Daemon {
 async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (bound, key) = d.app("proxy").await;
-    assert!(client::held(&bound, ()).await.unwrap().is_ok());
+    assert!(client::held(&bound).await.unwrap().is_ok());
 
     // The client refuses a daemon that is not the one it pinned (a squatter
     // has the public key, not the private one), and binds nothing.
     let squatted = d.local().await;
     let other = ezcap::Keypair::generate().unwrap().public();
-    let err = session(&squatted, (), "proxy", &key, &other, CHANNEL)
+    let err = session(&squatted, "proxy", &key, &other, CHANNEL)
         .await
         .expect_err("a daemon with another key");
     assert!(format!("{err:#}").contains("pinned"), "{err:#}");
     assert!(matches!(
-        client::held(&squatted, ()).await.unwrap(),
+        client::held(&squatted).await.unwrap(),
         Err(Denied::NotAuthorized)
     ));
 
     // The wrong application key: `prove` is refused and nothing binds.
     let impostor = d.local().await;
     let wrong = ezcap::Keypair::generate().unwrap();
-    let err = session(&impostor, (), "proxy", &wrong, &d.identity(), CHANNEL)
+    let err = session(&impostor, "proxy", &wrong, &d.identity(), CHANNEL)
         .await
         .expect_err("a wrong application key");
     assert!(format!("{err:#}").contains("prove"), "{err:#}");
-    assert!(client::held(&impostor, ()).await.unwrap().is_err());
+    assert!(client::held(&impostor).await.unwrap().is_err());
 
     // A replayed `prove`: the nonce answered once already.
     let socket = d.local().await;
     let nonce_a = [7u8; NONCE_LEN];
-    let hello = client::hello(&socket, (), "proxy", &Bytes::copy_from_slice(&nonce_a))
+    let hello = client::hello(&socket, "proxy", &Bytes::copy_from_slice(&nonce_a))
         .await
         .unwrap()
         .unwrap();
@@ -238,39 +237,34 @@ async fn the_handshake_binds_only_with_both_keys_and_a_fresh_nonce() {
         &[b"proxy", hello.nonce.as_ref(), &nonce_a, CHANNEL.as_bytes()],
     );
     let sig = Bytes::copy_from_slice(&sig);
-    assert!(client::prove(&socket, (), &sig).await.unwrap().is_ok());
+    assert!(client::prove(&socket, &sig).await.unwrap().is_ok());
     // No `hello` pending any more: `revoked`, "say hello again".
     assert!(matches!(
-        client::prove(&socket, (), &sig).await.unwrap(),
+        client::prove(&socket, &sig).await.unwrap(),
         Err(Denied::Revoked)
     ));
     // And on another connection, after its own `hello`, the old signature
     // is over the wrong nonce.
     let other_socket = d.local().await;
-    client::hello(
-        &other_socket,
-        (),
-        "proxy",
-        &Bytes::copy_from_slice(&nonce_a),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    client::hello(&other_socket, "proxy", &Bytes::copy_from_slice(&nonce_a))
+        .await
+        .unwrap()
+        .unwrap();
     assert!(matches!(
-        client::prove(&other_socket, (), &sig).await.unwrap(),
+        client::prove(&other_socket, &sig).await.unwrap(),
         Err(Denied::NotAuthorized)
     ));
-    assert!(client::held(&other_socket, ()).await.unwrap().is_err());
+    assert!(client::held(&other_socket).await.unwrap().is_err());
 
     // A nonce of the wrong size, and a name nobody registered.
     assert!(
-        client::hello(&socket, (), "proxy", &Bytes::from_static(b"short"))
+        client::hello(&socket, "proxy", &Bytes::from_static(b"short"))
             .await
             .unwrap()
             .is_err()
     );
     assert!(matches!(
-        client::hello(&socket, (), "nobody", &Bytes::copy_from_slice(&nonce_a))
+        client::hello(&socket, "nobody", &Bytes::copy_from_slice(&nonce_a))
             .await
             .unwrap(),
         Err(Denied::NotAuthorized)
@@ -300,7 +294,7 @@ async fn a_page_a_peer_or_a_connectionless_context_never_binds() {
         let socket = d.socket_with(template).await;
         assert!(
             matches!(
-                client::hello(&socket, (), "proxy", &Bytes::copy_from_slice(&[1; 32]))
+                client::hello(&socket, "proxy", &Bytes::copy_from_slice(&[1; 32]))
                     .await
                     .unwrap(),
                 Err(Denied::NotAuthorized)
@@ -308,12 +302,12 @@ async fn a_page_a_peer_or_a_connectionless_context_never_binds() {
             "hello from {label}"
         );
         assert!(
-            session(&socket, (), "proxy", &key, &d.identity(), CHANNEL)
+            session(&socket, "proxy", &key, &d.identity(), CHANNEL)
                 .await
                 .is_err(),
             "session from {label}"
         );
-        assert!(client::held(&socket, ()).await.unwrap().is_err());
+        assert!(client::held(&socket).await.unwrap().is_err());
     }
     // A page or a peer cannot register either (no prompt from a browser).
     for template in [
@@ -329,7 +323,7 @@ async fn a_page_a_peer_or_a_connectionless_context_never_binds() {
         let socket = d.socket_with(template).await;
         let k = ezcap::Keypair::generate().unwrap().public().to_string();
         assert!(matches!(
-            client::register(&socket, (), "pagey", &k, "x", &nonce())
+            client::register(&socket, "pagey", &k, "x", &nonce())
                 .await
                 .unwrap(),
             Err(Denied::NotAuthorized)
@@ -341,16 +335,16 @@ async fn a_page_a_peer_or_a_connectionless_context_never_binds() {
 async fn every_call_past_the_handshake_needs_a_session() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (bound, _) = d.app("proxy").await;
-    let token = client::request_for(&bound, (), "s", &kv_want("proxy"), &scope("true"), "r")
+    let token = client::request_for(&bound, "s", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap();
     // Nothing declared yet: refused, but past the session check.
     assert!(matches!(token, Err(Denied::Unsupported(_))));
-    client::declare(&bound, (), &declaration(STORE_WIT))
+    client::declare(&bound, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&bound, (), "s", &kv_want("proxy"), &scope("true"), "r")
+    let held = client::request_for(&bound, "s", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -380,12 +374,11 @@ async fn every_call_past_the_handshake_needs_a_session() {
                 matches!($e, Err(Denied::NotAuthorized))
             };
         }
-        assert!(na!(client::declare(&s, (), &declaration(STORE_WIT))
+        assert!(na!(client::declare(&s, &declaration(STORE_WIT))
             .await
             .unwrap()));
         assert!(na!(client::request_for(
             &s,
-            (),
             "s",
             &kv_want("proxy"),
             &scope("true"),
@@ -393,13 +386,13 @@ async fn every_call_past_the_handshake_needs_a_session() {
         )
         .await
         .unwrap()));
-        assert!(na!(client::restrict(&s, (), &held.token, &scope("false"))
+        assert!(na!(client::restrict(&s, &held.token, &scope("false"))
             .await
             .unwrap()));
-        assert!(na!(client::release(&s, (), &held.token).await.unwrap()));
-        assert!(na!(client::release_subject(&s, (), "s").await.unwrap()));
-        assert!(na!(client::held(&s, ()).await.unwrap()));
-        assert!(na!(client::changes(&s, (), None, 0).await.unwrap()));
+        assert!(na!(client::release(&s, &held.token).await.unwrap()));
+        assert!(na!(client::release_subject(&s, "s").await.unwrap()));
+        assert!(na!(client::held(&s).await.unwrap()));
+        assert!(na!(client::changes(&s, None, 0).await.unwrap()));
     }
     // And the grant is untouched.
     assert!(d.grants.lock().unwrap().held_grant(&held.token).is_some());
@@ -443,7 +436,6 @@ async fn register_is_idempotent_for_a_key_and_refuses_another_without_a_prompt()
     let public = key.public().to_string();
     let again = quickly(client::register(
         &socket,
-        (),
         "proxy",
         &public,
         "again",
@@ -457,7 +449,6 @@ async fn register_is_idempotent_for_a_key_and_refuses_another_without_a_prompt()
     assert!(matches!(
         quickly(client::register(
             &socket,
-            (),
             "proxy",
             &other,
             "takeover",
@@ -486,16 +477,9 @@ async fn a_configured_name_is_never_registered_over_the_wire() {
     d.apps.configure("proxy", owner.public()).unwrap();
     let stranger = ezcap::Keypair::generate().unwrap();
     let register = |socket: Socket, key: ezcap::PublicKey| async move {
-        client::register(
-            &socket,
-            (),
-            "proxy",
-            &key.to_string(),
-            "i am proxy",
-            &nonce(),
-        )
-        .await
-        .unwrap()
+        client::register(&socket, "proxy", &key.to_string(), "i am proxy", &nonce())
+            .await
+            .unwrap()
     };
     // Before the owner has a session: the stranger's key, and the owner's.
     let socket = d.local().await;
@@ -509,14 +493,14 @@ async fn a_configured_name_is_never_registered_over_the_wire() {
     ));
     // A stranger's `hello` is answered (the handshake is open), and its
     // `prove` with its own key binds nothing.
-    let err = session(&socket, (), "proxy", &stranger, &d.identity(), CHANNEL)
+    let err = session(&socket, "proxy", &stranger, &d.identity(), CHANNEL)
         .await
         .expect_err("the stranger's key is not the configured one");
     assert!(format!("{err:#}").contains("prove"), "{err:#}");
-    assert!(client::held(&socket, ()).await.unwrap().is_err());
+    assert!(client::held(&socket).await.unwrap().is_err());
     // After the owner bound its own socket: still refused.
     let owned = bind(&mut d, "proxy", &owner).await;
-    assert!(client::held(&owned, ()).await.unwrap().is_ok());
+    assert!(client::held(&owned).await.unwrap().is_ok());
     assert!(matches!(
         register(d.local().await, stranger.public()).await,
         Err(Denied::NotAuthorized)
@@ -550,7 +534,7 @@ async fn names_like_schemes_or_principals_cannot_be_registered() {
     ] {
         assert!(
             matches!(
-                client::register(&socket, (), name, &key, "x", &nonce())
+                client::register(&socket, name, &key, "x", &nonce())
                     .await
                     .unwrap(),
                 Err(Denied::Unsupported(_))
@@ -563,7 +547,7 @@ async fn names_like_schemes_or_principals_cannot_be_registered() {
         .configure("https", ezcap::Keypair::generate().unwrap().public())
         .is_err());
     assert!(
-        client::register(&socket, (), "not-a-key", "garbage", "x", &nonce())
+        client::register(&socket, "not-a-key", "garbage", "x", &nonce())
             .await
             .unwrap()
             .is_err()
@@ -574,11 +558,11 @@ async fn names_like_schemes_or_principals_cannot_be_registered() {
 async fn removing_an_application_revokes_what_it_holds_and_forgets_it() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
+    let held = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -588,18 +572,13 @@ async fn removing_an_application_revokes_what_it_holds_and_forgets_it() {
     assert!(d.grants.lock().unwrap().held_grant(&held.token).is_none());
     assert!(d.apps.list().is_empty());
     // The session that was bound acts as no one now.
-    assert!(client::held(&s, ()).await.unwrap().is_err());
+    assert!(client::held(&s).await.unwrap().is_err());
     // The next registrant of the name inherits nothing, declarations
     // included.
     let (s2, _) = d.app("proxy").await;
-    assert!(client::held(&s2, ())
-        .await
-        .unwrap()
-        .unwrap()
-        .grants
-        .is_empty());
+    assert!(client::held(&s2).await.unwrap().unwrap().grants.is_empty());
     assert!(matches!(
-        client::request_for(&s2, (), "p", &kv_want("proxy"), &scope("true"), "r")
+        client::request_for(&s2, "p", &kv_want("proxy"), &scope("true"), "r")
             .await
             .unwrap(),
         Err(Denied::Unsupported(_))
@@ -623,13 +602,12 @@ async fn registrations_and_declarations_persist_but_configured_applications_do_n
         .configure("configured", ezcap::Keypair::generate().unwrap().public())
         .unwrap();
     let (s, key) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
     let held = client::request_for(
         &s,
-        (),
         "p",
         &kv_want("proxy"),
         &scope(r#"call.args.key.startsWith("seen/")"#),
@@ -639,7 +617,7 @@ async fn registrations_and_declarations_persist_but_configured_applications_do_n
     .unwrap()
     .unwrap();
     assert_eq!(held.expires_in_secs, None);
-    let narrowed = client::restrict(&s, (), &held.token, &scope("size(call.args.key) < 9"))
+    let narrowed = client::restrict(&s, &held.token, &scope("size(call.args.key) < 9"))
         .await
         .unwrap()
         .unwrap();
@@ -656,10 +634,10 @@ async fn registrations_and_declarations_persist_but_configured_applications_do_n
     let names: Vec<String> = d.apps.list().into_iter().map(|a| a.name).collect();
     assert_eq!(names, vec!["proxy".to_string()]);
     let s = d.local().await;
-    session(&s, (), "proxy", &key, &d.identity(), CHANNEL)
+    session(&s, "proxy", &key, &d.identity(), CHANNEL)
         .await
         .expect("the stored key still proves");
-    let restored = client::held(&s, ()).await.unwrap().unwrap().grants;
+    let restored = client::held(&s).await.unwrap().unwrap().grants;
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].scope.allow, narrowed.scope.allow);
     assert_eq!(restored[0].subject.as_deref(), Some("p"));
@@ -690,7 +668,7 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
         ..declaration(STORE_WIT)
     };
     assert!(matches!(
-        client::declare(&s, (), &big).await.unwrap(),
+        client::declare(&s, &big).await.unwrap(),
         Err(Denied::Unsupported(_))
     ));
     let many = Declaration {
@@ -700,7 +678,7 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
         ..declaration(STORE_WIT)
     };
     assert!(matches!(
-        client::declare(&s, (), &many).await.unwrap(),
+        client::declare(&s, &many).await.unwrap(),
         Err(Denied::Unsupported(_))
     ));
     let serving = Declaration {
@@ -711,22 +689,22 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
         ..declaration(STORE_WIT)
     };
     assert!(matches!(
-        client::declare(&s, (), &serving).await.unwrap(),
+        client::declare(&s, &serving).await.unwrap(),
         Err(Denied::Unsupported(_))
     ));
     let not_wit = Declaration {
         wit: Bytes::from_static(b"not wasm"),
         ..declaration(STORE_WIT)
     };
-    assert!(client::declare(&s, (), &not_wit).await.unwrap().is_err());
+    assert!(client::declare(&s, &not_wit).await.unwrap().is_err());
 
-    let d1 = client::declare(&s, (), &declaration(STORE_WIT))
+    let d1 = client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
     assert!(d1.starts_with("sha256:"));
     assert_eq!(
-        client::declare(&s, (), &declaration(STORE_WIT))
+        client::declare(&s, &declaration(STORE_WIT))
             .await
             .unwrap()
             .unwrap(),
@@ -735,7 +713,6 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
     );
     let old = client::request_for(
         &s,
-        (),
         "p",
         &kv_want("proxy"),
         &scope(r#"call.method == "get""#),
@@ -749,22 +726,15 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
     );
     // A scope naming an argument the declared kind lacks is refused.
     assert!(matches!(
-        client::request_for(
-            &s,
-            (),
-            "p",
-            &kv_want("proxy"),
-            &scope("call.args.ttl > 0"),
-            "r"
-        )
-        .await
-        .unwrap(),
+        client::request_for(&s, "p", &kv_want("proxy"), &scope("call.args.ttl > 0"), "r")
+            .await
+            .unwrap(),
         Err(Denied::InvalidScope(_))
     ));
 
     // Changed WIT is a new declaration; the old grant keeps admitting under
     // the old one, the new one under the new.
-    let d2 = client::declare(&s, (), &declaration(STORE_WIT_2))
+    let d2 = client::declare(&s, &declaration(STORE_WIT_2))
         .await
         .unwrap()
         .unwrap();
@@ -777,7 +747,6 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
         .is_ok());
     let new = client::request_for(
         &s,
-        (),
         "p",
         &kv_want("proxy"),
         &scope(r#"call.method == "delete""#),
@@ -790,7 +759,7 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
         matches!(&new.kind, CapabilityKind::Provided(p) if p.declaration.as_deref() == Some(d2.as_str()))
     );
     // Once nothing names the old declaration, it is forgotten.
-    assert!(client::release(&s, (), &old.token).await.unwrap().unwrap());
+    assert!(client::release(&s, &old.token).await.unwrap().unwrap());
     d.apps.prune("proxy").await;
     assert!(!d
         .grants
@@ -815,7 +784,7 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
         when: r#"request.host == "youtube.com""#.into(),
         allow: "true".into(),
     };
-    let opaque = client::request_for(&s, (), "p", &event, &when, "r")
+    let opaque = client::request_for(&s, "p", &event, &when, "r")
         .await
         .unwrap()
         .unwrap();
@@ -829,7 +798,7 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
         when: "true) || (true".into(),
         allow: "true".into(),
     };
-    assert!(client::request_for(&s, (), "p", &event, &escape, "r")
+    assert!(client::request_for(&s, "p", &event, &escape, "r")
         .await
         .unwrap()
         .is_err());
@@ -846,7 +815,7 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
             allow: "true".into(),
         };
         assert!(
-            client::request_for(&s, (), "p", &event, &comment, "r")
+            client::request_for(&s, "p", &event, &comment, "r")
                 .await
                 .unwrap()
                 .is_err(),
@@ -858,7 +827,7 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
         r#"call.args.key == "k" //"#,
     ] {
         assert!(
-            client::request_for(&s, (), "p", &kv_want("proxy"), &scope(allow), "r")
+            client::request_for(&s, "p", &kv_want("proxy"), &scope(allow), "r")
                 .await
                 .unwrap()
                 .is_err(),
@@ -867,7 +836,6 @@ async fn declarations_are_bounded_immutable_and_their_grants_keep_admitting() {
         assert!(
             client::restrict(
                 &s,
-                (),
                 &opaque.token,
                 &ScopeWire {
                     when: allow.into(),
@@ -892,15 +860,15 @@ async fn an_application_reaches_only_its_own_grants() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (a, _) = d.app("alpha").await;
     let (b, _) = d.app("beta").await;
-    client::declare(&a, (), &declaration(STORE_WIT))
+    client::declare(&a, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    client::declare(&b, (), &declaration(STORE_WIT))
+    client::declare(&b, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let alphas = client::request_for(&a, (), "p", &kv_want("alpha"), &scope("true"), "r")
+    let alphas = client::request_for(&a, "p", &kv_want("alpha"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -908,7 +876,6 @@ async fn an_application_reaches_only_its_own_grants() {
     let local = d.local().await;
     let locals = broker_client::request(
         &local,
-        (),
         &CapabilityKind::Inference(InferenceRequest { models: vec![] }),
         "r",
         None,
@@ -923,8 +890,8 @@ async fn an_application_reaches_only_its_own_grants() {
     };
     let pages = d
         .broker
+        .called_by(page)
         .request(
-            page,
             CapabilityKind::Inference(InferenceRequest { models: vec![] }),
             "r".into(),
             None,
@@ -936,42 +903,37 @@ async fn an_application_reaches_only_its_own_grants() {
 
     for foreign in [&alphas.token, &locals, &pages] {
         assert!(matches!(
-            client::restrict(&b, (), foreign, &scope("false"))
+            client::restrict(&b, foreign, &scope("false"))
                 .await
                 .unwrap(),
             Err(Denied::NotAuthorized)
         ));
         assert!(matches!(
-            client::release(&b, (), foreign).await.unwrap(),
+            client::release(&b, foreign).await.unwrap(),
             Ok(false)
         ));
         assert!(d.grants.lock().unwrap().inspect(foreign).is_ok());
     }
     assert!(matches!(
-        client::release_subject(&b, (), "p").await.unwrap(),
+        client::release_subject(&b, "p").await.unwrap(),
         Ok(0)
     ));
-    assert!(client::held(&b, ())
-        .await
-        .unwrap()
-        .unwrap()
-        .grants
-        .is_empty());
-    let start = client::changes(&b, (), None, 0).await.unwrap().unwrap();
+    assert!(client::held(&b).await.unwrap().unwrap().grants.is_empty());
+    let start = client::changes(&b, None, 0).await.unwrap().unwrap();
     assert!(start.changes.is_empty());
     // beta's feed from the beginning shows none of alpha's changes.
     let from_zero = CursorWire {
         epoch: start.cursor.epoch.clone(),
         revision: 0,
     };
-    let feed = client::changes(&b, (), Some(from_zero.clone()), 0)
+    let feed = client::changes(&b, Some(from_zero.clone()), 0)
         .await
         .unwrap()
         .unwrap();
     assert!(feed.changes.is_empty(), "{:?}", feed.changes.len());
     // beta cannot ask for alpha's provided kinds.
     assert!(matches!(
-        client::request_for(&b, (), "p", &kv_want("alpha"), &scope("true"), "r")
+        client::request_for(&b, "p", &kv_want("alpha"), &scope("true"), "r")
             .await
             .unwrap(),
         Err(Denied::NotAuthorized)
@@ -988,7 +950,6 @@ async fn an_application_reaches_only_its_own_grants() {
     };
     let betas_q = client::request_for(
         &b,
-        (),
         "q",
         &CapabilityKind::Inference(InferenceRequest { models: vec![] }),
         &scope("true"),
@@ -999,7 +960,7 @@ async fn an_application_reaches_only_its_own_grants() {
     .unwrap();
     for token in [&betas_q.token, &alphas.token, &locals] {
         assert!(matches!(
-            client::request_for(&b, (), "p", &lend(token), &scope("true"), "r")
+            client::request_for(&b, "p", &lend(token), &scope("true"), "r")
                 .await
                 .unwrap(),
             Err(Denied::Unsupported(_))
@@ -1008,14 +969,14 @@ async fn an_application_reaches_only_its_own_grants() {
     // Subjects are validated.
     for subject in ["", "a\nb"] {
         assert!(
-            client::request_for(&b, (), subject, &kv_want("beta"), &scope("true"), "r")
+            client::request_for(&b, subject, &kv_want("beta"), &scope("true"), "r")
                 .await
                 .unwrap()
                 .is_err()
         );
     }
     // And `local`'s own listing holds none of the applications' grants.
-    let listed = broker_client::granted(&local, ()).await.unwrap();
+    let listed = broker_client::granted(&local).await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, locals);
     let _ = anonymous_principal();
@@ -1029,18 +990,18 @@ async fn an_application_reaches_only_its_own_grants() {
 async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
     // `none`: the cursor, at once, even with a long wait asked for.
-    let start = client::changes(&s, (), None, MAX_WAIT_MS)
+    let start = client::changes(&s, None, MAX_WAIT_MS)
         .await
         .unwrap()
         .unwrap();
     assert!(start.changes.is_empty() && !start.lost);
 
-    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
+    let held = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1048,7 +1009,6 @@ async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
     let local = d.local().await;
     let t = broker_client::request(
         &local,
-        (),
         &CapabilityKind::Inference(InferenceRequest { models: vec![] }),
         "r",
         None,
@@ -1057,9 +1017,9 @@ async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
     .unwrap()
     .unwrap()
     .token;
-    broker_client::revoke(&local, (), &t).await.unwrap();
+    broker_client::revoke(&local, &t).await.unwrap();
 
-    let batch = client::changes(&s, (), Some(start.cursor.clone()), 0)
+    let batch = client::changes(&s, Some(start.cursor.clone()), 0)
         .await
         .unwrap()
         .unwrap();
@@ -1069,7 +1029,7 @@ async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
     assert_eq!(batch.changes[0].revision, held.revision);
     assert!(matches!(&batch.changes[0].state, StateWire::Current(h) if h.token == held.token));
     // Resuming from where it ended: nothing.
-    let again = client::changes(&s, (), Some(batch.cursor.clone()), 0)
+    let again = client::changes(&s, Some(batch.cursor.clone()), 0)
         .await
         .unwrap()
         .unwrap();
@@ -1082,7 +1042,7 @@ async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
     let waiting = tokio::spawn({
         let s = s.clone();
         let cursor = batch.cursor.clone();
-        async move { client::changes(&s, (), Some(cursor.clone()), 20_000).await }
+        async move { client::changes(&s, Some(cursor.clone()), 20_000).await }
     });
     // Release only once the poll is waiting, so the wake path (not the
     // first look) is what delivers the change.
@@ -1090,7 +1050,7 @@ async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
         .wait_for(|n| *n >= 1)
         .await
         .expect("the long-poll started waiting");
-    assert!(client::release(&s, (), &held.token).await.unwrap().unwrap());
+    assert!(client::release(&s, &held.token).await.unwrap().unwrap());
     let woke = tokio::time::timeout(Duration::from_secs(10), waiting)
         .await
         .expect("the long-poll woke on the release")
@@ -1110,7 +1070,7 @@ async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
         epoch: "another".into(),
         revision: 0,
     };
-    let lost = client::changes(&s, (), Some(foreign.clone()), MAX_WAIT_MS)
+    let lost = client::changes(&s, Some(foreign.clone()), MAX_WAIT_MS)
         .await
         .unwrap()
         .unwrap();
@@ -1120,7 +1080,7 @@ async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
         revision: woke.cursor.revision + 100,
     };
     assert!(
-        client::changes(&s, (), Some(ahead.clone()), 0)
+        client::changes(&s, Some(ahead.clone()), 0)
             .await
             .unwrap()
             .unwrap()
@@ -1131,7 +1091,7 @@ async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
     let mut fresh = Daemon::new(Consent::AutoApprove);
     let (fs, _) = fresh.app("proxy").await;
     assert!(
-        client::changes(&fs, (), Some(woke.cursor.clone()), 0)
+        client::changes(&fs, Some(woke.cursor.clone()), 0)
             .await
             .unwrap()
             .unwrap()
@@ -1143,49 +1103,47 @@ async fn the_feed_resumes_reports_lost_and_ignores_other_principals() {
 async fn restrict_release_and_release_subject_act_in_place() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let one = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
+    let one = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
-    let two = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
+    let two = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
-    let other = client::request_for(&s, (), "q", &kv_want("proxy"), &scope("true"), "r")
+    let other = client::request_for(&s, "q", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
-    let tightened = client::restrict(&s, (), &one.token, &scope(r#"call.args.key == "k""#))
+    let tightened = client::restrict(&s, &one.token, &scope(r#"call.args.key == "k""#))
         .await
         .unwrap()
         .unwrap();
     assert_eq!(tightened.token, one.token, "restrict keeps the token");
     assert_eq!(tightened.scope.allow, r#"call.args.key == "k""#);
     // An unclosed clause is refused.
-    assert!(
-        client::restrict(&s, (), &one.token, &scope("true) || (true"))
-            .await
-            .unwrap()
-            .is_err()
-    );
+    assert!(client::restrict(&s, &one.token, &scope("true) || (true"))
+        .await
+        .unwrap()
+        .is_err());
     assert!(matches!(
-        client::release_subject(&s, (), "p").await.unwrap(),
+        client::release_subject(&s, "p").await.unwrap(),
         Ok(2)
     ));
-    let held = client::held(&s, ()).await.unwrap().unwrap().grants;
+    let held = client::held(&s).await.unwrap().unwrap().grants;
     let tokens: Vec<&str> = held.iter().map(|h| h.token.as_str()).collect();
     assert_eq!(tokens, vec![other.token.as_str()]);
     assert!(d.grants.lock().unwrap().held_grant(&two.token).is_none());
     assert!(matches!(
-        client::release(&s, (), &other.token).await.unwrap(),
+        client::release(&s, &other.token).await.unwrap(),
         Ok(true)
     ));
     assert!(matches!(
-        client::release(&s, (), &other.token).await.unwrap(),
+        client::release(&s, &other.token).await.unwrap(),
         Ok(false)
     ));
 }
@@ -1224,7 +1182,7 @@ async fn start(
 /// Bind `name` (already registered) on a fresh socket.
 async fn bind(d: &mut Daemon, name: &str, key: &ezcap::Keypair) -> Socket {
     let s = d.local().await;
-    session(&s, (), name, key, &d.identity(), CHANNEL)
+    session(&s, name, key, &d.identity(), CHANNEL)
         .await
         .expect("session");
     s
@@ -1234,16 +1192,16 @@ async fn bind(d: &mut Daemon, name: &str, key: &ezcap::Keypair) -> Socket {
 async fn a_session_is_bound_to_a_registration_not_a_name() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (old, _) = d.app("proxy").await;
-    assert!(client::held(&old, ()).await.unwrap().is_ok());
+    assert!(client::held(&old).await.unwrap().is_ok());
     assert!(d.apps.remove("proxy").await.unwrap());
     // Registered again, with another key: the old socket is no one, even
     // though the name it proved is registered.
     let (fresh, _) = d.app("proxy").await;
     assert!(matches!(
-        client::held(&old, ()).await.unwrap(),
+        client::held(&old).await.unwrap(),
         Err(Denied::NotAuthorized)
     ));
-    assert!(client::held(&fresh, ()).await.unwrap().is_ok());
+    assert!(client::held(&fresh).await.unwrap().is_ok());
 }
 
 #[tokio::test]
@@ -1261,11 +1219,11 @@ async fn grants_of_an_application_no_longer_configured_do_not_survive_a_restart(
     )
     .await;
     let s = bind(&mut d, "proxy", &key).await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
+    let held = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1278,12 +1236,7 @@ async fn grants_of_an_application_no_longer_configured_do_not_survive_a_restart(
     let rows = db.state_list("broker", "grant:").await.unwrap();
     assert!(rows.is_empty(), "{} rows left", rows.len());
     let (s, _) = d.app("proxy").await;
-    assert!(client::held(&s, ())
-        .await
-        .unwrap()
-        .unwrap()
-        .grants
-        .is_empty());
+    assert!(client::held(&s).await.unwrap().unwrap().grants.is_empty());
 }
 
 #[tokio::test]
@@ -1295,11 +1248,11 @@ async fn a_configured_key_that_changed_inherits_nothing() {
     // Registered through consent and persisted, with one key…
     let mut d = start(&db, &identity, &[], Consent::AutoApprove).await;
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
+    let held = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1316,15 +1269,10 @@ async fn a_configured_key_that_changed_inherits_nothing() {
     .await;
     assert!(d.grants.lock().unwrap().inspect(&held.token).is_err());
     let s = bind(&mut d, "proxy", &other).await;
-    assert!(client::held(&s, ())
-        .await
-        .unwrap()
-        .unwrap()
-        .grants
-        .is_empty());
+    assert!(client::held(&s).await.unwrap().unwrap().grants.is_empty());
     // Its declarations went too.
     assert!(matches!(
-        client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
+        client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
             .await
             .unwrap(),
         Err(Denied::Unsupported(_))
@@ -1349,13 +1297,13 @@ async fn a_request_for_waiting_at_consent_is_refused_once_its_application_is_rem
     let key = ezcap::Keypair::generate().unwrap();
     held_up.apps.configure("proxy", key.public()).unwrap();
     let s = bind(&mut held_up, "proxy", &key).await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
     let request = tokio::spawn({
         let s = s.clone();
-        async move { client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r").await }
+        async move { client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r").await }
     });
     asked.notified().await;
     assert!(held_up.apps.remove("proxy").await.unwrap());
@@ -1394,7 +1342,7 @@ async fn provided_kinds_come_only_through_request_for_and_with_the_daemons_diges
     // nobody was asked.
     let mut d = Daemon::new(Consent::AutoApprove);
     let (alpha, _) = d.app("alpha").await;
-    let digest = client::declare(&alpha, (), &declaration(STORE_WIT))
+    let digest = client::declare(&alpha, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
@@ -1418,14 +1366,15 @@ async fn provided_kinds_come_only_through_request_for_and_with_the_daemons_diges
     for cx in contexts {
         let label = format!("{cx:?}");
         let answer = quiet
-            .request(cx, kv_want("alpha"), "r".into(), None)
+            .called_by(cx)
+            .request(kv_want("alpha"), "r".into(), None)
             .await
             .unwrap();
         assert!(matches!(answer, Err(Denied::Unsupported(_))), "{label}");
     }
     // Over the wire too, from beta's session.
     assert!(matches!(
-        broker_client::request(&beta, (), &kv_want("alpha"), "r", None)
+        broker_client::request(&beta, &kv_want("alpha"), "r", None)
             .await
             .unwrap(),
         Err(Denied::Unsupported(_))
@@ -1435,7 +1384,7 @@ async fn provided_kinds_come_only_through_request_for_and_with_the_daemons_diges
     if let CapabilityKind::Provided(p) = &mut bogus {
         p.declaration = Some("sha256:not-mine".into());
     }
-    let held = client::request_for(&alpha, (), "p", &bogus, &scope("true"), "r")
+    let held = client::request_for(&alpha, "p", &bogus, &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1451,11 +1400,11 @@ async fn a_write_that_does_not_land_is_not_answered_as_durable() {
     let identity = ezcap::Keypair::generate().unwrap();
     let mut d = start(&db, &identity, &[], Consent::AutoApprove).await;
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
+    let held = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1465,11 +1414,11 @@ async fn a_write_that_does_not_land_is_not_answered_as_durable() {
             matches!($r, Err(Denied::Unsupported(ref m)) if m.starts_with("could not persist"))
         };
     }
-    let restricted = client::restrict(&s, (), &held.token, &scope(r#"call.args.key == "k""#))
+    let restricted = client::restrict(&s, &held.token, &scope(r#"call.args.key == "k""#))
         .await
         .unwrap();
     assert!(not_persisted!(restricted));
-    let released = client::release(&s, (), &held.token).await.unwrap();
+    let released = client::release(&s, &held.token).await.unwrap();
     assert!(not_persisted!(released));
     // The tray's paths and removal say so too.
     let grants = d.grants.clone();
@@ -1510,22 +1459,18 @@ use ezcap::Scope as EzScope;
 async fn removing_an_application_drops_its_change_log() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let start_cursor = client::changes(&s, (), None, 0)
-        .await
-        .unwrap()
-        .unwrap()
-        .cursor;
-    client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
+    let start_cursor = client::changes(&s, None, 0).await.unwrap().unwrap().cursor;
+    client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
     assert!(d.apps.remove("proxy").await.unwrap());
     let (s2, _) = d.app("proxy").await;
-    let feed = client::changes(&s2, (), Some(start_cursor), 0)
+    let feed = client::changes(&s2, Some(start_cursor), 0)
         .await
         .unwrap()
         .unwrap();
@@ -1539,21 +1484,14 @@ async fn removing_an_application_drops_its_change_log() {
 async fn identical_declarations_in_parallel_leave_live_grants_admitting() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(
-        &s,
-        (),
-        "p",
-        &kv_want("proxy"),
-        &scope("state.calls < 2"),
-        "r",
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let held = client::request_for(&s, "p", &kv_want("proxy"), &scope("state.calls < 2"), "r")
+        .await
+        .unwrap()
+        .unwrap();
     assert!(d
         .grants
         .lock()
@@ -1570,10 +1508,7 @@ async fn identical_declarations_in_parallel_leave_live_grants_admitting() {
         ],
         ..declaration(STORE_WIT)
     };
-    let (a, b) = tokio::join!(
-        client::declare(&s, (), &more),
-        client::declare(&s, (), &more)
-    );
+    let (a, b) = tokio::join!(client::declare(&s, &more), client::declare(&s, &more));
     assert_eq!(a.unwrap().unwrap(), b.unwrap().unwrap());
     let call = AdmitCallAlias::new("get").arg("key", "k");
     assert!(d
@@ -1595,25 +1530,25 @@ async fn revisions_rise_across_a_restart_and_restored_grants_keep_theirs() {
     let identity = ezcap::Keypair::generate().unwrap();
     let mut d = start(&db, &identity, &[], Consent::AutoApprove).await;
     let (s, key) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
+    let held = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
-    let before = client::held(&s, ()).await.unwrap().unwrap().cursor;
+    let before = client::held(&s).await.unwrap().unwrap().cursor;
     drop(d);
 
     let mut d = start(&db, &identity, &[], Consent::AutoApprove).await;
     let s = bind(&mut d, "proxy", &key).await;
-    let after = client::held(&s, ()).await.unwrap().unwrap();
+    let after = client::held(&s).await.unwrap().unwrap();
     assert_eq!(after.grants.len(), 1);
     assert_eq!(after.grants[0].revision, held.revision);
     assert!(after.cursor.revision >= before.revision);
     assert_ne!(after.cursor.epoch, before.epoch);
-    let next = client::request_for(&s, (), "q", &kv_want("proxy"), &scope("true"), "r")
+    let next = client::request_for(&s, "q", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -1627,18 +1562,18 @@ async fn revisions_rise_across_a_restart_and_restored_grants_keep_theirs() {
 async fn held_carries_the_cursor_it_was_read_at() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let one = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
+    let one = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
-    let holdings = client::held(&s, ()).await.unwrap().unwrap();
+    let holdings = client::held(&s).await.unwrap().unwrap();
     assert_eq!(holdings.cursor.revision, one.revision);
     // Following the feed from it replays nothing already held.
-    let feed = client::changes(&s, (), Some(holdings.cursor.clone()), 0)
+    let feed = client::changes(&s, Some(holdings.cursor.clone()), 0)
         .await
         .unwrap()
         .unwrap();
@@ -1652,14 +1587,9 @@ async fn held_carries_the_cursor_it_was_read_at() {
 async fn an_applications_own_grants_are_in_its_holdings_and_feed() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    let start_cursor = client::changes(&s, (), None, 0)
-        .await
-        .unwrap()
-        .unwrap()
-        .cursor;
+    let start_cursor = client::changes(&s, None, 0).await.unwrap().unwrap().cursor;
     let own = broker_client::request(
         &s,
-        (),
         &CapabilityKind::Inference(InferenceRequest { models: vec![] }),
         "r",
         None,
@@ -1668,12 +1598,12 @@ async fn an_applications_own_grants_are_in_its_holdings_and_feed() {
     .unwrap()
     .unwrap()
     .token;
-    let holdings = client::held(&s, ()).await.unwrap().unwrap();
+    let holdings = client::held(&s).await.unwrap().unwrap();
     assert!(holdings
         .grants
         .iter()
         .any(|h| h.token == own && h.subject.is_none()));
-    let feed = client::changes(&s, (), Some(start_cursor), 0)
+    let feed = client::changes(&s, Some(start_cursor), 0)
         .await
         .unwrap()
         .unwrap();
@@ -1734,25 +1664,21 @@ async fn the_client_refuses_the_pinned_identity_with_a_bad_signature() {
 async fn a_revoke_between_issue_and_reply_is_a_later_revision_than_the_reply() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let start_cursor = client::changes(&s, (), None, 0)
-        .await
-        .unwrap()
-        .unwrap()
-        .cursor;
+    let start_cursor = client::changes(&s, None, 0).await.unwrap().unwrap().cursor;
     // The tray revokes the grant after it is issued and before the reply.
     let grants = d.grants.clone();
     *d.apps.hooks().after_issue.lock().unwrap() = Some(Box::new(move |token: &str| {
         assert!(grants.lock().unwrap().revoke(token));
     }));
-    let reply = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
+    let reply = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
-    let feed = client::changes(&s, (), Some(start_cursor), 0)
+    let feed = client::changes(&s, Some(start_cursor), 0)
         .await
         .unwrap()
         .unwrap();
@@ -1777,32 +1703,32 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
     // A second `hello` replaces the first.
     let s = d.local().await;
     let (a1, a2) = ([1u8; NONCE_LEN], [2u8; NONCE_LEN]);
-    let h1 = client::hello(&s, (), "proxy", &Bytes::copy_from_slice(&a1))
+    let h1 = client::hello(&s, "proxy", &Bytes::copy_from_slice(&a1))
         .await
         .unwrap()
         .unwrap();
-    let h2 = client::hello(&s, (), "proxy", &Bytes::copy_from_slice(&a2))
+    let h2 = client::hello(&s, "proxy", &Bytes::copy_from_slice(&a2))
         .await
         .unwrap()
         .unwrap();
-    assert!(client::prove(&s, (), &prove_for(&h1, &a1))
+    assert!(client::prove(&s, &prove_for(&h1, &a1))
         .await
         .unwrap()
         .is_err());
     // The failed prove took the pending entry: hello again for the second.
-    let h3 = client::hello(&s, (), "proxy", &Bytes::copy_from_slice(&a2))
+    let h3 = client::hello(&s, "proxy", &Bytes::copy_from_slice(&a2))
         .await
         .unwrap()
         .unwrap();
-    assert!(client::prove(&s, (), &prove_for(&h2, &a2))
+    assert!(client::prove(&s, &prove_for(&h2, &a2))
         .await
         .unwrap()
         .is_err());
-    let h4 = client::hello(&s, (), "proxy", &Bytes::copy_from_slice(&a2))
+    let h4 = client::hello(&s, "proxy", &Bytes::copy_from_slice(&a2))
         .await
         .unwrap()
         .unwrap();
-    assert!(client::prove(&s, (), &prove_for(&h4, &a2))
+    assert!(client::prove(&s, &prove_for(&h4, &a2))
         .await
         .unwrap()
         .is_ok());
@@ -1817,12 +1743,12 @@ async fn pending_handshakes_are_replaced_evicted_and_forgotten_with_their_socket
             ..Default::default()
         })
         .await;
-    let hc = client::hello(&closing, (), "proxy", &Bytes::copy_from_slice(&a1))
+    let hc = client::hello(&closing, "proxy", &Bytes::copy_from_slice(&a1))
         .await
         .unwrap()
         .unwrap();
     d.sessions.forget(conn);
-    assert!(client::prove(&closing, (), &prove_for(&hc, &a1))
+    assert!(client::prove(&closing, &prove_for(&hc, &a1))
         .await
         .unwrap()
         .is_err());
@@ -1863,7 +1789,8 @@ async fn a_flood_of_hellos_from_elsewhere_does_not_stop_one_on_the_unix_socket()
         for cx in [loopback, remote] {
             let _ = d
                 .apps
-                .hello(cx, "proxy".to_string(), Bytes::from_static(&[1; NONCE_LEN]))
+                .called_by(cx)
+                .hello("proxy".to_string(), Bytes::from_static(&[1; NONCE_LEN]))
                 .await
                 .unwrap();
         }
@@ -1876,11 +1803,8 @@ async fn a_flood_of_hellos_from_elsewhere_does_not_stop_one_on_the_unix_socket()
     let nonce_a = [4u8; NONCE_LEN];
     let hello = d
         .apps
-        .hello(
-            own.clone(),
-            "proxy".to_string(),
-            Bytes::copy_from_slice(&nonce_a),
-        )
+        .called_by(own.clone())
+        .hello("proxy".to_string(), Bytes::copy_from_slice(&nonce_a))
         .await
         .unwrap()
         .expect("answered, whatever else is in progress");
@@ -1894,7 +1818,8 @@ async fn a_flood_of_hellos_from_elsewhere_does_not_stop_one_on_the_unix_socket()
         ],
     );
     d.apps
-        .prove(own, Bytes::copy_from_slice(&proof))
+        .called_by(own)
+        .prove(Bytes::copy_from_slice(&proof))
         .await
         .unwrap()
         .expect("bound");
@@ -1906,7 +1831,7 @@ async fn an_expired_hello_is_a_transient_failure_not_another_key() {
     let (_, key) = d.app("proxy").await;
     d.apps.set_pending_ttl(Duration::ZERO);
     let socket = d.local().await;
-    let err = session(&socket, (), "proxy", &key, &d.identity(), CHANNEL)
+    let err = session(&socket, "proxy", &key, &d.identity(), CHANNEL)
         .await
         .expect_err("every hello expires at once");
     assert!(
@@ -1916,7 +1841,7 @@ async fn an_expired_hello_is_a_transient_failure_not_another_key() {
     assert!(format!("{err:#}").contains("lost the handshake"), "{err:#}");
     // With time to answer, the same socket binds.
     d.apps.set_pending_ttl(Duration::from_secs(10));
-    session(&socket, (), "proxy", &key, &d.identity(), CHANNEL)
+    session(&socket, "proxy", &key, &d.identity(), CHANNEL)
         .await
         .expect("bound");
 }
@@ -1925,7 +1850,7 @@ async fn an_expired_hello_is_a_transient_failure_not_another_key() {
 async fn declarations_refuse_flips_duplicates_bad_paths_and_undeclared_kinds() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
@@ -1936,17 +1861,13 @@ async fn declarations_refuse_flips_duplicates_bad_paths_and_undeclared_kinds() {
         opaque: vec![KV.to_string()],
         ..declaration(STORE_WIT)
     };
-    assert!(unsupported(
-        client::declare(&s, (), &flipped).await.unwrap()
-    ));
+    assert!(unsupported(client::declare(&s, &flipped).await.unwrap()));
     let flipped = Declaration {
         kinds: vec![KV.to_string(), EVENT.to_string()],
         opaque: vec![],
         ..declaration(STORE_WIT)
     };
-    assert!(unsupported(
-        client::declare(&s, (), &flipped).await.unwrap()
-    ));
+    assert!(unsupported(client::declare(&s, &flipped).await.unwrap()));
     // Duplicates, within a list and across the two.
     for (kinds, opaque) in [
         (vec![KV, KV], vec![]),
@@ -1958,7 +1879,7 @@ async fn declarations_refuse_flips_duplicates_bad_paths_and_undeclared_kinds() {
             opaque: opaque.into_iter().map(String::from).collect(),
             ..declaration(STORE_WIT_2)
         };
-        assert!(unsupported(client::declare(&s, (), &dup).await.unwrap()));
+        assert!(unsupported(client::declare(&s, &dup).await.unwrap()));
     }
     // A kind path that is empty or carries a control character.
     for bad in ["", "example:store/x\n"] {
@@ -1967,7 +1888,7 @@ async fn declarations_refuse_flips_duplicates_bad_paths_and_undeclared_kinds() {
             opaque: vec![bad.to_string()],
             ..declaration(STORE_WIT_2)
         };
-        assert!(unsupported(client::declare(&s, (), &decl).await.unwrap()));
+        assert!(unsupported(client::declare(&s, &decl).await.unwrap()));
     }
     // A kind the current declaration does not name.
     let mut undeclared = kv_want("proxy");
@@ -1975,7 +1896,7 @@ async fn declarations_refuse_flips_duplicates_bad_paths_and_undeclared_kinds() {
         p.kind = "example:store/capabilities.other".into();
     }
     assert!(matches!(
-        client::request_for(&s, (), "p", &undeclared, &scope("true"), "r")
+        client::request_for(&s, "p", &undeclared, &scope("true"), "r")
             .await
             .unwrap(),
         Err(Denied::Unsupported(_))
@@ -2085,7 +2006,7 @@ async fn bind_on(d: &mut Daemon, name: &str, key: &ezcap::Keypair) -> (Socket, u
             ..Default::default()
         })
         .await;
-    session(&s, (), name, key, &d.identity(), CHANNEL)
+    session(&s, name, key, &d.identity(), CHANNEL)
         .await
         .expect("session");
     (s, conn)
@@ -2137,7 +2058,7 @@ async fn serve_refuses_every_shape_the_route_cannot_relay() {
         let decl = serving(SERVE_WIT, &[(&iface(name), false)]);
         expect(
             name.to_string(),
-            client::declare(&s, (), &decl).await.unwrap(),
+            client::declare(&s, &decl).await.unwrap(),
             why,
         );
     }
@@ -2157,7 +2078,7 @@ async fn serve_refuses_every_shape_the_route_cannot_relay() {
         let decl = serving(SERVE_WIT, &[(interface, false)]);
         expect(
             interface.to_string(),
-            client::declare(&s, (), &decl).await.unwrap(),
+            client::declare(&s, &decl).await.unwrap(),
             why,
         );
     }
@@ -2165,13 +2086,13 @@ async fn serve_refuses_every_shape_the_route_cannot_relay() {
     let twice = serving(SERVE_WIT, &[(STORAGE, false), (STORAGE, true)]);
     expect(
         "twice".into(),
-        client::declare(&s, (), &twice).await.unwrap(),
+        client::declare(&s, &twice).await.unwrap(),
         "served twice",
     );
     let many: Vec<(&str, bool)> = (0..=MAX_SERVED).map(|_| (STORAGE, false)).collect();
     expect(
         "too many".into(),
-        client::declare(&s, (), &serving(SERVE_WIT, &many))
+        client::declare(&s, &serving(SERVE_WIT, &many))
             .await
             .unwrap(),
         "at most 8 interfaces",
@@ -2188,7 +2109,7 @@ async fn serve_refuses_every_shape_the_route_cannot_relay() {
         };
         expect(
             format!("opaque {opaque}"),
-            client::declare(&s, (), &decl).await.unwrap(),
+            client::declare(&s, &decl).await.unwrap(),
             "also an opaque kind",
         );
     }
@@ -2201,7 +2122,7 @@ async fn serve_refuses_every_shape_the_route_cannot_relay() {
     );
     expect(
         "wide".into(),
-        client::declare(&s, (), &serving(&wide, &[("proxy:wide/wide@0.1.0", false)]))
+        client::declare(&s, &serving(&wide, &[("proxy:wide/wide@0.1.0", false)]))
             .await
             .unwrap(),
         "1 to 32 functions",
@@ -2214,7 +2135,7 @@ async fn serve_refuses_every_shape_the_route_cannot_relay() {
     );
     expect(
         "nested".into(),
-        client::declare(&s, (), &serving(&deep, &[("proxy:deep/deep@0.1.0", false)]))
+        client::declare(&s, &serving(&deep, &[("proxy:deep/deep@0.1.0", false)]))
             .await
             .unwrap(),
         "nest deeper",
@@ -2225,7 +2146,7 @@ async fn serve_refuses_every_shape_the_route_cannot_relay() {
     // interface exists, but is not in its namespace.
     let (other, _) = d.app("other").await;
     refused_because(
-        client::declare(&other, (), &proxy_serving()).await.unwrap(),
+        client::declare(&other, &proxy_serving()).await.unwrap(),
         "namespace",
     )
     .unwrap();
@@ -2237,7 +2158,7 @@ async fn serve_refuses_every_shape_the_route_cannot_relay() {
 async fn a_served_interface_cannot_turn_opaque_or_change_its_pin() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    let digest = client::declare(&s, (), &proxy_serving())
+    let digest = client::declare(&s, &proxy_serving())
         .await
         .unwrap()
         .unwrap();
@@ -2247,15 +2168,12 @@ async fn a_served_interface_cannot_turn_opaque_or_change_its_pin() {
             opaque: vec![opaque.clone()],
             ..serving(SERVE_WIT, &[])
         };
-        refused_because(
-            client::declare(&s, (), &decl).await.unwrap(),
-            "typed or opaque",
-        )
-        .unwrap_or_else(|e| panic!("{opaque}: {e}"));
+        refused_because(client::declare(&s, &decl).await.unwrap(), "typed or opaque")
+            .unwrap_or_else(|e| panic!("{opaque}: {e}"));
     }
     // The pin rule cannot be dropped under the same digest.
     refused_because(
-        client::declare(&s, (), &serving(SERVE_WIT, &[(STORAGE, false)]))
+        client::declare(&s, &serving(SERVE_WIT, &[(STORAGE, false)]))
             .await
             .unwrap(),
         "pin rule",
@@ -2268,14 +2186,10 @@ async fn a_served_interface_cannot_turn_opaque_or_change_its_pin() {
         opaque: vec!["other:host/plugins@0.1.0".into()],
         ..serving(&other_wit, &[])
     };
-    client::declare(&t, (), &opaque_first)
-        .await
-        .unwrap()
-        .unwrap();
+    client::declare(&t, &opaque_first).await.unwrap().unwrap();
     refused_because(
         client::declare(
             &t,
-            (),
             &serving(&other_wit, &[("other:host/plugins@0.1.0", false)]),
         )
         .await
@@ -2296,7 +2210,7 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
     let (s, _) = d.app("proxy").await;
     // `serve` alone is a declaration; its interfaces and their functions
     // are its typed kinds.
-    let digest = client::declare(&s, (), &proxy_serving())
+    let digest = client::declare(&s, &proxy_serving())
         .await
         .unwrap()
         .unwrap();
@@ -2325,11 +2239,11 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
         ..proxy_serving()
     };
     assert_eq!(
-        client::declare(&s, (), &with_store).await.unwrap().unwrap(),
+        client::declare(&s, &with_store).await.unwrap().unwrap(),
         digest
     );
     let (beta, _) = d.app("beta").await;
-    client::declare(&beta, (), &declaration(STORE_WIT))
+    client::declare(&beta, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
@@ -2342,7 +2256,8 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
     }
     let grant = d
         .broker
-        .request(ReqCtx::default(), want, "r".into(), None)
+        .called_by(ReqCtx::default())
+        .request(want, "r".into(), None)
         .await
         .unwrap()
         .expect("a served kind is granted");
@@ -2365,8 +2280,8 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
     let get = format!("{STORAGE}.get");
     let scoped = d
         .broker
+        .called_by(ReqCtx::default())
         .request_scoped(
-            ReqCtx::default(),
             provided("proxy", &get, Some("@ezco/noshorts")),
             scope(r#"call.args.key.startsWith("seen/")"#),
             "r".into(),
@@ -2393,12 +2308,8 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
     }
     // Unpinned, where the interface allows it.
     d.broker
-        .request(
-            ReqCtx::default(),
-            provided("proxy", PLUGINS, None),
-            "r".into(),
-            None,
-        )
+        .called_by(ReqCtx::default())
+        .request(provided("proxy", PLUGINS, None), "r".into(), None)
         .await
         .unwrap()
         .expect("unpinned plugin list");
@@ -2426,7 +2337,8 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
         ] {
             let answer = d
                 .broker
-                .request(cx, want.clone(), "r".into(), None)
+                .called_by(cx)
+                .request(want.clone(), "r".into(), None)
                 .await
                 .unwrap();
             assert!(
@@ -2437,13 +2349,13 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
     }
     // Over the wire too.
     assert!(matches!(
-        broker_client::request(&beta, (), &provided("proxy", STORE, None), "r", None)
+        broker_client::request(&beta, &provided("proxy", STORE, None), "r", None)
             .await
             .unwrap(),
         Err(Denied::Unsupported(_))
     ));
     assert!(
-        broker_client::request(&beta, (), &provided("proxy", PLUGINS, None), "r", None)
+        broker_client::request(&beta, &provided("proxy", PLUGINS, None), "r", None)
             .await
             .unwrap()
             .is_ok()
@@ -2453,7 +2365,6 @@ async fn a_served_interface_is_a_typed_kind_anyone_may_ask_for() {
     for kind in [STORE, STORAGE, get.as_str()] {
         let held = client::request_for(
             &s,
-            (),
             "p",
             &provided("proxy", kind, Some("p")),
             &scope("true"),
@@ -2475,7 +2386,7 @@ async fn auto_consent_for_the_owner_never_grants_its_served_interfaces_to_others
     let key = ezcap::Keypair::generate().unwrap();
     d.apps.configure("proxy", key.public()).unwrap();
     let (s, _) = bind_on(&mut d, "proxy", &key).await;
-    client::declare(&s, (), &proxy_serving())
+    client::declare(&s, &proxy_serving())
         .await
         .unwrap()
         .unwrap();
@@ -2488,7 +2399,8 @@ async fn auto_consent_for_the_owner_never_grants_its_served_interfaces_to_others
     ] {
         let answer = d
             .broker
-            .request(cx, provided("proxy", PLUGINS, None), "r".into(), None)
+            .called_by(cx)
+            .request(provided("proxy", PLUGINS, None), "r".into(), None)
             .await
             .unwrap();
         assert!(matches!(answer, Err(Denied::NotAuthorized)), "{answer:?}");
@@ -2496,7 +2408,6 @@ async fn auto_consent_for_the_owner_never_grants_its_served_interfaces_to_others
     // Its own `request-for` is still approved.
     client::request_for(
         &s,
-        (),
         "p",
         &provided("proxy", PLUGINS, None),
         &scope("true"),
@@ -2530,7 +2441,7 @@ async fn the_route_follows_the_last_declaring_session_and_goes_with_the_registra
     let key = ezcap::Keypair::generate().unwrap();
     d.apps.configure("proxy", key.public()).unwrap();
     let (s1, c1) = bind_on(&mut d, "proxy", &key).await;
-    let digest = client::declare(&s1, (), &proxy_serving())
+    let digest = client::declare(&s1, &proxy_serving())
         .await
         .unwrap()
         .unwrap();
@@ -2560,7 +2471,7 @@ async fn the_route_follows_the_last_declaring_session_and_goes_with_the_registra
     // hooks hear of it.
     let (s2, c2) = bind_on(&mut d, "proxy", &key).await;
     assert_eq!(
-        client::declare(&s2, (), &proxy_serving())
+        client::declare(&s2, &proxy_serving())
             .await
             .unwrap()
             .unwrap(),
@@ -2584,9 +2495,9 @@ async fn the_route_follows_the_last_declaring_session_and_goes_with_the_registra
         kinds: vec!["proxy:host/store@0.2.0".into()],
         ..other
     };
-    client::declare(&s2, (), &other).await.unwrap().unwrap();
+    client::declare(&s2, &other).await.unwrap().unwrap();
     assert!(d.apps.provider(STORAGE).is_none());
-    client::declare(&s1, (), &proxy_serving())
+    client::declare(&s1, &proxy_serving())
         .await
         .unwrap()
         .unwrap();
@@ -2606,7 +2517,12 @@ async fn the_route_follows_the_last_declaring_session_and_goes_with_the_registra
             pin_required: true,
         }],
     };
-    d.apps.declare(in_process, decl).await.unwrap().unwrap();
+    d.apps
+        .called_by(in_process)
+        .declare(decl)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(d.apps.provider(STORAGE).unwrap().conn, None);
 
     // Removed: no route; registered again: none inherited.
@@ -2627,13 +2543,12 @@ async fn served_kinds_persist_but_their_routes_do_not() {
     let configured = [("proxy", key.public())];
     let mut d = start(&db, &identity, &configured, Consent::AutoApprove).await;
     let (s, _) = bind_on(&mut d, "proxy", &key).await;
-    let digest = client::declare(&s, (), &proxy_serving())
+    let digest = client::declare(&s, &proxy_serving())
         .await
         .unwrap()
         .unwrap();
     let held = client::request_for(
         &s,
-        (),
         "p",
         &provided("proxy", &format!("{STORAGE}.get"), Some("p")),
         &scope(r#"call.args.key == "k""#),
@@ -2667,17 +2582,13 @@ async fn served_kinds_persist_but_their_routes_do_not() {
     // declaration still says what it serves.
     assert!(d.apps.provider(STORAGE).is_none());
     d.broker
-        .request(
-            ReqCtx::default(),
-            provided("proxy", PLUGINS, None),
-            "r".into(),
-            None,
-        )
+        .called_by(ReqCtx::default())
+        .request(provided("proxy", PLUGINS, None), "r".into(), None)
         .await
         .unwrap()
         .expect("still a served kind");
     let (s, conn) = bind_on(&mut d, "proxy", &key).await;
-    client::declare(&s, (), &proxy_serving())
+    client::declare(&s, &proxy_serving())
         .await
         .unwrap()
         .unwrap();
@@ -2700,10 +2611,9 @@ async fn the_gate_refuses_grants_it_cannot_forward() {
         opaque: vec![EVENT.into()],
         ..proxy_serving()
     };
-    client::declare(&s, (), &decl).await.unwrap().unwrap();
+    client::declare(&s, &decl).await.unwrap().unwrap();
     let opaque = client::request_for(
         &s,
-        (),
         "p",
         &provided("proxy", EVENT, None),
         &scope("true"),
@@ -2714,7 +2624,6 @@ async fn the_gate_refuses_grants_it_cannot_forward() {
     .unwrap();
     let served = client::request_for(
         &s,
-        (),
         "p",
         &provided("proxy", PLUGINS, None),
         &scope("true"),
@@ -2767,11 +2676,11 @@ async fn a_failed_write_is_reported_to_the_caller_that_made_it() {
     let identity = ezcap::Keypair::generate().unwrap();
     let mut d = start(&db, &identity, &[], Consent::AutoApprove).await;
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
-    let held = client::request_for(&s, (), "p", &kv_want("proxy"), &scope("true"), "r")
+    let held = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
         .await
         .unwrap()
         .unwrap();
@@ -2781,7 +2690,11 @@ async fn a_failed_write_is_reported_to_the_caller_that_made_it() {
     // for an answer; the invocation's error is logged at the daemon.)
     {
         use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
-        let revoked = d.broker.revoke(ReqCtx::default(), held.token.clone()).await;
+        let revoked = d
+            .broker
+            .called_by(ReqCtx::default())
+            .revoke(held.token.clone())
+            .await;
         assert!(
             revoked.is_err(),
             "the failed delete is reported: {revoked:?}"
@@ -2789,7 +2702,7 @@ async fn a_failed_write_is_reported_to_the_caller_that_made_it() {
     }
     // A release of a token held by no one writes nothing, so nothing of
     // the revoke's failure is its to report.
-    let released = client::release(&s, (), "no-such-token").await.unwrap();
+    let released = client::release(&s, "no-such-token").await.unwrap();
     assert!(matches!(released, Ok(false)), "{released:?}");
     // The tray's revoke of a grant it issues now hears its own failure.
     let token = d
@@ -2820,7 +2733,7 @@ async fn a_failed_write_is_reported_to_the_caller_that_made_it() {
 async fn a_subject_is_an_identifier_not_text() {
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &declaration(STORE_WIT))
+    client::declare(&s, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
@@ -2833,7 +2746,7 @@ async fn a_subject_is_an_identifier_not_text() {
         "",
         long.as_str(),
     ] {
-        let asked = client::request_for(&s, (), subject, &kv_want("proxy"), &scope("true"), "r")
+        let asked = client::request_for(&s, subject, &kv_want("proxy"), &scope("true"), "r")
             .await
             .unwrap();
         assert!(
@@ -2848,7 +2761,7 @@ async fn a_subject_is_an_identifier_not_text() {
         &"a".repeat(128),
     ] {
         assert!(
-            client::request_for(&s, (), subject, &kv_want("proxy"), &scope("true"), "r")
+            client::request_for(&s, subject, &kv_want("proxy"), &scope("true"), "r")
                 .await
                 .unwrap()
                 .is_ok(),
@@ -2879,7 +2792,7 @@ async fn a_type_that_expands_exponentially_is_refused_at_declare() {
     wit.push_str("  f: func(grant: string, x: r16) -> result<_, string>;\n}\n");
     let decl = serving(&wit, &[("proxy:host/wide@0.1.0", false)]);
     let started = std::time::Instant::now();
-    let r = client::declare(&s, (), &decl).await.unwrap();
+    let r = client::declare(&s, &decl).await.unwrap();
     refused_because(r, "nodes").expect("refused for its size");
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
 }
@@ -2906,15 +2819,15 @@ async fn a_pin_is_an_identifier_not_text() {
     use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &proxy_serving())
+    client::declare(&s, &proxy_serving())
         .await
         .unwrap()
         .expect("declared");
     for pin in ["@ezco/\u{202e}stroh", "@ezco/no\u{200b}shorts", "a b"] {
         let r = d
             .broker
+            .called_by(ReqCtx::default())
             .request_scoped(
-                ReqCtx::default(),
                 provided("proxy", STORAGE, Some(pin)),
                 scope("true"),
                 "r".into(),
@@ -2926,8 +2839,8 @@ async fn a_pin_is_an_identifier_not_text() {
     }
     let ok = d
         .broker
+        .called_by(ReqCtx::default())
         .request_scoped(
-            ReqCtx::default(),
             provided("proxy", STORAGE, Some("@ezco/noshorts")),
             scope("true"),
             "r".into(),
@@ -2950,13 +2863,9 @@ async fn a_served_interface_has_short_names() {
         "package proxy:names@0.1.0;\ninterface names {{\n  enum e {{ {long} }}\n  \
          f: func(grant: string, x: list<e>) -> result<_, string>;\n}}\n"
     );
-    let r = client::declare(
-        &s,
-        (),
-        &serving(&wit, &[("proxy:names/names@0.1.0", false)]),
-    )
-    .await
-    .unwrap();
+    let r = client::declare(&s, &serving(&wit, &[("proxy:names/names@0.1.0", false)]))
+        .await
+        .unwrap();
     refused_because(r, "a name longer than").expect("refused");
 }
 
@@ -2976,11 +2885,8 @@ async fn prove_as_peer(d: &Daemon, name: &str, key: &ezcap::Keypair) -> Result<(
     let nonce_a = [8u8; NONCE_LEN];
     let hello = d
         .apps
-        .hello(
-            cx.clone(),
-            name.to_string(),
-            Bytes::copy_from_slice(&nonce_a),
-        )
+        .called_by(cx.clone())
+        .hello(name.to_string(), Bytes::copy_from_slice(&nonce_a))
         .await
         .unwrap()?;
     let proof = key.sign_message(
@@ -2993,7 +2899,8 @@ async fn prove_as_peer(d: &Daemon, name: &str, key: &ezcap::Keypair) -> Result<(
         ],
     );
     d.apps
-        .prove(cx, Bytes::copy_from_slice(&proof))
+        .called_by(cx)
+        .prove(Bytes::copy_from_slice(&proof))
         .await
         .unwrap()
 }
@@ -3116,8 +3023,8 @@ async fn an_application_registered_over_iroh_binds_and_its_prompts_say_remote() 
     };
     let registered = d
         .apps
+        .called_by(peer_cx())
         .register(
-            peer_cx(),
             "remoteapp".to_string(),
             key.public().to_string(),
             "from afar".to_string(),
@@ -3140,11 +3047,8 @@ async fn an_application_registered_over_iroh_binds_and_its_prompts_say_remote() 
     let nonce_a = [8u8; NONCE_LEN];
     let hello = d
         .apps
-        .hello(
-            cx.clone(),
-            "remoteapp".to_string(),
-            Bytes::copy_from_slice(&nonce_a),
-        )
+        .called_by(cx.clone())
+        .hello("remoteapp".to_string(), Bytes::copy_from_slice(&nonce_a))
         .await
         .unwrap()
         .unwrap();
@@ -3158,7 +3062,8 @@ async fn an_application_registered_over_iroh_binds_and_its_prompts_say_remote() 
         ],
     );
     d.apps
-        .prove(cx.clone(), Bytes::copy_from_slice(&proof))
+        .called_by(cx.clone())
+        .prove(Bytes::copy_from_slice(&proof))
         .await
         .unwrap()
         .expect("bound");
@@ -3168,8 +3073,8 @@ async fn an_application_registered_over_iroh_binds_and_its_prompts_say_remote() 
     };
     let _ = d
         .broker
+        .called_by(bound)
         .request(
-            bound,
             CapabilityKind::Terminal(crate::broker::TerminalRequest {
                 shell: None,
                 jailed: false,
@@ -3231,7 +3136,8 @@ async fn a_peers_hello_does_not_enumerate_names() {
         };
         let apps = d.apps.clone();
         async move {
-            apps.hello(cx, name.to_string(), Bytes::from_static(&[1; NONCE_LEN]))
+            apps.called_by(cx)
+                .hello(name.to_string(), Bytes::from_static(&[1; NONCE_LEN]))
                 .await
                 .unwrap()
         }
@@ -3268,7 +3174,8 @@ async fn a_strangers_hello_does_not_enumerate_names() {
     let hello = |cx: ReqCtx, name: &'static str| {
         let apps = d.apps.clone();
         async move {
-            apps.hello(cx, name.to_string(), Bytes::from_static(&[1; NONCE_LEN]))
+            apps.called_by(cx)
+                .hello(name.to_string(), Bytes::from_static(&[1; NONCE_LEN]))
                 .await
                 .unwrap()
         }
@@ -3283,7 +3190,8 @@ async fn a_strangers_hello_does_not_enumerate_names() {
     // The unknown name leads nowhere: `prove` on that socket is refused.
     let proved = d
         .apps
-        .prove(stranger, Bytes::from_static(&[0; 64]))
+        .called_by(stranger)
+        .prove(Bytes::from_static(&[0; 64]))
         .await
         .unwrap();
     assert!(matches!(proved, Err(Denied::NotAuthorized)), "{proved:?}");
@@ -3321,8 +3229,8 @@ async fn a_remote_session_does_not_skip_the_host_gate_to_register() {
     };
     let more = d
         .apps
+        .called_by(cx)
         .register(
-            cx,
             "another".to_string(),
             key.public().to_string(),
             "more".to_string(),
@@ -3371,12 +3279,12 @@ async fn revoke_pinned_withdraws_a_providers_pin_and_nothing_else() {
     use crate::broker::bindings::exports::icanhaz::nocap::broker::Handler as _;
     let mut d = Daemon::new(Consent::AutoApprove);
     let (s, _) = d.app("proxy").await;
-    client::declare(&s, (), &proxy_serving())
+    client::declare(&s, &proxy_serving())
         .await
         .unwrap()
         .unwrap();
     let (beta, _) = d.app("beta").await;
-    client::declare(&beta, (), &declaration(STORE_WIT))
+    client::declare(&beta, &declaration(STORE_WIT))
         .await
         .unwrap()
         .unwrap();
@@ -3384,7 +3292,8 @@ async fn revoke_pinned_withdraws_a_providers_pin_and_nothing_else() {
         let broker = d.broker.clone();
         async move {
             broker
-                .request(ReqCtx::default(), kind, "r".into(), None)
+                .called_by(ReqCtx::default())
+                .request(kind, "r".into(), None)
                 .await
                 .unwrap()
                 .expect("granted")
@@ -3401,7 +3310,7 @@ async fn revoke_pinned_withdraws_a_providers_pin_and_nothing_else() {
     if let CapabilityKind::Provided(p) = &mut betas_want {
         p.pinned = Some("p".into());
     }
-    let betas = client::request_for(&beta, (), "p", &betas_want, &scope("true"), "r")
+    let betas = client::request_for(&beta, "p", &betas_want, &scope("true"), "r")
         .await
         .unwrap()
         .unwrap()
@@ -3415,14 +3324,14 @@ async fn revoke_pinned_withdraws_a_providers_pin_and_nothing_else() {
     // beta names proxy's pin: its own kinds only, so nothing of
     // proxy's goes; its own grant pinned to `p` does.
     assert!(matches!(
-        client::revoke_pinned(&beta, (), "p").await.unwrap(),
+        client::revoke_pinned(&beta, "p").await.unwrap(),
         Ok(1)
     ));
     assert!(!live(&betas));
     assert!(live(&outside_p) && live(&outside_p_get));
     // A local program with no session cannot call it at all.
     let stranger = d.local().await;
-    assert!(client::revoke_pinned(&stranger, (), "p")
+    assert!(client::revoke_pinned(&stranger, "p")
         .await
         .unwrap()
         .is_err());
@@ -3431,13 +3340,13 @@ async fn revoke_pinned_withdraws_a_providers_pin_and_nothing_else() {
     // proxy withdraws `p`: both of the other program's grants pinned
     // to it go; `q` and the unpinned one stay.
     assert!(matches!(
-        client::revoke_pinned(&s, (), "p").await.unwrap(),
+        client::revoke_pinned(&s, "p").await.unwrap(),
         Ok(2)
     ));
     assert!(!live(&outside_p) && !live(&outside_p_get));
     assert!(live(&outside_q) && live(&unpinned));
     assert!(matches!(
-        client::revoke_pinned(&s, (), "p").await.unwrap(),
+        client::revoke_pinned(&s, "p").await.unwrap(),
         Ok(0)
     ));
 }
@@ -3457,7 +3366,7 @@ async fn an_owned_daemon_approves_what_its_owners_plugins_can_ask_and_nothing_el
     let (owner, _) = bind_on(&mut d, "proxy", &key).await;
     let inference = CapabilityKind::Inference(InferenceRequest { models: vec![] });
     let budget = scope("state.tokens < 30000");
-    let model = client::request_for(&owner, (), "p", &inference, &budget, "a model")
+    let model = client::request_for(&owner, "p", &inference, &budget, "a model")
         .await
         .unwrap()
         .expect("the owner's request-for of inference is approved");
@@ -3472,7 +3381,6 @@ async fn an_owned_daemon_approves_what_its_owners_plugins_can_ask_and_nothing_el
     };
     client::request_for(
         &owner,
-        (),
         "p",
         &annotate(icanhaz_client::ANNOTATE_INTERFACE),
         &scope("true"),
@@ -3485,7 +3393,6 @@ async fn an_owned_daemon_approves_what_its_owners_plugins_can_ask_and_nothing_el
     assert!(matches!(
         client::request_for(
             &owner,
-            (),
             "p",
             &annotate("example:greeter/greeter@0.1.0"),
             &scope("true"),
@@ -3507,14 +3414,14 @@ async fn an_owned_daemon_approves_what_its_owners_plugins_can_ask_and_nothing_el
             jailed: false,
         }),
     ] {
-        let refused = client::request_for(&owner, (), "p", &kind, &scope("true"), "r")
+        let refused = client::request_for(&owner, "p", &kind, &scope("true"), "r")
             .await
             .unwrap();
         assert!(refused.is_err(), "{kind:?}: {refused:?}");
     }
     // Inference from an anonymous local caller on the socket: refused.
     let local = d.local().await;
-    let anonymous = broker_client::request(&local, (), &inference, "r", None)
+    let anonymous = broker_client::request(&local, &inference, "r", None)
         .await
         .unwrap();
     assert!(
@@ -3525,7 +3432,7 @@ async fn an_owned_daemon_approves_what_its_owners_plugins_can_ask_and_nothing_el
     let beta = ezcap::Keypair::generate().unwrap();
     d.apps.configure("beta", beta.public()).unwrap();
     let (other, _) = bind_on(&mut d, "beta", &beta).await;
-    let beta = client::request_for(&other, (), "q", &inference, &budget, "r")
+    let beta = client::request_for(&other, "q", &inference, &budget, "r")
         .await
         .unwrap();
     assert!(beta.is_err(), "{beta:?}");
@@ -3559,14 +3466,14 @@ async fn an_owned_daemon_lets_its_operator_configure_and_nobody_else() {
         .await;
     for (capability, write) in [("annotate", true), ("inference", true), ("annotate", false)] {
         let granted =
-            broker_client::request(&operator, (), &want(capability, write), "configure", None)
+            broker_client::request(&operator, &want(capability, write), "configure", None)
                 .await
                 .unwrap();
         assert!(granted.is_ok(), "{capability} write={write}: {granted:?}");
     }
     // A loopback caller (`ws://`, or the socket from another uid): refused.
     let loopback = d.local().await;
-    let refused = broker_client::request(&loopback, (), &want("annotate", true), "r", None)
+    let refused = broker_client::request(&loopback, &want("annotate", true), "r", None)
         .await
         .unwrap();
     assert!(matches!(refused, Err(Denied::NotAuthorized)), "{refused:?}");
@@ -3579,7 +3486,7 @@ async fn an_owned_daemon_lets_its_operator_configure_and_nobody_else() {
             ..Default::default()
         })
         .await;
-    let refused = broker_client::request(&peer, (), &want("annotate", true), "r", None)
+    let refused = broker_client::request(&peer, &want("annotate", true), "r", None)
         .await
         .unwrap();
     assert!(refused.is_err(), "{refused:?}");
@@ -3596,23 +3503,16 @@ async fn an_owned_daemon_lets_its_operator_configure_and_nobody_else() {
             ..Default::default()
         })
         .await;
-    session(&owner, (), "proxy", &key, &d.identity(), CHANNEL)
+    session(&owner, "proxy", &key, &d.identity(), CHANNEL)
         .await
         .expect("session");
-    let refused = broker_client::request(&owner, (), &want("annotate", true), "r", None)
+    let refused = broker_client::request(&owner, &want("annotate", true), "r", None)
         .await
         .unwrap();
     assert!(refused.is_err(), "the owner's session: {refused:?}");
-    let refused = client::request_for(
-        &owner,
-        (),
-        "p",
-        &want("annotate", true),
-        &scope("true"),
-        "r",
-    )
-    .await
-    .unwrap();
+    let refused = client::request_for(&owner, "p", &want("annotate", true), &scope("true"), "r")
+        .await
+        .unwrap();
     assert!(refused.is_err(), "the owner's request-for: {refused:?}");
 }
 
