@@ -745,6 +745,34 @@ pub(crate) fn admin_credentials_box(email: &str, password: &str) -> String {
 }
 
 impl Cli {
+    /// The config file this invocation reads: `--config-path`, else
+    /// `WITM_CONFIG_PATH`, else `instance`'s.
+    fn config_path(instance: &Instance) -> PathBuf {
+        let path = conf::find_parameter("config-path", std::env::args_os())
+            .or_else(|| std::env::var_os("WITM_CONFIG_PATH"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| instance.config_file());
+        expand_home_in_path(&path).unwrap_or(path)
+    }
+
+    /// The `[config.update]` settings, for the commands whose own arguments
+    /// carry none: from the environment and the config file, in that order,
+    /// as the full parse layers them. Defaults where neither can be read:
+    /// this decides whether to look for a newer version, never whether the
+    /// command runs.
+    fn update_settings(instance: &Instance) -> UpdateConfig {
+        let file = std::fs::read_to_string(Self::config_path(instance))
+            .ok()
+            .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
+            .and_then(|doc| doc.get("config")?.get("update").cloned())
+            .unwrap_or_else(|| toml::Value::Table(toml::value::Table::new()));
+        UpdateConfig::conf_builder()
+            .args(["witm"])
+            .doc("the config file", file)
+            .try_parse()
+            .unwrap_or_default()
+    }
+
     /// Parse the CLI, layering in the config file located via `--config-path` /
     /// `WITM_CONFIG_PATH`, which defaults to the instance's (`--instance` /
     /// `WITM_INSTANCE`). Both must be read before the main parse: the file is
@@ -758,11 +786,7 @@ impl Cli {
                 std::process::exit(2);
             }
         };
-        let config_path = conf::find_parameter("config-path", std::env::args_os())
-            .or_else(|| std::env::var_os("WITM_CONFIG_PATH"))
-            .map(PathBuf::from)
-            .unwrap_or_else(|| instance.config_file());
-        let resolved = expand_home_in_path(&config_path).unwrap_or(config_path);
+        let resolved = Self::config_path(&instance);
 
         // Load the config file as a value source when present. A missing file is
         // fine (args + env + defaults); a malformed file falls back the same way
@@ -825,6 +849,7 @@ impl Cli {
                 Self::with_update_check(&update, resolved.run_start()).await
             }
             Command::Stop(args) => {
+                let update = Self::update_settings(&args.globals.instance());
                 let handler = service::ServiceHandler::new(
                     args.service_config()?,
                     args.globals.instance(),
@@ -832,7 +857,7 @@ impl Cli {
                     None,
                     false,
                 );
-                Self::with_update_check(&UpdateConfig::default(), handler.stop_service()).await
+                Self::with_update_check(&update, handler.stop_service()).await
             }
             Command::Run(args) => {
                 let instance = args.globals.instance();
@@ -896,6 +921,7 @@ impl Cli {
                     let verbose = other.globals().verbose;
                     let instance = other.globals().instance();
                     let scoped = other.ctl_config().with_resolved_paths(&instance)?;
+                    let update = Self::update_settings(&instance);
                     let config = AppConfig {
                         tls: scoped.tls,
                         log: scoped.log,
@@ -903,10 +929,11 @@ impl Cli {
                     };
                     let handler =
                         service::ServiceHandler::new(config, instance, verbose, None, false);
-                    Self::with_update_check(&UpdateConfig::default(), handler.handle(&other)).await
+                    Self::with_update_check(&update, handler.handle(&other)).await
                 }
             },
             Command::Status(args) => {
+                let update = Self::update_settings(&args.globals.instance());
                 let handler = service::ServiceHandler::new(
                     args.service_config()?,
                     args.globals.instance(),
@@ -914,10 +941,11 @@ impl Cli {
                     None,
                     false,
                 );
-                Self::with_update_check(&UpdateConfig::default(), handler.show_status()).await
+                Self::with_update_check(&update, handler.show_status()).await
             }
             Command::Logs(args) => {
                 let instance = args.globals.instance();
+                let update = Self::update_settings(&instance);
                 let config = AppConfig {
                     tls: args.config.tls.clone(),
                     log: args.config.log.clone(),
@@ -931,19 +959,15 @@ impl Cli {
                     None,
                     false,
                 );
-                Self::with_update_check(
-                    &UpdateConfig::default(),
-                    handler.show_logs(args.follow, args.lines),
-                )
-                .await
+                Self::with_update_check(&update, handler.show_logs(args.follow, args.lines)).await
             }
             Command::Plugin(args) => {
                 let (scoped, globals) = args.command.scope();
                 let instance = globals.instance();
+                let update = Self::update_settings(&instance);
                 let config = scoped.clone().with_resolved_paths(&instance)?;
                 let handler = plugin::PluginHandler::new(config, instance, globals.verbose);
-                Self::with_update_check(&UpdateConfig::default(), handler.handle(&args.command))
-                    .await
+                Self::with_update_check(&update, handler.handle(&args.command)).await
             }
             Command::Icanhaz(args) => {
                 let instance = args.globals.instance();
@@ -957,31 +981,35 @@ impl Cli {
             Command::Host(args) => host::run(&args.command).await,
             Command::Ca(args) => {
                 let (scoped, globals) = args.command.scope();
-                let config = scoped.clone().with_resolved_paths(&globals.instance())?;
+                let instance = globals.instance();
+                let update = Self::update_settings(&instance);
+                let config = scoped.clone().with_resolved_paths(&instance)?;
                 let handler = trust::CaHandler::new(config.tls);
-                Self::with_update_check(&UpdateConfig::default(), handler.handle(&args.command))
-                    .await
+                Self::with_update_check(&update, handler.handle(&args.command)).await
             }
             Command::Proxy(args) => {
                 let (_, globals) = args.command.scope();
+                let update = Self::update_settings(&globals.instance());
                 let handler = proxy::ProxyHandler::new(globals.instance());
-                Self::with_update_check(&UpdateConfig::default(), handler.handle(&args.command))
-                    .await
+                Self::with_update_check(&update, handler.handle(&args.command)).await
             }
             Command::Auth(args) => {
-                let handler = auth::AuthHandler::new(args.command.globals().instance());
-                Self::with_update_check(&UpdateConfig::default(), handler.handle(&args.command))
-                    .await
+                let instance = args.command.globals().instance();
+                let update = Self::update_settings(&instance);
+                let handler = auth::AuthHandler::new(instance);
+                Self::with_update_check(&update, handler.handle(&args.command)).await
             }
             Command::Tenant(args) => {
-                let handler = tenant::TenantHandler::new(args.command.globals().instance());
-                Self::with_update_check(&UpdateConfig::default(), handler.handle(&args.command))
-                    .await
+                let instance = args.command.globals().instance();
+                let update = Self::update_settings(&instance);
+                let handler = tenant::TenantHandler::new(instance);
+                Self::with_update_check(&update, handler.handle(&args.command)).await
             }
             Command::Group(args) => {
-                let handler = group::GroupHandler::new(args.command.globals().instance());
-                Self::with_update_check(&UpdateConfig::default(), handler.handle(&args.command))
-                    .await
+                let instance = args.command.globals().instance();
+                let update = Self::update_settings(&instance);
+                let handler = group::GroupHandler::new(instance);
+                Self::with_update_check(&update, handler.handle(&args.command)).await
             }
             Command::Update(args) => {
                 let handler =
@@ -1065,7 +1093,7 @@ impl Cli {
     /// Run `f`, wrapping it with the background "new version available" check.
     /// Deduplicates the check/handler/warning dance across every subcommand.
     /// Commands whose config scope doesn't include the `[config.update]`
-    /// section pass `UpdateConfig::default()` (warning enabled).
+    /// section pass [`Self::update_settings`].
     async fn with_update_check(
         update: &UpdateConfig,
         f: impl std::future::Future<Output = Result<()>>,
