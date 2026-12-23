@@ -1551,7 +1551,7 @@ pays one write.
 ### The soak
 
 `witm`, the `icanhazd` it starts and ytfilter, release binaries of the
-branch at `58ac466b` (M4 in; the cap on confirmations still eight),
+branch at `94331404` (M4 in; the cap on confirmations still eight),
 under Chromium on the real site, logged out: three instances side by
 side from 07:52Z on 2026-11-18, each a fresh install (`witm plugin add`,
 `witm run`, `auto` resolving to a child), each browsing by script

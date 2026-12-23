@@ -53,7 +53,7 @@
 # re-signs TLS (installed into the image's trust store at build time as a
 # build secret, not written into the Containerfile).
 #
-# Run once whole (2026-11-18, on the tree of `a3bb15cc`, the commit that put
+# Run once whole (2026-11-18, on the tree of `06b638de`, the commit that put
 # the AppImage runtime in the image; this repository's NixOS VM):
 # podman 5.8.6 rootful, on the host's network (the only one then),
 # behind a TLS-re-signing proxy with `--extra-ca`;

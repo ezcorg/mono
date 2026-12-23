@@ -229,7 +229,7 @@ function specimen(html: string, selector: string, pseudo?: string): CSSStyleDecl
 }
 
 describe('The `lines` design', () => {
-    // The two hairline inks and the two grounds as they stood at c66b820c,
+    // The two hairline inks and the two grounds as they stood at 56e42158,
     // before the tokens: what each specimen drew then.
     const then = {
         light: { hairline: 'rgba(0, 0, 0, 0.12)', soft: 'rgba(0, 0, 0, 0.12)', surface: 'rgb(255, 255, 255)', ground: 'rgb(255, 255, 255)' },

@@ -2924,7 +2924,7 @@ Store busy (`store-busy`), found while fixing:
   and its content is not moved after the button in the Tab order (the
   rail stays where it is in the page: after the toolbar).
 - The scenario `accept-ts-tabs-same-file-again` (Chromium) is flaky on
-  the base while other suites run: 5 of 12 runs failed at `8b29074c`'s
+  the base while other suites run: 5 of 12 runs failed at `96f8b047`'s
   code ("waited 5000 ms for a row for test.md in pane 0"), 2 of 11 with
   item 3. Not looked into.
 
@@ -3005,7 +3005,7 @@ Store busy (`store-busy`), found while fixing:
   family (`MENU_ICONS`) is the selection menu's alone, as asked.
 - `codeblock-shadow.test.ts`, "keeps the fence's code when its stand-in's
   write fails once / always": both fail on the base
-  (`agent/icanhaz-2026-11-13` at 8b29074c, run alone): the stand-in is
+  (`agent/icanhaz-2026-11-13` at 96f8b047, run alone): the stand-in is
   not written again after the failed write (the store never takes the
   save; `failed` stays 1). Not this item's; `pnpm test:run` stops before
   its node suite because of them (`&&`).
@@ -3397,7 +3397,7 @@ Store busy (`store-busy`), found while fixing:
   (`history` "opens by its key", `own-line-keys` "two players",
   `callout` "draws the kind's icon", `emoji-picker` "opens a searchable
   grid"). `live/components -t fence` alone failed 1 run in 3.
-- The base's own whole Chromium runs (`8b29074c`'s sources, a quiet
+- The base's own whole Chromium runs (`96f8b047`'s sources, a quiet
   machine, 2026-11-25): 4 failed of 1,384, then 5 of 1,384: the two
   `codeblock-shadow`, and one-offs in `history` ("opens by its key"),
   `embed-keys` (one, then two cases) and `code-tabs`. The suite has a
