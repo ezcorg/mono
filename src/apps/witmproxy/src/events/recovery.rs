@@ -105,7 +105,7 @@ impl RecordingBudget {
             }
         }
         self.held
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
                 let after = held.saturating_add(n);
                 (self.limit == 0 || after <= self.limit).then_some(after)
             })
@@ -120,7 +120,7 @@ impl RecordingBudget {
         }
         let _ = self
             .held
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
                 Some(held.saturating_sub(n))
             });
         let mut tenants = self.tenants();
