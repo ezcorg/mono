@@ -306,26 +306,39 @@ describe('Removing an own-line player, the link kept', () => {
 })
 
 describe('A player the page would block', () => {
-    // The test pages are served with COEP `credentialless` (vitest.config.ts):
-    // Chromium frames a provider's page anyway (`<iframe credentialless>`),
-    // Firefox has no such frame and shows NS_ERROR_DOM_COEP_FAILED in it.
-    it('opens in a new tab instead, and says why, where the engine cannot frame it (Firefox here); plays in the note elsewhere', async () => {
-        const remote: EmbedProvider = { name: 'Remote', match: (url) => (url.hostname === 'remote.test' ? { id: 'x' } : null), src: () => 'https://player.remote.test/embed/x', aspect: 16 / 9 }
+    const remote: EmbedProvider = { name: 'Remote', match: (url) => (url.hostname === 'remote.test' ? { id: 'x' } : null), src: () => 'https://player.remote.test/embed/x', aspect: 16 / 9 }
+    const press = async () => {
         const { container } = make('https://remote.test/watch/x', { embeds: { providers: [remote] } })
         await waitFor(() => !!container.querySelector('.ezco-mde-player-card'), 3000)
-        const player = container.querySelector<HTMLElement>('.ezco-mde-player')!
-        const blocked = window.crossOriginIsolated && !('credentialless' in HTMLIFrameElement.prototype)
-        expect(player.dataset.blocked === 'coep').toBe(blocked)
         const open = vi.spyOn(window, 'open').mockImplementation(() => null)
         await userEvent.click(container.querySelector<HTMLElement>('.ezco-mde-player-card')!)
         await frames(2)
-        if (blocked) {
+        return { container, open, player: container.querySelector<HTMLElement>('.ezco-mde-player')! }
+    }
+
+    it('plays in the note where the page is not isolated', async () => {
+        const { container, open, player } = await press()
+        expect(player.dataset.blocked).toBeUndefined()
+        expect(open).not.toHaveBeenCalled()
+        expect(container.querySelector('iframe.ezco-mde-player-frame')).not.toBeNull()
+    })
+
+    // A host's page served with COEP, in an engine without `<iframe
+    // credentialless>` (Firefox shows NS_ERROR_DOM_COEP_FAILED in the
+    // frame): both made so here, the test pages being served without COEP.
+    it('opens in a new tab instead, and says why, where the page is isolated and the engine cannot frame it', async () => {
+        vi.stubGlobal('crossOriginIsolated', true)
+        const held = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'credentialless')
+        if (held) delete (HTMLIFrameElement.prototype as unknown as { credentialless?: boolean }).credentialless
+        try {
+            const { container, open, player } = await press()
+            expect(player.dataset.blocked).toBe('coep')
             expect(player.textContent).toContain('This page blocks embedded players')
             expect(open).toHaveBeenCalledWith('https://player.remote.test/embed/x', '_blank', 'noopener,noreferrer')
             expect(container.querySelector('iframe')).toBeNull()
-        } else {
-            expect(open).not.toHaveBeenCalled()
-            expect(container.querySelector('iframe.ezco-mde-player-frame')).not.toBeNull()
+        } finally {
+            if (held) Object.defineProperty(HTMLIFrameElement.prototype, 'credentialless', held)
+            vi.unstubAllGlobals()
         }
     })
 })

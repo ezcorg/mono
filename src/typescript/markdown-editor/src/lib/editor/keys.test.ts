@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { userEvent } from '@vitest/browser/context'
 import { focusNote, frames, mod, trackEditors, waitFor } from '../../test/utils'
 import { COMMAND_ICON } from '@joinezco/codeblock'
-import { browserKeyDefault, effectiveKey, keyLabel, reservingBrowser } from './keys'
+import { browserKeyDefault, effectiveKey, keyLabel, matchesKey, reservingBrowser } from './keys'
 import type { KeyPath } from './keys'
 
 /**
@@ -199,5 +199,16 @@ describe('The palette’s keys', () => {
         await userEvent.type(input(container), 'Mod-Shift- p{Enter}')
         await frames(5)
         expect(settings.chosen('keys.blockMenu')).toBeUndefined()
+    })
+})
+
+describe('A key taken outside ProseMirror', () => {
+    it('is not a letter’s key without its Shift', () => {
+        const key = (key: string, shiftKey: boolean) => new KeyboardEvent('keydown', { key, shiftKey, ctrlKey: true, keyCode: 83 } as KeyboardEventInit)
+        // Caps Lock with Shift: the letter arrives small.
+        expect(matchesKey('Ctrl-s', key('s', true))).toBe(false)
+        expect(matchesKey('Ctrl-s', key('S', true))).toBe(false)
+        expect(matchesKey('Ctrl-s', key('s', false))).toBe(true)
+        expect(matchesKey('Ctrl-Shift-s', key('S', true))).toBe(true)
     })
 })

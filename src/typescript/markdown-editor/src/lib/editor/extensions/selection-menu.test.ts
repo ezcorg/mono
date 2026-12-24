@@ -123,12 +123,14 @@ describe('Selection menu', () => {
         expect(open.querySelectorAll('.ezco-mde-context-menu-separator').length).toBe(2)
         expect(open.querySelector('.ezco-mde-context-menu-separator')?.nextElementSibling).toBe(menuItem('Turn into heading', open))
         // The heading levels stand behind one row (m10 item 6b).
-        expect(menuLabels(open)).toEqual(['Bold ✓', 'Italic', 'Strikethrough', 'Inline code', 'Link', 'Clear formatting', 'Turn into heading', 'Quote', 'Footnote'])
-        expect(focused()).toBe('Bold ✓')
+        expect(menuLabels(open)).toEqual(['Bold', 'Italic', 'Strikethrough', 'Inline code', 'Link', 'Clear formatting', 'Turn into heading', 'Quote', 'Footnote'])
+        expect(focused()).toBe('Bold')
+        expect(menuItem('Bold', open)!.getAttribute('aria-checked')).toBe('true')
+        expect(menuItem('Italic', open)!.getAttribute('aria-checked')).toBe('false')
         // The menu stands to the right of the button, in the reading flow.
         expect(open.getBoundingClientRect().left).toBeGreaterThanOrEqual(button(container).getBoundingClientRect().right)
-        // Bold ✓ chosen takes the bold off.
-        await choose('Bold ✓')
+        // Bold, checked, chosen takes the bold off.
+        await choose('Bold')
         expect(getMarkdownContent(editor)).toBe(PARA)
     })
 
@@ -145,7 +147,7 @@ describe('Selection menu', () => {
             await choose(label)
             expect(getMarkdownContent(editor)).toBe(expected)
             // The action's chain focuses the note again, the selection kept.
-            expect(editor.isFocused).toBe(true)
+            await waitFor(() => editor.isFocused, 2000)
             expect([editor.state.selection.from, editor.state.selection.to]).toEqual([WORLD.from, WORLD.to])
         }
     })
@@ -194,14 +196,14 @@ describe('Selection menu', () => {
             await openMenu(container)
             await choose(label)
             expect(getMarkdownContent(editor)).toBe(expected)
-            expect(editor.isFocused).toBe(true)
+            await waitFor(() => editor.isFocused, 2000)
         }
-        // Quote on a quote (Quote ✓) takes the quote off.
+        // Quote on a quote (checked) takes the quote off.
         const { editor, container } = await make('> Hello world paragraph.')
         await select(editor, container, WORLD.from + 1, WORLD.to + 1)
         const open = await openMenu(container)
-        expect(menuLabels(open)).toContain('Quote ✓')
-        await choose('Quote ✓')
+        expect(menuItem('Quote', open)!.getAttribute('aria-checked')).toBe('true')
+        await choose('Quote')
         expect(getMarkdownContent(editor)).toBe(PARA)
     })
 
@@ -491,7 +493,7 @@ describe('Selection menu', () => {
         await userEvent.keyboard('{Enter}')
         await waitFor(() => !menu(), 2000)
         expect(getMarkdownContent(editor)).toBe('Hello *world* paragraph.')
-        expect(editor.isFocused).toBe(true)
+        await waitFor(() => editor.isFocused, 2000)
     })
 
     it('Escape closes the menu and returns the focus to the note with the selection kept', async () => {
@@ -501,7 +503,7 @@ describe('Selection menu', () => {
         expect(editor.isFocused).toBe(false)
         await userEvent.keyboard('{Escape}')
         await waitFor(() => !menu(), 2000)
-        expect(editor.isFocused).toBe(true)
+        await waitFor(() => editor.isFocused, 2000)
         expect([editor.state.selection.from, editor.state.selection.to]).toEqual([WORLD.from, WORLD.to])
         expect(getMarkdownContent(editor)).toBe(PARA)
         // The button is still there for the selection.
@@ -525,7 +527,7 @@ describe('Selection menu', () => {
         await waitFor(() => focused() === 'Bold', 2000)
         await userEvent.keyboard('{Escape}')
         await waitFor(() => !menu(), 2000)
-        expect(editor.isFocused).toBe(true)
+        await waitFor(() => editor.isFocused, 2000)
 
         // In a list, Tab is the list's: it indents the item and the button
         // keeps out of the way.
@@ -537,7 +539,7 @@ describe('Selection menu', () => {
         await select(list.editor, list.container, from, from + 3)
         await userEvent.keyboard('{Tab}')
         expect(document.activeElement).not.toBe(button(list.container))
-        expect(list.editor.isFocused).toBe(true)
+        await waitFor(() => list.editor.isFocused, 2000)
         expect(getMarkdownContent(list.editor)).toBe('* one\n  * two')
     })
 
@@ -813,7 +815,7 @@ describe('Selection menu', () => {
             // Escape again closes, the selection as it was.
             await userEvent.keyboard('{Escape}')
             await waitFor(() => !menu(), 2000)
-            expect(editor.isFocused).toBe(true)
+            await waitFor(() => editor.isFocused, 2000)
             expect([editor.state.selection.from, editor.state.selection.to]).toEqual([from, from + 3])
             // By the keys alone, a kind chosen: Enter runs it.
             await userEvent.keyboard('{Shift>}{F10}{/Shift}')
@@ -843,7 +845,7 @@ describe('Selection menu', () => {
             await userEvent.keyboard('{ArrowDown}{Enter}')
             await waitFor(() => !menu(), 2000)
             expect(getMarkdownContent(editor)).toBe(`## ${PARA}`)
-            expect(editor.isFocused).toBe(true)
+            await waitFor(() => editor.isFocused, 2000)
         })
 
         // Mission 11, A3. The maintainer: "With a document with one H1,
@@ -918,7 +920,7 @@ describe('Selection menu', () => {
                     await openMenu(container)
                     await choose(label)
                     expect(getMarkdownContent(editor)).toBe(expected)
-                    expect(editor.isFocused).toBe(true)
+                    await waitFor(() => editor.isFocused, 2000)
                 }
             })
         })

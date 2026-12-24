@@ -390,6 +390,8 @@ describe('Tabs in the side panel: the list', () => {
         await waitFor(() => pane.editor.getText().includes('text of A'), 5000)
         await toSide(pane)
         expect(rows(pane).length).toBe(30)
+        // The section's cap is of the rail's height, measured a frame later.
+        await waitFor(() => !!rail(pane).style.getPropertyValue('--ezco-mde-rail-height'), 2000)
 
         const panel = body(pane).clientHeight
         const height = section(pane)!.getBoundingClientRect().height

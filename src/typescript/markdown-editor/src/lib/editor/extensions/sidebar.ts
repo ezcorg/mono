@@ -386,20 +386,40 @@ class SidebarView {
         this.keepInView(this.entries[activeIndex].row)
     }
 
+    /** Where the outline's own smooth scroll is going, while it is. */
+    private aim: number | null = null
+    private aimed: ReturnType<typeof setTimeout> | undefined
+
     /** The lit entry in view in the outline's own scroller (the rail), when
      *  the outline is longer than it: never by moving the note. */
     private keepInView(row: HTMLElement) {
         const scroller = scrollerOf(this.nav)
         if (!scroller || scroller === this.scroller || scroller.scrollHeight <= scroller.clientHeight) return
         const frame = scroller.getBoundingClientRect()
-        const box = row.getBoundingClientRect()
+        const now = row.getBoundingClientRect()
+        // Judged by where a scroll under way will end, not by where it has
+        // got to: it would carry on past an entry that is in view for now.
+        const going = this.aim === null ? 0 : this.aim - scroller.scrollTop
+        const box = { top: now.top - going, bottom: now.bottom - going }
         // What is pinned at the rail's top (a workspace's list of tabs,
         // `layout.tabs: side`) covers that much of the view: an entry
         // brought to the rail's own top edge would be under it.
         const pinned = scroller.querySelector<HTMLElement>(':scope > .ezco-mde-side-tabs')
         const top = frame.top + (pinned ? pinned.getBoundingClientRect().height : 0)
-        if (box.top < top) scroller.scrollTo({ top: scroller.scrollTop + (box.top - top) - 8, behavior: 'smooth' })
-        else if (box.bottom > frame.bottom) scroller.scrollTo({ top: scroller.scrollTop + (box.bottom - frame.bottom) + 8, behavior: 'smooth' })
+        const by = box.top < top ? box.top - top - 8 : box.bottom > frame.bottom ? box.bottom - frame.bottom + 8 : 0
+        if (!by) return
+        const end = scroller.scrollHeight - scroller.clientHeight
+        this.aim = Math.max(0, Math.min(end, scroller.scrollTop + going + by))
+        clearTimeout(this.aimed)
+        const arrived = () => {
+            clearTimeout(this.aimed)
+            scroller.removeEventListener('scrollend', arrived)
+            this.aim = null
+        }
+        scroller.addEventListener('scrollend', arrived)
+        // An engine without `scrollend`, or a scroll that had nowhere to go.
+        this.aimed = setTimeout(arrived, 1000)
+        scroller.scrollTo({ top: this.aim, behavior: 'smooth' })
     }
 
     update() {

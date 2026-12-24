@@ -5,6 +5,7 @@ import { memoryVfs } from '@joinezco/storage'
 import { Vault } from '@joinezco/vault'
 import { getJSONSchema } from '@joinezco/codemirror-json-schema'
 import { createEditor, settingsOf, MarkdownEditor } from './index'
+import { confirmSettingsInput, settingsEntries } from './settings'
 import { paletteCommands, setAutosave } from './commands/palette'
 import { parseDocument } from 'yaml'
 import { createTestContainer, frames, mod, trackEditors, waitFor } from '../../test/utils'
@@ -442,6 +443,46 @@ describe('Settings', () => {
         await waitFor(() => !!persistence.codeView, 4000)
         return { editor, settings, persistence, code: persistence.codeView!, path, disk: () => base.readFile(path) as Promise<string>, slow, quiet: () => quietOn(editor, slow) }
     }
+
+    it('saves unsaved lines beside a change made to the file meanwhile, of which no notice came', async () => {
+        const { settings, persistence, code, disk, path, slow, quiet } = await slowSettingsFile()
+        await settings.set('files.autosave', false)
+        await quiet()
+        code.focus()
+        await userEvent.keyboard('{Control>}{End}{/Control}{Enter}# mine')
+        // Another tab's write: straight to the disk under this one.
+        await slow.writeFile(path, `# theirs\n${await disk()}`)
+        await persistence.save()
+        expect(await disk()).toContain('# theirs')
+        expect(await disk()).toContain('# mine')
+        expect(code.state.doc.toString()).toContain('# theirs')
+    })
+
+    it('takes up what was typed while autosave was off once it is on', async () => {
+        const { settings, code, disk, quiet } = await slowSettingsFile()
+        await settings.set('files.autosave', false)
+        await quiet()
+        code.focus()
+        await userEvent.keyboard('{Control>}{End}{/Control}{Enter}# late')
+        await frames(5)
+        expect(await disk()).not.toContain('# late')
+        // (Set at a scope of its own file, so nothing else writes this one.)
+        await settings.unset('files.autosave', 'device')
+        await settings.set('files.autosave', true, 'global')
+        await waitFor(() => code.state.doc.toString().includes('# late'), 1000)
+        for (let i = 0; i < 80 && !(await disk()).includes('# late'); i++) await new Promise((r) => setTimeout(r, 50))
+        expect(await disk()).toContain('# late')
+    })
+
+    it('empties a value held in another scope, and finds the file by the row’s own words', async () => {
+        const { settings } = await open({ 'Note.md': NOTE })
+        const standing = settings.get('keys.palette')
+        await settings.set('keys.palette', 'Mod-j', 'global')
+        expect(settings.get('keys.palette')).toBe('Mod-j')
+        await confirmSettingsInput(settings, 'device', 'keys.palette', '')
+        expect(settings.get('keys.palette')).toBe(standing)
+        for (const q of ['open the', 'open settings']) expect(settingsEntries(settings, 'device', q).some((e) => e.id.startsWith('Open the settings file')), q).toBe(true)
+    })
 
     it('never cuts the line being typed when a setting lands under it (F1: on, type at once, off)', async () => {
         const { editor, settings, code, disk, quiet, slow } = await slowSettingsFile()

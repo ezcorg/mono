@@ -130,7 +130,7 @@ describe('An unnamed code fence', () => {
                 return typeof value === 'function' ? value.bind(target) : value
             },
         })
-        const { editor, container } = await openVault({}, { on: fs, path: 'notes/plan.md', codeblock: { standIns: true }, until: (e) => e.getText().includes('After') })
+        const { editor, container } = await openVault({}, { on: fs, path: 'notes/plan.md', autoSave: true, codeblock: { standIns: true }, until: (e) => e.getText().includes('After') })
         // While the write waits: the window, with its bar, tab and line numbers.
         await waitFor(() => !!container.querySelector('.cm-editor[data-fence] .cm-toolbar-input'), 3000)
         const block = container.querySelector<HTMLElement>('.cm-editor[data-fence]')!
@@ -230,7 +230,7 @@ describe('An unnamed code fence', () => {
                         return typeof value === 'function' ? value.bind(target) : value
                     },
                 })
-                const { editor, container } = await openVault({}, { on: fs, path: 'notes/plan.md', codeblock: { standIns: true }, until: (e) => e.getText().includes('After') })
+                const { editor, container } = await openVault({}, { on: fs, path: 'notes/plan.md', autoSave: true, codeblock: { standIns: true }, until: (e) => e.getText().includes('After') })
                 await waitFor(() => !!container.querySelector('.cm-editor[data-fence] .cm-toolbar-input'), 3000)
                 const block = container.querySelector<HTMLElement>('.cm-editor[data-fence]')!
                 await new Promise((r) => setTimeout(r, 500))

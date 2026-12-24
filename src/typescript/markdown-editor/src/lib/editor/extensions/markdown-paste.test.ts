@@ -249,4 +249,13 @@ describe('Front matter pasted', () => {
         expect(kinds().filter((k) => k === 'frontMatter')).toEqual(['frontMatter'])
         expect(editor.state.doc.firstChild?.textContent).toBe('id: X')
     })
+
+    it('keeps a pasted code fence a fence at the end of a paragraph', () => {
+        editor.commands.setContent('Before')
+        editor.commands.focus('end')
+        expect(paste('```js\nlet a = 1\nlet b = 2\n```')).toBe(true)
+        expect(kinds()).toContain('ezcodeBlock')
+        expect(editor.state.doc.firstChild!.textContent).toBe('Before')
+        expect(getMarkdownContent(editor)).toContain('```js\nlet a = 1\nlet b = 2\n```')
+    })
 })

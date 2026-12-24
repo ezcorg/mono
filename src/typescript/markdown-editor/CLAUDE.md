@@ -574,9 +574,9 @@ demo. So, for any change that shows:
 - ProseMirror puts an `img.ProseMirror-separator` after a widget or an
   inline atom at a textblock's end: `querySelector('img')` finds it.
   Scope image queries (`.ezco-mde-image img`).
-- The tests serve COEP `credentialless` (vitest.config.ts); the demo no
-  longer does (nothing in it needs isolation, and Firefox, which has no
-  `<iframe credentialless>`, blocked every player: NS_ERROR_DOM_COEP_FAILED).
+- No page of ours is served with COEP (nothing needs isolation, and
+  Firefox, which has no `<iframe credentialless>`, blocked every player:
+  NS_ERROR_DOM_COEP_FAILED); a host's page may be.
   Under COEP a cross-origin iframe without the `credentialless` attribute
   is blocked (`ERR_BLOCKED_BY_RESPONSE`), and in Firefox one with it too:
   `playerBlockedHere()` turns such a player into a card that opens a tab.
@@ -674,8 +674,7 @@ demo. So, for any change that shows:
   (`interactionDelay`): a test waits before accepting.
 - A version log keeps no hidden path: `FileVersions.keeps(path)` decides
   whether a read or write goes through it or straight to `fs` (codeblock,
-  `filesystem.ts`). `VersionLog.head` of a hidden path still records a
-  version of it (SESSION.md): never ask it for one.
+  `filesystem.ts`). `VersionLog.head` of a hidden path is null.
 - A context menu item holds its label as bare text after its glyph (no
   label element: the maintainer asked for `ezco-mde-context-menu-item-label`
   to go); a switch or check is pushed to the item's end by its own

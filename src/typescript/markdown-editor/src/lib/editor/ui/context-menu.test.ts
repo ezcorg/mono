@@ -111,12 +111,13 @@ describe('ContextMenu', () => {
         }
         const [cut, plain, wrap, note] = ['Cut', 'Plain', 'Wrap lines', 'Note'].map((label) => menuItem(label, menu.dom)!)
         // The numbers the label span gave (measured before it went, in
-        // Chromium and Firefox): rows 7px + a 1.3 line + 7px, the text 10px
+        // Chromium and Firefox; the line was 1.3, 16.9px): rows 7px + a 17px line + 7px, the text 10px
         // in, or 40px after a 20px glyph and the 10px gap.
         for (const item of [cut, plain, wrap, note]) {
             expect(getComputedStyle(item).fontSize).toBe('13px')
-            expect(box(item).height).toBeCloseTo(30.9, 0)
-            expect(text(item).top - box(item).top).toBeCloseTo(7, 0)
+            expect(box(item).height).toBe(31)
+            // On the row's middle.
+            expect(Math.abs((text(item).top + text(item).bottom) / 2 - (box(item).top + box(item).bottom) / 2)).toBeLessThanOrEqual(0.5)
         }
         expect(text(cut).left - box(cut).left).toBeCloseTo(40, 0)
         expect(text(plain).left - box(plain).left).toBeCloseTo(10, 0)
@@ -349,7 +350,7 @@ describe('ContextMenu, shortcuts and submenus', () => {
         expect(getComputedStyle(key).color).not.toBe(getComputedStyle(comment).color)
         expect(comment.querySelector('.ezco-mde-context-menu-shortcut')).toBeNull()
         // The rows are no taller for it.
-        for (const item of menu.dom.querySelectorAll('.ezco-mde-context-menu-item')) expect(box(item).height).toBeCloseTo(30.9, 0)
+        for (const item of menu.dom.querySelectorAll('.ezco-mde-context-menu-item')) expect(box(item).height).toBe(31)
     })
 
     it('marks an item that opens a nested list: a popup said, a chevron drawn, nothing nested in the document until it opens', () => {

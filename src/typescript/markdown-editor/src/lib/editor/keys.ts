@@ -217,6 +217,9 @@ function handlerFor(bindings: [string, () => boolean][]): Handler {
  *  block's CodeMirror, say, whose keys ProseMirror never sees. */
 export function matchesKey(binding: string, event: KeyboardEvent): boolean {
     if (!readable(binding)) return false
+    // prosemirror-keymap tries a letter held with Shift without its Shift
+    // too: `Mod-s` would take the `Mod-Shift-s` meant for another key.
+    if (event.shiftKey && /^\p{L}$/u.test(event.key) && !/(?:^|-)Shift-/i.test(binding)) return false
     let hit = false
     keydownHandler({ [binding]: () => (hit = true) })({ state: null, dispatch: null } as unknown as EditorView, event)
     return hit

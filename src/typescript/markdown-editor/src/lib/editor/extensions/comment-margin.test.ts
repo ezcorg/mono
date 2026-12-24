@@ -960,6 +960,9 @@ describe('Writing', () => {
 
     it('names a second comment made in the same minute after its author too', () => {
         expect(authorOf('comments/Review/theo 2026-09-27 00.25 2.md')).toEqual({ author: 'theo', time: '2026-09-27T00:25' })
+        // And the copies a conflict keeps.
+        expect(authorOf('comments/Review/theo 2026-09-27 00.25 (conflict a1b2c3).md')).toEqual({ author: 'theo', time: '2026-09-27T00:25' })
+        expect(authorOf('comments/Review/theo 2026-09-27 00.25 2 (alice, 2026-09-27 12.04 a1b2c3).md')).toEqual({ author: 'theo', time: '2026-09-27T00:25' })
     })
 })
 
@@ -1362,12 +1365,10 @@ describe('What a comment shows', () => {
         expect(card(container, last.id).getBoundingClientRect().top).toBeCloseTo(at, 0)
     })
 
-    // The comment looked at should be the current one wherever the note
-    // is. At the note's top it is not: the comment-margin's layout marks it
-    // current, and the same layout's spy hands the mark to the comment
-    // whose text is nearest the reading line ("First", one paragraph
-    // above). Kept failing so the bug stays visible (SESSION.md, m3 focus).
-    it.fails('marks the comment looked at the current one at the note’s top, where another is nearer the reading line', async () => {
+    // At the note's top another comment's text ("First", one paragraph
+    // above) is nearer the reading line, and a layout that scrolls nothing
+    // once gave it the mark.
+    it('marks the comment looked at the current one at the note’s top, where another is nearer the reading line', async () => {
         const files = { ...FILES, 'Review.md': ['# Review', ...paragraphs, ...Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the longer part, nothing to say.`)].join('\n\n') + '\n' }
         const { editor, container, comments } = await open(1400, 'panel', files)
         await waitFor(() => margin(container).classList.contains('is-panel'), 2000)
@@ -2319,6 +2320,35 @@ describe('The composers (mission 10, item 2)', () => {
         await userEvent.keyboard(' Edited.')
         await userEvent.click(tool(message(), 'Save'))
         await waitFor(() => comments.comments().find((c) => c.id === second)!.replies.find((r) => r.id === mine)?.body === 'Mine to edit. Edited.', 4000)
+    })
+
+    it('keeps an edit not saved when its card closes, and drops it on Escape', async () => {
+        const { editor, container, comments } = await open(1100, 'float')
+        const second = idOf(comments, 'Second, a longer comment that wraps onto a few lines in the margin to take room.')
+        editor.commands.replyToComment(second, 'Mine to edit.')
+        const reply = () => comments.comments().find((c) => c.id === second)!.replies.find((r) => r.author === 'theo')
+        await waitFor(() => !!reply(), 4000)
+        const mine = reply()!.id
+        const message = () => messageOf(card(container, second), mine)
+        const edit = async () => {
+            markOfIn(container, second).click()
+            await waitFor(() => !!card(container, second) && !!message(), 2000)
+            await viaMenu(message(), 'Edit')
+            await waitFor(() => document.activeElement === composerIn(message()), 2000)
+        }
+        await edit()
+        await userEvent.keyboard(' And more.')
+        await waitFor(() => composerIn(message())?.textContent === 'Mine to edit. And more.', 2000)
+        editor.commands.focusComment(null)
+        await waitFor(() => !card(container, second), 3000)
+        expect(reply()!.body).toBe('Mine to edit.')
+        await edit()
+        expect(composerIn(message())!.textContent).toBe('Mine to edit. And more.')
+        await userEvent.keyboard('{Escape}')
+        await waitFor(() => !composerIn(message()), 2000)
+        await viaMenu(message(), 'Edit')
+        await waitFor(() => document.activeElement === composerIn(message()), 2000)
+        expect(composerIn(message())!.textContent).toBe('Mine to edit.')
     })
 
     // ── The fix round (a fresh reader's findings on the shots) ──

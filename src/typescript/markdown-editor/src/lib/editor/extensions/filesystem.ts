@@ -775,7 +775,7 @@ export const FileSystem = Extension.create<FileSystemOptions>({
         // Read through the storage, not an import: settings.ts imports this.
         // The host's option is the setting's default, so `get` and what is
         // in effect agree.
-        const settings = (editor.storage as unknown as { settings?: { setHostDefault?: (path: 'files.autosave', value: boolean) => void; get?: (path: 'files.autosave') => boolean } }).settings
+        const settings = (editor.storage as unknown as { settings?: { setHostDefault?: (path: 'files.autosave', value: boolean) => void; get?: (path: 'files.autosave') => boolean; subscribe?: (listener: () => void) => () => void } }).settings
         settings?.setHostDefault?.('files.autosave', !!this.options.autoSave)
         storage.autoSave = () => (settings?.get ? !!settings.get('files.autosave') : !!this.options.autoSave)
 
@@ -1136,25 +1136,8 @@ export const FileSystem = Extension.create<FileSystemOptions>({
                                 notifyUnsaved()
                             }
                             if (codeSave) clearTimeout(codeSave)
-                            codeSave = !settingsRead || storage.autoSave() ? setTimeout(() => {
-                                codeSave = null
-                                void decided().then((auto) => {
-                                    if (!auto || storage.codeView !== update.view) return
-                                    // A settings file is written as you type only
-                                    // while it parses: a key half typed (`s`
-                                    // before its `:`) once went to the file at
-                                    // the pause, the settings said "not read"
-                                    // while one typed, and a choice from the
-                                    // chrome then met a broken file. ⌘S, and
-                                    // leaving the file, still write what is
-                                    // there (a person's text is never dropped),
-                                    // and a file so saved says so (settings.ts).
-                                    const path = storage.options.filepath
-                                    const settings = settingsOfEditor()
-                                    storage.codeSaveWithheld = !!(path && settings?.isSettingsFile?.(path) && settings.parses && !settings.parses(path, update.view.state.doc.toString()))
-                                    if (!storage.codeSaveWithheld) void writeCode(update.view)
-                                })
-                            }, CODE_AUTOSAVE_MS) : null
+                            codeSave = null
+                            saveCodeSoon(update.view)
                         }),
                         codeblock({
                             content,
@@ -1283,6 +1266,36 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             didInitialLoad = true
         }
 
+        /** The code view's unsaved edits written after a pause in the typing,
+         *  while autosave is on (or not yet known). */
+        const saveCodeSoon = (view: EditorView) => {
+            if (codeSave || (settingsRead && !storage.autoSave())) return
+            codeSave = setTimeout(() => {
+                codeSave = null
+                void decided().then((auto) => {
+                    if (!auto || storage.codeView !== view) return
+                    // A settings file is written as you type only
+                    // while it parses: a key half typed (`s`
+                    // before its `:`) once went to the file at
+                    // the pause, the settings said "not read"
+                    // while one typed, and a choice from the
+                    // chrome then met a broken file. ⌘S, and
+                    // leaving the file, still write what is
+                    // there (a person's text is never dropped),
+                    // and a file so saved says so (settings.ts).
+                    const path = storage.options.filepath
+                    const settings = settingsOfEditor()
+                    storage.codeSaveWithheld = !!(path && settings?.isSettingsFile?.(path) && settings.parses && !settings.parses(path, view.state.doc.toString()))
+                    if (!storage.codeSaveWithheld) void writeCode(view)
+                })
+            }, CODE_AUTOSAVE_MS)
+        }
+        // Autosave on again (a choice of "off" that could not be written, or
+        // one taken back) takes up what was typed while it was off.
+        // (`subscribe` ends with the settings, which end with the editor.)
+        settings?.subscribe?.(() => {
+            if (storage.codeView && storage.codeDirty && storage.autoSave()) saveCodeSoon(storage.codeView)
+        })
         /**
          * Write the code view's edits, on the chain. The text written is the
          * base from here; edits typed while it is written are the edits
@@ -1295,6 +1308,13 @@ export const FileSystem = Extension.create<FileSystemOptions>({
             onCodeChain(async () => {
                 if (storage.codeView !== view) return
                 const path = storage.options.filepath
+                const fs = storage.options.fs
+                // A file with no log of versions (a settings file) has nothing
+                // that would see a change made elsewhere since it was read:
+                // that change is taken in first, not written over. (One made
+                // between this read and the write is still lost.)
+                if (fs && path && codeBase !== null && !logFor(path)) await refreshCode(view, fs, path)
+                if (storage.codeView !== view) return
                 const written = view.state.doc.toString()
                 const had = codeBase
                 codeBase = written

@@ -722,4 +722,25 @@ describe('A share link in the field', () => {
         // Still offered, first: an arrow is no answer to it.
         expect(labels(right.container)[0]).toBe('Open share link')
     })
+
+    it('opens by its key from a file shown as code, and from a note that may not be edited', async () => {
+        const { editor, container, vault } = await open()
+        editor.setEditable(false)
+        // (A reader's note takes no focus: its selection is the page's.)
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        document.getSelection()!.selectAllChildren(editor.view.dom.querySelector('p')!)
+        await userEvent.keyboard(mod('p'))
+        await waitFor(() => document.activeElement === input(container), 2000)
+        await userEvent.keyboard('{Escape}')
+        editor.setEditable(true)
+
+        await vault.fs.writeFile('main.ts', 'export const x = 1\n')
+        const persistence = persistenceOf(editor)!
+        await persistence.loadFile('main.ts')
+        await waitFor(() => !!persistence.codeView?.state.doc.toString().includes('x = 1'), 4000)
+        persistence.codeView!.focus()
+        await userEvent.keyboard(mod('p'))
+        await waitFor(() => document.activeElement === input(container), 2000)
+        expect(persistence.codeView!.state.doc.toString()).toBe('export const x = 1\n')
+    })
 })

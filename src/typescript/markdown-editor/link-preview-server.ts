@@ -148,8 +148,10 @@ const FIXTURE_IMAGE = '<svg xmlns="http://www.w3.org/2000/svg" width="240" heigh
 /** The route's answer for the request path `path` (`?url=…`): the
  *  preview as JSON, or `null` for none, a refusal or a failure (logged).
  *  `own`, the dev server's origin, answers `PREVIEW_FIXTURE`'s URLs from
- *  its fixture page. */
-export async function previewRoute(path: string, network: PreviewNetwork, log: (line: string) => void = () => {}, own?: string): Promise<string> {
+ *  its fixture page. A page that could not be fetched (a timeout, a
+ *  refused address) is a 502, not a page without a preview: the editor
+ *  keeps "none" for a day, and asks again after a failure. */
+export async function previewRoute(path: string, network: PreviewNetwork, log: (line: string) => void = () => {}, own?: string): Promise<{ status: number; body: string }> {
     const target = new URL(path, 'http://localhost').searchParams.get('url') ?? ''
     if (own && target.startsWith(PREVIEW_FIXTURE)) {
         try {
@@ -162,17 +164,17 @@ export async function previewRoute(path: string, network: PreviewNetwork, log: (
                 if (part.value) chunks.push(part.value)
             }
             const html = Buffer.concat(chunks).toString('utf8')
-            return JSON.stringify(parseLinkPreview(html, target))
+            return { status: 200, body: JSON.stringify(parseLinkPreview(html, target)) }
         } catch (error) {
             log(`[link-preview] ${target} (the fixture): ${error instanceof Error ? error.message : String(error)}`)
-            return 'null'
+            return { status: 502, body: 'null' }
         }
     }
     try {
-        return JSON.stringify(await fetchPreview(target, AbortSignal.timeout(TIMEOUT_MS), network))
+        return { status: 200, body: JSON.stringify(await fetchPreview(target, AbortSignal.timeout(TIMEOUT_MS), network)) }
     } catch (error) {
         log(`[link-preview] ${target}: ${error instanceof Error ? error.message : String(error)}`)
-        return 'null'
+        return { status: 502, body: 'null' }
     }
 }
 
@@ -200,7 +202,8 @@ export function linkPreviewServer(): Plugin {
             })
             server.middlewares.use('/__preview', (req, res) => {
                 const own = ownOrigin()
-                void previewRoute(req.url ?? '', nodeNetwork, (line) => server.config.logger.info(line), own).then((body) => {
+                void previewRoute(req.url ?? '', nodeNetwork, (line) => server.config.logger.info(line), own).then(({ status, body }) => {
+                    res.statusCode = status
                     res.setHeader('content-type', 'application/json')
                     res.setHeader('cache-control', 'no-store')
                     res.end(body)

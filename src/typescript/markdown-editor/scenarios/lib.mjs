@@ -194,9 +194,10 @@ export const suggestionBarsOf = (page) =>
 /** Text marked as suggested in the note (inserted or deleted, pending). */
 export const suggestedTextOf = (page) =>
     page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body [data-suggestion]:not(.ezco-mde-suggestion-controls)')].map((el) => {
-        // The drawing's own text, without the controls inside a block.
+        // The drawing's own text, without the controls inside a block or
+        // another person's caret and name (which split a word in two).
         const copy = el.cloneNode(true)
-        copy.querySelectorAll('.ezco-mde-suggestion-controls').forEach((c) => c.remove())
+        copy.querySelectorAll('.ezco-mde-suggestion-controls, .ezco-mde-presence, [contenteditable="false"]').forEach((c) => c.remove())
         return copy.textContent
     }).join(''))
 

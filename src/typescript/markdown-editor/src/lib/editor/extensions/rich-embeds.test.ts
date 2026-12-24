@@ -145,10 +145,7 @@ describe('A URL on its own line', () => {
             'paper.pdf · example.org',
             'dQw4w9WgXcQ',
         ])
-        // Under the tests' COEP, Firefox cannot frame a provider's page: the card
-        // says so (`playerBlockedHere`); Chromium's `credentialless` frame can.
-        const blocked = window.crossOriginIsolated && !('credentialless' in HTMLIFrameElement.prototype)
-        expect(shown[0].querySelector('.ezco-mde-player-host')?.textContent).toBe(blocked ? 'This page blocks embedded players: opens www.youtube-nocookie.com in a new tab' : 'Loads from www.youtube-nocookie.com when pressed')
+        expect(shown[0].querySelector('.ezco-mde-player-host')?.textContent).toBe('Loads from www.youtube-nocookie.com when pressed')
         // The image syntax draws no `<img>` for a provider's page.
         expect(container.querySelector('.ezco-mde-image img')).toBeNull()
         expect(container.querySelectorAll('iframe').length).toBe(0)

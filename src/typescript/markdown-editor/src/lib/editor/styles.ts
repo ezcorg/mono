@@ -464,6 +464,7 @@ function windowTabStrip(S: string, panel: string, gutter: boolean): Record<strin
 /** The strip's variables (codeblock's `--cm-tab-*`) from the chrome's. */
 const TAB_VARIABLES = {
     '--cm-tab-border': 'var(--ezco-mde-cb-tab-border)',
+    '--cm-toolbar-focus': 'var(--ezco-mde-accent)',
     '--cm-tab-tint': 'var(--ezco-mde-cb-tab-tint)',
     '--cm-tab-col': 'var(--ezco-mde-cb-col)',
     '--cm-tab-lineno': 'var(--ezco-mde-cb-lineno)',
@@ -2930,7 +2931,8 @@ export const styleModule: StyleModule = new StyleModule({
         cursor: 'pointer',
         'font-family': 'inherit',
         'font-size': '13px',
-        'line-height': 1.3,
+        // Whole pixels: 1.3 is 16.9, which sets the label off the row's middle.
+        'line-height': '17px',
         'text-align': 'left',
         outline: 'none',
     },
@@ -4155,6 +4157,8 @@ export const styleModule: StyleModule = new StyleModule({
     },
     '.ezco-mde-slash-item-icon': {
         display: 'inline-flex',
+        // `</>` breaks into two lines in Firefox.
+        'white-space': 'nowrap',
         'align-items': 'center',
         'justify-content': 'center',
         width: '28px',
@@ -7453,6 +7457,14 @@ export const styleModule: StyleModule = new StyleModule({
     '.ezco-mde-rail:has(> .ezco-mde-side-tabs) .ezco-mde-sidebar-link.is-active code': {
         background: 'var(--ezco-mde-code-bg, rgba(127, 127, 127, 0.16))',
         color: 'inherit',
+    },
+    // The tree's open file the same (`none` has its own, the same tint
+    // with a ring told from it).
+    [`:root:not([${BORDERS_ATTRIBUTE}="none"]) .ezco-mde-rail:has(> .ezco-mde-side-tabs) > .ezco-mde-files`]: {
+        '--ezco-mde-files-current-bg': 'color-mix(in srgb, var(--ezco-mde-accent) 12%, transparent)',
+        '--ezco-mde-files-current-fg': 'var(--ezco-mde-fg)',
+        '--ezco-mde-files-current-mark': 'inset 2px 0 0 var(--ezco-mde-accent)',
+        '--ezco-mde-files-current-ring': 'inset 0 0 0 1.5px var(--ezco-mde-accent)',
     },
     // In the narrow pane's drawer: the drawer's width and surface.
     '.ezco-mde-rail.is-peek > .ezco-mde-side-tabs': {

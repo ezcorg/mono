@@ -82,6 +82,9 @@ const STORAGE_FLAG = new URLSearchParams(window.location.search).get('storage');
 const NO_SHELL = new URLSearchParams(window.location.search).has('noshell');
 const STORAGE: BackendChoice | undefined = isBackendChoice(STORAGE_FLAG) ? STORAGE_FLAG : undefined;
 
+/** A store beside the vault (a share's), in the storage the vault is in. */
+const openStore = (name: string) => browserVfs(name, { backend: STORAGE ?? backendPreference() ?? 'auto' });
+
 // ==============================================================================
 // Which host the demo is on (`?host=`, the host line's menu)
 // ==============================================================================
@@ -373,7 +376,7 @@ function PeerPane({
         element: bodyRef.current,
         device: side.device,
         transport: side.transport,
-        store: storesBy(browserVfs, `share-peer-${side.device.id.slice(0, 8)}-`),
+        store: storesBy(openStore, `share-peer-${side.device.id.slice(0, 8)}-`),
         toolbarMount: () => toolbarRef.current,
         indicatorsMount: () => indicatorsRef.current,
         timing: TIMING,
@@ -897,7 +900,7 @@ function App() {
       // Where this page keeps its shares: one map of stores for every
       // editor it makes (a workspace makes one per tab, and two editors
       // must never open the same share's store twice).
-      const shareStores = side ? storesBy(browserVfs, `share-${side.device.id.slice(0, 8)}-`) : null;
+      const shareStores = side ? storesBy(openStore, `share-${side.device.id.slice(0, 8)}-`) : null;
       // The editor's options, for the one editor or for every tab of the
       // workspace, whose panes take their toolbar in their own head rather
       // than the title bar.
@@ -983,7 +986,9 @@ function App() {
         linkPreview: {
           fetch: async (url, signal) => {
             const response = await fetch(`/__preview?url=${encodeURIComponent(url)}`, { signal });
-            return response.ok ? response.json() : null;
+            // A failure, not "no preview": that answer would be kept a day.
+            if (!response.ok) throw new Error(`the preview failed (${response.status})`);
+            return response.json();
           },
         },
         onUpdate: ({ editor }) => {

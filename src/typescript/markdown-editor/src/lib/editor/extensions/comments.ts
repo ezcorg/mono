@@ -135,10 +135,11 @@ export function commentFileName(author: string, now = new Date()): string {
 }
 
 /** Who and when, read back from a comment document's name (`theo
- *  2026-09-26 14.02.md`, or `… 14.02 2.md` for another in the same minute). */
+ *  2026-09-26 14.02.md`, `… 14.02 2.md` for another in the same minute, or
+ *  either with the ` (…)` a conflict's copy is named by). */
 export function authorOf(path: string): { author: string; time: string } {
     const stem = basename(path).replace(/\.md$/i, '')
-    const m = /^(\S+) (\d{4}-\d{2}-\d{2}) (\d{2})\.(\d{2})(?: \d+)?$/.exec(stem)
+    const m = /^(\S+) (\d{4}-\d{2}-\d{2}) (\d{2})\.(\d{2})(?: \d+)?(?: \([^)]*\))?$/.exec(stem)
     return m ? { author: m[1], time: `${m[2]}T${m[3]}:${m[4]}` } : { author: stem, time: '' }
 }
 

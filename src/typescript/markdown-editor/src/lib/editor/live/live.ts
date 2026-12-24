@@ -1863,7 +1863,11 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
     onDestroy() {
         const storage = this.storage as LiveStorage & { teardown?: () => void }
         storage.stopBridges?.()
-        storage.session?.destroy()
+        // As an ordinary leave: nobody finds a session that is going, the
+        // peers are told, then it ends.
+        const session = storage.session
+        storage.session = null
         storage.teardown?.()
+        session?.destroy()
     },
 })

@@ -34,6 +34,17 @@ describe('Inline code boundary behavior', () => {
         editor.view.dom.dispatchEvent(event)
     }
 
+    it('begins the line after it plain', () => {
+        for (const text of ['# A `b`', 'A `b`']) {
+            editor.commands.setContent(text)
+            editor.commands.setTextSelection(editor.state.doc.content.size - 1)
+            pressKey('Enter')
+            editor.view.dispatch(editor.state.tr.insertText('c'))
+            expect(editor.state.doc.lastChild!.textContent, text).toBe('c')
+            expect(editor.state.doc.lastChild!.firstChild!.marks, text).toEqual([])
+        }
+    })
+
     describe('ArrowRight at the right edge of code at end of paragraph', () => {
         it('inserts a plain space outside the mark and moves the cursor onto it', () => {
             editor.commands.setContent('`ab`')

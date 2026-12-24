@@ -364,8 +364,9 @@ export interface ExtendedCodeblockOptions {
 
 /** markdown-it draws a fence's first info word alone (its class): a
  *  doodle's file is the second, and so is the file a terminal keeps its
- *  history in (terminal-history.ts), so the whole info string is kept on
- *  the `<code>` as `data-info` for `fenceInfo` to read. Once per instance. */
+ *  history in (terminal-history.ts), and words after any other language
+ *  (`title="a"`) are the note's to keep, so the whole info string is kept
+ *  on the `<code>` as `data-info`. Once per instance. */
 function keepFenceInfo(markdownit: any): void {
     if (markdownit.__ezcoFenceInfo) return;
     markdownit.__ezcoFenceInfo = true;
@@ -373,7 +374,7 @@ function keepFenceInfo(markdownit: any): void {
     markdownit.renderer.rules.fence = (tokens: any[], idx: number, options: any, env: any, self: any) => {
         const token = tokens[idx];
         const info = String(token.info ?? '').trim();
-        if (/\s/.test(info) && [DOODLE_LANGUAGE, TERMINAL_LANGUAGE].includes(info.split(/\s+/)[0])) token.attrSet('data-info', info);
+        if (/\s/.test(info)) token.attrSet('data-info', info);
         return fence(tokens, idx, options, env, self);
     };
 }
@@ -790,14 +791,15 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
             // A doodle fence's info string past its file (```` ```doodle a.svg x ````:
             // `x`), kept so the fence is written back as it was read. A
             // terminal's past its history link, or past `terminal` when
-            // its second word is no link (kept, never followed).
+            // its second word is no link (kept, never followed). Any other
+            // fence's past its language or file.
             infoRest: {
                 default: null,
                 rendered: false,
                 parseHTML: (element) => {
                     const words = (element.querySelector('code')?.getAttribute('data-info') ?? '').trim().split(/\s+/);
                     if (words[0] === TERMINAL_LANGUAGE) return words.slice(isHistoryPath(words[1]) ? 2 : 1).join(' ') || null;
-                    return words[0] === DOODLE_LANGUAGE && words.length > 2 ? words.slice(2).join(' ') : null;
+                    return words.slice(words[0] === DOODLE_LANGUAGE ? 2 : 1).join(' ') || null;
                 },
             },
             // The file a terminal's history is kept in (terminal-history.ts):
@@ -835,16 +837,17 @@ export const ExtendedCodeblock = Node.create<ExtendedCodeblockOptions>({
                     // A fence longer than any the code holds (a file of Markdown
                     // with fences in it), so the code stays one block when read.
                     const fence = fenceFor(node.textContent);
+                    // The info string's further words, as they were read.
+                    const rest = node.attrs.infoRest ? ` ${node.attrs.infoRest}` : '';
                     if (node.attrs.language === DOODLE_LANGUAGE && node.attrs.file) {
-                        // The words after the file, as they were read (`infoRest`).
-                        state.write(`${fence}${DOODLE_LANGUAGE} ${node.attrs.file}${node.attrs.infoRest ? ` ${node.attrs.infoRest}` : ''}\n`);
+                        state.write(`${fence}${DOODLE_LANGUAGE} ${node.attrs.file}${rest}\n`);
                     } else if (node.attrs.file) {
-                        state.write(`${fence}${node.attrs.file}${node.attrs.lines ? `#${node.attrs.lines}` : ''}\n`);
+                        state.write(`${fence}${node.attrs.file}${node.attrs.lines ? `#${node.attrs.lines}` : ''}${rest}\n`);
                     } else if (node.attrs.language === TERMINAL_LANGUAGE && (node.attrs.history || node.attrs.infoRest)) {
                         // A terminal's history link, and any words after it.
-                        state.write(`${fence}${TERMINAL_LANGUAGE}${node.attrs.history ? ` ${node.attrs.history}` : ''}${node.attrs.infoRest ? ` ${node.attrs.infoRest}` : ''}\n`);
+                        state.write(`${fence}${TERMINAL_LANGUAGE}${node.attrs.history ? ` ${node.attrs.history}` : ''}${rest}\n`);
                     } else {
-                        state.write(fence + (node.attrs.language || "") + "\n");
+                        state.write(fence + (node.attrs.language ? `${node.attrs.language}${rest}` : "") + "\n");
                     }
                     // An empty body writes no line: `state.text('')` would
                     // still put down the container's prefix (a quote's

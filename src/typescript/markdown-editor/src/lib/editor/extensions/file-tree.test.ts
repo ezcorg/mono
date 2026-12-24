@@ -59,7 +59,7 @@ describe('File tree', () => {
         expect(tree.contains(document.activeElement)).toBe(true)
         await userEvent.keyboard('{Escape}')
         await waitFor(() => tree.hidden, 2000)
-        expect(editor.isFocused).toBe(true)
+        await waitFor(() => editor.isFocused, 2000)
     })
 
     it('lists folders first, hides dot-folders, and opens the folders of the open file', async () => {
@@ -102,6 +102,20 @@ describe('File tree', () => {
         expect(await vault.fs.readFile('index.md')).toBe('# Index\n\nSee [[roadmap]].')
         await waitFor(() => container.querySelector('.ezco-mde-files-status')?.textContent === 'Renamed; 1 link updated.', 3000)
         expect(shown(container)).toContain('projects/roadmap.md')
+    })
+
+    it('takes the open note’s fences on itself along when it is renamed', async () => {
+        const { editor, vault, container } = await open('projects/plan.md')
+        await waitFor(() => shown(container).includes('projects/plan.md'), 3000)
+        editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'ezcodeBlock', attrs: { file: 'projects/plan.md', language: 'markdown' } })
+        row(container, 'projects/plan.md').focus()
+        await userEvent.keyboard('{F2}')
+        await waitFor(() => !!container.querySelector('.ezco-mde-files-rename'), 2000)
+        await userEvent.keyboard('roadmap{Enter}')
+        await waitFor(() => filepath(editor) === 'projects/roadmap.md', 3000)
+        const files = () => { const out: unknown[] = []; editor.state.doc.descendants((n) => { if (n.type.name === 'ezcodeBlock') out.push(n.attrs.file) }); return out }
+        await waitFor(() => files()[0] === 'projects/roadmap.md', 3000)
+        expect(await vault.fs.exists('projects/plan.md')).toBe(false)
     })
 
     it('renames a note the open one links to, keeping the open note’s edits and its rewritten link', async () => {

@@ -150,7 +150,7 @@ export class SuggestionMenu {
             if (item.description) body.append(el('span', 'ezco-mde-slash-item-desc', item.description))
             row.append(body)
             pressable(row, () => this.choose(item))
-            row.addEventListener('mouseenter', () => {
+            row.addEventListener('mousemove', () => {
                 if (this.selected !== i) this.select(i)
             })
             list.append(row)

@@ -529,12 +529,11 @@ class SelectionMenuView {
         // A row: its icon, its label (checked when its mark or block is the
         // selection's), its key at the end; a folding row its nested list.
         const row = (action: SelectionAction): ContextMenuItem => ({
-            label: action.isActive?.(this.editor)
-                ? `${action.label} ✓`
-                : action.label,
+            label: action.label,
             icon: action.icon,
             shortcut: shortcutOf(this.editor, action),
-            ...(action.isCurrent ? { selected: action.isCurrent(this.editor) } : {}),
+            // Checked at its end, and said to a screen reader.
+            ...(action.isCurrent || action.isActive ? { selected: !!(action.isCurrent ?? action.isActive)!(this.editor) } : {}),
             ...(action.description ? { description: action.description } : {}),
             ...(action.children
                 ? { submenu: action.children.map(row) }

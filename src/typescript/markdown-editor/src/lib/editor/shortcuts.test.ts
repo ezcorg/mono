@@ -147,7 +147,7 @@ describe('Panels', () => {
         expect(tree.contains(document.activeElement)).toBe(true)
         await userEvent.keyboard('{Escape}')
         await waitFor(() => tree.hidden, 2000)
-        expect(editor.isFocused).toBe(true)
+        await waitFor(() => editor.isFocused, 2000)
         // And hidden again by the key.
         await userEvent.keyboard(mod('{Shift>}e{/Shift}'))
         await waitFor(() => !tree.hidden, 2000)

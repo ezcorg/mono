@@ -27,15 +27,7 @@ import { selectWord, commentWithKey, tagOf, tagsOf, cardsOf, demoComment, stillL
 const rnd = () => Math.random().toString(36).slice(2, 7)
 const count = (hay, needle) => hay.split(needle).length - 1
 /** The note's words and those suggested in it (a commenter's typing). */
-const wordsOf = async (page) => (await markdownOf(page)) + (await suggestedWordsOf(page))
-/** Text marked as suggested, without what is drawn inside it that is not
- *  the text: the ✓/× and another person's caret and name (lib.mjs's
- *  `suggestedTextOf` keeps the caret's name, which split a word in two). */
-const suggestedWordsOf = (page) => page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body [data-suggestion]:not(.ezco-mde-suggestion-controls)')].map((el) => {
-    const copy = el.cloneNode(true)
-    copy.querySelectorAll('.ezco-mde-suggestion-controls, .ezco-mde-presence, [contenteditable="false"]').forEach((c) => c.remove())
-    return copy.textContent
-}).join(''))
+const wordsOf = async (page) => (await markdownOf(page)) + (await suggestedTextOf(page))
 const live = async (page) => (await stateOf(page))?.live
 const hostKeyOf = (page) => page.evaluate(() => window.editor.storage.share.options.device.id)
 /** Whether `page`'s live peers count `key` as here (or away, with `away`). */
@@ -1921,7 +1913,7 @@ async function commenterDblclickAtJoin(t, sameLast) {
         await idle(peer)
         await t.settled([host, peer], 15_000)
         for (const [side, page] of [['host', host], ['peer', peer]]) t.eq(count(await wordsOf(page), neu), 1, `${side}: the new word once`)
-        t.expect((await suggestedWordsOf(host)).includes(neu), 'the host: as a suggestion')
+        t.expect((await suggestedTextOf(host)).includes(neu), 'the host: as a suggestion')
         // Where the host draws the commenter's caret, against where the
         // commenter's own is (seen once in Firefox: a letter short, inside
         // the suggested word, the ✓/× with it).
@@ -1929,7 +1921,7 @@ async function commenterDblclickAtJoin(t, sameLast) {
         const drawnOnHost = (await live(host))?.drawnCarets ?? []
         const peerHead = await peer.evaluate(() => window.editor.state.selection.head)
         const lineOf = async (page) => page.evaluate(() => [...document.querySelectorAll('.ezco-mde-body > p')].map((p) => p.innerText).find((x) => x.startsWith('Before ')))
-        t.log(`host markdown line ${JSON.stringify((await markdownOf(host)).split('\n').find((l) => l.startsWith('Before ')))}; host suggested ${JSON.stringify(await suggestedWordsOf(host))}; peer markdown line ${JSON.stringify((await markdownOf(peer)).split('\n').find((l) => l.startsWith('Before ')))}; held ${JSON.stringify((await live(host))?.suggestions)}`)
+        t.log(`host markdown line ${JSON.stringify((await markdownOf(host)).split('\n').find((l) => l.startsWith('Before ')))}; host suggested ${JSON.stringify(await suggestedTextOf(host))}; peer markdown line ${JSON.stringify((await markdownOf(peer)).split('\n').find((l) => l.startsWith('Before ')))}; held ${JSON.stringify((await live(host))?.suggestions)}`)
         t.log(`peer head ${peerHead} self ${JSON.stringify(self && { pos: self.pos })}; host draws ${JSON.stringify(drawnOnHost.map((c) => ({ pos: c.pos })))}; host line ${JSON.stringify(await lineOf(host))}`)
         const pill = await host.evaluate((w) => {
             const c = document.querySelector('.ezco-mde-body .ezco-mde-suggestion-controls')?.getBoundingClientRect()
@@ -1955,7 +1947,7 @@ async function commenterDblclickAtJoin(t, sameLast) {
         const mdLine = lineIn(await markdownOf(host))
         const held = await host.evaluate(() => (window.editor.storage.liveSession?.session?.suggestions() ?? []).map((s) => ({ author: s.author?.slice(0, 8), dropped: s.dropped, deps: s.deps.length })))
         const peerKey = await peer.evaluate(() => window.editor.storage.share.options.device.id)
-        const suggested = await suggestedWordsOf(host)
+        const suggested = await suggestedTextOf(host)
         t.log(`boundary: host md ${JSON.stringify(mdLine)} file(${hostPath}) ${JSON.stringify(fileLine)}; held ${JSON.stringify(held)} (${JSON.stringify((await live(host))?.suggestions)}); suggested ${JSON.stringify(suggested)}; peer key ${peerKey.slice(0, 8)}`)
         t.eq(mdLine, ownLine, 'the host’s Markdown: the owner’s line, none of the commenter’s letters')
         t.eq(fileLine, ownLine, 'the host’s file: the owner’s line, none of the commenter’s letters')

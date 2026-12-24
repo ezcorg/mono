@@ -24,6 +24,7 @@
 import { Editor, Extension } from '@tiptap/core'
 import { FileType, basename, dirname, extname, isHidden, joinPath, normalizePath, type FileOperations, type VfsInterface } from '@joinezco/storage'
 import type { SidebarMount } from './sidebar'
+import { noteMoving } from './codeblock'
 import { openNotePath, persistenceOf } from './filesystem'
 import { mountInRail } from './rail'
 import { FOLDER_ICON, FOLDER_OPEN_ICON, getFileIcon } from '@joinezco/codeblock'
@@ -568,6 +569,9 @@ class FileTreeView {
         const opened = current === entry.path || (entry.folder && !!current?.startsWith(`${entry.path}/`))
         try {
             if (opened) await persistence?.flushPendingSave()
+            // Its fences on itself follow it, as from its own title bar: left on
+            // the old name, they would name a file that is gone.
+            if (opened && current) noteMoving(this.editor, current, to + current.slice(entry.path.length))
             const rewritten = await files.rename(entry.path, to)
             if (this.open.delete(entry.path)) this.open.add(to)
             this.active = to

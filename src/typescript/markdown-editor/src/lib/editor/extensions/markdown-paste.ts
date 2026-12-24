@@ -178,8 +178,10 @@ export const MarkdownBlockPaste = Extension.create({
                         // body after it as plain blocks, and the callout would be
                         // gone. Closed at a callout, the slice puts the callout in
                         // whole (the paragraph at the caret split around it).
-                        const openStart = slice.content.firstChild?.type.name === 'callout' ? 0 : slice.openStart
-                        const openEnd = slice.content.lastChild?.type.name === 'callout' ? 0 : slice.openEnd
+                        // A code fence the same: its lines would join the paragraph.
+                        const whole = (name: string | undefined) => name === 'callout' || name === 'ezcodeBlock'
+                        const openStart = whole(slice.content.firstChild?.type.name) ? 0 : slice.openStart
+                        const openEnd = whole(slice.content.lastChild?.type.name) ? 0 : slice.openEnd
                         if (openStart !== slice.openStart || openEnd !== slice.openEnd) slice = new Slice(slice.content, openStart, openEnd)
                         const first = slice.content.firstChild
                         if (atTop && frontMatter && first?.type === frontMatter) {

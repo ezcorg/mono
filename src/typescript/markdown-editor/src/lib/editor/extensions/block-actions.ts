@@ -333,7 +333,7 @@ function firstTextLineRect(root: HTMLElement): DOMRect | null {
     return firstTextLine(root)?.rect ?? null
 }
 
-/** The first character of the first text in `root`: its rect, and the
+/** The first character of the first text drawn in `root`: its rect, and the
  *  element it is set in. */
 function firstTextLine(root: HTMLElement): { rect: DOMRect; element: HTMLElement } | null {
     if (typeof document === 'undefined') return null
@@ -344,20 +344,18 @@ function firstTextLine(root: HTMLElement): { rect: DOMRect; element: HTMLElement
                 : NodeFilter.FILTER_REJECT
         },
     } as NodeFilter)
-    const textNode = walker.nextNode() as Text | null
-    if (!textNode || !textNode.textContent || !textNode.parentElement) return null
-    try {
-        const range = document.createRange()
-        range.setStart(textNode, 0)
-        range.setEnd(textNode, Math.min(1, textNode.textContent.length))
-        // Prefer the first client rect over the union bounding box so
-        // we don't pick up a wrapped second line's height.
-        const rects = range.getClientRects()
-        const rect = rects.length > 0 ? (rects[0] as DOMRect) : range.getBoundingClientRect()
-        return { rect, element: textNode.parentElement }
-    } catch {
-        return null
+    const range = document.createRange()
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.parentElement) continue
+        range.setStart(node, 0)
+        range.setEnd(node, 1)
+        // The first client rect, not the union bounding box, so a wrapped
+        // second line's height is not picked up. A text not drawn
+        // (`display: none`) has none: the next one is the first line.
+        const rect = range.getClientRects()[0]
+        if (rect) return { rect, element: node.parentElement }
     }
+    return null
 }
 
 /** The box of a block's first line: where it is and how tall (the line

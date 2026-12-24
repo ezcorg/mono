@@ -676,6 +676,10 @@ export function brokenLine(message: string): string {
     return (message.split('\n')[0] ?? message).replace(/:\s*$/, '')
 }
 
+/** Whether `q` finds the row that does `verb` to the settings file, as the
+ *  row says it or without its article. */
+const says = (verb: string, q: string) => `${verb} the settings file`.includes(q) || `${verb} settings file`.includes(q)
+
 /** The toolbar's settings entries: the scope a change goes to, every field
  *  (a switch, a choice to cycle, a value to type), and the file to open. */
 export function settingsEntries(settings: SettingsStorage, scope: Scope, filter: string): SettingsEntry[] {
@@ -688,9 +692,9 @@ export function settingsEntries(settings: SettingsStorage, scope: Scope, filter:
     // with it and its repair: said where a person looks for their
     // settings, not only once in the field's status line.
     const file = settings.file(scope)
-    if (file && (!q || 'open settings file'.includes(q))) entries.push({ id: `Open the settings file (${file})`, settingKey: FILE_KEY, type: 'settings-action', icon: '\u2261', currentValue: file })
+    if (file && (!q || says('open', q))) entries.push({ id: `Open the settings file (${file})`, settingKey: FILE_KEY, type: 'settings-action', icon: '\u2261', currentValue: file })
     const unread = settings.config?.problems().find((p) => p.message.includes('could not be read'))
-    if (unread && (!q || 'repair settings file'.includes(q))) {
+    if (unread && (!q || says('repair', q))) {
         entries.push({ id: `Repair the settings file (${brokenLine(unread.message).replace(/^.*? could not be read: /, '')})`, settingKey: REPAIR_KEY, type: 'settings-action', icon: '\u26A0\uFE0E', currentValue: unread.scope })
     }
     for (const field of settings.config?.fields() ?? []) {
@@ -730,7 +734,10 @@ export async function confirmSettingsInput(settings: SettingsStorage, scope: Sco
     if (!field) return false
     const path = field.path as SettingPath
     if (!raw.trim()) {
-        await settings.unset(path, scope)
+        // Every scope that holds a choice, as the settings page's Reset: one
+        // left in another scope would still be in effect.
+        const held = settings.chosenIn(path)
+        for (const each of held.length ? held : [scope]) await settings.unset(path, each)
         return true
     }
     if (field.kind === 'number') {

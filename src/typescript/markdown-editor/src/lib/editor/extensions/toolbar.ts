@@ -385,6 +385,36 @@ export const Toolbar = Extension.create<ToolbarOptions>({
                 'keys.palette': () => open(''),
                 'keys.commands': () => open('>'),
             }),
+            // The same keys where ProseMirror hears none: a file shown as
+            // code (a CodeMirror beside the note), and a note that may not
+            // be edited, which takes no focus (its selection says it is the
+            // one meant).
+            new Plugin({
+                key: new PluginKey('toolbarKeysOutside'),
+                view: (view) => {
+                    const doc = view.dom.ownerDocument
+                    const onKey = (event: KeyboardEvent) => {
+                        if (event.defaultPrevented) return
+                        const code = persistenceOf(this.editor)?.codeView
+                        const inCode = !!code?.dom.contains(event.target as Node | null)
+                        if (!inCode) {
+                            const anchor = doc.getSelection()?.anchorNode
+                            const active = doc.activeElement
+                            if (code || view.editable || !anchor || !view.dom.contains(anchor)) return
+                            if (active && active !== doc.body && !view.dom.contains(active)) return
+                        }
+                        const ran = runKeys([
+                            [keyFor(this.editor, 'keys.commands'), () => open('>')],
+                            [keyFor(this.editor, 'keys.palette'), () => open('')],
+                        ], event)
+                        if (!ran) return
+                        event.preventDefault()
+                        event.stopPropagation()
+                    }
+                    doc.addEventListener('keydown', onKey, true)
+                    return { destroy: () => doc.removeEventListener('keydown', onKey, true) }
+                },
+            }),
             new Plugin({
                 key: new PluginKey('toolbar'),
                 view: (editorView) => {

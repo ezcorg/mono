@@ -66,7 +66,7 @@ describe('Inline link popover', () => {
         const link = editor.extensionManager.extensions.find((e) => e.name === 'link')!
         expect(editor.schema.marks.link.spec.inclusive).toBe(false)
         expect(link.options.autolink).toBe(true)
-        // Part of the link selected, "Link ✓" in the selection menu takes
+        // Part of the link selected, "Link", checked, in the selection menu takes
         // the link off that part alone.
         const pos = linkPos(editor)
         editor.commands.setTextSelection({ from: pos + 'https://github.com/jsonnext/'.length, to: pos + 'https://github.com/jsonnext/codemirror-json-schema'.length })
@@ -74,7 +74,7 @@ describe('Inline link popover', () => {
         ;(container.querySelector('.ezco-mde-selection-menu-btn') as HTMLElement).click()
         await waitFor(() => !!document.querySelector('.ezco-mde-selection-menu'))
         // (By its label: the row's whole text ends in its key since m10.)
-        const item = [...document.querySelectorAll<HTMLElement>('.ezco-mde-selection-menu .ezco-mde-context-menu-item')].find((i) => [...i.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join('').trim() === 'Link ✓')
+        const item = [...document.querySelectorAll<HTMLElement>('.ezco-mde-selection-menu .ezco-mde-context-menu-item')].find((i) => [...i.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join('').trim() === 'Link')
         expect(item).toBeDefined()
         item!.click()
         await waitFor(() => !document.querySelector('.ezco-mde-selection-menu'))

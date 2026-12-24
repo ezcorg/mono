@@ -26,6 +26,15 @@ describe('The corpus', () => {
     })
 })
 
+describe('A fence’s info string', () => {
+    it('keeps the words after the language, the file or the terminal', () => {
+        for (const info of ['ts title="a b"', 'src/a.ts x', 'terminal zsh', 'js {1,3} showLineNumbers']) {
+            const text = `\`\`\`${info}\nlet a = 1\n\`\`\``
+            expect(roundTrip(text), info).toBe(text)
+        }
+    })
+})
+
 describe('Known round-trip failures', () => {
     // Was written back as an autolink `<…>`; round-trips since the embeds
     // work (afe1e9c) writes a link whose text is its address as it was.

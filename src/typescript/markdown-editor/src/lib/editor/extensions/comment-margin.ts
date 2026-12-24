@@ -997,20 +997,25 @@ class Card {
         this.stopReplying()
         this.collapsed.delete(c.id)
         const { editor } = this.margin
+        const draft = draftKey(this.margin.notePath(), c.id, 'edit')
         const composer = new Composer({
             editor,
             extensions: this.margin.composerExtensions(),
             placeholder: 'Comment…',
             submitLabel: 'Save',
             submitIcon: 'check',
-            initial: c.body,
+            // A card closed under an edit (a click in the note) keeps it.
+            initial: readDraft(draft) ?? c.body,
+            onChange: (markdown) => (markdown === c.body ? clearDraft(draft) : writeDraft(draft, markdown)),
             onSubmit: (body) => {
                 if (editor.commands.editComment(c.id, body)) {
+                    clearDraft(draft)
                     this.stopEditing()
                     this.render()
                 }
             },
             onCancel: () => {
+                clearDraft(draft)
                 this.stopEditing()
                 this.render()
                 this.dom.focus()
@@ -1020,7 +1025,13 @@ class Card {
         this.render()
         composer.focus()
         // The end of a long text, into view: that is where the edit goes.
-        requestAnimationFrame(() => composer.field.scrollIntoView({ block: 'nearest' }))
+        // With what is under it in the card (the reply field), which the
+        // composer pushed down.
+        requestAnimationFrame(() => {
+            composer.field.scrollIntoView({ block: 'nearest' })
+            const foot = [...this.dom.querySelectorAll<HTMLElement>('.ezco-mde-comment-reply')].pop()
+            if (foot?.isConnected) this.margin.bringIntoFrame(foot)
+        })
     }
 
     private stopEditing() {
@@ -1259,7 +1270,11 @@ class Margin {
      *  `scrollend` ends it, the deadline if a browser sends none. */
     private scrollingUntil = 0
     private scrollTarget: EventTarget | null = null
-    private readonly spying = rafThrottle(() => this.spy())
+    private readonly spying = rafThrottle(() => {
+        // The reader scrolled (not a scroll of ours, going to a comment).
+        if (Date.now() >= this.quietUntil) this.lookedAt = null
+        this.spy()
+    })
     /** The host's layout: the panel, unless it said otherwise. */
     private get base(): CommentLayout {
         return this.options.layout ?? 'float'
@@ -1312,6 +1327,8 @@ class Margin {
     private readonly pass = rafThrottle(() => this.layout_())
     /** The comment the panel last scrolled to. */
     private scrolledTo: string | null = null
+    /** The comment last looked at, until the reader scrolls the note. */
+    private lookedAt: string | null = null
     /** Each floating card's height as last laid out: one that grew is
      *  brought into view again. */
     private readonly heights = new Map<string, number>()
@@ -1916,7 +1933,11 @@ class Margin {
             card.dom.classList.toggle('is-in-view', inView)
             if (this.panel) card.setNear(near)
         }
-        if (this.panel && best && Date.now() >= this.quietUntil) this.setCurrent(best.id)
+        // The comment looked at stays the current one until the note is
+        // scrolled: at the note's top another may be nearer the reading line.
+        const active = commentsKey.getState(this.view.state)?.active
+        const held = !!active && this.lookedAt === active
+        if (this.panel && best && !held && Date.now() >= this.quietUntil) this.setCurrent(best.id)
     }
 
     /** Mark comment `id` the current one, and keep its card in view in a panel. */
@@ -2240,6 +2261,8 @@ class Margin {
                 this.scrolledTo = state.active
                 const dom = placed.find((p) => p.id === state.active)?.dom
                 if (dom) this.keepInView(dom)
+                this.lookedAt = state.active
+                this.setCurrent(state.active)
             }
             this.spy()
             return

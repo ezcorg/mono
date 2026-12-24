@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { AnyExtension, Editor, EditorOptions, Extension } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
+import { Code } from '@tiptap/extension-code';
 import { MarkKeys } from './extensions/mark-keys';
 import { SettingsPage } from './extensions/settings-page';
 import { TableKit } from '@tiptap/extension-table'
@@ -595,11 +596,14 @@ export function markdownSetup(options: MarkdownSetupOptions = {}): AnyExtension[
             // The divider (extensions/horizontal-rule.ts) leaves `---` on a
             // note's first line to the front matter extension's question.
             horizontalRule: false,
-            // Code is never touched by typing replacements: ours skip the
-            // mark (extensions/typography.ts), and these ask the platform's
-            // (WebKit's smart dashes, autocorrect) and spellcheck to.
-            code: { HTMLAttributes: { spellcheck: 'false', autocorrect: 'off' } },
+            // Ours, below.
+            code: false,
         }),
+        // Code is never touched by typing replacements: ours skip the
+        // mark (extensions/typography.ts), and these ask the platform's
+        // (WebKit's smart dashes, autocorrect) and spellcheck to. A new
+        // line begun after code at a line's end is plain.
+        Code.extend({ keepOnSplit: false }).configure({ HTMLAttributes: { spellcheck: 'false', autocorrect: 'off' } }),
         // The marks' keys, read from the settings at each press (`keys.bold`…).
         MarkKeys,
         Paragraph,
