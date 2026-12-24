@@ -51,7 +51,7 @@ async function clickEndOf(page, locator) {
     })
     // Held as a hand holds it: a press released in the same instant (0 ms)
     // right after the note loads left Chromium's selection where it was
-    // (no selectionchange; the base did the same; SESSION.md).
+    // (no selectionchange; the base did the same).
     await clickAt(page, x, y)
 }
 

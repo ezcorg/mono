@@ -636,7 +636,7 @@ export const LinkPreviews = Extension.create<LinkPreviewsOptions, LinkPreviewsSt
                     // A URL another person is typing live arrives a change at
                     // a time (`https://o`, `https://og`, `https://ogp.`), each
                     // an own-line URL of its own: fetched as it came, every
-                    // partial one was asked of the host (SESSION.md). After a
+                    // partial one was asked of the host. After a
                     // change from elsewhere (`preventAutolink`, live mode's
                     // mark on a peer's change) a URL is fetched only once it
                     // has stayed the same for live mode's `maxWait` (2 s by

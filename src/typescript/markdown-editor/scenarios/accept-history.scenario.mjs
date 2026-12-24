@@ -507,7 +507,7 @@ const acceptance = [
             await typeAtEnd(host, after)
             await t.settled([host, peer])
             // By its key (⌥⌘Y): the palette's key needs the note focused, and
-            // a reader's note did not take the focus from a click (SESSION.md).
+            // a reader's note did not take the focus from a click.
             await openHistory(peer, { entries: 1 })
             let h = await historyOf(peer)
             t.log(JSON.stringify(h.entries.map((e) => [e.name, e.source, e.excerpt.slice(0, 50)])))

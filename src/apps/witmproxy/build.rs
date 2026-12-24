@@ -176,7 +176,7 @@ world declaration {
 /// as it was when the script was compiled (`env!`): one target directory is
 /// shared by several checkouts here, and cargo reuses a compiled build
 /// script across them, so a path baked in at compile time named another
-/// checkout's tree (SESSION.md, mission 8).
+/// checkout's tree.
 fn manifest_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR")

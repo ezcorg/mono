@@ -365,7 +365,7 @@ scenarios.push({
         await waitFor(page, () => page.evaluate(() => window.editor.storage.comments.comments().length > 0), 15_000, 'the demo’s comments')
         t.step('a second thread, on "editing"')
         // (A drag: the shared double click now and then selects nothing
-        // under load, SESSION.md.)
+        // under load.)
         await dragOver(page, page.locator('.ezco-mde-body p', { hasText: 'Try editing' }).first(), 'editing', 'editing')
         const other = `Other ${Math.random().toString(36).slice(2, 7)}`
         await commentWithKey(page, other)

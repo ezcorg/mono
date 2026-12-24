@@ -123,8 +123,7 @@ describe('A fence naming its own note', () => {
     // `sr-paste-with-a-body` pastes for real in both engines.
     it.skipIf(navigator.userAgent.includes('Firefox'))('comes in empty when pasted with a body', async () => {
         const { editor, container } = await openVault({ 'plan.md': PLAN, 'other.md': '# Other\n' }, { path: 'plan.md', autoSave: true })
-        // On a line of its own, as a person pastes a block (pasted at the
-        // end of a paragraph, a fence's code joins the paragraph: SESSION.md).
+        // On a line of its own, as a person pastes a block.
         editor.commands.focus('end')
         await userEvent.keyboard('{Enter}')
         clip(editor.view.dom, 'paste', { text: `${fence('plan.md', 'pasted body\nsecond line')}\n` })

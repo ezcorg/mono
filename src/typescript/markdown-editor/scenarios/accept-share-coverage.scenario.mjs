@@ -111,8 +111,7 @@ async function commentWithKey(page, text) {
     const composing = () => page.evaluate(() => !!document.activeElement?.closest('.ezco-mde-comment-input'))
     await page.keyboard.press('Control+Alt+KeyM')
     // Now and then (Chromium, under load, right after the share's live
-    // start) the first press opens nothing; the person presses again
-    // (SESSION.md).
+    // start) the first press opens nothing; the person presses again.
     if (!(await waitFor(page, composing, 3000, 'the comment composer').catch(() => false))) await page.keyboard.press('Control+Alt+KeyM')
     await waitFor(page, composing, 5000, 'the comment composer to take the focus')
     await typeKeys(page, text)

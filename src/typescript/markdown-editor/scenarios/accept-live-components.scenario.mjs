@@ -614,7 +614,7 @@ for (const c of components) {
 // is drawn for it. (A shortened `maxWait` once made every typed URL split;
 // the fast timing no longer shortens it.) Shown with the editor's own
 // timing: the pause is the flush, waited for (the session has no edit
-// pending), not slept. An editor bug: `open` until fixed (SESSION.md).
+// pending), not slept. An editor bug: `open` until fixed.
 scenarios.push({
     name: 'accept-c-live-url-paused',
     tags: ['accept', 'matrix', 'live'],

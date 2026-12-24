@@ -421,7 +421,7 @@ describe('The window at every depth, with stand-ins', () => {
         '> quote', '>', '> ```ts', '> const quote = 1', '> ```', '',
         '> [!note]', '> callout', '>', '> ```ts', '> const callout = 1', '> ```', '',
         // (Written with the blank line the editor writes between an item and
-        // a loose list in it: SESSION.md.)
+        // a loose list in it.)
         '* outer', '', '  * inner', '', '    ```ts', '    const deep = 1', '    ```', '',
         'After.',
     ].join('\n')

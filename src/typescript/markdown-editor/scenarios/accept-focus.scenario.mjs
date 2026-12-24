@@ -272,7 +272,7 @@ export const scenarios = [
         // A press held as a hand holds one (until the browser has seen it)
         // into the note right after a comment card was clicked is lost:
         // the card's redraw on the press moves the note under it. An
-        // instant press (the pass's harness) got through. SESSION.md.
+        // instant press (the pass's harness) got through.
         tags: ['focus', 'accept', 'comments'],
         async run(t) {
             const page = await openTestNote(t)

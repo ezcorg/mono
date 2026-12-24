@@ -438,7 +438,7 @@ const previewTyped = (rights) => ({
     // A peer types a URL on a line of its own, a key at a time, live: the
     // host's editor asks its host for that URL's preview once, when it has
     // stood still, not for each part as it arrived (`https://p`,
-    // `https://pre`, …: the half-typed URLs once fetched, SESSION.md).
+    // `https://pre`, …: the half-typed URLs once fetched).
     name: `finish-preview-typed-live-${rights}`,
     tags: ['accept', 'finish', 'item-4'],
     async run(t) {

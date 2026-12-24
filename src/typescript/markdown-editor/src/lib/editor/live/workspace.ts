@@ -1831,8 +1831,7 @@ export function presence(editor: Editor, storage: LiveStorage, hueOf: (key: stri
             // again by the next presence message, it vanished for frames.
             const remoteOf = (port: LivePort) => (port as { remote?: string }).remote
             // With none standing, it outlives the connection by `grace`: a
-            // connection closed and opened again (the relay's churn,
-            // SESSION.md) is followed by the person's next message within
+            // connection closed and opened again (the relay's churn) is followed by the person's next message within
             // frames, which takes the caret over (`receive` sets it anew).
             const grace = timing.grace ?? 500
             const now = Date.now()

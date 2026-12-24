@@ -209,7 +209,7 @@ async fn stand_in_youtube(ca: &crate::CertificateAuthority) -> crate::test_utils
                     // through, such as the review page fetched by a
                     // script) is YouTube's 404.
                     // A HEAD gets no body: witmproxy resets the stream of a
-                    // HEAD whose upstream answer carries one (SESSION.md).
+                    // HEAD whose upstream answer carries one.
                     let head = req.method() == hyper::Method::HEAD;
                     // `slow:<name>`: the fixture dribbled out over
                     // `DRIBBLE` (m73, finding 2).

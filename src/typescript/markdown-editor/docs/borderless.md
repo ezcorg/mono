@@ -446,7 +446,7 @@ as the demo does. `borderless.test.ts` holds all of them.
   content, drawn alike in both designs.
 - Older, and in both designs: the "+" by "comments" 8px over its row,
   the "…" chip over letters, the TS icon gone on the list's chosen row,
-  emoji as boxes on the machine the shots were taken on (SESSION.md).
+  emoji as boxes on the machine the shots were taken on.
 
 ## Not covered
 

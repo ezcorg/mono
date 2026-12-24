@@ -487,7 +487,7 @@ scenarios.push({
 // Item 4, the reading-place keeper on a window resize with the panel out:
 // the panel switching width (or on and off) re-wraps the note, and only
 // ⌘⇧M keeps the place (`relayout`); a resize goes through `layout_`'s
-// branch, which does not. Recorded open in SESSION.md by the builder.
+// branch, which does not.
 scenarios.push({
     name: 'cm2-critic-resize-keeps-place',
     tags: ['comments', 'accept'],

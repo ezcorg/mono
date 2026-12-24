@@ -69,7 +69,7 @@ async function shareWith(t, side, scope, rights) {
     await page.keyboard.press('Enter')
     const t0 = Date.now()
     // The whole vault is the demo's snapshot (hundreds of files): the share
-    // takes its time (SESSION.md).
+    // takes its time.
     const link = await waitFor(page, () => page.evaluate(() => {
         const field = document.querySelector('.ezco-mde-share-link')
         if (!field || document.activeElement !== field) return null
@@ -117,7 +117,7 @@ async function vaultPair(t, { inPage = false, scope = 'vault' } = {}) {
         const link = await shareWith(t, host, scope, 'comment')
         t.step('peer joins by the title bar')
         // (The whole vault takes its time to arrive, Firefox under load
-        // past 30 s: SESSION.md.)
+        // past 30 s.)
         await joinByToolbar(peer.page, link, { timeout: scope === 'vault' ? 90_000 : 30_000 })
         await closeTitleBarList(peer)
         for (const side of [host, peer]) await liveOn(t, side)

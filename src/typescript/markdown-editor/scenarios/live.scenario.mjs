@@ -344,7 +344,7 @@ export const scenarios = [
             await t.within(peer, async () => (await stateOf(peer))?.live?.ready, 10_000, 'the peer live')
             t.step('the peer stops editing live')
             // Once the join's hold is over: keys typed in the title bar while
-            // it lasts are kept for the note (SESSION.md, the critic's note).
+            // it lasts are kept for the note.
             await idle(peer)
             await runCommand(peer, 'Stop editing live')
             await idle(peer)
@@ -364,7 +364,7 @@ export const scenarios = [
             t.expect(!!s?.share, 'the peer has the share open again after its reload')
             t.expect((await textOf(peer)).trim().length > 0, 'the shared note shown again')
             // (The host may try the rejoined holder's live channel a moment,
-            // counted as here unheard, `seen: null`: SESSION.md.)
+            // counted as here unheard, `seen: null`.)
             await t.within(host, async () => !(await stateOf(host))?.live?.people.some((p) => !p.away), 8000, 'the host shows no one here after the peer’s reload')
             await t.shots('reloaded')
         },
@@ -469,7 +469,7 @@ for (const side of ['join', 'ws']) {
             await idle(peer)
             t.eq((await stateOf(peer))?.share ?? null, null, 'no share after the reload')
             t.log(`host people after the peer's reload: ${JSON.stringify((await stateOf(host))?.live?.people)}`)
-            // (Waited on: see critic-rejoin-after-stop-live, SESSION.md.)
+            // (Waited on: see critic-rejoin-after-stop-live.)
             await t.within(host, async () => !(await stateOf(host))?.live?.people.some((p) => !p.away), 8000, 'the host still shows no one')
             t.log(`host people then: ${JSON.stringify((await stateOf(host))?.live?.people)}`)
             t.step('the old link pasted again joins again')

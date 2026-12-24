@@ -19,7 +19,7 @@ import { typeKeys, frames, idle, markdownOf, menuShown, sentence, sharedPair, st
 const items = (page) => page.locator('.ezco-mde-body ol > li')
 
 /** Joined and live, the live document in: typing before it arrives is
- *  dropped (SESSION.md). */
+ *  dropped. */
 async function live(t, peer) {
     await t.within(peer, async () => /\blive\b/.test((await statusOf(peer)) ?? ''), 20_000, 'the peer’s status to say live')
     await t.within(peer, () => peer.evaluate(() => window.editor?.storage.liveSession?.session?.ready === true), 20_000, 'the peer’s live document')
@@ -90,7 +90,7 @@ async function addFence(t, peer, name, code) {
 /**
  * The caret at the end of `locator`'s text by a click (and End), checked:
  * after the join, the peer's first click in the note does not place the
- * caret (SESSION.md), and a person clicks again. Logged when it took two.
+ * caret, and a person clicks again. Logged when it took two.
  */
 async function caretAtEnd(t, page, locator) {
     for (let attempt = 1; attempt <= 3; attempt++) {

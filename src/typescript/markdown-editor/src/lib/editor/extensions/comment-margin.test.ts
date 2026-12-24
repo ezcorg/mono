@@ -1437,8 +1437,6 @@ describe('What a comment shows', () => {
         await waitFor(() => margin(container).classList.contains('is-panel'), 2000)
         // Read from the note's end, where the load once left it (the mount's
         // focus scrolled to a caret at the end; it starts at the top now).
-        // At the top, "First" is nearest the reading line and the spy takes
-        // "current" from the comment looked at (SESSION.md, m3 focus).
         container.scrollTop = container.scrollHeight
         await frames()
         const cards = visibleCards(container)

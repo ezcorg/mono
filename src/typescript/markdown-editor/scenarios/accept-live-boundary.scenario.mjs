@@ -172,7 +172,7 @@ async function typeAt(page, locator, text) {
         return { x: r.right - 1, y: r.top + r.height / 2 }
     })
     // Held as a hand holds it: a press released in the same instant with
-    // End right after it is lost in Chromium (no selectionchange; SESSION.md).
+    // End right after it is lost in Chromium (no selectionchange).
     await clickAt(page, x, y)
     await page.keyboard.press('End')
     await typeKeys(page, text)
@@ -1266,7 +1266,7 @@ const caseReload = (rights, part) => ({
     name: `acc3-reload-${part === 1 ? '' : 'again-'}${rights}`,
     // F5 the instant the peer's last key is typed: the peer's own words
     // are lost now and then (gone from the peer too, "changed elsewhere"),
-    // in either part. An editor bug for live-fixes (SESSION.md).
+    // in either part. An editor bug for live-fixes.
     tags: ['accept', 'live-boundary', 'reload'],
     timing: 'real',
     async run(t) {
@@ -1463,7 +1463,7 @@ const caseFirstKeys = (rights, second, after = null) => ({
     name: `acc3-first-keys-${second ? 'second-peer' : 'peer'}-${rights}${after ? `-after-${after}` : ''}`,
     tags: ['accept', 'live-boundary', 'first'],
     // Keys typed the instant a joined note opens land at its end now and
-    // then: the known "first click after the join" (SESSION.md).
+    // then: the known "first click after the join".
     async run(t) {
         const { host, peer, link } = await sharedPair(t, rights)
         t._host = host

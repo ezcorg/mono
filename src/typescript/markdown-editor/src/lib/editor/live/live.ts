@@ -91,7 +91,7 @@ export interface LiveHostOptions {
  */
 // The flush pause and `maxWait` are not shortened: they are shorter than
 // any wait a scenario makes already, and a `maxWait` shorter than typing a
-// URL split the URL (SESSION.md, the autolink fixed mid-URL), which a
+// URL split the URL, which a
 // person typing at speed never meets.
 export const FAST_LIVE_TIMING: Pick<LiveHostOptions, 'heartbeat' | 'liveFor' | 'presenceTiming'> = {
     heartbeat: 500,
@@ -1115,7 +1115,7 @@ export const Live = Extension.create<{ host: LiveHostOptions | null }, LiveStora
             // Keyed by the address, as it was, the link's host was a holder
             // no connection was ever to (no `remote` is `ws:<key>`): every
             // heartbeat opened another connection to it, which replaced the
-            // one standing (every 0.5 s under the fast timing, SESSION.md),
+            // one standing (every 0.5 s under the fast timing),
             // and what was on its way on the old one was dropped; a host
             // answering slower than a heartbeat (a loaded machine) never got
             // a joiner's session its document (accept-load-livehost6500-*).

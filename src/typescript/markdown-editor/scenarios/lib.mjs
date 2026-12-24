@@ -485,8 +485,7 @@ export async function typeAt(page, locator, text) {
     }
     const { x, y } = at
     // Held as a hand holds it: a press released in the same instant with
-    // End right after it is lost in Chromium (no selectionchange; the focus
-    // stream's SESSION.md note), and the caret stays where the load put it.
+    // End right after it is lost in Chromium (no selectionchange), and the caret stays where the load put it.
     await clickAt(page, x, y)
     // The click's caret read by the editor before End (Chromium reads it a
     // task later; an End before that acts on the old caret).

@@ -71,8 +71,8 @@ jobs:
   # for what differs between engines. UNTESTED IN GITHUB ACTIONS: its
   # commands were proved on a NixOS VM through the dev shell
   # (docs/agent-2026-10-26/m4-ci.md). continue-on-error: the suite has known
-  # Firefox-only failures (SESSION.md, the markdown-editor section: synthetic
-  # clipboard events, rich embeds' frames, focus after the selection menu...),
+  # Firefox-only failures (SESSION.md, "Builds, tests and CI": carets into and out of code
+  # blocks, copy and cut in CodeMirror, front matter opened by keys),
   # so it reports without gating until they are fixed or marked. One file at
   # a time: files that move the focus fail together when run in parallel.
   # No path filter, as for every job of this workflow.

@@ -6,8 +6,7 @@ import { getMarkdownContent, trackEditors } from '../../test/utils'
  * Documents the editor does not write back as it read them: the forms the
  * live-mode corpus (`src/test/fixtures/corpus`) had to avoid, each kept
  * here as an expected failure so the bug stays visible and its fix shows
- * (an `it.fails` that starts passing fails the suite). Causes, where known,
- * are in SESSION.md. Not fixed in the bake-off's stream on purpose.
+ * (an `it.fails` that starts passing fails the suite). Not fixed in the bake-off's stream on purpose.
  */
 
 const { make } = trackEditors()

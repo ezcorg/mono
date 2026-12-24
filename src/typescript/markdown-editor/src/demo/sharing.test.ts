@@ -495,7 +495,7 @@ describe('Sharing across a workspace’s tabs', () => {
         // with the tab closed by a bare `destroy` and the next session
         // started in the same turn, the two took from under a second to
         // over half a minute to find each other when the peer's key was
-        // the lower; why is not known: SESSION.md, mission 10, item 5.)
+        // the lower; why is not known.)
         // Closed too, with no tab on the note: the next tab to open the
         // note holds the share, and only that one, however many show it.
         page.close(beside)

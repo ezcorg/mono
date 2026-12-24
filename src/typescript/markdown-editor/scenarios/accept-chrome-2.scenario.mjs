@@ -609,7 +609,7 @@ export const scenarios = [
         // (`typography:` typed, then a typing switch flipped) stands as a
         // second `typography:` block in the view (refreshCode merges by
         // lines); the view no longer parses, and ⌘S writes it so. The
-        // builder's SESSION.md names the case; the guard is on text that
+        // guard is on text that
         // does not parse before the choice, not after it is laid in.
         name: 'chrome-2-critic-choice-into-same-group',
         tags: ['chrome-2', 'settings', 'critic'],

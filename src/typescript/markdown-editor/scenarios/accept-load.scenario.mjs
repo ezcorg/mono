@@ -5,7 +5,7 @@
 //
 // Under `--workers 4` (the whole machine loaded) the typing peer's own note
 // lost what it typed live: `accept-c-live-callout-fold`, `-embed-in-list`,
-// `-task-d2` (SESSION.md, the fast-suite entry). Loading the whole machine
+// `-task-d2`. Loading the whole machine
 // to reproduce it would perturb every other stream's browsers, so each
 // scenario here makes one condition of a loaded machine on its own pages
 // and runs the same live-components scenario under it (m4-load.md has
@@ -142,7 +142,7 @@ scenarios.push(under('accept-c-live-task-d2', 'cpu20', async (t, page) => thrott
 
 // The live connection between a host and its joiner stands: under the fast
 // timing (a heartbeat each 0.5 s) it was replaced on every heartbeat (the
-// link's `ws:<key>` taken for a holder no connection was to, SESSION.md),
+// link's `ws:<key>` taken for a holder no connection was to),
 // and what was on its way on the old one was dropped. Read from both sides
 // over eight heartbeats: the same connection (`since`) throughout.
 scenarios.push({

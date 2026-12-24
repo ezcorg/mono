@@ -68,7 +68,7 @@ async function checkMenu(t, page, selector, name) {
     t.eq(await page.locator('.ezco-mde-context-menu-item-label').count(), 0, `${name}: no label element`)
     t.expect(items?.length > 0 && items.every((i) => i.label), `${name}: every row has its label as text`)
     // Rows as tall as they were (30.9px; Firefox's "Inline code" row wraps
-    // its `</>` glyph, before and after alike: SESSION.md).
+    // its `</>` glyph, before and after alike).
     t.expect(items.every((i) => Math.abs(i.height - 30.9) < 1 || (t.browser === 'firefox' && i.label === 'Inline code')), `${name}: rows 30.9px`)
     t.expect(items.every((i) => i.textX === (i.glyph ? 40 : 10)), `${name}: the text 10px in, 40px after a glyph`)
     t.expect(items.every((i) => i.end === null || i.end === 10), `${name}: a switch or check at the row's end`)

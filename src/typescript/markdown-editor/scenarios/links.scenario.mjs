@@ -108,7 +108,7 @@ async function clickEnd(page, locator) {
     await clickAt(page, x, y)
     await drawn(page)
     // Now and then in Chromium the first click on embeds.md leaves the
-    // caret at the note's start (SESSION.md): a person clicks again, and so
+    // caret at the note's start: a person clicks again, and so
     // does this, saying so in the log.
     if (!(await inside())) {
         console.log(`    (the click at the end of "${(await locator.textContent()).slice(-30)}" left the caret at ${await page.evaluate(() => window.editor.state.selection.from)}: clicked again)`)

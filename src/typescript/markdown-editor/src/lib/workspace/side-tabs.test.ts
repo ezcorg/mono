@@ -285,8 +285,8 @@ describe('Tabs in the side panel: the list', () => {
         scroller.scrollTop = scroller.scrollHeight
         await waitFor(() => lit()?.textContent === 'Part 40', 5000)
         // (The rail's own smooth scroll to its end over first: a jump of
-        // the note in the middle of it leaves the rail where that scroll
-        // was going, with or without the list. SESSION.md.)
+        // the note in the middle of it once left the rail where that scroll
+        // was going, with or without the list.)
         await waitFor(() => rail(pane).scrollTop >= rail(pane).scrollHeight - rail(pane).clientHeight - 2, 5000)
         scroller.scrollTop = partTop(12) + 4
         await waitFor(() => lit()?.textContent === 'Part 12', 5000)
