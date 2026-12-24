@@ -3328,11 +3328,6 @@ Store busy (`store-busy`), found while fixing:
 
 ## Mission 10, the lead (found on the way)
 
-- A clean clone's submodules: wRPC's pin (`ed8b83c6`) is on no branch
-  GitHub serves, and `/work/handoff/wrpc.bundle` needs the commit
-  `8a625245` fetched by hash before it applies; an update that aborts
-  there leaves the three TypeScript submodules with empty work trees
-  until `submodule update --force` (the final pass, 2026-11-25).
 - Typing `settings.md` in the tab's field enters the settings mode
   ("settings/s.md"): a file whose name begins "settings" cannot be
   searched for by its name's start. The first `settings/` shows only
