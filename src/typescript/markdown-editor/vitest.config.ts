@@ -249,11 +249,4 @@ export default defineConfig({
             'y-prosemirror',
         ],
     },
-    // Server configuration for tests
-    server: {
-        headers: {
-            'Cross-Origin-Embedder-Policy': 'credentialless',
-            'Cross-Origin-Opener-Policy': 'same-origin',
-        },
-    },
 })

@@ -89,11 +89,5 @@ export default defineConfig({
         // package's root (src/typescript/*), so Vite must be allowed to serve
         // across the monorepo. Covers the emoji fixture above too.
         fs: { allow: [REPO_ROOT] },
-        // Cross-origin isolation so codeblock's SharedArrayBuffer-backed workers
-        // work in the dev demo (harmless for the markdown-only proof).
-        headers: {
-            "Cross-Origin-Embedder-Policy": "credentialless",
-            "Cross-Origin-Opener-Policy": "same-origin",
-        },
     },
 });

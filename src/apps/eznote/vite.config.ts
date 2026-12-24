@@ -24,12 +24,6 @@ export default defineConfig(async () => ({
     port: 1420,
     strictPort: true,
     host: host || false,
-    // Cross-origin isolation so embedded-codeblock workers (and their
-    // SharedArrayBuffer-backed features) work in dev.
-    headers: {
-      "Cross-Origin-Embedder-Policy": "credentialless",
-      "Cross-Origin-Opener-Policy": "same-origin",
-    },
     hmr: host
       ? {
         protocol: "ws",

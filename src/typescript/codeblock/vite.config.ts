@@ -33,11 +33,5 @@ export default async function getConfig() {
         optimizeDeps: {
             include: lazyDeps,
         },
-        server: {
-            headers: {
-                'Cross-Origin-Embedder-Policy': 'credentialless',
-                'Cross-Origin-Opener-Policy': 'same-origin',
-            },
-        },
     })
 }
