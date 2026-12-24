@@ -1113,7 +1113,14 @@ const codeblockView = ViewPlugin.define((view) => {
             // A missing file this holder may not create (`create: false`) is
             // shown as the host has its text (a note's fence body), read-only
             // by the host: what any reader of the note would see.
-            const keep = !bytes && view.state.facet(CodeblockFacet).create === false ? view.state.facet(CodeblockFacet).content ?? '' : '';
+            // So is one whose text the host has when it is first opened (a
+            // note brought without its files): it was made empty here, and
+            // the empty file then took the note's text. Nothing is written
+            // until the text is edited: opening a note must not put files a
+            // stranger wrote (a `build.rs`) where a tool will run them. (Not a
+            // stand-in, `anonymous`: the language services need it on disk.)
+            const config = view.state.facet(CodeblockFacet);
+            const keep = !bytes && !isRasterImage && (config.create === false || (activePath === null && path === config.filepath && !config.anonymous)) ? config.content ?? '' : '';
             const text = bytes && !isRasterImage ? textOf(bytes) : keep;
             const isBinary = text === null;
             const content = text ?? '';
@@ -1128,7 +1135,7 @@ const codeblockView = ViewPlugin.define((view) => {
             // back to an inferred project that lacks lib file configuration.
             // Not where the host says this holder may not write: the file
             // stays missing and is shown empty (opening never writes then).
-            if (!exists && view.state.facet(CodeblockFacet).create !== false) {
+            if (!exists && !keep && view.state.facet(CodeblockFacet).create !== false) {
                 await fs.mkdir(dirname(path), { recursive: true }).catch(() => {});
                 if (versions) {
                     const created = await versions.put(path, null, content);
@@ -1152,7 +1159,8 @@ const codeblockView = ViewPlugin.define((view) => {
             // shown; opened first, found by the text the host last saw them
             // with (a note's fence body) if they have moved; otherwise they
             // are the lines the range names.
-            const wanted = isRasterImage || isBinary ? null : view.state.field(regionField);
+            // (Lines of a file that is not there are all there is of it.)
+            const wanted = isRasterImage || isBinary || keep ? null : view.state.field(regionField);
             let placed: LineRange | null = null;
             if (wanted) {
                 const clamped = clampRange(wanted, lineCount(content));

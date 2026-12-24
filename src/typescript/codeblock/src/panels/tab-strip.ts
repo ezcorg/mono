@@ -600,6 +600,11 @@ export function tabStripStyles(S: string, panel: string, { gutter }: { gutter: b
             background: 'var(--cm-tab-hover, color-mix(in srgb, var(--cm-foreground) 10%, var(--cm-background)))',
             outline: 'none',
         },
+        // Inset: the strip clips what is outside a tab.
+        [`${S} .cm-toolbar-tab:focus-visible`]: {
+            outline: '2px solid var(--cm-toolbar-focus, Highlight)',
+            'outline-offset': '-2px',
+        },
         // As the field lays its glyph out: at the inline end of a box the
         // column's width less its trailing room.
         [`${S} .cm-toolbar-tab > .cm-toolbar-tab-icon`]: {

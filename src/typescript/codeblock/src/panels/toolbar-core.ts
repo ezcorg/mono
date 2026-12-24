@@ -589,6 +589,11 @@ const toolbarStyleModule = new StyleModule({
             padding: 0,
             paddingInline: '6px 2px',
             minWidth: '0',
+            // One line a row: a long name (a share link) is cut, whole in
+            // the row's title.
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
         },
         // A settings row's word on what is in effect, at its end.
         '& > .cm-search-result-aside': {
@@ -1356,6 +1361,9 @@ export class ToolbarCore {
         items.forEach((el, idx) => el.classList.toggle('selected', idx === this.selectedIndex));
         if (scrollIntoView) {
             const sel = items[this.selectedIndex];
+            // The list scrolled brings another row under the pointer at rest:
+            // not pointed at, as after a redraw.
+            this.pointerAtDraw = { ...lastPointer };
             if (sel) sel.scrollIntoView({ block: 'nearest' });
         }
     }
@@ -1493,7 +1501,10 @@ export class ToolbarCore {
                 this.enterNamingMode('create-file', command.query, ext);
             } else {
                 const p = command.query.includes('.') ? command.query : `${command.query}.txt`;
-                void this.createFlow(p, 'create-file', () => this.createBlankFile(p));
+                // In a new tab where asked for (⌘/Ctrl): read now, the press
+                // is over by the time the file is made.
+                const newTab = this.newTabPress;
+                void this.createFlow(p, 'create-file', () => this.createBlankFile(p, newTab));
             }
         } else if (command.type === 'delete-file') {
             this.enterDeleteMode(command.query);
@@ -1712,8 +1723,15 @@ export class ToolbarCore {
     // -----------------------------------------------------------------------
     // Settings mode
     // -----------------------------------------------------------------------
+    /** What is still to be typed of `settings/` when the mode came on early. */
+    private settingsOwed = '';
+    /** The mode came on by the word typed, which may yet be a file's name. */
+    private settingsByWord = false;
+
     private enterSettingsMode(filter = '') {
         if (!this.host.buildSettingsEntries) return;
+        this.settingsOwed = '';
+        this.settingsByWord = false;
         this.settingsMode = { active: true, filter, editing: null };
         this.setGlyph(COG_ICON);
         this.input.value = 'settings/' + filter;
@@ -2251,9 +2269,10 @@ export class ToolbarCore {
         this.showStatus(`${what}: ${String((error as Error)?.message ?? error)}`);
     }
 
-    private createBlankFile(pathToOpen: string) {
+    // (TODO: a name already taken asks first, and the answer opens it in this tab.)
+    private createBlankFile(pathToOpen: string, newTab = false) {
         // Reaching here with a file at the path means the overwrite was confirmed.
-        return this.switchTo(pathToOpen, () => this.fileOps.create(pathToOpen, '', { overwrite: true }));
+        return this.switchTo(pathToOpen, () => this.fileOps.create(pathToOpen, '', { overwrite: true }), newTab);
     }
 
     private createAndOpenFile(pathToOpen: string) {
@@ -2290,7 +2309,7 @@ export class ToolbarCore {
         }
     }
 
-    private async switchTo(pathToOpen: string, make: () => Promise<unknown>) {
+    private async switchTo(pathToOpen: string, make: () => Promise<unknown>, newTab = false) {
         this.holdSwitch(pathToOpen);
         try {
             await make();
@@ -2302,12 +2321,14 @@ export class ToolbarCore {
         }
         try {
             this.host.notifyFileChanged?.(pathToOpen, FileChangeType.Created);
-            await this.open(pathToOpen).catch(console.error);
+            await this.open(pathToOpen, newTab ? { newTab } : undefined).catch(console.error);
         } finally {
             this.releaseSwitch();
             if (!this.holding) this.setResults([]);
         }
-        this.setFilePath(pathToOpen);
+        // In a new tab, this one keeps its file (as `handleSearchResult`).
+        if (newTab) { this.resetInputToCurrentFile(); this.inputTouched = false; }
+        else this.setFilePath(pathToOpen);
     }
 
     /** Holds while a file is made and opened (counted: the flow and its
@@ -2494,7 +2515,29 @@ export class ToolbarCore {
 
         if (this.settingsMode.active) {
             const prefix = 'settings/';
-            this.settingsMode.filter = query.startsWith(prefix) ? query.slice(prefix.length) : query;
+            let filter = query.startsWith(prefix) ? query.slice(prefix.length) : query;
+            // Typed over from the start: nothing of the word is owed.
+            if (!query.startsWith(prefix)) { this.settingsOwed = ''; this.settingsByWord = false; }
+            // `settings.md`, `settings-old`: a file's name after all.
+            if (this.settingsByWord && /^[.\-_]/.test(filter)) {
+                const word = prefix.slice(0, prefix.length - this.settingsOwed.length).replace('/', '');
+                this.settingsByWord = false;
+                this.exitSettingsMode();
+                this.input.value = word + filter;
+                return this.onInputChange(event);
+            }
+            // The mode came on at `setting`, before the word was typed out:
+            // its last letters are not a filter.
+            if (this.settingsOwed) {
+                let took = 0;
+                while (took < filter.length && filter[took].toLowerCase() === this.settingsOwed[took]) took++;
+                this.settingsOwed = took === filter.length ? this.settingsOwed.slice(took) : '';
+                if (took) {
+                    filter = filter.slice(took);
+                    this.input.value = prefix + filter;
+                }
+            }
+            this.settingsMode.filter = filter;
             this.refreshSettingsEntries();
             return;
         }
@@ -2555,6 +2598,8 @@ export class ToolbarCore {
                     }
                     if (intent === 'settings' && /^settings?\/?$/i.test(query.trim())) {
                         this.enterSettingsMode();
+                        this.settingsOwed = 'settings/'.slice(query.trim().length);
+                        this.settingsByWord = true;
                         return;
                     }
                 }

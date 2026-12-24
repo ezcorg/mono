@@ -479,4 +479,63 @@ describe('The state icon', () => {
         core.destroy();
         core.dom.remove();
     });
+
+    const typeInto = (core: ToolbarCore, text: string) => {
+        core.input.focus();
+        core.input.value = text;
+        core.input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    it('makes a file in a new tab when asked with ⌘/Ctrl, this one keeping its own', async () => {
+        const fs = memoryVfs({ 'a.md': 'a' });
+        const opened: [string, unknown][] = [];
+        const core = new ToolbarCore({
+            fs,
+            newTabs: true,
+            openFile: (path, options) => void opened.push([path, options]),
+            getDocContent: () => '',
+            focusEditor() {},
+            persist: async () => {},
+            closeFile() {},
+        });
+        document.body.append(core.dom);
+        core.setFilePath('a.md');
+        typeInto(core, 'b.md');
+        await vi.waitFor(() => expect(core.dom.textContent).toContain('Create new file'));
+        const row = [...core.dom.querySelectorAll<HTMLElement>('.cm-search-result')].find((r) => r.textContent?.includes('Create new file'))!;
+        row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, ctrlKey: true }));
+        row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+        await vi.waitFor(() => expect(opened).toEqual([['b.md', { newTab: true }]]));
+        await vi.waitFor(() => expect(core.input.value).toBe('a.md'));
+        expect(await fs.exists('b.md')).toBe(true);
+        core.destroy();
+        core.dom.remove();
+    });
+
+    it('takes `settings` for the mode, its last letters for no filter, and `settings.md` for a file’s name', async () => {
+        const filters: string[] = [];
+        const core = new ToolbarCore({
+            fs: memoryVfs({ 'settings.md': 'x' }),
+            openFile() {},
+            getDocContent: () => '',
+            focusEditor() {},
+            persist: async () => {},
+            closeFile() {},
+            buildSettingsEntries: (filter) => { filters.push(filter); return []; },
+        });
+        document.body.append(core.dom);
+        const type = async (text: string) => {
+            for (const key of text) {
+                typeInto(core, core.input.value + key);
+                await new Promise((r) => setTimeout(r, 5));
+            }
+        };
+        await type('settings');
+        expect(core.input.value).toBe('settings/');
+        expect(new Set(filters)).toEqual(new Set(['']));
+        await type('.md');
+        expect(core.input.value).toBe('settings.md');
+        core.destroy();
+        core.dom.remove();
+    });
 });

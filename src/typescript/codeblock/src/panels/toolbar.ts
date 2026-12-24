@@ -238,7 +238,7 @@ export const toolbarPanel = (view: EditorView): Panel => {
         }
         // Delete directories deepest-first
         for (const dir of dirsToDelete.reverse()) {
-            await fs.unlink(dir).catch(() => {});
+            await fs.rmdir?.(dir).catch(() => {});
         }
 
         safeDispatch(view, { effects: [setSearchResults.of([])] });

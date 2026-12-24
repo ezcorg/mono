@@ -53,6 +53,23 @@ describe('Files in a code block', () => {
         expect([...(await fs.readBytes('pic.png'))]).toEqual([...PNG]);
     });
 
+    it('show the text the host has for a file that is not there, and write it only once it is edited', async () => {
+        // A note brought without its files: opening it must not put them there.
+        const fs = memoryVfs({});
+        const parent = document.createElement('div');
+        document.body.append(parent);
+        const view = createCodeblock({ parent, fs, filepath: 'src/build.rs', content: 'fn main() {}', toolbar: false });
+        views.push(view);
+        await loaded(view, 'src/build.rs');
+        await autosave();
+        expect(view.state.doc.toString()).toBe('fn main() {}');
+        expect(view.state.readOnly).toBe(false);
+        expect(await fs.exists('src/build.rs')).toBe(false);
+        view.dispatch({ changes: { from: 0, insert: '// mine\n' }, userEvent: 'input.type' });
+        await until(() => fs.exists('src/build.rs'));
+        expect(await fs.readFile('src/build.rs')).toBe('// mine\nfn main() {}');
+    });
+
     it('keep an image’s bytes when it is renamed from the toolbar', async () => {
         const fs = memoryVfs({ 'pic.png': PNG });
         const view = mount(fs, 'pic.png', true);
@@ -158,6 +175,8 @@ describe('Files in a code block', () => {
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
         await until(() => view.state.field(currentFileField).path === null);
         await until(async () => !(await fs.exists('a.txt')) && !(await fs.exists('dir/b.txt')));
+        // The folders with them.
+        await until(async () => (await fs.readDir('/')).length === 0);
         expect(view.state.readOnly).toBe(false);
         expect(await other.readFile('keep.md')).toBe('kept');
         await removeOpfsBucket('codeblock-test-other-vault');
