@@ -152,9 +152,12 @@ export default async function setup({ provide }: GlobalSetupContext) {
     const publisherWs = `ws://127.0.0.1:${pubWs}`;
     cli(["configure", "registry", "default", "username=publisher", "password:secret=pw"], publisherWs);
     const linksHash = cli(["add", join(HERE, "..", "..", "host", "fixtures", "links.wasm")], publisherWs);
-    // Publishing is the operator's (access round 3): over the publisher's own
-    // socket, not its TCP port, where the command line is "a local program".
-    cli(["publish", linksHash, "example/links:v1"], `unix:${join(pubState, "icanhazd.sock")}`);
+    // Sharing and publishing are the operator's (access round 3): over the
+    // publisher's own socket, not its TCP port, where the command line is "a
+    // local program". Its registry serves only what is shared.
+    const pubSocket = `unix:${join(pubState, "icanhazd.sock")}`;
+    cli(["visibility", linksHash, "shared"], pubSocket);
+    cli(["publish", linksHash, "example/links:v1"], pubSocket);
     cli(["configure", "registries", `127.0.0.1:${pubRegistry}`, "username=publisher", "password:secret=pw"], wsUrl);
     const linksSource = `oci://127.0.0.1:${pubRegistry}/example/links:v1`;
     provide("icanhazLinks", { provider: linksHash, source: linksSource });

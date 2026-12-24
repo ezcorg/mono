@@ -45,10 +45,11 @@ describe("the editor's model is the daemon's inference capability", () => {
         });
         editor.commands.setTextSelection({ from, to: from + "Rewrite me.".length });
         expect(editor.commands.runProseAction("rewrite")).toBe(true);
-        const apply = () => el.querySelector('.ezco-mde-ai button[data-action="apply"]') as HTMLButtonElement | null;
+        // The answer is a popover, outside the editor's element.
+        const apply = () => document.querySelector('.ezco-mde-ai button[data-action="apply"]') as HTMLButtonElement | null;
         await until(() => !!apply() && !apply()!.disabled);
         // The echo answers with the request itself, which carries the selection.
-        expect(el.querySelector(".ezco-mde-ai-output")?.textContent).toContain("Rewrite me.");
+        expect(document.querySelector(".ezco-mde-ai-output")?.textContent).toContain("Rewrite me.");
         apply()!.click();
         const markdown = (editor.storage as any).markdown.getMarkdown() as string;
         expect(markdown.startsWith("Keep. ")).toBe(true);

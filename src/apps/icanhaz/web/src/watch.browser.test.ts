@@ -18,7 +18,7 @@ describe("wrpcFilesystem.watch — native fs change events over wRPC", () => {
 
         // Arm the watcher, then make a change under the jail.
         const target = `watch-${Date.now()}.txt`;
-        setTimeout(() => void fs.writeFile(target, "hello watcher"), 500);
+        const written = new Promise((r) => setTimeout(r, 500)).then(() => fs.writeFile(target, "hello watcher"));
 
         const event = await Promise.race([
             (async () => {
@@ -31,6 +31,8 @@ describe("wrpcFilesystem.watch — native fs change events over wRPC", () => {
         ]);
 
         ctrl.abort();
+        // The event can come before the write's own answer.
+        await written;
         await fs.unlink(target).catch(() => {});
         t.close();
 

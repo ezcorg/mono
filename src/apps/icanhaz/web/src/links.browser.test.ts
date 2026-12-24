@@ -26,10 +26,9 @@ describe("a novel capability in the editor: backlinks", () => {
         // (this case runs first): it resolves the provider from the source,
         // checks the hash, keeps it with the publisher as provenance, and only
         // then decides the grant.
-        expect((await all(t)).some((c) => c.hash === LINKS.provider), "the consumer starts without it").toBe(false);
         const token = await requestLinksGrant(t, { provider: LINKS.provider, source: LINKS.source, filesystemGrant: fsGrant });
-        const held = (await all(t)).find((c) => c.hash === LINKS.provider);
-        expect(held?.provenance?.source).toBe(LINKS.source);
+        // Fetched for the grant, and private: this page is not shown it.
+        expect((await all(t)).some((c) => c.hash === LINKS.provider)).toBe(false);
         const index = await openLinks(t, token);
         const into = await index.backlinks(`${dir}/b.md`);
         expect(into.map((l) => l.source)).toEqual([`${dir}/a.md`]);
@@ -98,7 +97,7 @@ describe("a novel capability in the editor: backlinks", () => {
         const links = editorLinks(openLinks(t, token), fs);
         const el = document.createElement("div");
         document.body.append(el);
-        const editor = createEditor({ element: el, fs: { fs, filepath: `${dir}/b.md` }, links });
+        const editor = createEditor({ element: el, fs: { fs, filepath: `${dir}/b.md` }, links: { ...links, panel: { open: true } } });
         const until = async (cond: () => boolean) => {
             for (let i = 0; i < 100 && !cond(); i++) await new Promise((r) => setTimeout(r, 50));
             expect(cond()).toBe(true);

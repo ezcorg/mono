@@ -34,10 +34,13 @@ PUB_PID=$!
 trap 'kill $PUB_PID 2>/dev/null || true' EXIT
 for _ in $(seq 1 60); do nc -z "${PUB_WS%:*}" "${PUB_WS#*:}" 2>/dev/null && break; sleep 0.25; done
 
-# The registry serves nothing until its credential is set; then publish.
-"$BIN/icanhaz" capability configure registry default "username=$USER_NAME" "password:secret=$PASSWORD" --daemon "ws://$PUB_WS" >/dev/null
-HASH=$("$BIN/icanhaz" capability add host/fixtures/links.wasm --daemon "ws://$PUB_WS" --source "https://github.com/tbrockman/mono/tree/main/src/apps/icanhaz/examples/links")
-"$BIN/icanhaz" capability publish "$HASH" example/links:v1 --daemon "ws://$PUB_WS" >/dev/null
+# The registry serves nothing until its credential is set, and then only what
+# is shared. Sharing and publishing are the operator's: over the publisher's
+# socket, which is beside its store.
+PUB="unix:$STATE/icanhazd.sock"
+"$BIN/icanhaz" capability configure registry default "username=$USER_NAME" "password:secret=$PASSWORD" --daemon "$PUB" >/dev/null
+HASH=$("$BIN/icanhaz" capability add host/fixtures/links.wasm --visibility shared --daemon "$PUB" --source "https://github.com/tbrockman/mono/tree/main/src/apps/icanhaz/examples/links")
+"$BIN/icanhaz" capability publish "$HASH" example/links:v1 --daemon "$PUB" >/dev/null
 SOURCE="oci://$PUB_REGISTRY/example/links:v1"
 echo "== published $HASH as $SOURCE"
 
