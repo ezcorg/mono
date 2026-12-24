@@ -65,6 +65,20 @@ impl Db {
         } else {
             format!("sqlite://{db_path_str}")
         };
+        // A new database is this user's alone, whatever the umask: SQLite
+        // gives its journals the database's mode. One that is there keeps
+        // the mode it has.
+        #[cfg(unix)]
+        if !db_path_str.starts_with("sqlite:") && !db_path_str.contains(":memory:") {
+            use std::os::unix::fs::OpenOptionsExt;
+            // A failure here (the file exists, the directory does not) is the
+            // open's to report, below.
+            let _ = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(db_path.as_ref());
+        }
         // SQLCipher wants `PRAGMA key = '<passphrase>'` — a SQL string literal.
         // sqlx emits the pragma value verbatim, so quote it here and double any
         // embedded single quotes; otherwise a passphrase containing a hyphen,

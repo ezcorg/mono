@@ -246,6 +246,8 @@ enum Operand {
     Path(Path),
     Lit(Lit),
     Sum(Vec<Operand>),
+    /// `size(<path>)`, of text, bytes, a list or a map.
+    Size(Path),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -371,6 +373,13 @@ impl Parser {
 
     fn term(&mut self) -> Option<Operand> {
         match self.peek()? {
+            Tok::Ident(name)
+                if name == "size" && self.toks.get(self.pos + 1) == Some(&Tok::LParen) =>
+            {
+                self.pos += 2;
+                let path = self.path_no_args()?;
+                self.eat(&Tok::RParen).then_some(Operand::Size(path))
+            }
             Tok::Ident(_) => Some(Operand::Path(self.path_no_args()?)),
             _ => Some(Operand::Lit(self.literal()?)),
         }
@@ -547,6 +556,9 @@ fn render_operand(op: &Operand) -> String {
     match op {
         Operand::Path(p) => render_path(p),
         Operand::Lit(l) => render_lit(l),
+        // Which unit (characters, bytes, entries) depends on a type that is
+        // not known here.
+        Operand::Size(p) => format!("the length of {}", render_path(p)),
         Operand::Sum(terms) => terms
             .iter()
             .map(render_operand)
@@ -651,9 +663,11 @@ mod tests {
 
         let v = render(r#"call.args.key.startsWith("a") && size(call.args.key) < 20"#);
         assert_eq!(v.len(), 2);
-        assert!(!v[0].raw);
-        assert!(v[1].raw);
-        assert_eq!(v[1].text, "size(call.args.key) < 20");
+        assert!(!v[0].raw && !v[1].raw);
+        assert_eq!(v[1].text, "the length of key is below 20");
+        // Only of a plain path: anything else stays CEL.
+        assert!(one(r#"size(call.args.key + "x") < 20"#).raw);
+        assert!(one("size(call.args.key)").raw);
 
         let v = render(r#"request.host() != 'x' || request.path() == '/'"#);
         assert_eq!(v.len(), 1);
