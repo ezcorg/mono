@@ -231,14 +231,9 @@ impl Slot {
     }
 }
 
-/// How a bearer token is named in the log: the first 16 hex of its
-/// SHA-256, enough to tell grants apart and useless as the token (host
-/// review, 5).
-pub fn fingerprint(token: &str) -> String {
-    use sha2::Digest as _;
-    let digest = sha2::Sha256::digest(token.as_bytes());
-    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
-}
+/// How a bearer token is named in the log: as the daemon's own log and
+/// listing name it (host review, 5).
+pub use icanhaz_broker::broker::grant_handle as fingerprint;
 
 /// The most tokens the mirror keeps, held and revoked together (F9): a
 /// daemon that sends more is hostile or broken; past it the oldest

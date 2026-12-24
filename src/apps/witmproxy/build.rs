@@ -31,8 +31,21 @@ fn main() {
     // cargo's default of rerunning on every change in the package), and
     // when git HEAD does.
     println!("cargo:rerun-if-changed=wit");
-    println!("cargo:rerun-if-changed=../../.git/HEAD");
-    println!("cargo:rerun-if-changed=../../.git/refs");
+    // git says where its files are: a worktree keeps them elsewhere. `HEAD`
+    // changes with a checkout and its log with a commit. A path that does
+    // not exist would rerun this, and rebuild the crate, every time.
+    for file in ["HEAD", "logs/HEAD"] {
+        if let Ok(output) = std::process::Command::new("git")
+            .args(["rev-parse", "--git-path", file])
+            .output()
+            && output.status.success()
+        {
+            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if std::path::Path::new(&path).exists() {
+                println!("cargo:rerun-if-changed={path}");
+            }
+        }
+    }
 }
 
 /// Generate the `ezco:ezcap` CEL environments for the provider resources

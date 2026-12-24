@@ -571,6 +571,9 @@ async fn serve_html(
 /// The hello server's path whose response carries `LARGE_HEADERS_COUNT`
 /// `x-large` headers of `LARGE_HEADER_BYTES` each: 24 KiB of headers.
 pub const LARGE_HEADERS_PATH: &str = "/large-headers";
+/// The hello server's path that answers 302 with a `Location` (`/`) and a
+/// cookie.
+pub const REDIRECT_PATH: &str = "/redirect";
 pub const LARGE_HEADERS_COUNT: usize = 12;
 pub const LARGE_HEADER_BYTES: usize = 2048;
 
@@ -643,6 +646,17 @@ pub async fn create_hello_server(
                                                     &[b'a'; LARGE_HEADER_BYTES],
                                                 )
                                                 .expect("ASCII letters are a header value"),
+                                            );
+                                        }
+                                    }
+                                    if req.uri().path() == REDIRECT_PATH {
+                                        *response.status_mut() = hyper::StatusCode::FOUND;
+                                        for (name, value) in
+                                            [("location", "/"), ("set-cookie", "seen=1")]
+                                        {
+                                            response.headers_mut().insert(
+                                                name,
+                                                hyper::header::HeaderValue::from_static(value),
                                             );
                                         }
                                     }

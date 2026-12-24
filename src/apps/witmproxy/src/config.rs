@@ -1579,6 +1579,29 @@ struct ConfigFileRef<'a> {
     config: &'a AppConfig,
 }
 
+/// Write `secret` as `config.auth.jwt_secret` into the file at `path`, which
+/// need not exist, and leave its other settings as they are.
+///
+/// TODO: comments in the file are lost, as with [`AppConfig::save`].
+pub fn save_jwt_secret(path: &Path, secret: &Secret) -> Result<()> {
+    let mut file: toml::Table = match std::fs::read_to_string(path) {
+        Ok(text) => toml::from_str(&text).context("parse the configuration file")?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+        Err(e) => return Err(e).context("read the configuration file"),
+    };
+    let table = |entries: [(&str, toml::Value); 1]| {
+        entries
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect::<toml::Table>()
+    };
+    let auth = table([("jwt_secret", secret.expose().into())]);
+    let config = table([("auth", auth.into())]);
+    merge_toml(&mut file, table([("config", config.into())]));
+    let text = toml::to_string_pretty(&file).context("write the configuration as TOML")?;
+    crate::util::fs_secure::write_secret(path, text)
+}
+
 impl AppConfig {
     /// Load configuration directly from a TOML file (no CLI/env layering).
     /// Best-effort helper for early startup reads; prefer the layered

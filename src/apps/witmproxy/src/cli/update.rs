@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use crate::config::{AppConfig, Instance, UpdateConfig, system_app_dir};
+use crate::config::{AppConfig, Instance, UpdateConfig};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::Path;
 use tracing::{debug, error, info, warn};
 
 // ---------------------------------------------------------------------------
@@ -35,21 +35,17 @@ pub struct VersionCache {
     pub last_modified: Option<String>,
 }
 
-fn cache_path() -> PathBuf {
-    system_app_dir().join(CACHE_FILE_NAME)
-}
-
-fn read_cache() -> Option<VersionCache> {
-    let data = std::fs::read_to_string(cache_path()).ok()?;
+/// The cache in `dir`, the instance's own state directory
+/// ([`Instance::root`]): the host's is root's to write.
+fn read_cache(dir: &Path) -> Option<VersionCache> {
+    let data = std::fs::read_to_string(dir.join(CACHE_FILE_NAME)).ok()?;
     serde_json::from_str(&data).ok()
 }
 
-fn write_cache(cache: &VersionCache) -> Result<()> {
-    let dir = system_app_dir();
-    std::fs::create_dir_all(&dir)?;
-    let data = serde_json::to_string_pretty(cache)?;
-    std::fs::write(cache_path(), data)?;
-    Ok(())
+fn write_cache(dir: &Path, cache: &VersionCache) -> Result<()> {
+    std::fs::create_dir_all(dir).context("create the state directory")?;
+    let data = serde_json::to_string_pretty(cache).context("write the version cache as JSON")?;
+    std::fs::write(dir.join(CACHE_FILE_NAME), data).context("write the version cache")
 }
 
 // ---------------------------------------------------------------------------
@@ -149,9 +145,9 @@ async fn fetch_latest_version(
 
 /// Check whether an update is available. Uses the on-disk cache when it is
 /// fresh (< 1 hour) and `force` is false.
-pub async fn check_for_update_cached(force: bool) -> Result<Option<semver::Version>> {
+pub async fn check_for_update_cached(dir: &Path, force: bool) -> Result<Option<semver::Version>> {
     let current = current_version();
-    let cache = read_cache();
+    let cache = read_cache(dir);
 
     // If cache is fresh and not forced, use it directly
     if !force && let Some(ref c) = cache {
@@ -176,7 +172,7 @@ pub async fn check_for_update_cached(force: bool) -> Result<Option<semver::Versi
             etag,
             last_modified,
         };
-        let _ = write_cache(&new_cache);
+        let _ = write_cache(dir, &new_cache);
         if latest > current {
             return Ok(Some(latest));
         }
@@ -454,17 +450,20 @@ impl UpdateHandler {
         eprintln!("Checking for updates...");
 
         // Always bypass cache for the explicit `witm update` command
-        let result = fetch_latest_version(read_cache().as_ref()).await?;
+        let result = fetch_latest_version(read_cache(&self.instance.root()).as_ref()).await?;
 
         let latest = match result {
             Some((v, etag, last_modified)) => {
                 // Update cache
-                let _ = write_cache(&VersionCache {
-                    latest_version: v.to_string(),
-                    checked_at: chrono::Utc::now(),
-                    etag,
-                    last_modified,
-                });
+                let _ = write_cache(
+                    &self.instance.root(),
+                    &VersionCache {
+                        latest_version: v.to_string(),
+                        checked_at: chrono::Utc::now(),
+                        etag,
+                        last_modified,
+                    },
+                );
                 v
             }
             None => {
@@ -559,15 +558,18 @@ pub async fn auto_update_loop(interval_seconds: u64, config: AppConfig, instance
         info!("Auto-update: checking for new version...");
         let current = current_version();
 
-        match fetch_latest_version(read_cache().as_ref()).await {
+        match fetch_latest_version(read_cache(&instance.root()).as_ref()).await {
             Ok(Some((latest, etag, last_modified))) => {
                 // Update cache regardless
-                let _ = write_cache(&VersionCache {
-                    latest_version: latest.to_string(),
-                    checked_at: chrono::Utc::now(),
-                    etag,
-                    last_modified,
-                });
+                let _ = write_cache(
+                    &instance.root(),
+                    &VersionCache {
+                        latest_version: latest.to_string(),
+                        checked_at: chrono::Utc::now(),
+                        etag,
+                        last_modified,
+                    },
+                );
 
                 if latest > current {
                     info!(
@@ -669,7 +671,9 @@ mod tests {
     #[test]
     fn test_cache_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(CACHE_FILE_NAME);
+        // The instance's own directory, which need not exist yet.
+        let dir = dir.path().join("state");
+        assert!(read_cache(&dir).is_none());
 
         let cache = VersionCache {
             latest_version: "0.1.0".to_string(),
@@ -678,11 +682,8 @@ mod tests {
             last_modified: Some("Sat, 14 Mar 2026 10:00:00 GMT".to_string()),
         };
 
-        let data = serde_json::to_string_pretty(&cache).unwrap();
-        std::fs::write(&path, &data).unwrap();
-
-        let loaded: VersionCache =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        write_cache(&dir, &cache).expect("written");
+        let loaded = read_cache(&dir).expect("read back");
         assert_eq!(loaded.latest_version, "0.1.0");
         assert_eq!(loaded.etag.as_deref(), Some("\"abc123\""));
         assert_eq!(

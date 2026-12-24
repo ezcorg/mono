@@ -131,6 +131,22 @@ impl GlobalArgs {
     }
 }
 
+/// Whether a command looks for a newer version, and the directory the last
+/// answer is kept in.
+struct UpdateNotice {
+    wanted: bool,
+    dir: PathBuf,
+}
+
+impl UpdateNotice {
+    fn of(update: &UpdateConfig, instance: &Instance) -> Self {
+        Self {
+            wanted: update.cli_update_warning,
+            dir: instance.root(),
+        }
+    }
+}
+
 /// Internal helper struct that holds the resolved configuration for the
 /// proxy-running commands (`run`, `serve`, `start`).
 pub struct ResolvedCli {
@@ -635,8 +651,11 @@ pub(crate) async fn provision(
     // JWT signing secret: generate + persist if missing, so tokens are never
     // signed with a well-known default and the secret is stable across restarts.
     if effective_config.auth.enabled && effective_config.auth.jwt_secret_missing() {
-        effective_config.auth.jwt_secret = Some(generate_secret());
-        match effective_config.save(cfg_path) {
+        let secret = generate_secret();
+        effective_config.auth.jwt_secret = Some(secret.clone());
+        // The secret alone: saving the whole configuration made this run's
+        // flags the defaults of every later one.
+        match crate::config::save_jwt_secret(cfg_path, &secret) {
             Ok(()) => info!("Generated and persisted a JWT signing secret"),
             Err(e) => warn!(
                 "Generated a JWT signing secret but failed to persist it to {:?}: {}",
@@ -760,17 +779,18 @@ impl Cli {
     /// as the full parse layers them. Defaults where neither can be read:
     /// this decides whether to look for a newer version, never whether the
     /// command runs.
-    fn update_settings(instance: &Instance) -> UpdateConfig {
+    fn update_settings(instance: &Instance) -> UpdateNotice {
         let file = std::fs::read_to_string(Self::config_path(instance))
             .ok()
             .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
             .and_then(|doc| doc.get("config")?.get("update").cloned())
             .unwrap_or_else(|| toml::Value::Table(toml::value::Table::new()));
-        UpdateConfig::conf_builder()
+        let update = UpdateConfig::conf_builder()
             .args(["witm"])
             .doc("the config file", file)
             .try_parse()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        UpdateNotice::of(&update, instance)
     }
 
     /// Parse the CLI, layering in the config file located via `--config-path` /
@@ -845,7 +865,7 @@ impl Cli {
                     args.detach,
                     true,
                 )?;
-                let update = resolved.config.update.clone();
+                let update = UpdateNotice::of(&resolved.config.update, &resolved.instance);
                 Self::with_update_check(&update, resolved.run_start()).await
             }
             Command::Stop(args) => {
@@ -874,7 +894,7 @@ impl Cli {
                     false,
                     true,
                 )?;
-                let update = resolved.config.update.clone();
+                let update = UpdateNotice::of(&resolved.config.update, &resolved.instance);
                 // Boxed: with every transport compiled in, the proxy's whole
                 // run is a future too large to hold on this one's stack frame.
                 Box::pin(Self::with_update_check(&update, resolved.run_foreground())).await
@@ -907,15 +927,15 @@ impl Cli {
                         .as_ref()
                         .map(|d| expand_home_in_path(d))
                         .transpose()?;
+                    let update = UpdateNotice::of(&config.update, &instance);
                     let handler = service::ServiceHandler::new(
-                        config.clone(),
+                        config,
                         instance,
                         verbose,
                         plugin_dir,
                         install.auto,
                     );
-                    Self::with_update_check(&config.update, handler.install_service(install.yes))
-                        .await
+                    Self::with_update_check(&update, handler.install_service(install.yes)).await
                 }
                 other => {
                     let verbose = other.globals().verbose;
@@ -1095,7 +1115,7 @@ impl Cli {
     /// Commands whose config scope doesn't include the `[config.update]`
     /// section pass [`Self::update_settings`].
     async fn with_update_check(
-        update: &UpdateConfig,
+        update: &UpdateNotice,
         f: impl std::future::Future<Output = Result<()>>,
     ) -> Result<()> {
         let check = Self::maybe_spawn_update_check(update);
@@ -1105,12 +1125,13 @@ impl Cli {
     }
 
     /// Spawn a background update check if enabled
-    fn maybe_spawn_update_check(update: &UpdateConfig) -> Option<UpdateCheckHandle> {
-        if update.cli_update_warning {
-            Some(tokio::spawn(async {
+    fn maybe_spawn_update_check(update: &UpdateNotice) -> Option<UpdateCheckHandle> {
+        if update.wanted {
+            let dir = update.dir.clone();
+            Some(tokio::spawn(async move {
                 tokio::time::timeout(
                     tokio::time::Duration::from_secs(2),
-                    update::check_for_update_cached(false),
+                    update::check_for_update_cached(&dir, false),
                 )
                 .await
             }))

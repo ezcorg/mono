@@ -380,6 +380,11 @@ impl InboundContent {
             // Content-Length and Content-Encoding headers no longer describe it.
             parts.headers.remove(hyper::header::CONTENT_LENGTH);
             parts.headers.remove(hyper::header::CONTENT_ENCODING);
+            // Nor do these: a later 304, range or checksum would mix the
+            // body sent here with the upstream's.
+            for name in ["etag", "accept-ranges", "content-md5", "digest"] {
+                parts.headers.remove(name);
+            }
         }
         Ok(Response::from_parts(parts, body))
     }
@@ -457,6 +462,35 @@ mod tests {
         }
         let (parts, _) = response.into_parts();
         parts
+    }
+
+    /// The upstream's validators describe the body the upstream sent, so
+    /// they go with it, and stay on one passed through as it came.
+    #[test]
+    fn a_rewritten_body_drops_the_upstreams_validators() {
+        const VALIDATORS: [&str; 4] = ["etag", "accept-ranges", "content-md5", "digest"];
+        let left = |encoding: &str| {
+            let mut parts = create_parts_with_encoding(encoding);
+            for name in VALIDATORS {
+                parts
+                    .headers
+                    .insert(name, "x".parse().expect("a header value"));
+            }
+            let content = InboundContent::new(
+                parts,
+                "text/html".to_string(),
+                create_body(b"<p>hi</p>"),
+                test_request(),
+            )
+            .expect("content");
+            let response = content.into_response().expect("a response");
+            VALIDATORS
+                .iter()
+                .filter(|name| response.headers().contains_key(**name))
+                .count()
+        };
+        assert_eq!(left(""), 0);
+        assert_eq!(left("compress"), VALIDATORS.len(), "passed through");
     }
 
     /// Helper to create a body from bytes

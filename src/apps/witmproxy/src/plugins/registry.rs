@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -98,13 +98,17 @@ pub const DROPPED_OVERRIDES_NOTICE: &str = "This plugin is another publisher's t
      installed under its id before: the recovery policy and limits set for that one were \
      dropped; set them again with `witm plugin recovery` if you want them.";
 
+/// The installed plugins by id. Ordered, because an event goes to them in
+/// this order: from a hash map it differed from one start to the next.
+pub type PluginMap = BTreeMap<String, Arc<WitmPlugin>>;
+
 pub struct PluginRegistry {
     /// Copy-on-write plugin map: readers take an `Arc` snapshot and never hold
     /// a lock across guest execution; mutators clone the map, apply the change,
     /// and swap the `Arc` in. The lock is only held for the instant of the
     /// snapshot/swap — NEVER across an `.await` — so a mutation can't stall
     /// in-flight events and in-flight events can't stall mutations.
-    plugins: RwLock<Arc<HashMap<String, Arc<WitmPlugin>>>>,
+    plugins: RwLock<Arc<PluginMap>>,
     pub db: Db,
     pub runtime: Runtime,
     env: &'static Env<'static>,
@@ -299,7 +303,7 @@ impl PluginRegistry {
         // TODO: fix this with proper lifetime management
         let env: &'static Env<'static> = Box::leak(Box::new(env));
         Ok(Self {
-            plugins: RwLock::new(Arc::new(HashMap::new())),
+            plugins: RwLock::new(Arc::new(PluginMap::new())),
             db,
             runtime,
             env,
@@ -535,13 +539,13 @@ impl PluginRegistry {
     /// A point-in-time snapshot of the plugin map. Cheap (one `Arc` clone);
     /// callers that need a consistent view across several operations should
     /// take one snapshot and reuse it.
-    pub fn plugins(&self) -> Arc<HashMap<String, Arc<WitmPlugin>>> {
+    pub fn plugins(&self) -> Arc<PluginMap> {
         Self::read_plugins(&self.plugins).clone()
     }
 
     /// Apply a mutation copy-on-write: clone the current map, mutate the
     /// clone, swap it in. In-flight readers keep their snapshot.
-    fn mutate_plugins(&self, f: impl FnOnce(&mut HashMap<String, Arc<WitmPlugin>>)) {
+    fn mutate_plugins(&self, f: impl FnOnce(&mut PluginMap)) {
         let mut guard = match self.plugins.write() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
@@ -2051,7 +2055,7 @@ impl PluginRegistry {
     /// A plugin whose scope could not be evaluated is found too, with that
     /// verdict: the chain treats it as the plugin's failure.
     fn find_first_unexecuted_in(
-        plugins: &HashMap<String, Arc<WitmPlugin>>,
+        plugins: &PluginMap,
         event: &dyn Event,
         executed_plugins: &HashSet<String>,
         effective: Option<&HashSet<String>>,
@@ -2070,7 +2074,7 @@ impl PluginRegistry {
     /// CONNECT scope errored for this connection taken as a scope error for
     /// every event they hold a granted capability for.
     fn find_first_unexecuted_with(
-        plugins: &HashMap<String, Arc<WitmPlugin>>,
+        plugins: &PluginMap,
         event: &dyn Event,
         executed_plugins: &HashSet<String>,
         effective: Option<&HashSet<String>>,
@@ -2293,7 +2297,7 @@ impl PluginRegistry {
     /// [`PluginRegistry::effective_plugins_for_tenant`] over one snapshot of
     /// the plugin map, so an event chain's view is consistent.
     fn effective_plugins_in(
-        plugins: &HashMap<String, Arc<WitmPlugin>>,
+        plugins: &PluginMap,
         overrides: &[TenantPluginOverride],
     ) -> HashSet<String> {
         let mut effective = HashSet::new();

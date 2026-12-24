@@ -691,11 +691,14 @@ fn keep_store_driven(
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
     let body = crate::proxy::utils::BodyWithSignal::new(body, done_tx);
     tokio::spawn(async move {
-        let _ = store
+        let driven = store
             .run_concurrent(async move |_| {
                 let _ = done_rx.await;
             })
             .await;
+        if let Err(err) = driven {
+            warn!("a plugin failed while its body was being sent: {err:#}");
+        }
     });
     body.boxed_unsync()
 }
@@ -1181,11 +1184,14 @@ where
                                 crate::proxy::utils::BodyWithSignal::new(body, body_done_tx);
                             let response = Response::from_parts(parts, wrapped_body.boxed_unsync());
                             tokio::spawn(async move {
-                                let _ = store
+                                let driven = store
                                     .run_concurrent(async move |_| {
                                         let _ = body_done_rx.await;
                                     })
                                     .await;
+                                if let Err(err) = driven {
+                                    warn!("a plugin failed while its body was being sent: {err:#}");
+                                }
                             });
                             Ok(response)
                         } else {

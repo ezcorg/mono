@@ -318,6 +318,8 @@ pub struct PluginConfigureArgs {
     pub globals: GlobalArgs,
     #[conf(flatten, serde(flatten))]
     pub config: PluginScopedConfig,
+    #[conf(flatten)]
+    pub auth: DaemonAuthArgs,
 
     /// Plugin name or namespace/name (e.g. "@ezco/noop")
     #[arg(pos)]
@@ -366,7 +368,8 @@ impl PluginHandler {
             PluginCommands::Page(a) => self.plugin_page(a).await,
             PluginCommands::Remove(a) => self.remove_plugin(&a.plugin_name, &a.auth).await,
             PluginCommands::Configure(a) => {
-                self.configure_plugin(&a.plugin_name, &a.set_values).await
+                self.configure_plugin(&a.plugin_name, &a.set_values, &a.auth)
+                    .await
             }
         }
     }
@@ -1114,7 +1117,12 @@ impl PluginHandler {
         Ok(Some(plugin.input_schema))
     }
 
-    async fn configure_plugin(&self, plugin_name: &str, set_values: &[String]) -> Result<()> {
+    async fn configure_plugin(
+        &self,
+        plugin_name: &str,
+        set_values: &[String],
+        auth: &DaemonAuthArgs,
+    ) -> Result<()> {
         use crate::plugins::inputs::{coerce_input, display_input, display_type};
         use crate::wasm::bindgen::ActualInput;
 
@@ -1129,35 +1137,29 @@ impl PluginHandler {
         // has them. Written here, the database changed under a running
         // proxy that never read it again until a restart (the live run of
         // the notice). Only when no proxy answers is the database written
-        // here, for the next start. The server comes from the stored login
-        // or the local daemon, as for `add` and `remove`; `WITM_SERVER` and
-        // `WITM_TOKEN` are read as those commands' flags read them.
-        // TODO: `--server`/`--token` flags on `configure` itself.
-        if !set_values.is_empty() {
-            let auth = DaemonAuthArgs {
-                server: std::env::var("WITM_SERVER").ok(),
-                token: std::env::var("WITM_TOKEN").ok(),
-            };
-            if let Some(client) = self.daemon_client(&auth)? {
-                let mut config = std::collections::HashMap::new();
-                for kv in set_values {
-                    let (key, value) = kv.split_once('=').ok_or_else(|| {
-                        anyhow::anyhow!("Invalid format '{}': expected key=value", kv)
-                    })?;
-                    config.insert(key.to_string(), value.to_string());
-                }
-                let sent = client
-                    .put_json(
-                        &format!("/api/plugins/{namespace}/{name}/config"),
-                        &serde_json::json!({ "config": config }),
-                    )
-                    .await;
-                if Self::daemon_outcome(&client, sent, "Configuration updated").await? {
-                    println!(
-                        "Configuration updated for {namespace}/{name}: the running proxy uses it from its next event."
-                    );
-                    return Ok(());
-                }
+        // here, for the next start. The server comes from the flags, the
+        // stored login or the local daemon, as for `add` and `remove`.
+        if !set_values.is_empty()
+            && let Some(client) = self.daemon_client(auth)?
+        {
+            let mut config = std::collections::HashMap::new();
+            for kv in set_values {
+                let (key, value) = kv.split_once('=').ok_or_else(|| {
+                    anyhow::anyhow!("Invalid format '{}': expected key=value", kv)
+                })?;
+                config.insert(key.to_string(), value.to_string());
+            }
+            let sent = client
+                .put_json(
+                    &format!("/api/plugins/{namespace}/{name}/config"),
+                    &serde_json::json!({ "config": config }),
+                )
+                .await;
+            if Self::daemon_outcome(&client, sent, "Configuration updated").await? {
+                println!(
+                    "Configuration updated for {namespace}/{name}: the running proxy uses it from its next event."
+                );
+                return Ok(());
             }
         }
 

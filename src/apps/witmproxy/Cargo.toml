@@ -50,7 +50,7 @@ wit-bindgen = { version = "0.61.1", features = ["default"] }
 # WASM signature verification
 wasmsign2 = "0.2.6"
 
-# HTTP client for plugins
+# HTTP client: upstream requests, the CLI, the updater
 reqwest = { version = "0.13.2", default-features = false, features = ["json", "rustls", "stream", "http2", "multipart"] }
 
 # Serialization

@@ -126,6 +126,43 @@ async fn a_response_with_headers_over_16_kib_arrives_from_an_http2_upstream() {
     server.shutdown().await;
 }
 
+/// A redirect reaches the client as the upstream sent it: the proxy does
+/// not follow it.
+#[tokio::test]
+async fn a_redirect_is_the_clients_to_follow() {
+    crate::crypto::install_default();
+    let (ca, mut config) = create_ca_and_config().await;
+    let server = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http1).await;
+    let target = server.listen_addr();
+    let (registry, _temp_dir) = create_plugin_registry().await.unwrap();
+    register_noop_plugin(&registry).await.unwrap();
+    config.proxy.proxy_bind_addr = Some("127.0.0.1:0".to_string());
+    let mut proxy = ProxyServer::new(ca.clone(), Some(Arc::new(registry)), config).unwrap();
+    proxy.start().await.unwrap();
+
+    let root = reqwest::Certificate::from_der(&ca.get_root_certificate_der().unwrap()).unwrap();
+    let client = reqwest::Client::builder()
+        .add_root_certificate(root)
+        .proxy(reqwest::Proxy::all(format!("http://{}", proxy.listen_addr().unwrap())).unwrap())
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let response = client
+        .get(format!(
+            "https://{target}{}",
+            crate::test_utils::REDIRECT_PATH
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 302);
+    assert_eq!(response.headers()["location"], "/");
+    assert_eq!(response.headers()["set-cookie"], "seen=1");
+
+    proxy.shutdown().await;
+    server.shutdown().await;
+}
+
 /// A request inside a tunnel to one host, for another host, is refused:
 /// otherwise a client allowed to reach only the proxy reaches whatever the
 /// proxy can, by writing a Host header.

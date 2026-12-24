@@ -632,6 +632,13 @@ async fn a_refused_run_writes_nothing_and_the_next_run_starts() {
     }
     let proxy = machine.start_proxy().await;
     proxy.stop().await;
+    // A run that starts keeps its generated secret, and not its flags.
+    let saved = std::fs::read_to_string(&config).expect("the secret is saved");
+    assert!(saved.contains("jwt_secret"), "{saved}");
+    assert!(
+        !saved.contains("bind_addr") && !saved.contains("db_path"),
+        "a run's options were saved:\n{saved}"
+    );
 }
 
 /// A `config.toml` that already holds a refused value (written before the

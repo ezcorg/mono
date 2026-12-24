@@ -304,6 +304,10 @@ pub fn build_upstream_client(
         builder = builder.dns_resolver(resolver);
     }
     let client = builder
+        // A redirect is the client's to follow: followed here, a browser gets
+        // the target's page under the old URL and never sees the 3xx's
+        // `Location` or cookies.
+        .redirect(reqwest::redirect::Policy::none())
         // HTTP/2 compatible connection pooling
         .pool_idle_timeout(std::time::Duration::from_secs(90))
         .pool_max_idle_per_host(10) // Allow more connections for HTTP/2 multiplexing
