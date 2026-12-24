@@ -203,6 +203,46 @@ async fn a_quiet_child_ends_when_its_caller_vanishes() {
     .expect("the child went with its caller");
 }
 
+/// A grant kept from when a sandboxed shell was granted without a sandbox.
+#[tokio::test]
+async fn a_grant_for_a_sandboxed_shell_opens_none() {
+    use crate::terminal::client::{self as terminal, Terminal};
+
+    let grants = GrantStore::shared();
+    let provider = crate::terminal::TerminalProvider::new(grants.clone());
+    let mut raw = Raw::new(grants.clone());
+    raw.terminal = Some(provider.native_for_grants());
+    let (client, _served) = serve("terminal", raw, grants.clone()).await;
+
+    let grant = grants.lock().unwrap().issue(
+        CapabilityKind::Terminal(TerminalRequest {
+            shell: None,
+            jailed: true,
+        }),
+        "terminal".to_string(),
+        Duration::from_secs(60),
+        anonymous_principal(),
+    );
+    let opened = terminal::open(&client, &grant)
+        .await
+        .unwrap()
+        .expect("opened");
+    let (res, _io) = Terminal::attach(
+        icanhaz_client::Dial::dial(&client),
+        &opened.as_borrow(),
+        Box::pin(futures::stream::pending::<Bytes>()),
+        Box::pin(futures::stream::pending::<Bytes>()),
+        80,
+        24,
+    )
+    .await
+    .unwrap();
+    let Err(why) = res else {
+        panic!("a shell was opened")
+    };
+    assert!(why.contains("there is no sandbox"), "{why}");
+}
+
 #[tokio::test]
 async fn terminal_attaches_the_login_shell_in_a_pty() {
     use crate::terminal::client::{self as terminal, Terminal};

@@ -202,6 +202,14 @@ fn open_native(
         if let Err(denied) = g.validate(grant, |k| matches!(k, CapabilityKind::Terminal(_))) {
             return Err(format!("terminal denied: {denied:?}"));
         }
+        // No request for a sandboxed shell is granted now, but a grant kept
+        // from before may say so: it opens nothing.
+        if matches!(g.kind_of(grant), Some(CapabilityKind::Terminal(t)) if t.jailed) {
+            return Err(
+                "terminal denied: the grant is for a sandboxed shell, and there is no sandbox"
+                    .to_string(),
+            );
+        }
         let admit = crate::broker::AdmitCall::new("open")
             .arg("cols", i64::from(cols))
             .arg("rows", i64::from(rows));

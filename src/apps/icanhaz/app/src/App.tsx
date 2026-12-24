@@ -1571,11 +1571,8 @@ function CapabilityEditor(props: { orig: Capability; cap: () => Capability; setC
       <Show when={props.cap().kind === "terminal"}>
         <div class="cap-title">terminal — your login shell</div>
         <Show when={term().shell}>{(s) => <code class="cmd"><span class="prompt">$ </span>{s()}</code>}</Show>
-        {/* No "sandbox" switch: nothing in the daemon sandboxes a shell, so
-            one here would promise what is not done. */}
-        <Show when={(props.orig as TermCap).jailed}>
-          <p class="dim small">// it asked for a sandboxed shell; there is none yet, so this is a full shell as you</p>
-        </Show>
+        {/* No "sandbox" switch: nothing in the daemon sandboxes a shell, and
+            it refuses a request for one before it gets here. */}
       </Show>
 
       <Show when={props.cap().kind === "sockets"}>

@@ -14,7 +14,8 @@ import type { EditorHost, TerminalHandle } from '@joinezco/markdown-editor'
 // path: it knows nothing of the page, so it loads in Node.
 import { parseRecord, terminalHistory } from '@joinezco/markdown-editor/extensions/terminal-history'
 import { chooseHost, memoryChoice, pageLink, type ChoiceStore, type Chosen } from './index'
-import { wrpcFilesystem } from '@joinezco/icanhaz-web'
+import { brokerRequestScoped, wrpcFilesystem, type Transport } from '@joinezco/icanhaz-web'
+import type { DaemonLink } from './link'
 import { asPage, ICANHAZD, ORIGIN, startDaemon, type DaemonOptions, type TestDaemon } from '../test-setup/daemon'
 
 let daemon: TestDaemon | null = null
@@ -49,11 +50,28 @@ function platform() {
     return { host, used }
 }
 
+/** The page's link, asking for the login shell where a page asks for a
+ *  sandboxed one, which the daemon refuses: what a terminal does once
+ *  granted is tested on the shell there is. */
+function loginShell(link: DaemonLink): DaemonLink {
+    let transport: Transport | null = null
+    return {
+        ...link,
+        connect: async () => (transport = await link.connect()),
+        async grant(kind, reason, options) {
+            if (kind !== 'terminal') return link.grant(kind, reason, options)
+            const reply = await brokerRequestScoped(transport!, { tag: 'terminal', val: { shell: undefined, jailed: false } }, { when: 'true', allow: 'true' }, reason, undefined)
+            if (reply.tag !== 'ok') throw new Error(`no login shell: ${reply.val.tag}`)
+            return reply.val.token
+        },
+    }
+}
+
 /** Choose as a page that was told to use icanhaz at `ws`. */
-function choose(ws: string, choice: ChoiceStore = memoryChoice('icanhaz'), own = platform()): Promise<Chosen> {
+function choose(ws: string, choice: ChoiceStore = memoryChoice('icanhaz'), own = platform(), as: (link: DaemonLink) => DaemonLink = loginShell): Promise<Chosen> {
     return chooseHost({
         platform: own.host,
-        daemon: pageLink({ ws, probeMs: 5000, asker: ORIGIN }),
+        daemon: as(pageLink({ ws, probeMs: 5000, asker: ORIGIN })),
         choice,
         platformName: 'this browser',
         restart: () => {},
@@ -154,9 +172,7 @@ describe('Consent given', () => {
         shell.write('echo through-$((40 + 2))\n')
         await expect.poll(() => out.text, { timeout: 30_000 }).toContain('through-42')
         shell.close()
-        // A page's terminal is asked as a sandboxed shell. There is none,
-        // and the listing says so rather than calling it one.
-        expect(d.icanhaz('grants', 'list')).toMatch(/terminal \(your login shell; the sandbox it asks for does not exist yet\)/)
+        expect(d.icanhaz('grants', 'list')).toMatch(/terminal \(your login shell\)/)
 
         // A prose action: the echo model answers with what it was asked.
         expect(await answer(host, 'make this better')).toContain('make this better')
@@ -281,6 +297,19 @@ describe('Denied', () => {
         expect(chosen.detail).toContain(`In the tray, under Hosts, approve ${ORIGIN}`)
         expect(chosen.detail).toContain('any program on this computer that claims it')
         expect(d.icanhaz('grants', 'list')).not.toMatch(/filesystem/)
+    })
+})
+
+describe('A terminal', () => {
+    // A page asks for a sandboxed shell and the daemon has no sandbox.
+    it('is refused with the reason, under a daemon that approves everything, and no grant is held', async () => {
+        const d = await withDaemon({ consent: 'auto', hosts: [ORIGIN] })
+        const host = (await choose(d.ws, memoryChoice('icanhaz'), platform(), (link) => link)).host!
+        await expect(host.terminal!.open({ cols: 80, rows: 24 })).rejects.toMatchObject({
+            outcome: 'lacking',
+            message: expect.stringContaining('no sandbox to run a shell in'),
+        })
+        expect(d.icanhaz('grants', 'list')).not.toMatch(/terminal/)
     })
 })
 

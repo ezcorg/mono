@@ -42,7 +42,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let want = CapabilityKind::Terminal(TerminalRequest {
         shell: None,
-        jailed: true,
+        jailed: false,
     });
     let reply = broker::request(
         &page,

@@ -299,10 +299,9 @@ describe("the request card's remember box", () => {
     expect(card.textContent).toContain("when revoked");
   });
 
-  it("calls a terminal what it is, whatever was asked", () => {
-    show(true, { capability: { kind: "terminal", shell: null, jailed: true } });
+  it("calls a terminal what it is, and offers no sandbox", () => {
+    show(true, { capability: { kind: "terminal", shell: null, jailed: false } });
     expect(card.textContent).toContain("terminal — your login shell");
-    expect(card.textContent).toContain("there is none yet");
     expect(card.querySelector(".cap .toggle")).toBeNull();
   });
 

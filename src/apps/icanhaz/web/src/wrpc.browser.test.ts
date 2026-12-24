@@ -66,7 +66,7 @@ describe("icanhaz browser consumer", () => {
         // remembers everything; a capability not asked for above, so the
         // approval is new). The same proof said a second time is not taken:
         // the request is approved again, and remembered for nobody.
-        const want: gen.CapabilityKind = { tag: "terminal", val: { shell: undefined, jailed: true } };
+        const want: gen.CapabilityKind = { tag: "process", val: { image: "sh", args: ["-c", "true"], guestChoosesArgv: false } };
         const proof = await pairingProof(t2);
         expect(proof, "this browser makes a proof").toMatch(/^v1\./);
         const first = await gen.request(t2, want, "a proof", proof);

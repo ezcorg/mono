@@ -110,8 +110,9 @@ export function pageLink(options: PageLinkOptions = {}): DaemonLink {
         // deletes and renames, and follows outside changes.
         if (kind === 'files') return { tag: 'filesystem', val: { roots: [{ path, rights: readOnly ? { read: true, watch: true } : { read: true, write: true, create: true, delete: true, watch: true } }] } }
         if (kind === 'look') return { tag: 'filesystem', val: { roots: [{ path: '/', rights: { read: true } }] } }
-        // Asked as a jailed shell. icanhaz cannot sandbox one yet, and its
-        // prompt says that this is the login shell.
+        // Asked as a sandboxed shell, which icanhaz has none of yet and so
+        // refuses: a page has no terminal until it does. Not asked for as
+        // the login shell instead: that is more than a page should hold.
         if (kind === 'terminal') return { tag: 'terminal', val: { shell: undefined, jailed: true } }
         return { tag: 'inference', val: { models: [] } }
     }

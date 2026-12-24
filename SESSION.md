@@ -421,10 +421,6 @@ finished is in the commit history.
   entirely, so a stored `anthropic` without a key hides
   `ICANHAZ_ANTHROPIC_API_KEY`. Falling back to the environment's key must
   not send it to a different base URL.
-- Annotate, embed and gated inference run with `jailed: true` granted,
-  though the sandboxed shell it names does not exist yet: the wording says
-  so now, the grant is unchanged. Refusing it is the owner's decision
-  (`src/apps/icanhaz/docs/next.md`, "A sandboxed shell").
 
 ## witmproxy and its plugins
 

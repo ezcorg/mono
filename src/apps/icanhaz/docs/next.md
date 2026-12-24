@@ -172,9 +172,10 @@ repository root), not here.
   an editor open a terminal where the note is. A client must not type a
   `cd` for the person instead.
 - **A sandboxed shell.** `terminal-request` can ask for one (`jailed`)
-  and the daemon has none: it says so at consent and opens the login
-  shell. Either build it, or refuse the request, which takes the
-  terminal from the SDK's pages (they ask for it that way).
+  and the daemon has none, so it refuses the request (`unsupported`)
+  before anyone is asked. The SDK's pages ask for it that way, so they
+  have no terminal until it is built; a client that means the login
+  shell says so (`jailed: false`) and is granted that at consent.
 - **Why a session ended.** A terminal session whose grant was revoked
   ends as a shell's exit does; a reason on the stream's end (or the
   kind-2 frame `inference` has) would let a client say "revoked".

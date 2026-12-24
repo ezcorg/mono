@@ -1226,7 +1226,7 @@ fn one_principal_holds_at_most_4096_live_grants() {
     let shell = || {
         CapabilityKind::Terminal(TerminalRequest {
             shell: None,
-            jailed: true,
+            jailed: false,
         })
     };
     let holder = || Holder::application("proxy", Some("@ezco/noshorts"));
@@ -1419,7 +1419,7 @@ async fn one_anonymous_connection_cannot_fill_the_shared_quota() {
     let shell = || {
         CapabilityKind::Terminal(TerminalRequest {
             shell: None,
-            jailed: true,
+            jailed: false,
         })
     };
     let on = |conn: u64| crate::ReqCtx {
@@ -1468,7 +1468,7 @@ async fn narrowing_cannot_fill_the_shared_anonymous_quota() {
     let shell = || {
         CapabilityKind::Terminal(TerminalRequest {
             shell: None,
-            jailed: true,
+            jailed: false,
         })
     };
     let on = |conn: u64| crate::ReqCtx {

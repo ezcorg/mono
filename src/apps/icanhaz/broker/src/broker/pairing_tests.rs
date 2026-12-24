@@ -78,13 +78,15 @@ fn page(origin: &str) -> crate::ReqCtx {
 }
 
 fn terminal() -> CapabilityKind {
-    jailed(false)
+    terminal_or(false)
 }
 
-fn jailed(jailed: bool) -> CapabilityKind {
+/// The terminal above, or with `other` one that differs from it by a word:
+/// another capability, as far as what was approved goes.
+fn terminal_or(other: bool) -> CapabilityKind {
     CapabilityKind::Terminal(TerminalRequest {
-        shell: None,
-        jailed,
+        shell: other.then(|| "zsh".to_string()),
+        jailed: false,
     })
 }
 
@@ -292,7 +294,7 @@ async fn a_proof_counts_once_here_from_its_origin_while_fresh() {
     // Another capability: the key holds an approval for the terminal only.
     let other = unattended
         .called_by(page(NOTES))
-        .request(jailed(true), "other".to_string(), notes.proof())
+        .request(terminal_or(true), "other".to_string(), notes.proof())
         .await
         .expect("wrpc ok");
     assert!(other.is_err(), "a pairing covers what was approved");
@@ -422,7 +424,7 @@ async fn remember_is_offered_only_to_a_page_that_proved_its_key() {
         (false, None)
     );
     assert_eq!(
-        ask(crate::ReqCtx::operator(), jailed(true), None).await,
+        ask(crate::ReqCtx::operator(), terminal_or(true), None).await,
         (false, None)
     );
     assert!(pairings
@@ -600,8 +602,8 @@ struct Step {
     daemon: usize,
     /// The origin of the socket: 0 or 1, or 2 for a caller with none.
     origin: usize,
-    /// Which capability is asked: a terminal, jailed or not.
-    jailed: bool,
+    /// Which capability is asked: the terminal, or the other one.
+    other: bool,
     /// The person at the tray says yes, and "remember".
     yes: bool,
     presents: Presents,
@@ -632,7 +634,7 @@ impl Arbitrary for Step {
             daemon: usize::arbitrary(g) % 2,
             // Mostly a page: that is where pairings live.
             origin: *g.choose(&[0, 0, 0, 1, 1, 2]).expect("origins"),
-            jailed: bool::arbitrary(g),
+            other: bool::arbitrary(g),
             yes: bool::arbitrary(g),
             presents,
         }
@@ -743,7 +745,7 @@ fn agrees(steps: Vec<Step>) -> bool {
                 how.key
             });
         let rides =
-            good.is_some_and(|key| world.remembered.contains(&(key, step.origin, step.jailed)));
+            good.is_some_and(|key| world.remembered.contains(&(key, step.origin, step.other)));
         let granted = rides || step.yes;
         // Remembered at a yes, for a proved key that is not another
         // origin's already.
@@ -751,7 +753,7 @@ fn agrees(steps: Vec<Step>) -> bool {
             Some(key) if step.yes && !rides => {
                 let owner = *world.owner.entry(key).or_insert(step.origin);
                 if owner == step.origin {
-                    world.remembered.insert((key, step.origin, step.jailed));
+                    world.remembered.insert((key, step.origin, step.other));
                 }
                 owner == step.origin
             }
@@ -771,7 +773,7 @@ fn agrees(steps: Vec<Step>) -> bool {
         };
         let reply = runtime
             .block_on(broker.called_by(cx).request(
-                jailed(step.jailed),
+                terminal_or(step.other),
                 "step".to_string(),
                 presented.map(|(text, _)| text),
             ))
@@ -880,7 +882,7 @@ async fn a_loopback_origins_proof_counts_only_while_this_user_holds_its_port() {
     );
     let asked = attended
         .called_by(page(DEV))
-        .request(jailed(true), "other".to_string(), dev.proof())
+        .request(terminal_or(true), "other".to_string(), dev.proof())
         .await
         .expect("wrpc ok")
         .expect("approved");
@@ -893,7 +895,7 @@ async fn a_loopback_origins_proof_counts_only_while_this_user_holds_its_port() {
     // was approved meanwhile was not.
     HOLDER.store(0, Ordering::SeqCst);
     assert!(rides(terminal()).await);
-    assert!(!rides(jailed(true)).await);
+    assert!(!rides(terminal_or(true)).await);
     // Where the kernel keeps no record: as before the lookup existed.
     HOLDER.store(2, Ordering::SeqCst);
     assert!(rides(terminal()).await);

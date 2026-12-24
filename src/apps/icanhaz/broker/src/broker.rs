@@ -4308,19 +4308,26 @@ fn served_root(req: &FsRequest) -> Option<&PathGrant> {
     req.roots.iter().find(|r| !r.rights.is_empty())
 }
 
+/// Refuse a terminal that asks for a sandbox (`jailed`). Nothing here
+/// sandboxes a shell, and the login shell in its place would give the holder
+/// everything the flag says it must not have. Refused rather than granted
+/// with a warning: the program that asked sees the grant, not the prompt.
+// TODO: build the sandbox (docs/next.md, "A sandboxed shell"), and grant it.
+pub(crate) fn no_sandboxed_shell(want: &CapabilityKind) -> Result<(), Denied> {
+    match want {
+        CapabilityKind::Terminal(t) if t.jailed => Err(Denied::Unsupported(
+            "it has no sandbox to run a shell in, and opens no other shell in its place"
+                .to_string(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// A human-legible one-liner for the consent UI + audit view.
 fn summarize(want: &CapabilityKind) -> String {
     match want {
-        CapabilityKind::Terminal(t) => {
-            // TODO: there is no sandbox: `jailed` is a wish no code grants,
-            // so whoever approves is told what they are giving.
-            if t.jailed {
-                "terminal (your login shell; the sandbox it asks for does not exist yet)"
-                    .to_string()
-            } else {
-                "terminal (your login shell)".to_string()
-            }
-        }
+        // Never a sandboxed one: that request is refused.
+        CapabilityKind::Terminal(_) => "terminal (your login shell)".to_string(),
         CapabilityKind::Filesystem(fs) => format!("filesystem ({} path(s))", fs.roots.len()),
         CapabilityKind::Sockets(s) => format!("sockets ({} endpoint(s))", s.allow.len()),
         CapabilityKind::Process(p) => format!("process ({})", p.image),
@@ -4672,6 +4679,10 @@ impl BrokerProvider {
             }
         }
 
+        // A sandboxed shell, which this daemon has none of: said before
+        // anyone is asked, and before an earlier approval of one is honoured.
+        no_sandboxed_shell(&want)?;
+
         // A `provided` kind outside `request-for`: only one an application
         // serves (provided.md), anyone may ask for, and the daemon names the
         // serving declaration itself. Everything else (a typed kind it does
@@ -4848,6 +4859,8 @@ impl BrokerProvider {
                 // its summary, not the original request's, is what the audit view
                 // shows, and it is the capability a pairing covers.
                 let grant = grant.unwrap_or(want);
+                // An approver may ask for the sandbox the request did not.
+                no_sandboxed_shell(&grant)?;
                 // Every right unticked is a no.
                 if matches!(&grant, CapabilityKind::Filesystem(req) if served_root(req).is_none()) {
                     tracing::info!(%requester, %reason, "approved with no rights: denied");
@@ -6241,17 +6254,38 @@ mod tests {
         assert!(lock_store(&store).grants.is_empty(), "nothing was issued");
     }
 
-    /// Nothing sandboxes a shell, so no summary may say one is.
-    #[test]
-    fn a_terminal_is_called_a_login_shell_whatever_was_asked() {
-        for jailed in [false, true] {
-            let said = summarize(&CapabilityKind::Terminal(TerminalRequest {
-                shell: None,
-                jailed,
-            }));
-            assert!(said.contains("your login shell"), "{said}");
-            assert!(!said.contains("sandboxed"), "{said}");
+    /// Nothing sandboxes a shell: a request for one is refused whoever asks,
+    /// under a policy that approves everything, and nothing is issued. The
+    /// plain terminal beside it is granted.
+    #[tokio::test]
+    async fn a_sandboxed_shell_is_refused_and_a_login_shell_is_not() {
+        use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
+        let store = GrantStore::shared();
+        let provider = BrokerProvider::new(store.clone(), Consent::AutoApprove, Pairings::shared());
+        let ask = |cx: crate::ReqCtx, jailed: bool| {
+            let provider = provider.clone();
+            async move {
+                let want = CapabilityKind::Terminal(TerminalRequest {
+                    shell: None,
+                    jailed,
+                });
+                provider
+                    .called_by(cx)
+                    .request(want, "a shell".to_string(), None)
+                    .await
+                    .expect("answered")
+            }
+        };
+        for cx in [crate::ReqCtx::default(), crate::ReqCtx::operator()] {
+            let refused = ask(cx, true).await;
+            assert!(
+                matches!(&refused, Err(Denied::Unsupported(why)) if why.contains("no sandbox")),
+                "{:?}",
+                refused.map(|g| g.token)
+            );
         }
+        assert!(lock_store(&store).grants.is_empty(), "nothing was issued");
+        assert!(ask(crate::ReqCtx::default(), false).await.is_ok());
     }
 
     #[tokio::test]

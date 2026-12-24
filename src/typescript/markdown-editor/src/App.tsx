@@ -816,7 +816,8 @@ function App() {
         waiting: say,
         // A page's grants lapse (the tray's person chooses how long, an
         // hour unless changed; no approval is remembered); a terminal is
-        // off unless turned on here, and then a jailed shell.
+        // off unless turned on here, and then asked for as a sandboxed
+        // shell, which icanhaz refuses until it has a sandbox.
         daemonOptions: {
           terminals: localStorage.getItem(`${HOST_KEY}.terminals`) === '1',
           // What a terminal block says meanwhile: the truth, and where
@@ -859,7 +860,7 @@ function App() {
           actions: () => [
             ...(own.actions?.() ?? []),
             {
-              label: terminalsOn ? 'Turn terminals off' : 'Turn terminals on (a jailed shell on icanhaz)',
+              label: terminalsOn ? 'Turn terminals off' : 'Turn terminals on (needs a sandboxed shell, which icanhaz does not have yet)',
               run() {
                 localStorage.setItem(`${HOST_KEY}.terminals`, terminalsOn ? '0' : '1');
                 window.location.reload();
