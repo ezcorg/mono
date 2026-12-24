@@ -3926,4 +3926,10 @@ Store busy (`store-busy`), found while fixing:
   other's paths (`CARGO_MANIFEST_DIR`) and are not rebuilt.
 - `ezcap/tests/witmproxy_env.rs`,
   `request_context_flattens_like_the_hand_written_mirror`, fails ("no decl
-  `call.args.content`"), before the wRPC port too: no check script runs it.
+  `call.args.content`"). The test and the WIT it reads are unchanged by the
+  wRPC port, so it likely failed before; not run there. `check-icanhaz.sh`
+  names the test targets it runs, and this is not one of them.
+- `a_short_lease_fails_closed_and_a_returning_daemon_reconciles` (witmproxy)
+  failed once in a full `--features remote` run beside two other suites, then
+  passed in the next full run and in six runs at once. Cause not known: that
+  run's log was not kept.
