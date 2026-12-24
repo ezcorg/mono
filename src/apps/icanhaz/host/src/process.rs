@@ -129,11 +129,11 @@ impl ProcessProvider {
             .map_err(|e| format!("process: {}: {e:#}", remote.locator))?;
         let process = client::open(&client, &remote.token)
             .await
-            .map_err(|e| format!("process: {}: {e:#}", remote.locator))??;
+            .map_err(|e| format!("process: {}: {:#}", remote.locator, anyhow::Error::from(e)))??;
         let argv: Vec<&str> = args.iter().map(String::as_str).collect();
         let (res, io) = client::Process::spawn(client.dial(), &process.as_borrow(), &argv, stdin)
             .await
-            .map_err(|e| format!("process: {}: {e:#}", remote.locator))?;
+            .map_err(|e| format!("process: {}: {:#}", remote.locator, anyhow::Error::from(e)))?;
         // The object served one spawn; the session lives on its own streams.
         crate::remote::release(&client, AsRef::<Bytes>::as_ref(&process).clone()).await;
         // The output ends with the call: a peer that goes away mid-stream

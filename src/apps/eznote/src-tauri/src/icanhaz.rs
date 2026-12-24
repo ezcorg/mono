@@ -57,6 +57,7 @@ use icanhaz_client::bindings::broker::ezco::ezcap::types::Scope;
 use icanhaz_client::bindings::broker::icanhaz::nocap::types::{
     CapabilityKind, Denied, FsRequest, FsRights, InferenceRequest, PathGrant, TerminalRequest,
 };
+use icanhaz_client::invocation::called;
 use icanhaz_client::{applications, Client, MuxClient, PinStore, Session};
 use serde::Serialize;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -937,7 +938,9 @@ impl Link {
     /// A stream to the daemon for a call whose first bytes are `first`,
     /// refused unless they name an interface in [`CARRIED`].
     pub async fn open_stream(&self, first: &[u8]) -> Result<icanhaz_client::wire::Stream, Failure> {
-        match instance_of(first) {
+        // Read by the daemon's own reader, so the two cannot disagree on what
+        // is asked.
+        match called(first).map(|header| header.instance) {
             Some(instance) if CARRIED.iter().any(|carried| instance.starts_with(carried)) => {}
             Some(instance) => {
                 return Err(Failure::refused(format!(
@@ -1048,25 +1051,6 @@ fn session_failure(err: &anyhow::Error, fingerprint: &str, pin_file: &Path) -> F
         Some(refused) => Failure::refused(format!("icanhaz refused eznote: {}", refused.message)),
         None => Failure::away(format!("icanhaz stopped answering at this start ({err:#})")),
     }
-}
-
-/// The interface a wRPC call is on, read from its first bytes as the
-/// daemon reads them: a version byte, then the instance as a
-/// length-prefixed string (the function follows).
-pub fn instance_of(first: &[u8]) -> Option<&str> {
-    let (&version, rest) = first.split_first()?;
-    if version != 0 {
-        return None;
-    }
-    // A LEB128 length: instance names are short, two bytes cover them.
-    let (length, rest) = match rest {
-        [low, rest @ ..] if low & 0x80 == 0 => (usize::from(*low), rest),
-        [low, high, rest @ ..] if high & 0x80 == 0 => {
-            (usize::from(low & 0x7f) | (usize::from(*high) << 7), rest)
-        }
-        _ => return None,
-    };
-    std::str::from_utf8(rest.get(..length)?).ok()
 }
 
 /// Where `folder` is under `root`, both directories of this machine: a

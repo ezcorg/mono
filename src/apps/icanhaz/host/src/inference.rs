@@ -381,12 +381,24 @@ impl InferenceProvider {
         // words (an application) does not take it for this daemon's.
         let session = client::open(&client, &remote.token)
             .await
-            .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?
+            .map_err(|e| {
+                format!(
+                    "inference: {}: {:#}",
+                    remote.locator,
+                    anyhow::Error::from(e)
+                )
+            })?
             .map_err(|e| format!("inference: {} refused: {e}", remote.locator))?;
         let request = to_client(request);
         let (res, io) = client::Session::complete(client.dial(), &session.as_borrow(), &request)
             .await
-            .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?;
+            .map_err(|e| {
+                format!(
+                    "inference: {}: {:#}",
+                    remote.locator,
+                    anyhow::Error::from(e)
+                )
+            })?;
         // The session served one completion; the frames come on their own stream.
         crate::remote::release(&client, AsRef::<Bytes>::as_ref(&session).clone()).await;
         // The frames end with the call: a peer that goes away mid-stream must
@@ -454,12 +466,24 @@ impl InferenceProvider {
         // words (an application) does not take it for this daemon's.
         let session = client::open(&client, &remote.token)
             .await
-            .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?
+            .map_err(|e| {
+                format!(
+                    "inference: {}: {:#}",
+                    remote.locator,
+                    anyhow::Error::from(e)
+                )
+            })?
             .map_err(|e| format!("inference: {} refused: {e}", remote.locator))?;
         let list = client::Session::models(&client, &session.as_borrow()).await;
         crate::remote::release(&client, AsRef::<Bytes>::as_ref(&session).clone()).await;
         let list = list
-            .map_err(|e| format!("inference: {}: {e:#}", remote.locator))?
+            .map_err(|e| {
+                format!(
+                    "inference: {}: {:#}",
+                    remote.locator,
+                    anyhow::Error::from(e)
+                )
+            })?
             .map_err(|e| format!("inference: {} refused: {e}", remote.locator))?;
         Ok(list
             .into_iter()

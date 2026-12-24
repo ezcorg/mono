@@ -21,6 +21,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use bytes::BytesMut;
 use futures::future::BoxFuture;
 use futures::TryStreamExt as _;
 use tokio::io::{AsyncRead, AsyncReadExt as _, ReadBuf, Take};
@@ -186,6 +187,18 @@ impl core::fmt::Debug for Invocation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Invocation").finish_non_exhaustive()
     }
+}
+
+/// The instance and function an invocation names, read from its first bytes
+/// as [`Invocation::accept`] reads them: for whoever has to judge a call
+/// before there is one (the daemon at its socket, an application that
+/// carries calls for its page). `None` when they do not hold a whole header,
+/// which is then to be refused.
+pub fn called(first: &[u8]) -> Option<Header> {
+    HeaderDecoder::default()
+        .decode(&mut BytesMut::from(first))
+        .ok()
+        .flatten()
 }
 
 /// Resolves when `reset` fires; never when the transport has none.

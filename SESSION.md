@@ -3917,3 +3917,15 @@ Store busy (`store-busy`), found while fixing:
   post-quantum algorithms") and the builders that use the installed one,
   which witmproxy calls in some forty places. Moving it to `aws-lc-rs` is a
   decision of its own (it changes what witmproxy offers in a handshake).
+- Browser tests of `icanhaz/web` that fail on `4ee930640`, before the port,
+  as they do after it (besides `components.browser.test.ts`, noted above):
+  `links.browser.test.ts` "is fetched from another daemon's registry" (the
+  publisher's registry answers "no manifest example/links:v1" though the
+  harness's `publish` succeeded) and "is the editor's link index and
+  resolver" (the panel never lists the backlink);
+  `inference-editor.browser.test.ts` "rewrites a selection" (the Apply
+  button is never enabled). `watch.browser.test.ts` passes but leaves an
+  unhandled rejection: it closes the connection under its own `writeFile`.
+- cel-cpp is built inside cargo's registry directory (`cel-build-utils`),
+  so two checkouts that build it at once break each other's build
+  ("failed to copy … No such file or directory"). Build one at a time.

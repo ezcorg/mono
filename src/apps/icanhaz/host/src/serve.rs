@@ -32,18 +32,17 @@ use icanhaz_broker::applications::{self, Applications};
 use icanhaz_broker::configuration_serve::{self, ConfigurationProvider};
 use icanhaz_broker::operator::{self, Operator};
 use icanhaz_broker::Services;
-use icanhaz_client::invocation::is_busy;
+use icanhaz_client::invocation::{called, is_busy};
 use icanhaz_client::{Bounds, BoxRx, BoxTx, Invocation};
 
 use std::collections::HashMap;
 use std::io;
 
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use tokio::sync::oneshot;
-use tokio_util::codec::Decoder as _;
 use tokio_util::task::AbortOnDropHandle;
 use tokio_websockets::WebSocketStream;
-use wrpc_core::{Header, HeaderDecoder};
+use wrpc_core::Header;
 
 /// The shipped capability components the daemon serves over wRPC, each
 /// through a router over the raw host layer: the filesystem, process,
@@ -849,17 +848,6 @@ fn stranger(cx: &ReqCtx) -> bool {
     anonymous && cx.remote
 }
 
-/// The instance and function a wRPC invocation names, read from its first
-/// frame.
-/// `None` when the frame does not hold a whole header; the caller then
-/// refuses whoever it would have to judge by it.
-fn invocation_target(first: &[u8]) -> Option<Header> {
-    HeaderDecoder::default()
-        .decode(&mut BytesMut::from(first))
-        .ok()
-        .flatten()
-}
-
 /// Demux one accepted WebSocket into many concurrent wRPC invocations. The
 /// writer task serializes every stream's output back onto the socket (the
 /// application's own calls ahead of the calls forwarded to it); the read loop
@@ -959,7 +947,7 @@ async fn serve_ws_mux<S>(
         // reset id as a tombstone until the client answers). (Only that caller's invocations are read for their
         // target: everyone else's go to the server untouched.)
         let judged = cx.remote && cx.origin.is_none() && cx.app.is_none();
-        let target = judged.then(|| invocation_target(&first)).flatten();
+        let target = judged.then(|| called(&first)).flatten();
         let admitted = !judged
             || target
                 .as_ref()
@@ -1553,7 +1541,7 @@ mod locality_tests {
     #[test]
     fn the_invocation_header_is_read_from_the_first_frame() {
         use tokio_util::codec::Encoder as _;
-        let mut frame = BytesMut::new();
+        let mut frame = bytes::BytesMut::new();
         wrpc_core::HeaderEncoder
             .encode(
                 wrpc_core::HeaderRef {
@@ -1564,14 +1552,11 @@ mod locality_tests {
             )
             .expect("a header");
         frame.extend_from_slice(b"params");
-        let header = invocation_target(&frame).expect("a whole header");
+        let header = called(&frame).expect("a whole header");
         assert_eq!(&*header.instance, "icanhaz:nocap/broker@0.1");
         assert_eq!(&*header.name, "granted");
-        assert!(invocation_target(&frame[..10]).is_none(), "a cut header");
-        assert!(
-            invocation_target(&[0xff, 0, 0]).is_none(),
-            "another version"
-        );
+        assert!(called(&frame[..10]).is_none(), "a cut header");
+        assert!(called(&[0xff, 0, 0]).is_none(), "another version");
     }
 }
 

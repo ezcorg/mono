@@ -1457,15 +1457,16 @@ async fn another_account_on_loopback_tcp_registers_and_is_granted_nothing() {
             .await
             .expect("answered");
             // How each call ended: served, denied by a handler, or (what
-            // a stranger's must be) reset unanswered at the socket.
+            // a stranger's must be) reset unanswered at the socket. The
+            // errors as `{:?}`: their text alone leaves the cause out.
             (
                 format!("{registered:?}"),
                 matches!(registered, Ok(Ok(_))),
                 format!("{asked:?}"),
                 matches!(asked, Ok(Ok(_))),
                 session.map_err(|e| format!("{e:#}")),
-                registered.as_ref().err().map(|e| format!("{e:#}")),
-                asked.as_ref().err().map(|e| format!("{e:#}")),
+                registered.as_ref().err().map(|e| format!("{e:?}")),
+                asked.as_ref().err().map(|e| format!("{e:?}")),
             )
         },
     )

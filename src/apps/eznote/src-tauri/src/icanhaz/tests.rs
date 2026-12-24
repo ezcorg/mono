@@ -104,7 +104,8 @@ fn temp() -> tempfile::TempDir {
 }
 
 /// A whole wRPC call for `instance.func(grant)`, as the page's client
-/// frames it: version, instance, function, no paths, the parameters.
+/// frames it: version, instance, function, then the parameters on the root
+/// path and the empty frame that ends it.
 fn call(instance: &str, func: &str, grant: &str) -> Vec<u8> {
     let string = |s: &str| {
         let mut out = vec![u8::try_from(s.len()).expect("a short string")];
@@ -112,12 +113,13 @@ fn call(instance: &str, func: &str, grant: &str) -> Vec<u8> {
         out
     };
     let params = string(grant);
-    let mut out = vec![0u8];
+    let mut out = vec![1u8];
     out.extend(string(instance));
     out.extend(string(func));
     out.push(0);
     out.push(u8::try_from(params.len()).expect("short parameters"));
     out.extend(params);
+    out.extend([0, 0]);
     out
 }
 
@@ -369,7 +371,7 @@ async fn a_registration_declined_at_the_tray_is_a_refusal_and_asking_again_asks(
     assert_eq!(second, first);
     // Nothing is carried for a page that has no session.
     let refused = link
-        .open_stream(&call("icanhaz:nocap/workspace@0.1.0", "open", "x"))
+        .open_stream(&call("icanhaz:nocap/workspace@0.1", "open", "x"))
         .await;
     assert_eq!(refused.err().map(|f| f.outcome), Some("away"));
     daemon.stop().await;
@@ -489,18 +491,14 @@ async fn the_pipe_carries_a_hosts_interfaces_and_refuses_the_rest() {
         reply
     };
     let stream = link
-        .open_stream(&call("icanhaz:nocap/workspace@0.1.0", "open", &files))
+        .open_stream(&call("icanhaz:nocap/workspace@0.1", "open", &files))
         .await
         .expect("carried");
     let reply = read(stream).await;
     // `[paths: 0][length][result: 0 = ok, the handle…]`
     assert_eq!(reply.get(2), Some(&0), "ok for a held grant: {reply:?}");
     let stream = link
-        .open_stream(&call(
-            "icanhaz:nocap/workspace@0.1.0",
-            "open",
-            "not-a-token",
-        ))
+        .open_stream(&call("icanhaz:nocap/workspace@0.1", "open", "not-a-token"))
         .await
         .expect("carried");
     assert_eq!(
@@ -512,11 +510,11 @@ async fn the_pipe_carries_a_hosts_interfaces_and_refuses_the_rest() {
     // What only eznote's own side may ask as eznote is not carried: the
     // page cannot register applications or ask the broker by this pipe.
     for instance in [
-        "icanhaz:nocap/applications@0.1.0",
-        "icanhaz:nocap/broker@0.1.0",
-        "icanhaz:nocap/configuration@0.1.0",
-        "icanhaz:nocap/operator@0.1.0",
-        "icanhaz:nocap/components@0.1.0",
+        "icanhaz:nocap/applications@0.1",
+        "icanhaz:nocap/broker@0.1",
+        "icanhaz:nocap/configuration@0.1",
+        "icanhaz:nocap/operator@0.1",
+        "icanhaz:nocap/components@0.1",
     ] {
         let refused = link
             .open_stream(&call(instance, "anything", "x"))
@@ -527,7 +525,7 @@ async fn the_pipe_carries_a_hosts_interfaces_and_refuses_the_rest() {
         assert!(refused.message.contains(instance), "{refused:?}");
     }
     // Nor bytes that are no call at all.
-    assert!(link.open_stream(b"\x01garbage").await.is_err());
+    assert!(link.open_stream(b"\x00garbage").await.is_err());
     assert!(link.open_stream(b"").await.is_err());
     daemon.stop().await;
 }
@@ -546,7 +544,7 @@ async fn a_connection_that_ended_is_away_for_good_until_the_window_connects_agai
         .ask("files", "open and save your notes", Some("/"))
         .await
         .expect("the files");
-    let opening = call("icanhaz:nocap/filesystem@0.1.0", "open", &files);
+    let opening = call("icanhaz:nocap/filesystem@0.1", "open", &files);
     assert!(
         link.open_stream(&opening).await.is_ok(),
         "the files open on the first daemon"
@@ -635,21 +633,24 @@ fn a_held_grant_is_the_one_wanted_only_with_its_folder_and_every_right() {
 
 #[test]
 fn the_interface_of_a_call_is_read_from_its_first_bytes() {
+    let instance_of = |first: &[u8]| called(first).map(|header| header.instance);
     assert_eq!(
-        instance_of(&call("icanhaz:nocap/terminal@0.1.0", "open", "t")),
-        Some("icanhaz:nocap/terminal@0.1.0")
+        instance_of(&call("icanhaz:nocap/terminal@0.1", "open", "t")),
+        Some("icanhaz:nocap/terminal@0.1".to_string())
     );
     assert_eq!(
-        instance_of(&[0, 3, b'a', b'b']),
+        instance_of(&[1, 3, b'a', b'b']),
         None,
         "a length past the bytes"
     );
     assert_eq!(instance_of(&[7, 1, b'a']), None, "another protocol version");
     // A two-byte length, for a name of 130 bytes.
     let long = "x".repeat(130);
-    let mut bytes = vec![0u8, 0x82, 0x01];
+    let mut bytes = vec![1u8, 0x82, 0x01];
     bytes.extend_from_slice(long.as_bytes());
-    assert_eq!(instance_of(&bytes), Some(long.as_str()));
+    assert_eq!(instance_of(&bytes), None, "no function yet");
+    bytes.extend_from_slice(b"\x01f");
+    assert_eq!(instance_of(&bytes), Some(long));
 }
 
 // ==============================================================================
@@ -871,7 +872,7 @@ async fn a_stream_is_written_and_closed_only_by_the_window_that_opened_it() {
     let link = daemon.link("keys");
     link.connect().await.expect("a session");
     let stream = link
-        .open_stream(&call("icanhaz:nocap/workspace@0.1.0", "open", "x"))
+        .open_stream(&call("icanhaz:nocap/workspace@0.1", "open", "x"))
         .await
         .expect("carried");
     let streams = Streams::default();
