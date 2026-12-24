@@ -187,7 +187,7 @@ pub async fn create_witmproxy() -> Result<(
 }
 
 pub async fn create_proxy_server() -> (ProxyServer, CertificateAuthority, AppConfig) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, config) = create_ca_and_config().await;
     let proxy = ProxyServer::new(ca.clone(), None, config.clone()).unwrap();
     (proxy, ca, config)
@@ -219,7 +219,8 @@ pub async fn create_json_echo_server(
         ca.get_root_certificate_der().unwrap().into(),
     ];
 
-    let mut cfg = rustls::ServerConfig::builder()
+    let mut cfg = crate::crypto::server_config()
+        .expect("suites for both versions")
         .with_no_client_auth()
         .with_single_cert(cert_chain, cert.key_der)
         .expect("server cert");
@@ -461,7 +462,8 @@ async fn serve_html(
         ca.get_root_certificate_der().unwrap().into(),
     ];
 
-    let mut cfg = rustls::ServerConfig::builder()
+    let mut cfg = crate::crypto::server_config()
+        .expect("suites for both versions")
         .with_no_client_auth()
         .with_single_cert(cert_chain, cert.key_der)
         .expect("server cert");
@@ -572,7 +574,8 @@ pub async fn create_hello_server(
         ca.get_root_certificate_der().unwrap().into(),
     ];
 
-    let mut cfg = rustls::ServerConfig::builder()
+    let mut cfg = crate::crypto::server_config()
+        .expect("suites for both versions")
         .with_no_client_auth()
         .with_single_cert(cert_chain, cert.key_der)
         .expect("server cert");

@@ -34,11 +34,9 @@ serde_json = "1"
 # unify with what tauri-runtime-wry requests.)
 tauri-runtime = "=2.10.1"
 wry = { version = "=0.54.0", default-features = false }
-# `rustls-no-provider` plus `rustls` with `ring`: reqwest's `rustls` feature
-# brings AWS-LC (aws-lc-sys, a ~70 s C build) as its crypto provider, where
-# ring builds in seconds. `run()` (src/lib.rs) installs ring for the process.
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "charset"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# `rustls` brings AWS-LC, rustls's default provider (a C build, about 70 s
+# once): it offers post-quantum key exchange, which `ring` lacks.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "charset"] }
 url = "2"
 encoding_rs = "0.8"
 tokio = { version = "1", default-features = false, features = ["net", "time", "rt", "io-util", "sync", "macros"] }

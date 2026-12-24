@@ -430,7 +430,7 @@ async fn page(client: &reqwest::Client, port: u16) -> String {
 const CSS: &str = r#"id="witm-noshorts-css""#;
 
 async fn the_daemon_decides_configures_and_its_absence_is_an_error(under: Under) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, config) = create_ca_and_config().await;
     let (db, _db_dir) = create_db().await;
     let mut registry =
@@ -1305,7 +1305,7 @@ pub(super) async fn witmproxy_over_limited(
 /// lease (the plugin keeps working from the mirror, the proxy answers).
 async fn the_daemon_holds_the_plugins_grants(under: Under, mode: &str) {
     use crate::plugins::mirror::Mirror;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, config) = create_ca_and_config().await;
     let (db, _db_dir) = create_db().await;
     let (registry, mut proxy, feed) = witmproxy_over(&under.icanhaz, db, &ca, config).await;
@@ -1699,7 +1699,7 @@ async fn an_iroh_locator_and_a_pin_must_name_one_daemon() {
 /// it is due, and then the very next call must be refused.
 #[tokio::test]
 async fn a_short_lease_fails_closed_and_a_returning_daemon_reconciles() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("witmproxy");
     let tray_dir = dir.path().join("tray");
@@ -1823,7 +1823,7 @@ async fn a_short_lease_fails_closed_and_a_returning_daemon_reconciles() {
 /// daemon whose store was wiped: its capabilities stay ungranted.
 #[tokio::test]
 async fn a_restarted_witmproxy_reconciles_and_a_wiped_daemon_grants_nothing() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let root = tempfile::tempdir().expect("tempdir");
     let child = |consent: &str| IcanhazOptions {
         mode: Some("child".to_string()),

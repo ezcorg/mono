@@ -16,14 +16,6 @@ mod windows;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Install ring as rustls's process-wide provider before anything builds
-    // an HTTP client. eznote's `reqwest` takes `rustls-no-provider` (see
-    // Cargo.toml), and features unify, so every `reqwest` 0.13 in the
-    // process, Tauri's own included (its mobile dev-server asset proxy),
-    // panics building a client when no provider is installed. An `Err`
-    // means one is installed already, which is as good.
-    let _ = rustls::crypto::ring::default_provider().install_default();
-
     // The command line (src/cli.rs), before anything else: what to open,
     // or why not (said here, on this terminal, with exit status 1; clap's
     // own errors are 2, `--help` and `--version` 0).

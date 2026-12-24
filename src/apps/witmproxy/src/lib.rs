@@ -10,6 +10,7 @@ pub mod acl;
 pub mod cert;
 pub mod cli;
 pub mod config;
+pub mod crypto;
 pub mod db;
 pub mod events;
 pub mod http;
@@ -157,7 +158,7 @@ impl WitmProxy {
 
     /// Initialize and start all services
     pub async fn start(&mut self) -> Result<()> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::crypto::install_default();
         info!("Hi there! Starting up witmproxy for ya");
 
         // The policy: the instance's floor from the configuration, and every

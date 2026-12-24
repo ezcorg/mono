@@ -378,7 +378,8 @@ pub async fn build_server_tls_for_host(
     let cert_chain = vec![cert.cert_der.clone(), root_cert_der.into()];
 
     // Minimal rustls server config
-    let mut cfg = rustls::ServerConfig::builder()
+    let mut cfg = crate::crypto::server_config()
+        .map_err(ProxyError::Tls)?
         .with_no_client_auth()
         .with_single_cert(cert_chain, cert.key_der)
         .map_err(|e| ProxyError::Tls(rustls::Error::General(e.to_string())))?;

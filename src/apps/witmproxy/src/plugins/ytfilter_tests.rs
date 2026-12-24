@@ -174,7 +174,8 @@ async fn stand_in_youtube(ca: &crate::CertificateAuthority) -> crate::test_utils
         cert.cert_der.clone(),
         ca.get_root_certificate_der().expect("the root").into(),
     ];
-    let mut tls = rustls::ServerConfig::builder()
+    let mut tls = crate::crypto::server_config()
+        .expect("suites for both versions")
         .with_no_client_auth()
         .with_single_cert(chain, cert.key_der)
         .expect("server cert");
@@ -690,7 +691,7 @@ struct Setup {
 }
 
 async fn set_up(under: &Under, max_keys: Option<u64>, widened: bool) -> Setup {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     configure_rubric(&under.configure, POLICY).await;
     let (ca, config) = create_ca_and_config().await;
     let (db, db_dir) = create_db().await;

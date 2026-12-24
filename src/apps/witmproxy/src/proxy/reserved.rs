@@ -122,7 +122,7 @@ mod tests {
     /// without the refusal, a CONNECT for the reserved name would be
     /// intercepted and its requests handed to the plugin.
     async fn proxy_with_a_plugin_for_everything() -> (ProxyServer, tempfile::TempDir) {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::crypto::install_default();
         let (ca, config) = create_ca_and_config().await;
         let (registry, dir) = create_plugin_registry().await.expect("a registry");
         register_noop_plugin(&registry)
@@ -222,7 +222,7 @@ mod tests {
         use crate::proxy::tenant_resolver::AnonymousResolver;
         use crate::proxy::transparent::TransparentProxy;
 
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::crypto::install_default();
         let (ca, _config) = create_ca_and_config().await;
         let (registry, _dir) = create_plugin_registry().await.expect("a registry");
         register_noop_plugin(&registry)
@@ -253,9 +253,7 @@ mod tests {
         roots
             .add(ca.get_root_certificate_der().expect("the root").into())
             .expect("the root is a certificate");
-        let tls = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let tls = crate::crypto::client_config(roots).with_no_client_auth();
         let connector = tokio_rustls::TlsConnector::from(Arc::new(tls));
         let handshake = |name: &'static str| {
             let connector = connector.clone();

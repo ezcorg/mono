@@ -17,7 +17,7 @@ struct TestCase {
 /// (another worktree's, the `remote` feature set's) or anything else
 /// listening there takes, failing a test that is about protocols.
 async fn run_test(test: TestCase) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, mut config) = create_ca_and_config().await;
     let server_handle = create_hello_server("127.0.0.1", 0, ca.clone(), test.server_proto).await;
     let target_port = server_handle.listen_addr().port();
@@ -91,7 +91,7 @@ async fn test_http1_to_http2() {
 async fn a_response_with_headers_over_16_kib_arrives_from_an_http2_upstream() {
     use crate::test_utils::{LARGE_HEADER_BYTES, LARGE_HEADERS_COUNT, LARGE_HEADERS_PATH};
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, mut config) = create_ca_and_config().await;
     let server = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http2).await;
     let target = server.listen_addr();
@@ -135,7 +135,7 @@ async fn a_response_with_headers_over_16_kib_arrives_from_an_http2_upstream() {
 async fn a_connect_the_policy_forbids_is_refused_before_the_tunnel() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, mut config) = create_ca_and_config().await;
     // Ports the kernel picks (see `run_test`), named in the policy below.
     let permitted = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http1).await;
@@ -218,7 +218,7 @@ fn a_request_for_another_host_is_misdirected() {
 async fn a_connect_scope_that_errors_intercepts_and_the_policy_refuses() {
     use crate::plugins::limits::LimitOverrides;
     use crate::wasm::bindgen::witmproxy::plugin::capabilities::EventKind;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, mut config) = create_ca_and_config().await;
     let server = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http1).await;
     let (registry, _temp_dir) = create_plugin_registry().await.expect("a registry");
@@ -265,7 +265,7 @@ async fn a_connect_scope_that_errors_intercepts_and_the_policy_refuses() {
 async fn the_proxy_feeds_the_breaker_from_the_clients_request() {
     use crate::plugins::limits::{LimitOverrides, RecoveryPolicy};
     use crate::wasm::bindgen::witmproxy::plugin::capabilities::EventKind;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, mut config) = create_ca_and_config().await;
     let server = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http1).await;
     let (registry, _temp_dir) = create_plugin_registry().await.expect("a registry");
@@ -345,7 +345,7 @@ async fn the_proxy_feeds_the_breaker_from_the_clients_request() {
 async fn a_connect_scope_that_errors_never_runs_the_plugin_on_that_host() {
     use crate::plugins::limits::{LimitOverrides, RecoveryPolicy};
     use crate::wasm::bindgen::witmproxy::plugin::capabilities::EventKind;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     for (policy, status) in [
         (RecoveryPolicy::FailClosed, 502),
         (RecoveryPolicy::FailOpen, 200),

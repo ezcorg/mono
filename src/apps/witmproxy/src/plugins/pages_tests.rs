@@ -54,7 +54,7 @@ struct Admin {
 }
 
 async fn serve(registry: &Arc<PluginRegistry>) -> Admin {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, mut config) = create_ca_and_config().await;
     config.auth.enabled = true;
     config.auth.jwt_secret = Some(SECRET.into());
@@ -1366,9 +1366,7 @@ impl Admin {
         roots
             .add(self.root_der.clone().into())
             .expect("the root is a certificate");
-        let tls = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let tls = crate::crypto::client_config(roots).with_no_client_auth();
         let authority = self
             .base
             .strip_prefix("https://")

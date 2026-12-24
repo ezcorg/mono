@@ -2819,7 +2819,6 @@ dependencies = [
  "nix 0.28.0",
  "portable-pty",
  "reqwest 0.13.2",
- "rustls",
  "serde",
  "serde_json",
  "tauri",
@@ -8236,9 +8235,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.47"
+version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ac0e747c10d93d873fd4c50b26ef47ad92d1bfb48f6922003bb514070f6e88c"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -8362,7 +8361,6 @@ dependencies = [
  "parking_lot",
  "quinn",
  "rcgen",
- "ring",
  "salvo_core",
  "serde",
  "serde_json",
@@ -8464,7 +8462,6 @@ dependencies = [
  "local-ip-address",
  "percent-encoding",
  "reqwest 0.13.2",
- "rustls",
  "salvo_core",
  "tokio",
  "tracing",
@@ -13139,7 +13136,6 @@ dependencies = [
  "qrcode",
  "rcgen",
  "reqwest 0.13.2",
- "ring",
  "rpassword",
  "rust-embed",
  "rustls",

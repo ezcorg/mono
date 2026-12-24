@@ -123,7 +123,7 @@ async fn install_edited(
 /// The proof body, in each mode with a daemon that forwards (not iroh).
 /// Returns what the restart test needs: the registry's database.
 async fn witmproxy_serves_through_the_daemon(under: Under) -> crate::db::Db {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, config) = create_ca_and_config().await;
     let (db, _db_dir) = create_db().await;
     let (registry, mut proxy, feed) = witmproxy_over(&under.icanhaz, db.clone(), &ca, config).await;
@@ -439,7 +439,7 @@ async fn served_through_a_daemon_somebody_else_runs() {
 /// storage is in memory, so what the plugin wrote went with the process).
 #[tokio::test]
 async fn a_provider_that_goes_mid_call_fails_the_call_and_is_served_again_when_back() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("witmproxy");
     let tray_dir = dir.path().join("tray");
@@ -551,7 +551,7 @@ async fn a_provider_that_goes_mid_call_fails_the_call_and_is_served_again_when_b
 /// route stays with the proxy, and outlives the command's socket.
 #[tokio::test]
 async fn a_one_off_command_leaves_the_route_with_the_proxy() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("witmproxy");
     let tray_dir = dir.path().join("tray");
@@ -609,7 +609,7 @@ async fn a_one_off_command_leaves_the_route_with_the_proxy() {
 #[tokio::test]
 async fn a_storage_grant_stops_once_at_the_switch_and_then_outlives_the_plugin_world() {
     use icanhaz_client::applications::{Declaration, declare};
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("witmproxy");
     let tray_dir = dir.path().join("tray");
@@ -746,7 +746,7 @@ async fn a_host_grant_made_under_plugin_0_0_9_reads_after_the_0_0_10_bump() {
         "the host world's bytes are the same across the bump"
     );
     assert_ne!(PLUGIN_0_0_9, icanhaz::PLUGIN_DECLARED_WIT);
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("witmproxy");
     let tray_dir = dir.path().join("tray");
@@ -818,7 +818,7 @@ async fn a_host_grant_made_under_plugin_0_0_9_reads_after_the_0_0_10_bump() {
 #[tokio::test]
 async fn the_command_line_reads_a_plugins_storage_through_the_daemon() {
     use crate::cli::host::{Call, call};
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let under = under_remote().await;
     let (ca, config) = create_ca_and_config().await;
     let (db, _db_dir) = create_db().await;
@@ -900,7 +900,7 @@ async fn the_command_line_reads_a_plugins_storage_through_the_daemon() {
 /// again, the human deciding again) reads the new, empty storage.
 #[tokio::test]
 async fn a_storage_grant_goes_with_its_plugin_and_does_not_reach_a_reinstall() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let under = under_remote().await;
     let (ca, config) = create_ca_and_config().await;
     let (db, _db_dir) = create_db().await;
@@ -1019,7 +1019,7 @@ async fn the_default_consent_refuses_other_programs_and_the_cli_says_why() {
 /// plugin cannot make the list unreachable for every caller.
 #[tokio::test]
 async fn a_huge_manifest_string_does_not_make_the_plugin_list_unreachable() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let under = under_remote().await;
     let (ca, config) = create_ca_and_config().await;
     let (db, _db_dir) = create_db().await;
@@ -1076,7 +1076,7 @@ async fn over_iroh_witmproxy_declares_without_serving() {
 /// the proxy stays the one served.
 #[tokio::test]
 async fn a_command_beside_a_child_reuses_it_and_serves_nothing() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let root = tempfile::tempdir().expect("tempdir");
     let options = crate::config::IcanhazOptions {
         mode: Some("child".to_string()),
@@ -1149,7 +1149,7 @@ struct Stopped {
 }
 
 async fn a_stopped_proxy() -> Stopped {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("witmproxy");
     let tray_dir = dir.path().join("tray");

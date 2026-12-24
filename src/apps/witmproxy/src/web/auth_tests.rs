@@ -29,7 +29,7 @@ async fn setup_auth_server_full(
     egress: Arc<Egress>,
     operator: Option<LocalOperator>,
 ) -> (reqwest::Client, String, sqlx::SqlitePool, tempfile::TempDir) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
 
     let (ca, mut config) = create_ca_and_config().await;
     config.auth.enabled = true;

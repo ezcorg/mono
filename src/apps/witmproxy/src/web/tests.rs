@@ -11,7 +11,7 @@ use tempfile::tempdir;
 
 #[tokio::test]
 async fn test_plugin_upsert() -> Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
 
     // Create CA and config
     let (ca, config) = create_ca_and_config().await;
@@ -75,7 +75,7 @@ async fn test_plugin_upsert() -> Result<()> {
 /// declare is refused with the declared ones named, and nothing is written.
 #[tokio::test]
 async fn plugin_config_endpoint_refuses_what_the_plugin_does_not_declare() -> Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, config) = create_ca_and_config().await;
     let temp_dir = tempdir().unwrap();
     let db = Db::from_path(temp_dir.path().join("test.db"), "test_password")
@@ -148,7 +148,7 @@ async fn plugin_config_endpoint_refuses_what_the_plugin_does_not_declare() -> Re
 /// running server keeps serving the startup snapshot).
 #[tokio::test]
 async fn config_update_is_reflected_in_running_process() -> Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
 
     let (ca, mut config) = create_ca_and_config().await;
     config.auth.enabled = false; // reachable without a token for the test
@@ -224,7 +224,7 @@ async fn config_update_is_reflected_in_running_process() -> Result<()> {
 /// to the row), zero refused, and both routes in the OpenAPI document.
 #[tokio::test]
 async fn plugin_recovery_is_set_and_shown_by_the_api() -> Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, config) = create_ca_and_config().await;
     let temp_dir = tempdir()?;
     let db = Db::from_path(temp_dir.path().join("test.db"), "test_password").await?;

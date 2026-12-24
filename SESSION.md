@@ -1650,9 +1650,8 @@ Incidental findings, deferred (see AGENTS.md).
 - (modes) `--features embedded` turns on `jsonwebtoken/aws_lc_rs` (through
   `oci-client`'s `rustls-tls`) beside witmproxy's `rust_crypto`; with both,
   jsonwebtoken panicked on every sign/verify. witmproxy now installs the
-  rust_crypto provider before first use (web/auth.rs). The same features
-  also compile aws-lc-sys into an embedded `witm`: worth trimming
-  oci-client's features in icanhaz-host.
+  rust_crypto provider before first use (web/auth.rs). Worth
+  trimming oci-client's features in icanhaz-host.
 - (modes) With no `tracing` subscriber installed, `tracing`'s `log` feature
   evaluates every span's fields; wRPC's `Outgoing::poll_write` span
   formats its buffer in hex (`frame/conn/mod.rs:557`). Any icanhaz-client
@@ -2346,8 +2345,7 @@ Store busy (`store-busy`), found while fixing:
 - `web/auth.rs` still installs jsonwebtoken's crypto provider: a build of
   the whole workspace (`cargo build` at the root) unifies `aws_lc_rs` into
   witm's jsonwebtoken through `icanhaz-host`'s OCI client. Trimming
-  oci-client's features in `icanhaz-host` would end that, and the
-  aws-lc-sys build.
+  oci-client's features in `icanhaz-host` would end that.
 - The tray (`app/src-tauri`) was changed (`capabilities_dir:
   shipped::dir_from_env()`) but not compiled here: no gate builds it.
 - The tray serves `default_data_dir()/icanhazd.sock` and ignores
@@ -3907,11 +3905,6 @@ Store busy (`store-busy`), found while fixing:
 - Names are matched by semver-compatible version now, so an application that
   declares `foo:bar/x@1.0.0` also keeps a store component's
   `foo:bar/x@1.2.0` from being served (and the other way round).
-- `rustls` is locked at 0.23.47: wasmtime-wasi-http 51 needs 0.23.45 or
-  later, and 0.23.48 deprecates the `ring` provider ("no support for
-  post-quantum algorithms") and the builders that use the installed one,
-  which witmproxy calls in some forty places. Moving it to `aws-lc-rs` is a
-  decision of its own (it changes what witmproxy offers in a handshake).
 - Browser tests of `icanhaz/web` that fail on `4ee930640`, before the port,
   as they do after it (besides `components.browser.test.ts`, noted above):
   `links.browser.test.ts` "is fetched from another daemon's registry" (the
@@ -3924,3 +3917,11 @@ Store busy (`store-busy`), found while fixing:
 - cel-cpp is built inside cargo's registry directory (`cel-build-utils`),
   so two checkouts that build it at once break each other's build
   ("failed to copy … No such file or directory"). Build one at a time.
+- `a_revoked_annotator_stops_the_filter_under_a_child_daemon`
+  (`witmproxy/src/plugins/ytfilter_tests.rs`) failed once in each of two
+  suites running side by side: the guest's "a write was refused" line was
+  not in the captured log, the INFO lines around it were. It passes alone,
+  and in eight runs at once. The line is looked for in a thread-local
+  `tracing` subscriber while other tests set and drop theirs.
+- Two checkouts must not share a `target`: test binaries of one hold the
+  other's paths (`CARGO_MANIFEST_DIR`) and are not rebuilt.

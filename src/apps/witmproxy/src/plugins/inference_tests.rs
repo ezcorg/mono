@@ -365,7 +365,7 @@ async fn proxied_limited(
     icanhaz: &Icanhaz,
     limits: Option<crate::plugins::limits::ResolvedLimits>,
 ) -> Proxied {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, config) = create_ca_and_config().await;
     let (db, db_dir) = create_db().await;
     let (registry, mut proxy, feed) =
@@ -1084,7 +1084,7 @@ async fn annotate_through_a_daemon_over_iroh() {
 /// asking the provider for one gets `none`.
 #[tokio::test]
 async fn off_has_neither() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::crypto::install_default();
     let (ca, config) = create_ca_and_config().await;
     let (db, _db_dir) = create_db().await;
     let registry = Arc::new(
