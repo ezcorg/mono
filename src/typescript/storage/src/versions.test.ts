@@ -85,6 +85,10 @@ describe('A file’s version log', () => {
         for (const hidden of ['.settings/theo/global.yaml', '.vault/head', 'notes/.draft.md', '.git/config', '', '/']) {
             expect(log.keeps(hidden)).toBe(false)
         }
+        // Looking at one stores nothing of it either.
+        const fs = memoryVfs({ '.settings/theo/global.yaml': 'key: secret' })
+        expect(await new VersionLog(fs).head('.settings/theo/global.yaml')).toBeNull()
+        expect((await fs.readDir('/')).map(([name]) => name)).toEqual(['.settings'])
         await expect(log.put('.settings/theo/global.yaml', null, 'a: 1')).rejects.toThrow('keeps no hidden path')
         expect((await log.put('notes/plan.md', null, 'v1')).ok).toBe(true)
     })

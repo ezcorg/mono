@@ -184,14 +184,15 @@ export function mergeDoodle(path: string, { base, ours, theirs }: MergeSides): U
 // person's to reconcile, and keeps the copy.
 
 // A fence is read as CommonMark reads one: an opening line of three or
-// more backticks or tildes (at most three spaces in), `doodle <file>.svg`
+// more backticks or tildes (three spaces in, or as far as the list item it
+// is in: its body must stand as far in), `doodle <file>.svg`
 // as its info, and the fence closed by the first line of the same
-// character, at least as long, at most three spaces in, with nothing after
+// character, at least as long, at most three spaces further in, with nothing after
 // it but spaces. A doodle whose closing line is not there, or whose body
 // does not end in `</svg>`, is a note this merge is not sure of: no merge,
 // the copy as before (a lazy match once ran on to the next fence and took
 // the prose between into the drawing).
-const DOODLE_OPEN = /^ {0,3}(`{3,}|~{3,})doodle[ \t]+(\S+\.svg)(?:[ \t][^\n]*)?$/i
+const DOODLE_OPEN = /^ *(`{3,}|~{3,})doodle[ \t]+(\S+\.svg)(?:[ \t][^\n]*)?$/i
 
 interface NoteParts {
     /** The note with each doodle body taken out (a NUL where it stood). */
@@ -216,7 +217,8 @@ function noteParts(text: string): NoteParts | null {
             continue
         }
         const marker = open[1]
-        const closer = new RegExp(`^ {0,3}${marker[0] === '`' ? '`' : '~'}{${marker.length},}[ \\t]*\\r?$`)
+        const indent = /^ */.exec(line)![0]
+        const closer = new RegExp(`^ {0,${indent.length + 3}}${marker[0] === '`' ? '`' : '~'}{${marker.length},}[ \\t]*\\r?$`)
         let end = i + 1
         while (end < lines.length && !closer.test(lines[end])) end++
         if (end >= lines.length) return null
@@ -228,7 +230,6 @@ function noteParts(text: string): NoteParts | null {
         // note again, built the list anew (the doodle's view with it,
         // dropping the stroke being drawn). A body line short of it is not
         // a body this merge is sure of.
-        const indent = /^ */.exec(line)![0]
         const bodyLines = lines.slice(i + 1, end)
         if (bodyLines.some((l) => l.trim() !== '' && !l.startsWith(indent))) return null
         const last = [...bodyLines].reverse().find((l) => l.trim() !== '')

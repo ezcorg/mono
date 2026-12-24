@@ -100,6 +100,16 @@ describe('The origin’s broker', () => {
     })
 })
 
+it('an OPFS folder lists no working copy of a file being written', async () => {
+    const bucket = await opfsBucket(fresh('swap'))
+    const fs = opfsVfs(bucket)
+    await fs.writeFile('a.md', 'a')
+    const writable = await (await bucket.getFileHandle('a.md')).createWritable()
+    await writable.write('b')
+    expect((await fs.readDir('/')).map(([name]) => name)).toEqual(['a.md'])
+    await writable.abort()
+})
+
 describeVfs('opfs (this thread)', async () => opfsVfs(await opfsBucket(fresh('opfs'))))
 
 describe('The OPFS store', () => {

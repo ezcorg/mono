@@ -16,6 +16,10 @@ import { FileType, applyInOrder, type FileStat, type VfsInterface, type WatchEve
 import { normalizePath } from '../path.js'
 import { Locks } from '../lock.js'
 
+/** Chromium's working copy of a file being written (`createWritable`): it is
+ *  in the folder until the write ends, and is nobody's file. */
+export const isSwapFile = (name: string) => name.endsWith('.crswap')
+
 /** Whether this context can reach the OPFS. */
 export function hasOpfs(): boolean {
     return typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function'
@@ -154,6 +158,7 @@ export function opfsVfs(root: FileSystemDirectoryHandle): VfsInterface {
 
     const copyTree = async (from: FileSystemDirectoryHandle, to: FileSystemDirectoryHandle): Promise<void> => {
         for await (const [name, handle] of (from as any).entries() as AsyncIterable<[string, FileSystemHandle]>) {
+            if (isSwapFile(name)) continue
             if (handle.kind === 'directory') {
                 await copyTree(handle as FileSystemDirectoryHandle, await to.getDirectoryHandle(name, { create: true }))
             } else {
@@ -237,7 +242,7 @@ export function opfsVfs(root: FileSystemDirectoryHandle): VfsInterface {
             const handle = await dir(path)
             const out: [string, FileType][] = []
             for await (const [name, child] of (handle as any).entries() as AsyncIterable<[string, FileSystemHandle]>) {
-                out.push([name, child.kind === 'directory' ? FileType.Directory : FileType.File])
+                if (!isSwapFile(name)) out.push([name, child.kind === 'directory' ? FileType.Directory : FileType.File])
             }
             return out
         },

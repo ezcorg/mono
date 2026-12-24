@@ -20,7 +20,7 @@
  */
 import type { VfsInterface } from '../vfs.js'
 import { memoryVfs } from '../memory.js'
-import { hasOpfs, opfsBucket, opfsVfs } from './opfs.js'
+import { hasOpfs, isSwapFile, opfsBucket, opfsVfs } from './opfs.js'
 import { hasIndexedDb, idbName, idbVfs, openIdbVault } from './idb.js'
 
 /** What a host or reader asks for: a store, or the engine's default. */
@@ -84,7 +84,7 @@ export async function vaultFileCount(name: string, backend: 'opfs' | 'indexeddb'
         const visit = async (handle: FileSystemDirectoryHandle, at: string): Promise<void> => {
             for await (const [entry, child] of (handle as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
                 const path = at ? `${at}/${entry}` : entry
-                if (!counted(path)) continue
+                if (!counted(path) || isSwapFile(entry)) continue
                 if (child.kind === 'directory') await visit(child as FileSystemDirectoryHandle, path)
                 else n++
             }

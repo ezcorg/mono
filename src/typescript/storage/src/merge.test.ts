@@ -152,7 +152,10 @@ describe('mergeNoteDoodles', () => {
         // stroke being drawn in its doodle was dropped.
         // As the editor writes it: every body line indented (an empty one
         // too), the doodle's own last newline an empty line before the fence.
-        const indent = (body: string) => body.replace(/^(?=[^\n])/gm, '   ')
+        const indent = (body: string, by = '   ') => body.replace(/^(?=[^\n])/gm, by)
+        // Deeper than a top-level fence may stand: a list in a list.
+        const nested = (body: string) => `- One.\n  - Two.\n\n    \`\`\`doodle ${PATH}\n${indent(body, '    ')}    \n    \`\`\`\n\nAfter.\n`
+        expect(out(nested(doodle(stroke('ann', 1))), nested(doodle(stroke('ann', 1), stroke('ann', 4))), nested(doodle(stroke('ann', 1), stroke('bob', 2))))).toBe(nested(doodle(stroke('ann', 1), stroke('bob', 2), stroke('ann', 4))))
         const listed = (body: string) => `# Plan\n\n1. First.\n2.  \n\n   \`\`\`doodle ${PATH}\n${indent(body)}   \n   \`\`\`\n\nAfter.\n`
         const merged = out(listed(doodle(stroke('ann', 1))), listed(doodle(stroke('ann', 1), stroke('ann', 4))), listed(doodle(stroke('ann', 1), stroke('bob', 2))))
         expect(merged).toBe(listed(doodle(stroke('ann', 1), stroke('bob', 2), stroke('ann', 4))))

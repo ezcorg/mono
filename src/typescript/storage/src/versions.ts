@@ -330,10 +330,12 @@ export class VersionLog {
      * changed since, a new version for what is there now (on that head).
      * Null when the file does not exist. A missing file is not taken for a
      * delete (an editor saving by delete-then-rename, a store failing a
-     * read): only `remove` records one.
+     * read): only `remove` records one. Null, too, for a path the log does
+     * not keep (`keeps`): looking must not store a hidden file's text.
      */
     async head(path: string): Promise<FileVersion | null> {
         const clean = normalizePath(path)
+        if (!this.keeps(clean)) return null
         await this.recovered
         return this.locks.run(clean, () => this.observe(clean))
     }
