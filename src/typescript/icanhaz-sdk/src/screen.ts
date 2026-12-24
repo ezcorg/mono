@@ -13,14 +13,14 @@ import type { HostAction } from '@joinezco/markdown-editor'
 
 const CSS = `
 .ezco-host-screen { box-sizing: border-box; height: 100%; min-height: 12rem; display: flex; align-items: center; justify-content: center; padding: 32px 24px;
-  font: 13px/1.5 var(--ezco-mde-chrome-font, system-ui, sans-serif); color: var(--ezco-mde-text, CanvasText); background: var(--ezco-mde-bg, Canvas); }
+  font: 13px/1.5 var(--ezco-mde-chrome-font, system-ui, sans-serif); color: var(--ezco-mde-fg, CanvasText); background: var(--ezco-mde-bg, Canvas); }
 .ezco-host-screen-box { max-width: 30rem; display: flex; flex-direction: column; gap: 8px; }
 .ezco-host-screen-title { font-size: 15px; font-weight: 600; margin: 0; }
-.ezco-host-screen-detail { margin: 0; color: var(--ezco-mde-muted, GrayText); overflow-wrap: anywhere; }
+.ezco-host-screen-detail { margin: 0; color: var(--ezco-mde-context-menu-item-color-muted, GrayText); overflow-wrap: anywhere; }
 .ezco-host-screen-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .ezco-host-screen button { font: inherit; color: inherit; padding: 4px 12px; border-radius: 6px; cursor: pointer;
   border: 1px solid var(--ezco-mde-line-field, color-mix(in srgb, currentColor 25%, transparent)); background: var(--ezco-mde-surface-field-clear, transparent); }
-.ezco-host-screen button:first-child { background: var(--ezco-mde-accent, Highlight); border-color: transparent; color: var(--ezco-mde-accent-contrast, HighlightText); }
+.ezco-host-screen button:first-child { background: var(--ezco-mde-accent, Highlight); border-color: transparent; color: var(--ezco-mde-accent-fg, HighlightText); }
 .ezco-host-screen button:focus-visible { outline: 2px solid var(--ezco-mde-accent, Highlight); outline-offset: 2px; }
 `
 
