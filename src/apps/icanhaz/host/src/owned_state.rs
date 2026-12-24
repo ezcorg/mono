@@ -344,6 +344,9 @@ mod private_tests {
             .with_writer(move || writer.clone())
             .finish();
         let _guard = tracing::subscriber::set_default(subscriber);
+        // Else a line another test's thread reaches first is never seen here
+        // (`an_unusable_reply_is_logged_bounded_at_debug` says why).
+        let _second = tracing::Dispatch::new(tracing_subscriber::registry());
 
         let dir = tempfile::tempdir().unwrap();
         let source = ezdb::KeySource::File(dir.path().join("k"));

@@ -68,15 +68,17 @@ fn one_method_selects_only_its_args() {
 }
 
 #[test]
-fn request_context_flattens_like_the_hand_written_mirror() {
-    // `annotator-client.annotate(content)` takes a resource; the interesting
-    // record is `request-context`, reached through `content.request-context`.
-    // The freestanding-record shape is exercised through `contextual-response`
-    // on the `event` variant... which is opaque. So flatten the record directly
-    // by asking for the whole interface and checking the decls of `annotate`.
-    let e = env("witmproxy:plugin/capabilities.annotator-client");
-    assert_eq!(shape_of(&e, "call.args.content"), &Shape::String);
+fn a_list_of_records_is_there_but_cannot_be_read() {
+    let e = env("witmproxy:plugin/capabilities.annotator-client.annotate");
+    assert!(!shape_of(&e, "call.args.items").is_bindable());
+    assert_eq!(e.methods, vec!["annotate"]);
+}
 
+#[test]
+fn request_context_flattens_like_the_hand_written_mirror() {
+    // No method takes `request-context` itself (`content` hands it out), so
+    // it is flattened directly, as the parameter of a made-up function.
+    //
     // A record parameter flattens into dotted leaves, and the map-shaped
     // `list<tuple<string, list<string>>>` idiom becomes a CEL map.
     let r = resolve();

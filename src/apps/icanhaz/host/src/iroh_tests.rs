@@ -316,6 +316,9 @@ async fn binding_the_endpoint_asks_no_router_for_a_port() {
         .with(targets.clone())
         .with(tracing_subscriber::filter::LevelFilter::TRACE);
     let _guard = tracing::subscriber::set_default(subscriber);
+    // Else a line another test's thread reaches first is never seen here
+    // (`an_unusable_reply_is_logged_bounded_at_debug` says why).
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
     let key = ezcap::Keypair::generate().expect("key");
     let ep = crate::iroh::bind_endpoint(&key, None).await.expect("bind");
     // An application's endpoint, the same.
