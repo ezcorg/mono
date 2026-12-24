@@ -3917,11 +3917,13 @@ Store busy (`store-busy`), found while fixing:
 - cel-cpp is built inside cargo's registry directory (`cel-build-utils`),
   so two checkouts that build it at once break each other's build
   ("failed to copy … No such file or directory"). Build one at a time.
-- `a_revoked_annotator_stops_the_filter_under_a_child_daemon`
-  (`witmproxy/src/plugins/ytfilter_tests.rs`) failed once in each of two
-  suites running side by side: the guest's "a write was refused" line was
-  not in the captured log, the INFO lines around it were. It passes alone,
-  and in eight runs at once. The line is looked for in a thread-local
-  `tracing` subscriber while other tests set and drop theirs.
+- Tests that read captured logs through `tracing::subscriber::set_default`
+  can miss a line when another test's thread reaches the log statement first
+  (why: `capture_log`, `witmproxy/src/test_utils/mod.rs`). witmproxy's use
+  that helper; icanhaz's five (`annotate_tests.rs`, `owned_state.rs`,
+  `iroh_tests.rs`, `broker.rs`) still can.
 - Two checkouts must not share a `target`: test binaries of one hold the
   other's paths (`CARGO_MANIFEST_DIR`) and are not rebuilt.
+- `ezcap/tests/witmproxy_env.rs`,
+  `request_context_flattens_like_the_hand_written_mirror`, fails ("no decl
+  `call.args.content`"), before the wRPC port too: no check script runs it.

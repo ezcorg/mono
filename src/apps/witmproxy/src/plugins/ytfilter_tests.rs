@@ -825,7 +825,7 @@ const NAVIGATION: &[(&str, &str)] = &[
 async fn the_fixtures_through_the_proxy(under: Under, mode: &str) {
     // The plugin's own log lines, shown with a failure (this thread's
     // subscriber only: the test's runtime runs the plugin here).
-    let _log = tracing::subscriber::set_default(
+    let _log = crate::test_utils::capture_log(
         tracing_subscriber::fmt()
             .with_env_filter("plugins::guest=debug")
             .with_test_writer()
@@ -1086,7 +1086,7 @@ async fn the_fixtures_through_the_proxy(under: Under, mode: &str) {
 async fn a_revoked_annotator_stops_the_filter(under: Under, mode: &str) {
     let log = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
     let sink = Arc::clone(&log);
-    let _log = tracing::subscriber::set_default(
+    let _log = crate::test_utils::capture_log(
         tracing_subscriber::fmt()
             .with_env_filter("plugins::guest=debug")
             .with_ansi(false)

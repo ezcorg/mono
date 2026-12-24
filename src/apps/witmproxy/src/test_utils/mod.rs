@@ -186,6 +186,22 @@ pub async fn create_witmproxy() -> Result<(
     Ok((proxy, registry, ca, config, temp_dir))
 }
 
+/// Capture this thread's log with `subscriber` until the guard goes, for a
+/// test that reads what was logged.
+///
+/// `tracing` remembers for each log statement whether anyone wants it. While
+/// a process has a single subscriber it asks the thread that gets to the
+/// statement first, and another test's thread, which has none, answers no
+/// for everyone. A second subscriber, kept here for good, makes it ask all of
+/// them.
+pub fn capture_log(
+    subscriber: impl tracing::Subscriber + Send + Sync + 'static,
+) -> tracing::subscriber::DefaultGuard {
+    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing_subscriber::registry()));
+    tracing::subscriber::set_default(subscriber)
+}
+
 pub async fn create_proxy_server() -> (ProxyServer, CertificateAuthority, AppConfig) {
     crate::crypto::install_default();
     let (ca, config) = create_ca_and_config().await;

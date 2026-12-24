@@ -962,7 +962,7 @@ async fn no_saved_copy_is_no_warning() {
         .with_writer(move || writer.clone())
         .with_max_level(tracing::Level::WARN)
         .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let _guard = crate::test_utils::capture_log(subscriber);
     let (db, _dir) = crate::test_utils::create_db().await;
     let m = mirror();
     m.of_daemon(Some("a-daemon".to_string()));
