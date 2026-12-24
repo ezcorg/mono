@@ -27,6 +27,9 @@ export type Pending = {
   /** Whether "remember" would be kept for this request: only for a page that
    *  proved its pairing key (`PendingRequest::rememberable` in the broker). */
   rememberable: boolean;
+  /** Whether the grant lasts until revoked whatever is picked here
+   *  (`PendingRequest::fixed_lifetime`). */
+  fixed_lifetime: boolean;
 };
 // Mirror the Rust command DTOs.
 /** A live grant (`consent::GrantDto`). */
@@ -1407,6 +1410,12 @@ export function RequestCard(props: { req: Pending; onResolved: () => void }) {
     }
   };
 
+  // Every right cleared leaves nothing to approve: that is a Deny.
+  const nothingLeft = () => {
+    const c = cap();
+    return c.kind === "filesystem" && !c.roots.some((r) => RIGHTS.some((k) => r.rights[k]));
+  };
+
   return (
     <div class="card">
       <div class="who">
@@ -1466,9 +1475,11 @@ export function RequestCard(props: { req: Pending; onResolved: () => void }) {
       <div class="controls">
         <label>
           expires{" "}
-          <select onChange={(e) => setTtl(+e.currentTarget.value)}>
-            <For each={TTLS}>{([label, secs]) => <option value={secs} selected={secs === 3600}>{label}</option>}</For>
-          </select>
+          <Show when={!props.req.fixed_lifetime} fallback={<span class="dim">when revoked</span>}>
+            <select onChange={(e) => setTtl(+e.currentTarget.value)}>
+              <For each={TTLS}>{([label, secs]) => <option value={secs} selected={secs === 3600}>{label}</option>}</For>
+            </select>
+          </Show>
         </label>
         {/* Offered only where it would be kept: an approval is remembered
             for the key a page proved with its request. Without one the box
@@ -1484,11 +1495,11 @@ export function RequestCard(props: { req: Pending; onResolved: () => void }) {
           remember this site
         </label>
         <Show when={!props.req.rememberable}>
-          <span class="dim small norem">// not on offer: only a page that proves its pairing key is remembered</span>
+          <span class="dim small norem">// not on offer: only a page that proves its pairing key is remembered, and one on this machine only from a port of yours</span>
         </Show>
       </div>
       <div class="actions">
-        <button class="approve" disabled={busy() || !!extraError()} onClick={() => decide(true)}>
+        <button class="approve" disabled={busy() || !!extraError() || nothingLeft()} onClick={() => decide(true)}>
           Approve
         </button>
         <button class="deny" disabled={busy()} onClick={() => decide(false)}>
@@ -1513,10 +1524,6 @@ function CapabilityEditor(props: { orig: Capability; cap: () => Capability; setC
   const setArgv = (val: boolean) => {
     const c = props.cap();
     if (c.kind === "process") props.setCap({ ...c, guest_chooses_argv: val });
-  };
-  const setJailed = (val: boolean) => {
-    const c = props.cap();
-    if (c.kind === "terminal") props.setCap({ ...c, jailed: val });
   };
   const rootActive = (r: PathGrant) => RIGHTS.some((k) => r.rights[k]);
 
@@ -1562,17 +1569,13 @@ function CapabilityEditor(props: { orig: Capability; cap: () => Capability; setC
       </Show>
 
       <Show when={props.cap().kind === "terminal"}>
-        <div class="cap-title">terminal — {term().jailed ? "sandboxed shell" : "your login shell"}</div>
+        <div class="cap-title">terminal — your login shell</div>
         <Show when={term().shell}>{(s) => <code class="cmd"><span class="prompt">$ </span>{s()}</code>}</Show>
-        <label class="toggle" classList={{ disabled: (props.orig as TermCap).jailed }}>
-          <input
-            type="checkbox"
-            checked={term().jailed}
-            disabled={(props.orig as TermCap).jailed}
-            onChange={(e) => setJailed(e.currentTarget.checked)}
-          />
-          sandbox the shell (jailed)
-        </label>
+        {/* No "sandbox" switch: nothing in the daemon sandboxes a shell, so
+            one here would promise what is not done. */}
+        <Show when={(props.orig as TermCap).jailed}>
+          <p class="dim small">// it asked for a sandboxed shell; there is none yet, so this is a full shell as you</p>
+        </Show>
       </Show>
 
       <Show when={props.cap().kind === "sockets"}>

@@ -23,10 +23,6 @@ use icanhaz_host::approve::{PendingConsent, PendingRequest};
 use icanhaz_host::broker::{Consent, GrantStore, Hosts, Pairings};
 use icanhaz_host::daemon::{DaemonConfig, Services};
 
-fn env_or(key: &str, default: &str) -> String {
-    std::env::var(key).unwrap_or_else(|_| default.to_string())
-}
-
 /// Show + focus the consent window (it exists, possibly hidden behind the tray).
 fn show_window(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -59,7 +55,28 @@ fn hosts_path() -> PathBuf {
 /// ([`icanhaz_client::home::data_dir_override`]), and does here what it
 /// does to `icanhazd` (`src/apps/icanhaz/host/src/bin/icanhazd.rs`): the
 /// socket and the jail move into it, and no demo tree is seeded.
-fn daemon_config(data_dir: Option<&Path>) -> DaemonConfig {
+///
+/// An address that does not parse is an error for the window, not a panic
+/// (which took the tray down with nothing on screen) and not another
+/// address, which would listen where nobody asked.
+fn daemon_config(data_dir: Option<&Path>) -> Result<DaemonConfig, String> {
+    config_from(data_dir, |name| std::env::var(name).ok())
+}
+
+/// [`daemon_config`] over any set of variables.
+fn config_from(
+    data_dir: Option<&Path>,
+    var: impl Fn(&str) -> Option<String>,
+) -> Result<DaemonConfig, String> {
+    let off = icanhaz_host::daemon::bind_is_off;
+    let address = |name: &str| match var(name) {
+        None => Ok(None),
+        Some(value) if off(&value) => Ok(None),
+        Some(value) => value
+            .parse()
+            .map(Some)
+            .map_err(|e| format!("daemon not started: {name} is `{value}`: {e}")),
+    };
     let root = std::env::var("ICANHAZ_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|_| match data_dir {
@@ -69,24 +86,22 @@ fn daemon_config(data_dir: Option<&Path>) -> DaemonConfig {
     // The icanhaz home ([`icanhaz_client::home::home`]): the data
     // directory when there is one, else the user's.
     let home = data_dir.map_or_else(icanhaz_host::daemon::default_data_dir, Path::to_path_buf);
-    DaemonConfig {
-        ws_bind: Some(env_or("ICANHAZ_WS_BIND", "127.0.0.1:7777")),
+    Ok(DaemonConfig {
+        ws_bind: Some(var("ICANHAZ_WS_BIND").unwrap_or_else(|| "127.0.0.1:7777".to_string()))
+            .filter(|v| !off(v)),
         // Beside the TCP port, where a local application reaches the tray
         // (`--plugins-icanhaz unix:~/.icanhaz/icanhazd.sock`), pinning the
         // `identity.pub` in the same directory.
         ws_unix: icanhaz_host::daemon::unix_socket_for(&home),
-        wt_bind: Some(
-            env_or("ICANHAZ_WT_BIND", "127.0.0.1:7778")
-                .parse()
-                .expect("invalid ICANHAZ_WT_BIND"),
-        ),
+        wt_bind: match var("ICANHAZ_WT_BIND") {
+            Some(_) => address("ICANHAZ_WT_BIND")?,
+            None => Some(std::net::SocketAddr::from(([127, 0, 0, 1], 7778))),
+        },
         root,
         // The shipped components are in the daemon library; the variable
         // names a directory of other builds of them.
         capabilities_dir: icanhaz_host::shipped::dir_from_env(),
-        registry_bind: std::env::var("ICANHAZ_REGISTRY_BIND")
-            .ok()
-            .map(|b| b.parse().expect("invalid ICANHAZ_REGISTRY_BIND")),
+        registry_bind: address("ICANHAZ_REGISTRY_BIND")?,
         cert: std::env::var("ICANHAZ_CERT").ok(),
         key: std::env::var("ICANHAZ_KEY").ok(),
         consent_label: "native consent window".to_string(),
@@ -94,9 +109,7 @@ fn daemon_config(data_dir: Option<&Path>) -> DaemonConfig {
             .map(|v| v != "0")
             .unwrap_or(true),
         shutdown: None,
-        iroh_bind: std::env::var("ICANHAZ_IROH_BIND")
-            .ok()
-            .map(|b| b.parse().expect("invalid ICANHAZ_IROH_BIND")),
+        iroh_bind: address("ICANHAZ_IROH_BIND")?,
         // As before the embedding options existed: the demo tree (unless
         // the data is elsewhere, as `icanhazd`), the banner, browsers on the
         // WebSocket port, no in-memory transport.
@@ -113,7 +126,7 @@ fn daemon_config(data_dir: Option<&Path>) -> DaemonConfig {
         // The tray is the user's daemon: it says which program serves the
         // socket (`icanhaz_host::install_record`).
         install_record: Some(icanhaz_host::install_record::TRAY),
-    }
+    })
 }
 
 type Shared<T> = std::sync::Arc<std::sync::Mutex<T>>;
@@ -242,11 +255,18 @@ pub fn run() {
             app.manage(pairings.clone()); // so revoke_grant can also forget the pairing
             app.manage(hosts.clone()); // for the Hosts allowlist section + gating
             let consent = Consent::Surface(pending);
-            let mut config = daemon_config(data_dir.as_deref());
             // In-app error surface (banner in the window) — so a daemon failure (e.g. a
             // port already in use) is visible instead of vanishing to stderr.
             let errors = consent::AppErrors::new();
             app.manage(errors.clone());
+            let mut config = match daemon_config(data_dir.as_deref()) {
+                Ok(config) => config,
+                // The window still opens, and says why nothing is served.
+                Err(message) => {
+                    errors.push(message);
+                    return Ok(());
+                }
+            };
             match configured_applications() {
                 Ok(applications) => config.applications = applications,
                 Err(message) => errors.push(message),
@@ -315,7 +335,7 @@ mod tests {
     #[test]
     fn a_data_directory_holds_the_socket_and_the_jail() {
         let dir = Path::new("/srv/icanhaz-second");
-        let config = daemon_config(Some(dir));
+        let config = daemon_config(Some(dir)).expect("the configuration parses");
         assert_eq!(
             config.ws_unix.as_deref(),
             Some(dir.join("icanhazd.sock").as_path())
@@ -334,7 +354,7 @@ mod tests {
         // A temporary directory by hand: the crate has no tempfile.
         let dir = std::env::temp_dir().join(format!("icanhaz-tray-record-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a scratch directory");
-        let config = daemon_config(Some(&dir));
+        let config = daemon_config(Some(&dir)).expect("the configuration parses");
         let kind = config.install_record.expect("the tray names itself");
         assert_eq!(kind, icanhaz_host::install_record::TRAY);
         // Where `daemon::run` writes it: the socket's directory.
@@ -372,12 +392,35 @@ mod tests {
     /// default home, the demo tree seeded, as before.
     #[test]
     fn without_a_data_directory_the_tray_is_the_users_daemon() {
-        let config = daemon_config(None);
+        let config = daemon_config(None).expect("the configuration parses");
         assert_eq!(
             config.ws_unix,
             icanhaz_host::daemon::unix_socket_for(&icanhaz_host::daemon::default_data_dir())
         );
         assert!(config.seed_demo);
+    }
+
+    /// The documented ways to turn a listener off, and an address that does
+    /// not parse: named, where it used to be a panic.
+    #[test]
+    fn a_listener_can_be_off_and_a_bad_address_is_named() {
+        let with = |name: &'static str, value: &'static str| {
+            config_from(None, move |n| (n == name).then(|| value.to_string()))
+        };
+        for off in ["none", "off", "0"] {
+            assert_eq!(with("ICANHAZ_WT_BIND", off).expect("parses").wt_bind, None);
+            assert_eq!(with("ICANHAZ_WS_BIND", off).expect("parses").ws_bind, None);
+        }
+        for name in [
+            "ICANHAZ_WT_BIND",
+            "ICANHAZ_REGISTRY_BIND",
+            "ICANHAZ_IROH_BIND",
+        ] {
+            let why = with(name, "localhost")
+                .map(drop)
+                .expect_err("no such address");
+            assert!(why.contains(name) && why.contains("localhost"), "{why}");
+        }
     }
 
     /// The tray's hosts allowlist is strict either way: a data directory

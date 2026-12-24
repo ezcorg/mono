@@ -314,6 +314,42 @@ async fn watch_streams_a_change_under_the_grant() {
     assert!(String::from_utf8_lossy(&seen).contains("changed.txt"));
 }
 
+/// A grant to read files is not one to watch them.
+#[tokio::test]
+async fn watching_needs_the_watch_right() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let grants = GrantStore::shared();
+    let provider = crate::watch::WatchProvider::new(dir.path().to_path_buf(), grants.clone());
+    let mut raw = Raw::new(grants.clone());
+    raw.watch = Some(provider.native_for_grants());
+    let (client, _served) = serve("watch", raw, grants.clone()).await;
+    let grant = grants.lock().expect("not poisoned").issue(
+        CapabilityKind::Filesystem(FsRequest {
+            roots: vec![PathGrant {
+                path: "/".to_string(),
+                rights: FsRights::READ,
+            }],
+        }),
+        "filesystem (/)".to_string(),
+        Duration::from_secs(60),
+        anonymous_principal(),
+    );
+    let opened = crate::watch::client::open(&client, &grant)
+        .await
+        .expect("answered")
+        .expect("opened: the grant is a live files grant");
+    let (watching, _io) = crate::watch::client::Watcher::watch(
+        icanhaz_client::Dial::dial(&client),
+        &opened.as_borrow(),
+        ".",
+        true,
+    )
+    .await
+    .expect("answered");
+    let refused = watching.map(drop).expect_err("watched without the right");
+    assert!(refused.contains("no right to watch"), "{refused}");
+}
+
 #[tokio::test]
 async fn workspace_reports_the_grant_root_on_the_host() {
     use crate::workspace::client::{self as workspace, Workspace};

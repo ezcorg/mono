@@ -7,7 +7,7 @@
 //! upstream object and forwarding each method), typed stubs for a novel
 //! capability.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{bail, Context as _};
 use wit_parser::{Resolve, Type, TypeDefKind};
@@ -20,9 +20,58 @@ pub struct WorldSpec {
     pub imports: Vec<String>,
 }
 
-/// Where the daemon's WIT lives (the packages a scaffold vendors).
-pub fn default_wit_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../wit")
+/// The daemon's WIT, by path under `wit/`. In the program, since an
+/// installed `icanhaz` has no source tree beside it.
+/// `the_embedded_wit_is_the_daemons` fails when a file is missing here.
+const WIT: &[(&str, &str)] = &[
+    (
+        "applications.wit",
+        include_str!("../../wit/applications.wit"),
+    ),
+    ("broker.wit", include_str!("../../wit/broker.wit")),
+    ("components.wit", include_str!("../../wit/components.wit")),
+    (
+        "configuration.wit",
+        include_str!("../../wit/configuration.wit"),
+    ),
+    (
+        "deps/ezco-ezcap-0.1.0/package.wit",
+        include_str!("../../wit/deps/ezco-ezcap-0.1.0/package.wit"),
+    ),
+    (
+        "deps/wasi-clocks-0.2.12/package.wit",
+        include_str!("../../wit/deps/wasi-clocks-0.2.12/package.wit"),
+    ),
+    (
+        "deps/wasi-filesystem-0.2.12/package.wit",
+        include_str!("../../wit/deps/wasi-filesystem-0.2.12/package.wit"),
+    ),
+    (
+        "deps/wasi-io-0.2.12/package.wit",
+        include_str!("../../wit/deps/wasi-io-0.2.12/package.wit"),
+    ),
+    ("filesystem.wit", include_str!("../../wit/filesystem.wit")),
+    ("host.wit", include_str!("../../wit/host.wit")),
+    ("inference.wit", include_str!("../../wit/inference.wit")),
+    ("nocap.wit", include_str!("../../wit/nocap.wit")),
+    ("operator.wit", include_str!("../../wit/operator.wit")),
+    ("process.wit", include_str!("../../wit/process.wit")),
+    ("terminal.wit", include_str!("../../wit/terminal.wit")),
+    ("watch.wit", include_str!("../../wit/watch.wit")),
+    ("workspace.wit", include_str!("../../wit/workspace.wit")),
+];
+
+/// Write [`WIT`] under `dir`.
+fn write_wit(dir: &Path) -> anyhow::Result<()> {
+    for (path, text) in WIT {
+        let path = dir.join(path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("create {}", parent.display()))?;
+        }
+        std::fs::write(&path, text).with_context(|| format!("write {}", path.display()))?;
+    }
+    Ok(())
 }
 
 fn snake(s: &str) -> String {
@@ -715,13 +764,14 @@ fn vendor_wit(wit_dir: &Path, out: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Generate a Rust capability crate at `out`.
+/// Generate a Rust capability crate at `out`, over the packages in
+/// `wit_dir`, or the daemon's own without one.
 pub fn rust_capability(
     out: &Path,
     name: &str,
     description: &str,
     spec: &WorldSpec,
-    wit_dir: &Path,
+    wit_dir: Option<&Path>,
     wrapping: bool,
 ) -> anyhow::Result<()> {
     if out.exists() && std::fs::read_dir(out)?.next().is_some() {
@@ -730,6 +780,16 @@ pub fn rust_capability(
     if spec.exports.is_empty() {
         bail!("a capability exports at least one interface");
     }
+    // Held until the packages are copied: dropping it deletes them.
+    let own;
+    let wit_dir = match wit_dir {
+        Some(dir) => dir,
+        None => {
+            own = tempfile::tempdir().context("make a directory for the WIT")?;
+            write_wit(own.path()).context("write out the daemon's WIT")?;
+            own.path()
+        }
+    };
     let mut resolve = Resolve::default();
     resolve
         .push_dir(wit_dir)
@@ -798,6 +858,29 @@ pub fn rust_capability(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    /// Every file of `wit/` is embedded, and nothing else.
+    #[test]
+    fn the_embedded_wit_is_the_daemons() {
+        fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("a directory") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    walk(&path, found);
+                } else if path.extension().is_some_and(|e| e == "wit") {
+                    found.push(path);
+                }
+            }
+        }
+        let wit = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../wit");
+        let mut found = Vec::new();
+        walk(&wit, &mut found);
+        found.sort();
+        let mut embedded: Vec<PathBuf> = WIT.iter().map(|(path, _)| wit.join(path)).collect();
+        embedded.sort();
+        assert_eq!(embedded, found);
+    }
 
     #[test]
     fn names_and_types_render_the_wit_bindgen_way() {
@@ -827,7 +910,7 @@ mod tests {
                 exports: vec!["icanhaz:nocap/workspace@0.1.0".into()],
                 imports: vec!["icanhaz:nocap/workspace@0.1.0".into()],
             },
-            &default_wit_dir(),
+            None,
             true,
         )
         .unwrap();
@@ -866,7 +949,7 @@ mod tests {
                 exports: vec!["icanhaz:nocap/process@0.1.0".into()],
                 imports: vec!["icanhaz:nocap/process@0.1.0".into()],
             },
-            &default_wit_dir(),
+            None,
             true,
         )
         .unwrap();
@@ -890,7 +973,7 @@ mod tests {
                 exports: vec!["icanhaz:nocap/workspace@0.1.0".into()],
                 imports: vec![],
             },
-            &default_wit_dir(),
+            None,
             false,
         )
         .unwrap();
@@ -906,7 +989,7 @@ mod tests {
                 exports: vec![],
                 imports: vec![]
             },
-            &default_wit_dir(),
+            None,
             false
         )
         .is_err());

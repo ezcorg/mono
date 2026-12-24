@@ -302,7 +302,7 @@ export async function daemonHost(link: DaemonLink, functions: DaemonFunctions, o
 
     // The shell starts where the daemon starts it (its user's home): the
     // daemon's interface has no working directory, and typing a `cd` into
-    // an unjailed shell on a folder's name is not something to do for the
+    // a shell on a folder's name is not something to do for the
     // person (a `cwd` in the request, shown at consent, is next.md's).
     const terminal: TerminalHost = {
         async open({ cols, rows }) {

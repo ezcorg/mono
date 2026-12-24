@@ -171,6 +171,10 @@ repository root), not here.
   `cwd` in the request, shown at consent and held under the root, lets
   an editor open a terminal where the note is. A client must not type a
   `cd` for the person instead.
+- **A sandboxed shell.** `terminal-request` can ask for one (`jailed`)
+  and the daemon has none: it says so at consent and opens the login
+  shell. Either build it, or refuse the request, which takes the
+  terminal from the SDK's pages (they ask for it that way).
 - **Why a session ended.** A terminal session whose grant was revoked
   ends as a shell's exit does; a reason on the stream's end (or the
   kind-2 frame `inference` has) would let a client say "revoked".
@@ -238,9 +242,6 @@ repository root), not here.
   that verifies. One approved origin can fill it with throwaway keys,
   and no page's remembered approval works until they age out (every
   request is then asked).
-- **`ICANHAZ_BROWSERS=0` does not reach WebTransport.** The switch
-  closes the WebSocket to pages; the WebTransport listener, when bound,
-  serves them regardless.
 
 - witmproxy recovery (mission 7, fix round C), left open for time: the
   transparent proxy does not carry CONNECT scope errors into the

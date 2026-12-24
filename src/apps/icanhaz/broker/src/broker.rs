@@ -236,6 +236,8 @@ impl Consent {
     /// "remember" would be kept for this request
     /// ([`crate::approve::PendingRequest::rememberable`]); a surface is told,
     /// and a choice made where it would not be kept is dropped.
+    /// `fixed_lifetime`: [`crate::approve::PendingRequest::fixed_lifetime`].
+    #[allow(clippy::too_many_arguments)] // each is one fact of the request
     pub async fn decide(
         &self,
         want: &Want,
@@ -245,6 +247,7 @@ impl Consent {
         asker: Option<&str>,
         operator: bool,
         rememberable: bool,
+        fixed_lifetime: bool,
     ) -> Decision {
         match self {
             Consent::AutoApprove => Decision::Approve {
@@ -279,7 +282,16 @@ impl Consent {
             }
             Consent::CliPrompt(lock) => cli_decide(lock, want, scope, reason, requester).await,
             Consent::Surface(pending) => {
-                surface_decide(pending, want, scope, reason, requester, rememberable).await
+                surface_decide(
+                    pending,
+                    want,
+                    scope,
+                    reason,
+                    requester,
+                    rememberable,
+                    fixed_lifetime,
+                )
+                .await
             }
         }
     }
@@ -373,6 +385,7 @@ async fn surface_decide(
     reason: &str,
     requester: &str,
     rememberable: bool,
+    fixed_lifetime: bool,
 ) -> Decision {
     let id = mint_token();
     let req = crate::approve::PendingRequest {
@@ -383,6 +396,7 @@ async fn surface_decide(
         want: want.clone(),
         scope: scope.clone(),
         rememberable,
+        fixed_lifetime,
     };
     pending.alert(&req);
     let rx = pending.park(req);
@@ -1460,17 +1474,19 @@ impl GrantStore<CapabilityKind> {
             .map(|(t, _)| t.clone())
             .collect()
     }
-    /// Validate a token is a live **filesystem** grant and return the path
-    /// prefixes it negotiated (its `fs-request` roots) — the caveats the membrane
-    /// jails to. Unknown/expired ⇒ the matching denial; wrong kind ⇒ not-authorized.
-    pub fn validate_filesystem(&self, token: &str) -> Result<Vec<String>, Denied> {
+    /// Validate a token is a live **filesystem** grant and return the root it
+    /// opens, with that root's own rights: the first of its `fs-request`
+    /// roots, the only one served. Unknown/expired ⇒ the matching denial;
+    /// wrong kind ⇒ not-authorized, and so is a grant with no root left (one
+    /// is never issued now): "no path" must not read as "the whole jail".
+    pub fn validate_filesystem(&self, token: &str) -> Result<PathGrant, Denied> {
         let grant = self.grants.get(token).ok_or(Denied::NotAuthorized)?;
         if grant.expires <= Instant::now() || grant.cancel.is_cancelled() {
             return Err(Denied::Revoked);
         }
         match &grant.kind {
             CapabilityKind::Filesystem(req) => {
-                Ok(req.roots.iter().map(|r| r.path.clone()).collect())
+                served_root(req).cloned().ok_or(Denied::NotAuthorized)
             }
             _ => Err(Denied::NotAuthorized),
         }
@@ -3370,26 +3386,40 @@ enum Persist {
     None,
     /// The legacy dotfile, written with owner-only permissions.
     File(PathBuf),
-    /// The daemon's store, key under the `broker` owner.
-    Store {
-        store: crate::store::Store,
-        key: &'static str,
-    },
+    /// The daemon's store, through one task ([`Persist::store`]).
+    Store(tokio::sync::mpsc::UnboundedSender<String>),
 }
 
 impl Persist {
+    /// `key` under the store's `broker` owner, written by one task in the
+    /// order the changes were made. With a task per change, a pairing just
+    /// forgotten could be written over by the change before it, and be back
+    /// at the next start.
+    fn store(store: crate::store::Store, key: &'static str) -> Self {
+        let (tx, mut changes) = tokio::sync::mpsc::unbounded_channel::<String>();
+        tokio::spawn(async move {
+            while let Some(mut json) = changes.recv().await {
+                // Each is the whole value: only the last of a burst matters.
+                while let Ok(newer) = changes.try_recv() {
+                    json = newer;
+                }
+                if let Err(err) = store.state_set("broker", key, json.as_bytes()).await {
+                    tracing::warn!(?err, key, "failed to persist to the store");
+                }
+            }
+        });
+        Persist::Store(tx)
+    }
+
     fn save(&self, json: String, what: &'static str) {
         match self {
             Persist::None => {}
             Persist::File(path) => write_private(path, &json, what),
-            Persist::Store { store, key } => {
-                let store = store.clone();
-                let key = *key;
-                spawn_persist(async move {
-                    if let Err(err) = store.state_set("broker", key, json.as_bytes()).await {
-                        tracing::warn!(?err, what, "failed to persist to the store");
-                    }
-                });
+            // Closed only when the runtime is gone, and the daemon with it.
+            Persist::Store(changes) => {
+                if changes.send(json).is_err() {
+                    tracing::warn!(what, "not persisted: the daemon is stopping");
+                }
             }
         }
     }
@@ -3399,27 +3429,6 @@ impl Persist {
         match self {
             Persist::File(p) => Some(p),
             _ => None,
-        }
-    }
-}
-
-/// Run a persistence future on the current tokio runtime, or on a throwaway
-/// one when called from outside (a Tauri command thread).
-fn spawn_persist(fut: impl std::future::Future<Output = ()> + Send + 'static) {
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => {
-            handle.spawn(fut);
-        }
-        Err(_) => {
-            std::thread::spawn(move || {
-                match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    Ok(rt) => rt.block_on(fut),
-                    Err(err) => tracing::warn!(?err, "no runtime to persist on"),
-                }
-            });
         }
     }
 }
@@ -3748,10 +3757,7 @@ impl Pairings {
         by_key.retain(|key, _| key.parse::<ezcap::PublicKey>().is_ok());
         let mut me = this.lock().unwrap();
         me.by_key = by_key;
-        me.persist = Persist::Store {
-            store: store.clone(),
-            key: PAIRING_KEYS,
-        };
+        me.persist = Persist::store(store.clone(), PAIRING_KEYS);
         Ok(())
     }
 
@@ -4056,10 +4062,7 @@ impl Hosts {
         let allowed: HashSet<String> = restore_json(store, "hosts", legacy.as_ref()).await;
         let mut me = this.lock().unwrap();
         me.allowed = allowed;
-        me.persist = Persist::Store {
-            store: store.clone(),
-            key: "hosts",
-        };
+        me.persist = Persist::store(store.clone(), "hosts");
     }
 
     fn save(&self) {
@@ -4300,12 +4303,20 @@ impl BrokerProvider {
     }
 }
 
+/// The root a files grant opens: the first with any right to it.
+fn served_root(req: &FsRequest) -> Option<&PathGrant> {
+    req.roots.iter().find(|r| !r.rights.is_empty())
+}
+
 /// A human-legible one-liner for the consent UI + audit view.
 fn summarize(want: &CapabilityKind) -> String {
     match want {
         CapabilityKind::Terminal(t) => {
+            // TODO: there is no sandbox: `jailed` is a wish no code grants,
+            // so whoever approves is told what they are giving.
             if t.jailed {
-                "terminal (sandboxed shell)".to_string()
+                "terminal (your login shell; the sandbox it asks for does not exist yet)"
+                    .to_string()
             } else {
                 "terminal (your login shell)".to_string()
             }
@@ -4626,11 +4637,41 @@ impl BrokerProvider {
         remote_session: bool,
         operator: bool,
     ) -> Result<Issued, Denied> {
+        // Files at no path, or with no right to any, are nothing to ask for.
+        if matches!(&want, CapabilityKind::Filesystem(req) if served_root(req).is_none()) {
+            return Err(Denied::Unsupported(
+                "a files request names a path and at least one right to it".to_string(),
+            ));
+        }
         // An anonymous caller's share, before anyone is asked (and again at
         // issue, under the lock, for requests racing each other).
         if let Some(conn) = anonymous_connection {
             lock_store(&self.store).within_connection_quota(conn)?;
         }
+        let principal = holder.principal.clone();
+        // Host allowlist, before anything that answers by what this daemon
+        // serves or has installed: an unapproved requester — a web origin, or a peer the
+        // transport identified by key — is refused *before* the consent surface,
+        // so no prompt or OS notification fires; it's only recorded for the app's
+        // review list, where the user can approve it (see `Hosts`). The
+        // anonymous local peer (loopback, no identity) is not gated here.
+        if matches!(
+            principal.kind,
+            PrincipalKind::WebOrigin | PrincipalKind::Peer
+        ) && !is_anonymous(&principal)
+        {
+            let mut hosts = self
+                .hosts
+                .lock()
+                .expect("nothing panics while holding the hosts list");
+            if !hosts.is_allowed(&principal.id) {
+                let kind = want.env_key();
+                hosts.record_seen(&principal.id, &kind);
+                tracing::info!(requester = %principal.id, %kind, "request from an unapproved host — recorded, not prompted");
+                return Err(Denied::NotAuthorized);
+            }
+        }
+
         // A `provided` kind outside `request-for`: only one an application
         // serves (provided.md), anyone may ask for, and the daemon names the
         // serving declaration itself. Everything else (a typed kind it does
@@ -4674,7 +4715,6 @@ impl BrokerProvider {
         }
 
         let origin = origin.as_deref();
-        let principal = holder.principal.clone();
         // A component may be lent grants the requester holds, for what it
         // imports: each must be live and the requester's own.
         if let CapabilityKind::Component(c) = &want {
@@ -4692,27 +4732,6 @@ impl BrokerProvider {
         let kind_key = want.env_key();
         let kind = kind_key.as_str();
         let summary = summarize_scoped(&want, &scope);
-
-        // Host allowlist: an unapproved requester — a web origin, or a peer the
-        // transport identified by key — is refused *before* the consent surface,
-        // so no prompt or OS notification fires; it's only recorded for the app's
-        // review list, where the user can approve it (see `Hosts`). The
-        // anonymous local peer (loopback, no identity) is not gated here.
-        if matches!(
-            principal.kind,
-            PrincipalKind::WebOrigin | PrincipalKind::Peer
-        ) && !is_anonymous(&principal)
-        {
-            let mut hosts = self
-                .hosts
-                .lock()
-                .expect("nothing panics while holding the hosts list");
-            if !hosts.is_allowed(&principal.id) {
-                hosts.record_seen(&principal.id, kind);
-                tracing::info!(requester = %principal.id, kind, "request from an unapproved host — recorded, not prompted");
-                return Err(Denied::NotAuthorized);
-            }
-        }
 
         // A component request names its provider by hash; the daemon must hold
         // it before the human can be shown what they would be approving. When
@@ -4803,6 +4822,7 @@ impl BrokerProvider {
                 // request proved (below): with none there is nothing to
                 // keep it for, and the prompt must not offer it.
                 paired.is_some(),
+                lifetime.is_some(),
             )
             .await
         {
@@ -4828,6 +4848,11 @@ impl BrokerProvider {
                 // its summary, not the original request's, is what the audit view
                 // shows, and it is the capability a pairing covers.
                 let grant = grant.unwrap_or(want);
+                // Every right unticked is a no.
+                if matches!(&grant, CapabilityKind::Filesystem(req) if served_root(req).is_none()) {
+                    tracing::info!(%requester, %reason, "approved with no rights: denied");
+                    return Err(Denied::UserRejected);
+                }
                 // Pair the page key that asked (if the request proved one AND
                 // the human chose to remember) for exactly this capability
                 // under this scope, so its future requests for it skip
@@ -4916,8 +4941,10 @@ impl BrokerProvider {
                     requester,
                     None,
                     false,
-                    // A registration is not remembered: it is kept.
+                    // A registration is not remembered: it is kept, until
+                    // it is removed.
                     false,
+                    true,
                 )
                 .await,
             Decision::Approve { .. }
@@ -5077,7 +5104,7 @@ impl bindings::exports::icanhaz::nocap::broker::Handler for Called<BrokerProvide
         match self
             .consent
             // The asker is told the choice and keeps it itself.
-            .decide(&want, &scope, &reason, &requester, None, false, true)
+            .decide(&want, &scope, &reason, &requester, None, false, true, false)
             .await
         {
             Decision::Deny(denied) => {
@@ -5505,7 +5532,12 @@ mod tests {
             .is_err());
         // Another capability with a proof: a pairing covers only what was
         // approved ⇒ consent ⇒ denied.
-        let fs = CapabilityKind::Filesystem(FsRequest { roots: vec![] });
+        let fs = CapabilityKind::Filesystem(FsRequest {
+            roots: vec![PathGrant {
+                path: "/".to_string(),
+                rights: FsRights::READ,
+            }],
+        });
         assert!(denier
             .called_by(origin.clone())
             .request(fs, "n".to_string(), page.proof())
@@ -6112,6 +6144,116 @@ mod tests {
         );
     }
 
+    fn files(roots: &[(&str, FsRights)]) -> CapabilityKind {
+        CapabilityKind::Filesystem(FsRequest {
+            roots: roots
+                .iter()
+                .map(|(path, rights)| PathGrant {
+                    path: path.to_string(),
+                    rights: *rights,
+                })
+                .collect(),
+        })
+    }
+
+    /// A files grant opens one root, with that root's own rights: the
+    /// rights of another it names do not add to it, and one with nothing
+    /// ticked is passed over.
+    #[test]
+    fn a_files_grant_opens_one_root_with_its_own_rights() {
+        let mut store = GrantStore::default();
+        let mut opened = |kind: CapabilityKind| {
+            let summary = summarize(&kind);
+            let token = store.issue(kind, summary, GRANT_TTL, anonymous_principal());
+            store.validate_filesystem(&token)
+        };
+        let both = [("/notes", FsRights::READ), ("/drafts", FsRights::WRITE)];
+        let root = opened(files(&both)).expect("a root");
+        assert_eq!(
+            (root.path.as_str(), root.rights),
+            ("/notes", FsRights::READ)
+        );
+        let cleared = [("/notes", FsRights::empty()), ("/drafts", FsRights::READ)];
+        assert_eq!(opened(files(&cleared)).expect("a root").path, "/drafts");
+        // No path left is no path, never the whole jail.
+        for none in [&[][..], &[("/notes", FsRights::empty())][..]] {
+            assert!(matches!(opened(files(none)), Err(Denied::NotAuthorized)));
+        }
+    }
+
+    /// Files at no path, or with no right to one, are refused before anyone
+    /// is asked (here everything asked is approved), and an approval with
+    /// every right unticked is a denial.
+    #[tokio::test]
+    async fn files_with_nothing_granted_are_never_issued() {
+        use super::bindings::exports::icanhaz::nocap::broker::Handler as _;
+
+        let store = GrantStore::shared();
+        let broker = BrokerProvider::new(store.clone(), Consent::AutoApprove, Pairings::shared());
+        for want in [files(&[]), files(&[("/notes", FsRights::empty())])] {
+            let answer = broker
+                .called_by(crate::ReqCtx::default())
+                .request(want, "why".to_string(), None)
+                .await
+                .expect("answered");
+            assert!(matches!(answer, Err(Denied::Unsupported(_))), "{answer:?}");
+        }
+
+        let surface = crate::approve::PendingConsent::with_notifier(|_| {});
+        let broker = BrokerProvider::new(
+            store.clone(),
+            Consent::Surface(surface.clone()),
+            Pairings::shared(),
+        );
+        let broker = broker.called_by(crate::ReqCtx::default());
+        let request = broker.request(
+            files(&[("/notes", FsRights::READ)]),
+            "why".to_string(),
+            None,
+        );
+        let person = async {
+            let parked = tokio::time::timeout(Duration::from_secs(30), async {
+                loop {
+                    if let Some(parked) = surface.list().pop() {
+                        break parked;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the request reaches the surface");
+            assert!(surface.resolve(
+                &parked.id,
+                Some(crate::approve::Approval {
+                    grant: Some(files(&[("/notes", FsRights::empty())])),
+                    narrowing: None,
+                    via: Vec::new(),
+                    remember: false,
+                    ttl_secs: 600,
+                }),
+            ));
+        };
+        let (answer, ()) = tokio::join!(request, person);
+        assert!(matches!(
+            answer.expect("answered"),
+            Err(Denied::UserRejected)
+        ));
+        assert!(lock_store(&store).grants.is_empty(), "nothing was issued");
+    }
+
+    /// Nothing sandboxes a shell, so no summary may say one is.
+    #[test]
+    fn a_terminal_is_called_a_login_shell_whatever_was_asked() {
+        for jailed in [false, true] {
+            let said = summarize(&CapabilityKind::Terminal(TerminalRequest {
+                shell: None,
+                jailed,
+            }));
+            assert!(said.contains("your login shell"), "{said}");
+            assert!(!said.contains("sandboxed"), "{said}");
+        }
+    }
+
     #[tokio::test]
     async fn revoking_a_grant_forgets_its_pairing() {
         // Pair an origin for filesystem (as approve-with-remember does) + issue a grant
@@ -6507,6 +6649,7 @@ mod tests {
                             "r",
                             "q",
                             None,
+                            false,
                             false,
                             false
                         )

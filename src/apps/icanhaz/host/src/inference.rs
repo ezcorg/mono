@@ -136,12 +136,17 @@ impl InferenceProvider {
     fn native_complete(
         &self,
         hold: Hold,
+        reservation: Reservation,
         provider: &crate::providers::ProviderConfig,
         req: Request,
     ) -> crate::session::ByteStream {
         let progress = Arc::new(Progress::default());
-        let frames = self.providers.complete(provider, req, progress.clone());
-        self.relay(frames, progress, hold)
+        let frames = {
+            let (providers, provider) = (self.providers.clone(), provider.clone());
+            let progress = progress.clone();
+            move || providers.complete(&provider, req, progress)
+        };
+        self.relay(frames, progress, hold, Some(reservation))
     }
 
     /// Pass a provider's frames on as bytes, settling `hold` exactly once:
@@ -162,16 +167,26 @@ impl InferenceProvider {
     /// the provider advances for output no frame carries (thinking, a tool
     /// call's JSON as it streams). A tool-call frame is not counted again:
     /// its bytes were counted as they streamed.
-    fn relay(
+    ///
+    /// `reserved` is stored first, before `start` sends the request, and in
+    /// the relay's own task: a caller gone while the store writes would
+    /// otherwise leave the reservation charged, with nobody to settle it.
+    /// It is not raced against that caller, since a write cut short and then
+    /// settled would leave the stored figure under the real one.
+    fn relay<S: futures::Stream<Item = Frame> + Send + 'static>(
         &self,
-        frames: impl futures::Stream<Item = Frame> + Send + 'static,
+        start: impl FnOnce() -> S + Send + 'static,
         progress: Arc<Progress>,
         hold: Hold,
+        reserved: Option<Reservation>,
     ) -> crate::session::ByteStream {
         let revocation = self.store.lock().expect(POISON).revocation(&hold.token);
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
         tokio::spawn(async move {
-            let mut frames = Box::pin(frames);
+            if let Some(reserved) = reserved {
+                hold.persist(reserved.total()).await;
+            }
+            let mut frames = Box::pin(start());
             // Output bytes relayed as text; `progress.unseen` has the rest.
             let mut relayed = 0usize;
             let mut settled = false;
@@ -302,14 +317,13 @@ impl InferenceProvider {
                 let mut hold =
                     me.admit_and_reserve(&token, &provider.name, day, admit, reservation)?;
                 hold.model.clone_from(&request.model);
-                hold.persist(reservation.total()).await;
                 // The request is sent the bound it was reserved at: a
                 // provider's own default may be far larger than the ceiling,
                 // and a request over `max_output` is clamped to it, so the
                 // reservation is a real bound on what the call can generate.
                 let mut request = request;
                 request.max_tokens = effective_max_tokens(request.max_tokens, provider.max_output);
-                Ok(me.native_complete(hold, &provider, from_client_request(request)))
+                Ok(me.native_complete(hold, reservation, &provider, from_client_request(request)))
             })
         });
         let me = self.clone();
@@ -1280,7 +1294,12 @@ mod tests {
             .expect("admitted");
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Frame>();
         let progress = Arc::new(Progress::default());
-        let out = me.relay(UnboundedReceiverStream::new(rx), progress.clone(), hold);
+        let out = me.relay(
+            move || UnboundedReceiverStream::new(rx),
+            progress.clone(),
+            hold,
+            None,
+        );
         (tx, out, progress)
     }
 

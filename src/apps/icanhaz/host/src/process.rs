@@ -167,6 +167,21 @@ impl Drop for ProcGuard {
     }
 }
 
+/// The daemon's own secrets in its environment (`ICANHAZ_DB_KEY`, the
+/// providers' `…_API_KEY`): a child inherits the rest, but a grant to run a
+/// program is no grant to read these.
+pub(crate) fn secret_variables() -> impl Iterator<Item = std::ffi::OsString> {
+    std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| is_secret(name))
+}
+
+fn is_secret(name: &std::ffi::OsStr) -> bool {
+    // `ICANHAZ_KEY` is the path of the listener's private key file.
+    name.to_str()
+        .is_some_and(|n| n.starts_with("ICANHAZ_") && n.ends_with("_KEY"))
+}
+
 /// Spawn the grant's pinned image with `args`, feeding it `stdin` and
 /// returning its stdout as a stream bound to the grant's life.
 fn spawn_native(
@@ -176,7 +191,11 @@ fn spawn_native(
     store: &Arc<Mutex<GrantStore>>,
     grant: &str,
 ) -> Result<Pin<Box<dyn Stream<Item = Bytes> + Send>>, String> {
-    let mut child = match Command::new(&req.image)
+    let mut command = Command::new(&req.image);
+    for name in secret_variables() {
+        command.env_remove(name);
+    }
+    let mut child = match command
         .args(effective_args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -262,4 +281,22 @@ fn spawn_native(
             handles: vec![stdin_h, stderr_h, stdout_h],
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_daemons_keys_are_secret_and_the_rest_is_inherited() {
+        let secret = |name: &str| super::is_secret(std::ffi::OsStr::new(name));
+        for name in [
+            "ICANHAZ_DB_KEY",
+            "ICANHAZ_ANTHROPIC_API_KEY",
+            "ICANHAZ_OPENAI_API_KEY",
+        ] {
+            assert!(secret(name), "{name}");
+        }
+        for name in ["PATH", "HOME", "ICANHAZ_ROOT", "ANTHROPIC_API_KEY"] {
+            assert!(!secret(name), "{name}");
+        }
+    }
 }

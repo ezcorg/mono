@@ -101,16 +101,13 @@ fn open_native(
 ) -> Result<Pin<Box<dyn Stream<Item = Bytes> + Send>>, String> {
     let scope = {
         let mut g = grants.lock().unwrap();
-        let scope = match g.validate_filesystem(grant) {
-            Ok(paths) => root.join(
-                paths
-                    .into_iter()
-                    .next()
-                    .unwrap_or_default()
-                    .trim_matches('/'),
-            ),
-            Err(denied) => return Err(format!("watch denied: {denied:?}")),
-        };
+        let granted = g
+            .validate_filesystem(grant)
+            .map_err(|denied| format!("watch denied: {denied:?}"))?;
+        if !granted.rights.contains(crate::broker::FsRights::WATCH) {
+            return Err("watch denied: the grant has no right to watch".to_string());
+        }
+        let scope = root.join(granted.path.trim_matches('/'));
         let admit = crate::broker::AdmitCall::new("open")
             .arg("path", path.to_string())
             .arg("recursive", recursive);

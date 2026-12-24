@@ -314,6 +314,9 @@ pub struct PendingDto {
     /// (`PendingRequest::rememberable`): the window offers the box only
     /// then, and says why not otherwise.
     pub rememberable: bool,
+    /// Whether the grant lasts until revoked whatever is picked
+    /// (`PendingRequest::fixed_lifetime`).
+    pub fixed_lifetime: bool,
 }
 
 /// The requests currently awaiting a decision (the window polls this). Also refreshes
@@ -357,6 +360,7 @@ pub async fn list_pending(
             },
             offers,
             rememberable: r.rememberable,
+            fixed_lifetime: r.fixed_lifetime,
         });
     }
     set_tray_badge(&app, out.len());
@@ -777,11 +781,18 @@ pub struct AppInfo {
 /// Read-only info for the Settings tab (bind addresses + jail root + version).
 #[tauri::command]
 pub fn app_info() -> AppInfo {
-    let env_or = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+    let bind = |k: &str, d: &str| {
+        let value = std::env::var(k).unwrap_or_else(|_| d.to_string());
+        if icanhaz_host::daemon::bind_is_off(&value) {
+            "off".to_string()
+        } else {
+            value
+        }
+    };
     AppInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
-        ws: env_or("ICANHAZ_WS_BIND", "127.0.0.1:7777"),
-        wt: env_or("ICANHAZ_WT_BIND", "127.0.0.1:7778"),
+        ws: bind("ICANHAZ_WS_BIND", "127.0.0.1:7777"),
+        wt: bind("ICANHAZ_WT_BIND", "127.0.0.1:7778"),
         root: std::env::var("ICANHAZ_ROOT").unwrap_or_else(|_| {
             std::env::temp_dir()
                 .join("icanhaz-demo-root")

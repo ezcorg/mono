@@ -943,6 +943,19 @@ fn answered<T>(
         .map_err(|why| anyhow::anyhow!("{why}"))
 }
 
+/// A stored setting as text: what a script reads.
+fn input_text(
+    value: &icanhaz_host::configuration_serve::bindings::ezco::ezcap::forms::ActualInput,
+) -> anyhow::Result<String> {
+    use icanhaz_host::configuration_serve::bindings::ezco::ezcap::forms::ActualInput;
+    Ok(match value {
+        ActualInput::Str(t) | ActualInput::Select(t) | ActualInput::Datetime(t) => t.clone(),
+        ActualInput::Number(n) => n.to_string(),
+        ActualInput::Boolean(b) => b.to_string(),
+        other => bail!("it is not text ({other:?})"),
+    })
+}
+
 async fn grants(cmd: GrantsCmd, daemon: Option<&str>) -> anyhow::Result<()> {
     let client = ws(daemon).await.context("reach the daemon")?;
     match cmd {
@@ -988,6 +1001,9 @@ async fn grants(cmd: GrantsCmd, daemon: Option<&str>) -> anyhow::Result<()> {
                     println!("{}", grant_json(g));
                 }
                 return Ok(());
+            }
+            if all.is_empty() && holder.is_none() && subject.is_none() {
+                eprintln!("no live grants");
             }
             // Grouped as the tray groups them: by holder (an application
             // by name), then under an application by subject. The daemon
@@ -1104,6 +1120,9 @@ async fn applications(cmd: ApplicationsCmd, daemon: Option<&str>) -> anyhow::Res
         ApplicationsCmd::List { json } => {
             let list = answered("applications", operator_client::applications(&client).await)
                 .context("list the applications")?;
+            if list.is_empty() && !json {
+                eprintln!("no applications registered");
+            }
             for a in &list {
                 if json {
                     println!("{}", application_json(a));
@@ -1426,15 +1445,7 @@ async fn main() -> anyhow::Result<()> {
                     }
                     bail!("`{capability}` has no stored `{name}` in `{instance}`");
                 };
-                use icanhaz_host::configuration_serve::bindings::ezco::ezcap::forms::ActualInput;
-                let text = match &value.value {
-                    ActualInput::Str(t) | ActualInput::Select(t) | ActualInput::Datetime(t) => {
-                        t.clone()
-                    }
-                    ActualInput::Number(n) => n.to_string(),
-                    ActualInput::Boolean(b) => b.to_string(),
-                    other => bail!("`{field}` is not text ({other:?})"),
-                };
+                let text = input_text(&value.value).with_context(|| format!("print `{field}`"))?;
                 use std::io::Write as _;
                 std::io::stdout()
                     .write_all(text.as_bytes())
@@ -1443,7 +1454,10 @@ async fn main() -> anyhow::Result<()> {
             }
             for instance in snapshot.instances {
                 for value in instance.values {
-                    println!("{}\t{}\t{:?}", instance.name, value.name, value.value);
+                    // One value that is not text does not end the listing.
+                    let text =
+                        input_text(&value.value).unwrap_or_else(|_| "(not text)".to_string());
+                    println!("{}\t{}\t{text}", instance.name, value.name);
                 }
             }
         }
@@ -1550,7 +1564,7 @@ async fn main() -> anyhow::Result<()> {
                 &name,
                 &description,
                 &WorldSpec { exports, imports },
-                &wit.unwrap_or_else(scaffold::default_wit_dir),
+                wit.as_deref(),
                 false,
             )
             .context("scaffold the capability")?;
@@ -1584,7 +1598,7 @@ async fn main() -> anyhow::Result<()> {
                     exports: vec![interface.clone()],
                     imports: vec![interface],
                 },
-                &wit.unwrap_or_else(scaffold::default_wit_dir),
+                wit.as_deref(),
                 true,
             )
             .context("scaffold the wrapping capability")?;

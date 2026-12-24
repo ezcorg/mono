@@ -77,10 +77,10 @@ docker_credential = "1"
 icanhaz-client = { version = "0.0.0", path = "../client", features = ["iroh"] }
 annotate-core = { version = "0.1.0", path = "../capabilities/annotate/core" }
 wasm-wave = { version = "0.254.0", default-features = false, features = ["std"] }
+tempfile = "3"
 
 [dev-dependencies]
 http = "1"
-tempfile = "3"
 tokio-websockets = { version = "0.13", default-features = false, features = ["client", "ring", "rand"] }
 # wit_value.rs tests: a dummy component generated from WIT is the decoder's
 # differential oracle (already in the graph through icanhaz-broker).

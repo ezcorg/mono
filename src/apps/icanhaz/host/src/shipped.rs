@@ -276,8 +276,14 @@ mod tests {
         let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../capabilities");
         for name in NAMES {
             let embedded = load(None, name).unwrap_or_else(|e| panic!("{name}: {e}"));
-            let built = load(Some(&tree), name).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert!(embedded == built, "{name}: the embedded bytes are stale");
+            // Read as a file: whether the checkout's modes are trusted is the
+            // other tests' business (a umask of 002 makes them not).
+            let built =
+                std::fs::read(path_in(&tree, name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(
+                embedded[..] == built[..],
+                "{name}: the embedded bytes are stale"
+            );
         }
     }
 
@@ -290,6 +296,13 @@ mod tests {
         std::fs::create_dir_all(artifact.parent().expect("a parent")).expect("mkdir");
         std::fs::copy(path_in(&tree, "process"), &artifact).expect("copy");
         set_mode(&artifact, 0o644);
+        for made in artifact
+            .ancestors()
+            .skip(1)
+            .take_while(|p| p.starts_with(dir.path()))
+        {
+            set_mode(made, 0o755);
+        }
         (dir, artifact)
     }
 

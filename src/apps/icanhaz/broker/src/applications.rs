@@ -2443,7 +2443,14 @@ impl bindings::exports::icanhaz::nocap::applications::Handler for Called<Applica
         let routed: Vec<Served> = match &resolve {
             Some(resolve) if !served.is_empty() => {
                 let mut state = self.state();
-                if self.registry().generation(&app) != Some(generation) {
+                // Nor if another session declared this world anew meanwhile:
+                // the older route written over the newer would leave the
+                // interface with no provider.
+                let current = state
+                    .current_worlds(&app)
+                    .iter()
+                    .any(|d| d.digest == digest);
+                if !current || self.registry().generation(&app) != Some(generation) {
                     Vec::new()
                 } else {
                     served

@@ -15,7 +15,9 @@
  *   grant is asked of the person and lasts the daemon's short default.
  * - **Loopback addresses only.** A page does not send its notes to an
  *   address a link named.
- * - **No terminal** unless the shell turns it on, and then a jailed one.
+ * - **No terminal** unless the shell turns it on. It is asked as a
+ *   sandboxed one, which icanhaz does not have yet: what it gives, and
+ *   says in its prompt, is the login shell.
  * - **The model is asked with a budget**, shown on the consent card.
  * - **The daemon is held to the identity first met** when the shell gives
  *   a place to remember it (`pin`): `pin.ts` says how it is proved, and
@@ -108,7 +110,8 @@ export function pageLink(options: PageLinkOptions = {}): DaemonLink {
         // deletes and renames, and follows outside changes.
         if (kind === 'files') return { tag: 'filesystem', val: { roots: [{ path, rights: readOnly ? { read: true, watch: true } : { read: true, write: true, create: true, delete: true, watch: true } }] } }
         if (kind === 'look') return { tag: 'filesystem', val: { roots: [{ path: '/', rights: { read: true } }] } }
-        // A page's terminal is a jailed shell, never the host's own.
+        // Asked as a jailed shell. icanhaz cannot sandbox one yet, and its
+        // prompt says that this is the login shell.
         if (kind === 'terminal') return { tag: 'terminal', val: { shell: undefined, jailed: true } }
         return { tag: 'inference', val: { models: [] } }
     }

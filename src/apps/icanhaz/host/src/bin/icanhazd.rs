@@ -80,7 +80,7 @@ async fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
 
-    let off = |v: &str| matches!(v, "none" | "off" | "0");
+    let off = icanhaz_host::daemon::bind_is_off;
     let ws_bind = std::env::var("ICANHAZ_WS_BIND").unwrap_or_else(|_| "127.0.0.1:7777".to_string());
     let ws_bind = (!off(&ws_bind)).then_some(ws_bind);
     let wt_bind = std::env::var("ICANHAZ_WT_BIND").unwrap_or_else(|_| "127.0.0.1:7778".to_string());

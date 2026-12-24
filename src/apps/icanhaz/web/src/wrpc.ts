@@ -589,12 +589,12 @@ function encodeTerminalWant(jailed: boolean): number[] {
 /** Decode `result<string, denied>` — the grant token, or a denial reason. */
 /** Encode `capability-kind::filesystem(fs-request{ roots:[{path:"/jail/", rights}] })`. */
 function encodeFilesystemWant(): number[] {
-    const READ = 1, WRITE = 2, CREATE = 4; // fs-rights flags (bitset)
+    const READ = 1, WRITE = 2, CREATE = 4, WATCH = 16; // fs-rights flags (bitset)
     return [
         ...leb128(0),                     // variant disc 0 = filesystem
         ...leb128(1),                     // roots: 1 entry
         ...encodeString("/jail/"),        //   path-grant.path
-        ...leb128(READ | WRITE | CREATE), //   path-grant.rights
+        ...leb128(READ | WRITE | CREATE | WATCH), //   path-grant.rights
     ];
 }
 

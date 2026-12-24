@@ -608,8 +608,7 @@ pub struct Arrival {
     pub via: Via,
     /// Its handshake carried an `Origin`: it says it is a page.
     pub origin: bool,
-    /// The listener serves pages ([`WsAccess::browsers`]; the WebTransport
-    /// listener has no such switch and always says so).
+    /// The daemon serves pages ([`WsAccess::browsers`], on both ports).
     pub browsers: bool,
 }
 
@@ -1361,6 +1360,7 @@ pub async fn serve_iroh_all(
 pub async fn serve_webtransport_all(
     bind: SocketAddr,
     identity: wtransport::Identity,
+    browsers: bool,
     daemon: Daemon,
     serving: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
@@ -1405,8 +1405,8 @@ pub async fn serve_webtransport_all(
                 // says, since WebTransport runs no application
                 // handshake (C5) and an origin's name from another
                 // machine or account is not identity (E5, E(a)).
-                // This listener has no `browsers` switch: it is
-                // bound for pages.
+                // A page is refused where browsers are not served
+                // (`browsers`), as on the WebSocket.
                 //
                 // Decided on the request, *before* the CONNECT is
                 // answered (host review 25, finding 4): a refusal
@@ -1427,7 +1427,7 @@ pub async fn serve_webtransport_all(
                 let arrival = Arrival {
                     via,
                     origin: origin.is_some(),
-                    browsers: true,
+                    browsers,
                 };
                 let locality = match admit(arrival) {
                     Ok(locality) => locality,
@@ -1599,10 +1599,7 @@ mod admit_tests {
             Arrival {
                 via,
                 origin: bool::arbitrary(g),
-                // The WebTransport listener has no `browsers` switch (it is
-                // bound for pages) and always says `true`: so does its
-                // caller here, as the old rule never read the switch there.
-                browsers: matches!(via, Via::WebTransport { .. }) || bool::arbitrary(g),
+                browsers: bool::arbitrary(g),
             }
         }
     }
@@ -1665,9 +1662,9 @@ mod admit_tests {
             Via::Tcp { .. } | Via::WebTransport { .. } => Locality::Remote,
         };
         let refused = match c.via {
-            // An anonymous or origin-bearing caller from another machine;
-            // the listener never read `browsers`.
-            Via::WebTransport { .. } => locality == Locality::Remote,
+            // An anonymous or origin-bearing caller from another machine,
+            // or a page where none are served.
+            Via::WebTransport { .. } => locality == Locality::Remote || (c.origin && !c.browsers),
             Via::Unix { .. } | Via::Tcp { .. } => {
                 c.origin && (!c.browsers || locality == Locality::Remote)
             }

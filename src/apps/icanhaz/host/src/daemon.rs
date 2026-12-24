@@ -32,6 +32,12 @@ use crate::workspace::WorkspaceProvider;
 use crate::AppSessions;
 use icanhaz_broker::applications::Applications;
 
+/// Whether a bind variable (`ICANHAZ_WS_BIND`, `ICANHAZ_WT_BIND`) says "do
+/// not listen": the one rule `icanhazd` and the tray share.
+pub fn bind_is_off(value: &str) -> bool {
+    matches!(value, "none" | "off" | "0")
+}
+
 /// Where the daemon binds and finds its bits.
 pub struct DaemonConfig {
     /// WebSocket bind, e.g. `127.0.0.1:7777` (`127.0.0.1:0`: a free port,
@@ -941,7 +947,10 @@ pub async fn run(
     }
 
     if config.banner {
-        eprintln!("icanhaz — broker (consent gate) + the shipped capabilities (filesystem, process, terminal, watch, workspace, inference) + the component store:");
+        eprintln!(
+            "icanhaz — broker (consent gate) + the shipped capabilities ({}) + the component store:",
+            crate::shipped::NAMES.join(", ")
+        );
         eprintln!(
             "  inference    : {} model(s) configured",
             providers.models().len()
@@ -1038,6 +1047,7 @@ pub async fn run(
         transports.push(Box::pin(serve_webtransport_all(
             bind,
             identity,
+            config.browsers,
             daemon.clone(),
             signal(),
         )));

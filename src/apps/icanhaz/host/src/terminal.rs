@@ -95,6 +95,9 @@ fn spawn_pty(shell: &str, cols: u16, rows: u16) -> anyhow::Result<PtyIo> {
     if let Some(home) = std::env::var_os("HOME") {
         cmd.cwd(home);
     }
+    for name in crate::process::secret_variables() {
+        cmd.env_remove(name);
+    }
     cmd.env("TERM", "xterm-256color");
 
     let mut child = pair.slave.spawn_command(cmd)?;

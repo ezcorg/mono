@@ -61,6 +61,10 @@ pub struct PendingRequest {
     /// Ed25519) and for anyone who is not a page: there a surface must not
     /// offer "remember", and the broker drops the choice if one is made.
     pub rememberable: bool,
+    /// Whether the grant lasts as long as its application says, whatever
+    /// lifetime the human picks (`request-for`: until revoked). A surface
+    /// must not offer a choice of lifetime then.
+    pub fixed_lifetime: bool,
 }
 
 /// The human's approval, carrying an optional **attenuated** grant. `grant: None`
@@ -402,12 +406,13 @@ fn pending_json(pending: &PendingConsent) -> String {
             s.push(',');
         }
         s.push_str(&format!(
-            "{{\"id\":{},\"requester\":{},\"summary\":{},\"reason\":{},\"rememberable\":{}}}",
+            "{{\"id\":{},\"requester\":{},\"summary\":{},\"reason\":{},\"rememberable\":{},\"fixedLifetime\":{}}}",
             json_str(&it.id),
             json_str(&it.requester),
             json_str(&it.summary),
             json_str(&it.reason),
             it.rememberable,
+            it.fixed_lifetime,
         ));
     }
     s.push(']');
@@ -499,7 +504,12 @@ async function refresh(){
     once.onclick = () => decide(it.id, true, false, ttl.value);
     const no = document.createElement("button"); no.className="no"; no.textContent="Deny";
     no.onclick = () => decide(it.id, false, false, 0);
-    div.append(ttl, once);
+    if (it.fixedLifetime){
+      const until = document.createElement("span"); until.className="reason"; until.textContent="until revoked ";
+      div.append(until, once);
+    } else {
+      div.append(ttl, once);
+    }
     // "Remember" is offered only where it would be kept: for the key a page
     // proved with its request. Elsewhere the page says so instead.
     if (it.rememberable){
@@ -510,7 +520,7 @@ async function refresh(){
     div.append(no);
     if (!it.rememberable){
       const why = document.createElement("div"); why.className="reason";
-      why.textContent="Cannot be remembered: only a page that proves its pairing key can be.";
+      why.textContent="Cannot be remembered: only a page that proves its pairing key can be, and one on this machine only from a port of yours.";
       div.append(why);
     }
     list.append(div);
@@ -581,6 +591,7 @@ mod tests {
             )),
             scope: ezcap::Scope::unrestricted(),
             rememberable: true,
+            fixed_lifetime: false,
         });
 
         // It shows up on the surface, with whether "remember" is on offer.

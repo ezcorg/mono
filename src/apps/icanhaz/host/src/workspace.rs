@@ -47,25 +47,20 @@ impl WorkspaceProvider {
         let token = g
             .delegated_for(token, "filesystem")
             .ok_or_else(|| "filesystem denied: no filesystem grant for this call".to_string())?;
-        let paths = g
+        let root = g
             .validate_filesystem(&token)
             .map_err(|d| format!("filesystem denied: {d:?}"))?;
         g.admit(&token, crate::broker::AdmitCall::new(method))
             .map_err(|d| format!("filesystem denied: {}", crate::broker::denied_text(&d)))?;
-        let rights = match g.kind_of(&token) {
-            Some(crate::broker::CapabilityKind::Filesystem(req)) => req
-                .roots
-                .iter()
-                .fold(FsRights::empty(), |acc, r| acc | r.rights),
-            _ => FsRights::empty(),
-        };
-        let perms = if rights.intersects(FsRights::WRITE | FsRights::CREATE | FsRights::DELETE) {
+        let perms = if root
+            .rights
+            .intersects(FsRights::WRITE | FsRights::CREATE | FsRights::DELETE)
+        {
             FsPerms::ReadWrite
         } else {
             FsPerms::ReadOnly
         };
-        let scope = paths.into_iter().next().unwrap_or_default();
-        Ok((self.root.join(scope.trim_matches('/')), perms))
+        Ok((self.root.join(root.path.trim_matches('/')), perms))
     }
 
     /// The raw root path (`icanhaz:nocap/jail.root`).

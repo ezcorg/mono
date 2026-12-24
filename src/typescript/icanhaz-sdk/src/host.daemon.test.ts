@@ -154,10 +154,9 @@ describe('Consent given', () => {
         shell.write('echo through-$((40 + 2))\n')
         await expect.poll(() => out.text, { timeout: 30_000 }).toContain('through-42')
         shell.close()
-        // A page's terminal is asked as a sandboxed shell, never the
-        // login shell (the broker's own words for the two).
-        expect(d.icanhaz('grants', 'list')).toMatch(/terminal \(sandboxed shell\)/)
-        expect(d.icanhaz('grants', 'list')).not.toMatch(/your login shell/)
+        // A page's terminal is asked as a sandboxed shell. There is none,
+        // and the listing says so rather than calling it one.
+        expect(d.icanhaz('grants', 'list')).toMatch(/terminal \(your login shell; the sandbox it asks for does not exist yet\)/)
 
         // A prose action: the echo model answers with what it was asked.
         expect(await answer(host, 'make this better')).toContain('make this better')

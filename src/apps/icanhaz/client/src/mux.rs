@@ -554,7 +554,17 @@ impl MuxClient {
         Ok(conn)
     }
 
+    /// Dial the daemon and open the WebSocket, in bounded time: a listener
+    /// that accepts and says nothing (another program on the port) would
+    /// otherwise hold every caller for good.
     async fn open(&self) -> anyhow::Result<Conn> {
+        let limit = crate::session::HANDSHAKE_DEADLINE;
+        tokio::time::timeout(limit, self.dial())
+            .await
+            .with_context(|| format!("{} did not answer within {limit:?}", self.inner.url))?
+    }
+
+    async fn dial(&self) -> anyhow::Result<Conn> {
         match &self.inner.dial {
             Address::Tcp(addr) => {
                 // Dial the socket ourselves: exactly the address that was

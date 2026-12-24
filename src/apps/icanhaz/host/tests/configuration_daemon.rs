@@ -63,6 +63,14 @@ async fn start_with(
         .collect::<Vec<_>>()
         .join(",");
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_icanhazd"));
+    // A provider configured in the shell running the tests is not theirs.
+    for name in [
+        "ICANHAZ_ANTHROPIC_API_KEY",
+        "ICANHAZ_OPENAI_API_KEY",
+        "ICANHAZ_OPENAI_BASE_URL",
+    ] {
+        cmd.env_remove(name);
+    }
     cmd.env("ICANHAZ_DATA_DIR", dir)
         .env("ICANHAZ_WS_BIND", "127.0.0.1:0")
         .env("ICANHAZ_WT_BIND", "none")

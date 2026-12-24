@@ -9,8 +9,7 @@
 //! admit, it needs the arguments as CEL values, which means decoding the bytes
 //! by the function's WIT signature **before** anything else trusts them.
 //!
-//! The decoder wRPC already has (`wrpc_wasmtime::read_value`, then
-//! `component_serve::flatten_val`) is the wrong tool for that gate:
+//! The decoder wRPC already has (`wrpc_wasmtime::read_value`) is the wrong tool for that gate:
 //!
 //! - it needs a wasmtime store and an async `Incoming`, although a value-only
 //!   signature has nothing a store could hold;
@@ -1544,17 +1543,28 @@ mod tests {
         /// served components do (everything of a call's root, then its
         /// end). Also says whether every byte was taken.
         fn decode(&self, tys: &[WasmType], bytes: &[u8]) -> std::io::Result<(Vec<WasmVal>, bool)> {
+            let (vals, exhausted) = self.decode_wrpc(tys, bytes)?;
+            let vals = vals
+                .into_iter()
+                .map(|v| WasmVal::try_from(v).expect("a value type"))
+                .collect();
+            Ok((vals, exhausted))
+        }
+
+        /// [`Self::decode`], as the values a served component's call is
+        /// admitted on.
+        fn decode_wrpc(
+            &self,
+            tys: &[WasmType],
+            bytes: &[u8],
+        ) -> std::io::Result<(Vec<wrpc_wasmtime::Val>, bool)> {
             let mut buf = BytesMut::from(bytes);
             let mut dec = TupleDecoder::new(Arc::from(tys));
             let vals = match dec.decode(&mut buf)? {
                 Some(vals) => Some(vals),
                 None => dec.decode_eof(&mut buf)?,
             };
-            let vals = vals
-                .ok_or(std::io::ErrorKind::UnexpectedEof)?
-                .into_iter()
-                .map(|v| WasmVal::try_from(v).expect("a value type"))
-                .collect();
+            let vals = vals.ok_or(std::io::ErrorKind::UnexpectedEof)?;
             Ok((vals, buf.is_empty()))
         }
     }
@@ -1703,6 +1713,30 @@ mod tests {
                     assert_eq!(
                         oracle_vals, wasm_vals,
                         "(c) oracle decode {tys:?}, seed {seed}"
+                    );
+                    // (d) A component's call, decoded by wrpc-wasmtime,
+                    // binds what a forwarded one does.
+                    let named: Vec<(String, Ty)> = tys
+                        .iter()
+                        .enumerate()
+                        .map(|(j, t)| (param_name(j), t.clone()))
+                        .collect();
+                    let (arrived, _) = oracle
+                        .decode_wrpc(&wasm_tys, &mine)
+                        .expect("decoded once already, in (c)");
+                    let mut component = Vec::new();
+                    for (((name, _), ty), val) in named.iter().zip(&wasm_tys).zip(&arrived) {
+                        crate::component_serve::flatten_val(
+                            &cel_ident(name),
+                            ty,
+                            val,
+                            &mut component,
+                        );
+                    }
+                    assert_eq!(
+                        format!("{component:?}"),
+                        format!("{:?}", bind(&named, &values, 0)),
+                        "(d) bind {tys:?}, seed {seed}"
                     );
                     checked += 1;
                 }

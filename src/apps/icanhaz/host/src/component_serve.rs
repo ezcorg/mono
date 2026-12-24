@@ -518,12 +518,15 @@ pub fn grant_first(_iface: &str, _name: &str, first_param: &str) -> bool {
 /// and admission the kind requires.
 pub type ResolveToken = Arc<dyn Fn(&str, &str, &str) -> anyhow::Result<Vec<String>> + Send + Sync>;
 
-/// Admit a decoded call: `(interface, function, parameter names, values,
-/// grant)`. The grant is the token a token-carrying call presented, or the
+/// Admit a decoded call: `(interface, function, parameter names, their types,
+/// values, grant)`. The grant is the token a token-carrying call presented, or the
 /// one the resource a method is called on was acquired under; `None` when
 /// the call names neither. Refusing fails the call before the component runs.
-pub type Admit =
-    Arc<dyn Fn(&str, &str, &[String], &[Val], Option<&str>) -> anyhow::Result<()> + Send + Sync>;
+pub type Admit = Arc<
+    dyn Fn(&str, &str, &[String], &[Type], &[Val], Option<&str>) -> anyhow::Result<()>
+        + Send
+        + Sync,
+>;
 
 /// Releases a served handle: a task in its chain's store that evicts it in
 /// the scope of one connection and runs its guest destructor, `true` when it
@@ -664,89 +667,157 @@ pub struct RouterSpec {
     pub admit: Option<Admit>,
 }
 
-/// Flatten a decoded value into the clause environment's dotted names, the
-/// way `ezcap::shape` declares them: records become `a.b`, string-keyed
-/// tuple lists become maps, options and lists carry through, enums and
-/// variants bind their case name.
-pub fn flatten_val(prefix: &str, val: &Val, out: &mut Vec<(String, ezcap::Val)>) {
+/// Flatten a decoded value into the clause environment's dotted names, by
+/// its type and exactly as [`ezcap::shape::flatten_params`] declares them
+/// (`crate::wit_value` does the same for a forwarded call). What that
+/// declares opaque is not bound, so a clause that names it refuses the call:
+/// bound as an empty optional, a value nobody could check read as one that
+/// was not sent.
+///
+/// Handles are not bound: they are the daemon's, and name nothing to a clause.
+pub fn flatten_val(prefix: &str, ty: &Type, val: &Val, out: &mut Vec<(String, ezcap::Val)>) {
     use wrpc_wasmtime::Val as W;
-    let leaf = |v: &W| -> Option<ezcap::Val> {
-        Some(match v {
-            W::Bool(b) => ezcap::Val::Bool(*b),
-            W::S8(n) => ezcap::Val::Int(i64::from(*n)),
-            W::U8(n) => ezcap::Val::Int(i64::from(*n)),
-            W::S16(n) => ezcap::Val::Int(i64::from(*n)),
-            W::U16(n) => ezcap::Val::Int(i64::from(*n)),
-            W::S32(n) => ezcap::Val::Int(i64::from(*n)),
-            W::U32(n) => ezcap::Val::Int(i64::from(*n)),
-            W::S64(n) => ezcap::Val::Int(*n),
-            W::U64(n) => ezcap::Val::uint(*n),
-            W::Float32(f) => ezcap::Val::Double(f64::from(*f)),
-            W::Float64(f) => ezcap::Val::Double(*f),
-            W::Char(c) => ezcap::Val::Str(c.to_string()),
-            W::String(s) => ezcap::Val::Str(s.clone()),
-            W::Enum(name) => ezcap::Val::Str(name.clone()),
-            W::Variant(name, _) => ezcap::Val::Str(name.clone()),
-            _ => return None,
-        })
-    };
-    match val {
-        W::Record(fields) => {
-            for (name, v) in fields {
-                flatten_val(
-                    &format!("{prefix}.{}", ezcap::shape::cel_ident(name)),
-                    v,
-                    out,
-                );
+    match (ty, val) {
+        (Type::Record(record), W::Record(values)) => {
+            for (field, (_, v)) in record.fields().zip(values) {
+                let name = format!("{prefix}.{}", ezcap::shape::cel_ident(field.name));
+                flatten_val(&name, &field.ty, v, out);
             }
         }
-        W::Option(inner) => {
-            let inner = inner.as_ref().and_then(|v| leaf(v)).map(Box::new);
-            out.push((prefix.to_string(), ezcap::Val::Opt(inner)));
+        (Type::Tuple(tuple), W::Tuple(values)) => {
+            for (i, (ty, v)) in tuple.types().zip(values).enumerate() {
+                flatten_val(&format!("{prefix}.{i}"), &ty, v, out);
+            }
         }
-        W::List(items) => {
-            if items.iter().all(|i| matches!(i, W::U8(_))) {
-                let bytes = items
-                    .iter()
-                    .filter_map(|i| if let W::U8(b) = i { Some(*b) } else { None })
-                    .collect();
-                out.push((prefix.to_string(), ezcap::Val::Bytes(bytes)));
-            } else if items
-                .iter()
-                .all(|i| matches!(i, W::Tuple(t) if t.len() == 2 && matches!(t[0], W::String(_))))
-            {
-                let entries = items
-                    .iter()
-                    .filter_map(|i| match i {
-                        W::Tuple(t) => match (&t[0], leaf(&t[1])) {
-                            (W::String(k), Some(v)) => Some((k.clone(), v)),
-                            _ => None,
-                        },
-                        _ => None,
-                    })
-                    .collect();
+        // The case is addressable, its payload is not.
+        (Type::Variant(_), W::Variant(case, _)) => {
+            out.push((format!("{prefix}.tag"), ezcap::Val::Str(case.clone())));
+        }
+        (Type::Option(option), W::Option(inner)) if is_leaf(&option.ty()) => match inner {
+            None => out.push((prefix.to_string(), ezcap::Val::Opt(None))),
+            Some(v) => {
+                if let Some(v) = leaf(&option.ty(), v) {
+                    out.push((prefix.to_string(), ezcap::Val::Opt(Some(Box::new(v)))));
+                }
+            }
+        },
+        (Type::List(list), W::List(items)) => {
+            // `list<tuple<string, T>>` is a map.
+            if let Type::Tuple(pair) = list.ty() {
+                let mut types = pair.types();
+                let (Some(key), Some(value), None) = (types.next(), types.next(), types.next())
+                else {
+                    return;
+                };
+                if !matches!(key, Type::String | Type::Char | Type::Enum(_)) || !is_leaf(&value) {
+                    return;
+                }
+                let entry = |item: &W| {
+                    let W::Tuple(kv) = item else { return None };
+                    let [k, v] = kv.as_slice() else { return None };
+                    let ezcap::Val::Str(k) = leaf(&key, k)? else {
+                        return None;
+                    };
+                    Some((k, leaf(&value, v)?))
+                };
+                if let Some(entries) = items.iter().map(entry).collect() {
+                    out.push((prefix.to_string(), ezcap::Val::Map(entries)));
+                }
+            } else if let Some(v) = leaf(ty, val) {
+                out.push((prefix.to_string(), v));
+            }
+        }
+        (Type::Map(map), W::Map(entries))
+            if matches!(map.key(), Type::String | Type::Char | Type::Enum(_))
+                && is_leaf(&map.value()) =>
+        {
+            let entry = |(k, v): &(W, W)| {
+                let ezcap::Val::Str(k) = leaf(&map.key(), k)? else {
+                    return None;
+                };
+                Some((k, leaf(&map.value(), v)?))
+            };
+            if let Some(entries) = entries.iter().map(entry).collect() {
                 out.push((prefix.to_string(), ezcap::Val::Map(entries)));
-            } else {
-                let vals: Vec<ezcap::Val> = items.iter().filter_map(leaf).collect();
-                out.push((prefix.to_string(), ezcap::Val::List(vals)));
             }
         }
-        W::Map(entries) if entries.iter().all(|(k, _)| matches!(k, W::String(_))) => {
-            let entries = entries
-                .iter()
-                .filter_map(|(k, v)| match (k, leaf(v)) {
-                    (W::String(k), Some(v)) => Some((k.clone(), v)),
-                    _ => None,
-                })
-                .collect();
-            out.push((prefix.to_string(), ezcap::Val::Map(entries)));
-        }
-        other => {
-            if let Some(v) = leaf(other) {
+        _ => {
+            if let Some(v) = leaf(ty, val) {
                 out.push((prefix.to_string(), v));
             }
         }
     }
+}
+
+/// Whether `ty` is one value in a clause: a scalar, bytes, or a list of them
+/// (`ezcap`'s `Shape::is_leaf`).
+fn is_leaf(ty: &Type) -> bool {
+    let scalar = |ty: &Type| match ty {
+        Type::List(list) => matches!(list.ty(), Type::U8),
+        _ => is_scalar(ty),
+    };
+    match ty {
+        Type::Flags(_) => true,
+        Type::List(list) => scalar(ty) || scalar(&list.ty()),
+        _ => is_scalar(ty),
+    }
+}
+
+fn is_scalar(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Bool
+            | Type::S8
+            | Type::U8
+            | Type::S16
+            | Type::U16
+            | Type::S32
+            | Type::U32
+            | Type::S64
+            | Type::U64
+            | Type::Float32
+            | Type::Float64
+            | Type::Char
+            | Type::String
+            | Type::Enum(_)
+    )
+}
+
+/// The value of a type [`is_leaf`] says is one; `None` for any other.
+fn leaf(ty: &Type, val: &Val) -> Option<ezcap::Val> {
+    use wrpc_wasmtime::Val as W;
+    Some(match (ty, val) {
+        (_, W::Bool(b)) => ezcap::Val::Bool(*b),
+        (_, W::S8(n)) => ezcap::Val::Int(i64::from(*n)),
+        (_, W::U8(n)) => ezcap::Val::Int(i64::from(*n)),
+        (_, W::S16(n)) => ezcap::Val::Int(i64::from(*n)),
+        (_, W::U16(n)) => ezcap::Val::Int(i64::from(*n)),
+        (_, W::S32(n)) => ezcap::Val::Int(i64::from(*n)),
+        (_, W::U32(n)) => ezcap::Val::Int(i64::from(*n)),
+        (_, W::S64(n)) => ezcap::Val::Int(*n),
+        (_, W::U64(n)) => ezcap::Val::uint(*n),
+        (_, W::Float32(f)) => ezcap::Val::Double(f64::from(*f)),
+        (_, W::Float64(f)) => ezcap::Val::Double(*f),
+        (_, W::Char(c)) => ezcap::Val::Str(c.to_string()),
+        (_, W::String(s)) => ezcap::Val::Str(s.clone()),
+        (_, W::Enum(name)) => ezcap::Val::Str(name.clone()),
+        (_, W::Flags(names)) => {
+            ezcap::Val::List(names.iter().cloned().map(ezcap::Val::Str).collect())
+        }
+        (Type::List(list), W::List(items)) if matches!(list.ty(), Type::U8) => ezcap::Val::Bytes(
+            items
+                .iter()
+                .map(|i| if let W::U8(b) = i { Some(*b) } else { None })
+                .collect::<Option<_>>()?,
+        ),
+        (Type::List(list), W::List(items)) if is_leaf(ty) => ezcap::Val::List(
+            items
+                .iter()
+                .map(|i| leaf(&list.ty(), i))
+                .collect::<Option<_>>()?,
+        ),
+        _ => return None,
+    })
 }
 
 /// The chains one served interface set fronts, each in its own store. Calls
@@ -1109,6 +1180,7 @@ impl Router {
                 &sig.iface,
                 &sig.name,
                 &sig.param_names,
+                &sig.params,
                 &params,
                 grant.as_deref(),
             )
@@ -1831,7 +1903,7 @@ pub fn component_router(
         admit: Some({
             let grants = Arc::clone(&grants);
             let provides = provides.clone();
-            Arc::new(move |_iface, name, names, vals, grant| {
+            Arc::new(move |_iface, name, names, types, vals, grant| {
                 // The token a call presented, or the grant the object it is
                 // called on was acquired under.
                 let Some(token) = grant else {
@@ -1847,9 +1919,9 @@ pub fn component_router(
                     rpc_func_name(name).rsplit('.').next().unwrap_or(name)
                 };
                 let mut call = crate::broker::AdmitCall::new(method);
-                for (n, v) in names.iter().zip(vals.iter()).skip(1) {
+                for ((n, ty), v) in names.iter().zip(types).zip(vals).skip(1) {
                     let mut flat = Vec::new();
-                    flatten_val(&ezcap::shape::cel_ident(n), v, &mut flat);
+                    flatten_val(&ezcap::shape::cel_ident(n), ty, v, &mut flat);
                     // As for a forwarded call: a map with a duplicate key
                     // would be checked on one value and handed to the
                     // component with both (host review of provided, item 4).

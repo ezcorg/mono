@@ -240,7 +240,7 @@ describe("an inference backend's form", () => {
 // offer only then. For any other request it is there, off, with the reason,
 // and nothing is sent.
 describe("the request card's remember box", () => {
-  const request = (rememberable: boolean): Pending => ({
+  const request = (rememberable: boolean, over: Partial<Pending> = {}): Pending => ({
     id: "req-1",
     requester: "https://notes.example.com",
     summary: "terminal (your login shell)",
@@ -250,13 +250,15 @@ describe("the request card's remember box", () => {
     text: { when: [], allow: [] },
     offers: [],
     rememberable,
+    fixed_lifetime: false,
+    ...over,
   });
   let card: HTMLElement;
   let drop: () => void;
-  const show = (rememberable: boolean) => {
+  const show = (rememberable: boolean, over: Partial<Pending> = {}) => {
     card = document.createElement("div");
     document.body.appendChild(card);
-    drop = render(() => <RequestCard req={request(rememberable)} onResolved={() => {}} />, card);
+    drop = render(() => <RequestCard req={request(rememberable, over)} onResolved={() => {}} />, card);
   };
   afterEach(() => {
     drop();
@@ -282,7 +284,35 @@ describe("the request card's remember box", () => {
     expect(box().disabled).toBe(true);
     expect(box().checked).toBe(false);
     expect(card.textContent).toContain("not on offer: only a page that proves its pairing key is remembered");
+    expect(card.textContent).toContain("only from a port of yours");
     box().click();
     expect(await approve()).toMatchObject({ allow: true, remember: false });
+  });
+
+  it("offers a lifetime only where one is used", () => {
+    show(true);
+    expect(card.querySelector(".controls select")).not.toBeNull();
+    drop();
+    card.remove();
+    show(false, { fixed_lifetime: true });
+    expect(card.querySelector(".controls select")).toBeNull();
+    expect(card.textContent).toContain("when revoked");
+  });
+
+  it("calls a terminal what it is, whatever was asked", () => {
+    show(true, { capability: { kind: "terminal", shell: null, jailed: true } });
+    expect(card.textContent).toContain("terminal — your login shell");
+    expect(card.textContent).toContain("there is none yet");
+    expect(card.querySelector(".cap .toggle")).toBeNull();
+  });
+
+  it("cannot approve files with every right cleared", async () => {
+    const rights = { read: true, write: false, create: false, delete: false, watch: false };
+    show(true, { capability: { kind: "filesystem", roots: [{ path: "/notes", rights }] } });
+    const button = [...card.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Approve")!;
+    expect(button.disabled).toBe(false);
+    card.querySelector<HTMLInputElement>(".rightset input:checked")!.click();
+    await settle();
+    expect(button.disabled).toBe(true);
   });
 });

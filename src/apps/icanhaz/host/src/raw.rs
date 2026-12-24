@@ -193,8 +193,7 @@ impl<T> bindings::icanhaz::nocap::gate_filesystem::HostWithStore<T> for RawData 
                 .ok_or_else(|| "filesystem grant denied: not authorized".to_string())
                 .and_then(|token| {
                     g.validate_filesystem(&token)
-                        .and_then(|paths| g.admit_grant(&token).map(|()| paths))
-                        .map(|paths| paths.into_iter().next().unwrap_or_default())
+                        .and_then(|root| g.admit_grant(&token).map(|()| root.path))
                         .map_err(|d| format!("filesystem grant denied: {}", denied_text(&d)))
                 })
         };
