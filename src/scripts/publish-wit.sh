@@ -93,13 +93,13 @@ build_wit() {
     cd "$WITMPROXY_DIR"
     
     # Clean any existing .wasm files
-    rm -f *.wasm
+    rm -f ./*.wasm
     
     # Build WIT directory as a Wasm component
     wkg wit build --wit-dir wit
     
     # Verify the output
-    local wasm_files=(*.wasm)
+    local wasm_files=(./*.wasm)
     if [[ ${#wasm_files[@]} -eq 0 || ! -f "${wasm_files[0]}" ]]; then
         echo "Error: No .wasm files found after building"
         return 1
@@ -110,14 +110,11 @@ build_wit() {
 
 # Function to publish WIT package
 publish_wit() {
-    local version="$1"
-    local package_full="$PACKAGE_NAMESPACE:$PACKAGE_NAME@$version"
-    
     echo "Publishing WIT"
     cd "$WITMPROXY_DIR"
     
     # Find the generated .wasm file
-    local wasm_files=(*.wasm)
+    local wasm_files=(./*.wasm)
     if [[ ${#wasm_files[@]} -eq 0 || ! -f "${wasm_files[0]}" ]]; then
         echo "Error: No .wasm file found for publishing"
         return 1

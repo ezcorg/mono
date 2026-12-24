@@ -651,7 +651,7 @@ fn json_response(status: u16, body: serde_json::Value, reason: Option<&str>) -> 
 fn synthesize(status: u16, content_type: &str, body: Vec<u8>, reason: Option<&str>) -> Response {
     let headers = Fields::new();
     let set = |k: &str, v: &str| {
-        let _ = headers.set(&k.to_string(), &[v.as_bytes().to_vec()]);
+        let _ = headers.set(k, &[v.as_bytes().to_vec()]);
     };
     set("content-type", content_type);
     set("content-length", &body.len().to_string());

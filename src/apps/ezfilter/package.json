@@ -16,7 +16,7 @@
     "@hey-api/client-fetch": "^0.13.1",
     "@kobalte/core": "^0.13.14",
     "@solidjs/router": "^0.16.3",
-    "@tauri-apps/api": "^2.11.1",
+    "@tauri-apps/api": "~2.10.1",
     "@tauri-apps/plugin-dialog": "^2.7.3",
     "@tauri-apps/plugin-opener": "^2.5.5",
     "class-variance-authority": "^0.7.1",

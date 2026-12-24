@@ -61,8 +61,16 @@ failures=0
 pass() { echo "  ok: $*"; }
 fail() { echo "  FAILED: $*"; failures=$((failures + 1)); }
 
-# Windows whose title matches (a regex, as xdotool takes it), counted.
-windows() { xdotool search --name "$1" 2>/dev/null | wc -l; }
+# Windows whose title matches (a regex, as xdotool takes it), counted. The
+# toolkit's helper windows carry the title too and are a few pixels wide.
+windows() {
+  local id width count=0
+  for id in $(xdotool search --name "$1" 2>/dev/null); do
+    width=$(xdotool getwindowgeometry --shell "$id" 2>/dev/null | sed -n 's/^WIDTH=//p')
+    [ "${width:-0}" -gt 100 ] && count=$((count + 1))
+  done
+  echo "$count"
+}
 # Wait (up to 60 s) for at least $2 windows matching $1.
 await_windows() {
   local _

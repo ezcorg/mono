@@ -81,6 +81,7 @@
               cargo-zigbuild
               perl             # openssl-src (vendored by sqlcipher) configures with perl
               shellcheck       # AGENTS.md: every shell script goes through it
+              cargo-deny       # `just deny`: advisories, licences, sources
               # iroh-web's build-wasm.sh wants wasm-bindgen-cli at exactly the
               # version Cargo.lock pins for the `wasm-bindgen` crate, and
               # markdown-editor (so eznote) builds on it. Move both together.

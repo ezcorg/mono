@@ -17,8 +17,10 @@
 
 const path = require('path');
 const fs = require('fs');
+// The editor's Playwright, or another by `PLAYWRIGHT`.
 const { chromium, devices } = require(
-  '/work/mono/src/typescript/markdown-editor/node_modules/playwright',
+  process.env.PLAYWRIGHT ||
+    path.join(__dirname, '../../../../typescript/markdown-editor/node_modules/playwright'),
 );
 
 const ROOT = __dirname;

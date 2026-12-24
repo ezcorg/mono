@@ -3,7 +3,7 @@ name = "ezfilter"
 version = "0.1.0"
 license = "AGPL-3.0-only"
 description = "A Tauri App"
-authors = ["you"]
+authors = ["ezcorg"]
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

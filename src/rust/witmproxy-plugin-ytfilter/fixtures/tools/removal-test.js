@@ -15,7 +15,12 @@
 
 'use strict';
 
-const { chromium } = require('/work/mono/src/typescript/markdown-editor/node_modules/playwright');
+const path = require('path');
+// The editor's Playwright, or another by `PLAYWRIGHT`.
+const { chromium } = require(
+  process.env.PLAYWRIGHT ||
+    path.join(__dirname, '../../../../typescript/markdown-editor/node_modules/playwright'),
+);
 
 const UA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';

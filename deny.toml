@@ -53,6 +53,7 @@ exceptions = [
     { crate = "witmproxy", allow = ["AGPL-3.0-only"] },
     { crate = "witmproxy-plugin-noop", allow = ["AGPL-3.0-only"] },
     { crate = "witmproxy-plugin-noshorts", allow = ["AGPL-3.0-only"] },
+    { crate = "witmproxy-plugin-ytfilter", allow = ["AGPL-3.0-only"] },
     { crate = "wasm-test-component", allow = ["AGPL-3.0-only"] },
     { crate = "eznote", allow = ["AGPL-3.0-only"] },
     { crate = "ezfilter", allow = ["AGPL-3.0-only"] },
@@ -79,12 +80,11 @@ crate = "dlopen2_derive"
 expression = "MIT"
 license-files = [{ path = "LICENSE", hash = 0x1f99f2c9 }]
 
-# cargo-deny is not in the dev shell, so this file has not been run against
-# the tree since the licensing pass (2026-11-04).
-
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# A path dependency needs no version in a crate that is never published.
+allow-wildcard-paths = true
 highlight = "all"
 skip-tree = []
 deny = []
