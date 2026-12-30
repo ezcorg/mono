@@ -184,7 +184,7 @@ impl Daemon {
         .expect("registered");
         // The reply is the daemon's: signed over the name, the key and our
         // nonce under the identity it names.
-        verify_registration(name, &key.public(), &nonce, &reply, &self.identity())
+        verify_registration(name, key.public(), &nonce, &reply, &self.identity())
             .expect("a signed reply");
         session(&socket, name, &key, &self.identity(), CHANNEL)
             .await
@@ -3514,6 +3514,401 @@ async fn an_owned_daemon_lets_its_operator_configure_and_nobody_else() {
         .await
         .unwrap();
     assert!(refused.is_err(), "the owner's request-for: {refused:?}");
+}
+
+// ------------------------------------------------------------------------------
+// Keys: SLH-DSA, and moving to a new one
+// ------------------------------------------------------------------------------
+
+fn slh_dsa() -> icanhaz_client::ApplicationKeypair {
+    icanhaz_client::ApplicationKeypair::generate(icanhaz_client::Algorithm::SlhDsaSha2_128f)
+        .expect("an SLH-DSA key")
+}
+
+/// `rekey` on `socket` (bound as `name` under `old`), signed by `new` over
+/// `channel`: what an application moving to `new` sends.
+async fn rekey_with(
+    d: &Daemon,
+    socket: &Socket,
+    name: &str,
+    old: &ApplicationKey,
+    new: &icanhaz_client::ApplicationKeypair,
+    channel: &str,
+) -> Result<(), Denied> {
+    let parts = rekey_parts(name, old, &new.public(), &d.identity(), channel);
+    let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    let signature = new.sign_message(REKEY_DOMAIN, &parts).expect("signed");
+    client::rekey(
+        socket,
+        &new.public().to_string(),
+        &Bytes::copy_from_slice(&signature),
+    )
+    .await
+    .expect("wrpc")
+}
+
+#[tokio::test]
+async fn an_slh_dsa_key_registers_and_binds_but_not_over_iroh() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let key = slh_dsa();
+    let socket = d.local().await;
+    let nonce = [5u8; NONCE_LEN];
+    let reply = client::register(
+        &socket,
+        "proxy",
+        &key.public().to_string(),
+        "test",
+        &Bytes::copy_from_slice(&nonce),
+    )
+    .await
+    .expect("wrpc")
+    .expect("registered");
+    verify_registration("proxy", key.public(), &nonce, &reply, &d.identity())
+        .expect("a signed reply");
+    session(&socket, "proxy", &key, &d.identity(), CHANNEL)
+        .await
+        .expect("an SLH-DSA key proves");
+    assert!(client::held(&socket).await.unwrap().is_ok());
+    let listed = d.apps.list();
+    assert_eq!(listed[0].fingerprint, key.public().fingerprint());
+
+    // Another SLH-DSA key for the name: `prove` is refused.
+    let other = d.local().await;
+    let err = session(&other, "proxy", &slh_dsa(), &d.identity(), CHANNEL)
+        .await
+        .expect_err("another key");
+    assert!(format!("{err:#}").contains("prove"), "{err:#}");
+
+    // Over iroh a key is a node key: an SLH-DSA one registers nobody, and
+    // cannot be configured to bind there.
+    let peer = d
+        .socket_with(ReqCtx {
+            conn: Some(crate::next_connection()),
+            channel: Some(CHANNEL.to_string()),
+            peer: Some(ezcap::Keypair::generate().unwrap().public()),
+            remote: true,
+            ..Default::default()
+        })
+        .await;
+    let refused = client::register(
+        &peer,
+        "notes",
+        &slh_dsa().public().to_string(),
+        "r",
+        &Bytes::copy_from_slice(&nonce),
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(refused, Err(Denied::Unsupported(_))),
+        "{refused:?}"
+    );
+    assert!(d
+        .apps
+        .configure_remote("notes", slh_dsa().public())
+        .is_err());
+}
+
+#[tokio::test]
+async fn an_application_moves_to_a_new_key_with_everything_it_holds() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, old) = d.app("proxy").await;
+    client::declare(&s, &declaration(STORE_WIT))
+        .await
+        .unwrap()
+        .unwrap();
+    let held = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
+        .await
+        .unwrap()
+        .unwrap();
+
+    let new = slh_dsa();
+    let old_key = ApplicationKey::from(old.public());
+    rekey_with(&d, &s, "proxy", &old_key, &new, CHANNEL)
+        .await
+        .expect("moved");
+    // Again, as after a lost reply: nothing to do.
+    rekey_with(&d, &s, "proxy", &new.public(), &new, CHANNEL)
+        .await
+        .expect("idempotent");
+    assert_eq!(d.apps.list()[0].fingerprint, new.public().fingerprint());
+
+    // The socket stays bound (the registration is the same one) and holds
+    // what it held.
+    let grants = client::held(&s).await.unwrap().unwrap().grants;
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].token, held.token);
+    // A new socket proves the new key, and the old one no longer.
+    let fresh = d.local().await;
+    let err = session(&fresh, "proxy", &old, &d.identity(), CHANNEL)
+        .await
+        .expect_err("the old key");
+    assert!(format!("{err:#}").contains("prove"), "{err:#}");
+    let fresh = d.local().await;
+    session(&fresh, "proxy", &new, &d.identity(), CHANNEL)
+        .await
+        .expect("the new key proves");
+    let grants = client::held(&fresh).await.unwrap().unwrap().grants;
+    assert_eq!(grants.len(), 1);
+    // Its declarations went with it: a request against them still builds.
+    assert!(
+        client::request_for(&fresh, "q", &kv_want("proxy"), &scope("true"), "r")
+            .await
+            .unwrap()
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn rekey_is_refused_unbound_unsigned_for_another_socket_configured_or_over_iroh() {
+    let mut d = Daemon::new(Consent::AutoApprove);
+    let (s, old) = d.app("proxy").await;
+    let old_key = ApplicationKey::from(old.public());
+    let new = slh_dsa();
+
+    // No session on the socket.
+    let unbound = d.local().await;
+    assert!(matches!(
+        rekey_with(&d, &unbound, "proxy", &old_key, &new, CHANNEL).await,
+        Err(Denied::NotAuthorized)
+    ));
+    // Signed by another key than the one named.
+    let parts = rekey_parts("proxy", &old_key, &new.public(), &d.identity(), CHANNEL);
+    let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    let forged = slh_dsa().sign_message(REKEY_DOMAIN, &parts).unwrap();
+    let refused = client::rekey(&s, &new.public().to_string(), &Bytes::from(forged))
+        .await
+        .unwrap();
+    assert!(matches!(refused, Err(Denied::NotAuthorized)), "{refused:?}");
+    // Signed for another socket.
+    assert!(matches!(
+        rekey_with(&d, &s, "proxy", &old_key, &new, "another-socket").await,
+        Err(Denied::NotAuthorized)
+    ));
+    // Signed as if it moved from another key.
+    let stranger = ApplicationKey::from(ezcap::Keypair::generate().unwrap().public());
+    assert!(matches!(
+        rekey_with(&d, &s, "proxy", &stranger, &new, CHANNEL).await,
+        Err(Denied::NotAuthorized)
+    ));
+    // Not text a key reads from.
+    let refused = client::rekey(&s, "ed448:abc", &Bytes::from_static(b"x"))
+        .await
+        .unwrap();
+    assert!(
+        matches!(refused, Err(Denied::Unsupported(_))),
+        "{refused:?}"
+    );
+    // Nothing moved.
+    assert_eq!(d.apps.list()[0].fingerprint, old_key.fingerprint());
+
+    // A configured application's key is its configuration's.
+    let configured = ezcap::Keypair::generate().unwrap();
+    d.apps.configure("notes", configured.public()).unwrap();
+    let c = d.local().await;
+    session(&c, "notes", &configured, &d.identity(), CHANNEL)
+        .await
+        .expect("session");
+    match rekey_with(&d, &c, "notes", &configured.public().into(), &new, CHANNEL).await {
+        Err(Denied::Unsupported(why)) => assert!(why.contains("succeeds:"), "{why}"),
+        other => panic!("a configured application moved: {other:?}"),
+    }
+
+    // Over iroh an application's key is its node key: bound there, it
+    // cannot move to another.
+    use bindings::exports::icanhaz::nocap::applications::Handler as _;
+    let remote = ezcap::Keypair::generate().unwrap();
+    d.apps.configure_remote("edge", remote.public()).unwrap();
+    let channel = icanhaz_client::session::Channel::iroh(&remote.public(), &d.identity());
+    let cx = ReqCtx {
+        conn: Some(crate::next_connection()),
+        channel: Some(channel.clone()),
+        peer: Some(remote.public()),
+        remote: true,
+        ..Default::default()
+    };
+    let nonce_a = [8u8; NONCE_LEN];
+    let hello = d
+        .apps
+        .called_by(cx.clone())
+        .hello("edge".to_string(), Bytes::copy_from_slice(&nonce_a))
+        .await
+        .unwrap()
+        .expect("hello");
+    let proof = remote.sign_message(
+        PROVE_DOMAIN,
+        &[b"edge", hello.nonce.as_ref(), &nonce_a, channel.as_bytes()],
+    );
+    d.apps
+        .called_by(cx.clone())
+        .prove(Bytes::copy_from_slice(&proof))
+        .await
+        .unwrap()
+        .expect("bound over iroh");
+    let moving = ezcap::Keypair::generate().unwrap();
+    let parts = rekey_parts(
+        "edge",
+        &remote.public().into(),
+        &moving.public().into(),
+        &d.identity(),
+        &channel,
+    );
+    let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    let signature = moving.sign_message(REKEY_DOMAIN, &parts);
+    // What the serve says of every call on a bound connection.
+    let bound = ReqCtx {
+        app: Some("edge".into()),
+        ..cx
+    };
+    let refused = d
+        .apps
+        .called_by(bound)
+        .rekey(
+            moving.public().to_string(),
+            Bytes::copy_from_slice(&signature),
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(refused, Err(Denied::Unsupported(_))),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_moved_key_is_the_one_a_restart_knows() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open_db(&dir).await;
+    let identity = ezcap::Keypair::generate().unwrap();
+
+    let mut d = start(&db, &identity, &[], Consent::AutoApprove).await;
+    let (s, old) = d.app("proxy").await;
+    client::declare(&s, &declaration(STORE_WIT))
+        .await
+        .unwrap()
+        .unwrap();
+    let held = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
+        .await
+        .unwrap()
+        .unwrap();
+    let new = slh_dsa();
+    rekey_with(&d, &s, "proxy", &old.public().into(), &new, CHANNEL)
+        .await
+        .expect("moved");
+    drop(d);
+
+    let mut d = start(&db, &identity, &[], Consent::AutoDeny).await;
+    assert!(d.grants.lock().unwrap().inspect(&held.token).is_ok());
+    let s = d.local().await;
+    assert!(session(&s, "proxy", &old, &d.identity(), CHANNEL)
+        .await
+        .is_err());
+    let s = d.local().await;
+    session(&s, "proxy", &new, &d.identity(), CHANNEL)
+        .await
+        .expect("the new key, after a restart");
+    assert_eq!(client::held(&s).await.unwrap().unwrap().grants.len(), 1);
+}
+
+/// A daemon started with `(name, key, succeeds)`, in `start`'s order.
+async fn start_succeeding(
+    db: &crate::store::Store,
+    identity: &ezcap::Keypair,
+    name: &str,
+    key: ApplicationKey,
+    succeeds: Option<ApplicationKey>,
+) -> Daemon {
+    let d = Daemon::new(Consent::AutoDeny);
+    d.grants.lock().unwrap().set_identity(identity.clone());
+    d.apps
+        .configure_application(name, key, false, succeeds)
+        .expect("configured");
+    d.apps.restore(db).await;
+    GrantStore::restore(&d.grants, db).await;
+    d.apps.settle().await.expect("settled");
+    d
+}
+
+#[tokio::test]
+async fn a_configured_key_that_succeeds_the_last_keeps_what_it_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open_db(&dir).await;
+    let identity = ezcap::Keypair::generate().unwrap();
+    let old = ezcap::Keypair::generate().unwrap();
+
+    // Configured with an Ed25519 key, holding a grant…
+    let mut d = start(
+        &db,
+        &identity,
+        &[("proxy", old.public())],
+        Consent::AutoApprove,
+    )
+    .await;
+    let s = bind(&mut d, "proxy", &old).await;
+    client::declare(&s, &declaration(STORE_WIT))
+        .await
+        .unwrap()
+        .unwrap();
+    let held = client::request_for(&s, "p", &kv_want("proxy"), &scope("true"), "r")
+        .await
+        .unwrap()
+        .unwrap();
+    drop(d);
+
+    // …then with an SLH-DSA key that succeeds it: the same application.
+    let new = slh_dsa();
+    let mut d = start_succeeding(
+        &db,
+        &identity,
+        "proxy",
+        new.public(),
+        Some(old.public().into()),
+    )
+    .await;
+    assert!(d.grants.lock().unwrap().inspect(&held.token).is_ok());
+    let s = d.local().await;
+    session(&s, "proxy", &new, &d.identity(), CHANNEL)
+        .await
+        .expect("the new key");
+    assert_eq!(client::held(&s).await.unwrap().unwrap().grants.len(), 1);
+    // Its declarations went on: a request is put to consent (which this
+    // daemon denies), not refused for an undeclared kind.
+    let asked = client::request_for(&s, "q", &kv_want("proxy"), &scope("true"), "r")
+        .await
+        .unwrap();
+    assert!(!matches!(asked, Err(Denied::Unsupported(_))), "{asked:?}");
+    assert!(!db
+        .state_list("broker", "appdecl:")
+        .await
+        .unwrap()
+        .is_empty());
+    drop(d);
+
+    // Started the same way again (the configuration still names the old
+    // key): the stored key is the new one, so nothing changes.
+    let d = start_succeeding(
+        &db,
+        &identity,
+        "proxy",
+        new.public(),
+        Some(old.public().into()),
+    )
+    .await;
+    assert!(d.grants.lock().unwrap().inspect(&held.token).is_ok());
+    drop(d);
+
+    // A key that succeeds some other key, not the stored one: a removal of
+    // the old registration, as for any changed key.
+    let third = slh_dsa();
+    let d = start_succeeding(
+        &db,
+        &identity,
+        "proxy",
+        third.public(),
+        Some(old.public().into()),
+    )
+    .await;
+    assert!(d.grants.lock().unwrap().inspect(&held.token).is_err());
 }
 
 // Several current declarations per application (W2).

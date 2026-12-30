@@ -35,6 +35,13 @@
 //! the application's name, key and a nonce the application chose. Nothing is
 //! confirmed as pinned ([`PinStore::confirm`]) before a session is bound.
 //!
+//! **A new key.** An application key is Ed25519 or SLH-DSA-SHA2-128f
+//! ([`crate::app_key`]). An application replacing its key proves the old one
+//! and then calls `applications.rekey` with the new one, signed by the new
+//! one over the same channel ([`REKEY_DOMAIN`]): the daemon keeps the
+//! registration, and what it holds, under the new key
+//! ([`Session::moving_from`]).
+//!
 //! [`Session`] is that handshake as a policy a [`crate::MuxClient`] runs on
 //! every socket it opens, before any other call goes out on it: a reconnect
 //! proves again, and a socket whose daemon fails the check is dropped
@@ -48,6 +55,7 @@ use anyhow::Context as _;
 use bytes::Bytes;
 use sha2::{Digest as _, Sha256};
 
+use crate::app_key::{sign_off_thread, ApplicationKey, ApplicationKeypair};
 use crate::dial::Dial;
 
 use crate::applications as stub;
@@ -65,6 +73,38 @@ pub const PROVE_DOMAIN: &[u8] = b"icanhaz-app-prove-v2";
 /// What the daemon signs in its `register` reply: this domain, then the
 /// name, the application's public key (its text) and the application's nonce.
 pub const REGISTER_DOMAIN: &[u8] = b"icanhaz-app-register-v1";
+/// What the application's new key signs in `rekey`: this domain, then
+/// [`rekey_parts`].
+pub const REKEY_DOMAIN: &[u8] = b"icanhaz-app-rekey-v1";
+
+/// The parts of a `rekey` signature after [`REKEY_DOMAIN`]: the name, the
+/// key the daemon knows the application by now, the new key, the daemon's
+/// identity and the channel, as text, a NUL between each (none of them can
+/// hold one). Signed by the new key: whoever moves a registration to a key
+/// holds it, and only for this daemon, this registration and this socket.
+pub fn rekey_parts(
+    name: &str,
+    old: &ApplicationKey,
+    new: &ApplicationKey,
+    daemon: &ezcap::PublicKey,
+    channel: &str,
+) -> Vec<Vec<u8>> {
+    let texts = [
+        name.to_string(),
+        old.to_string(),
+        new.to_string(),
+        daemon.to_string(),
+        channel.to_string(),
+    ];
+    let mut parts = Vec::with_capacity(2 * texts.len());
+    for (i, text) in texts.into_iter().enumerate() {
+        if i > 0 {
+            parts.push(vec![0]);
+        }
+        parts.push(text.into_bytes());
+    }
+    parts
+}
 
 /// Nonces are 32 random bytes each way.
 pub const NONCE_LEN: usize = 32;
@@ -80,7 +120,11 @@ pub const REGISTER_DEADLINE: Duration = Duration::from_secs(130);
 /// A key's fingerprint as both sides print it for a person to compare: the
 /// first eight bytes of its SHA-256, in four groups.
 pub fn fingerprint(key: &ezcap::PublicKey) -> String {
-    let digest = Sha256::digest(key.as_bytes());
+    grouped(&Sha256::digest(key.as_bytes()))
+}
+
+/// A digest's first eight bytes, in four groups: a fingerprint.
+pub(crate) fn grouped(digest: &[u8]) -> String {
     digest[..8]
         .chunks(2)
         .map(|pair| format!("{:02x}{:02x}", pair[0], pair[1]))
@@ -90,7 +134,7 @@ pub fn fingerprint(key: &ezcap::PublicKey) -> String {
 
 fn random_nonce() -> anyhow::Result<[u8; NONCE_LEN]> {
     let mut nonce = [0u8; NONCE_LEN];
-    getrandom::getrandom(&mut nonce)
+    getrandom::fill(&mut nonce)
         .map_err(|e| anyhow::anyhow!("{e}"))
         .context("draw a nonce from the system's randomness")?;
     Ok(nonce)
@@ -118,10 +162,11 @@ impl Channel {
 
     /// An iroh (QUIC) connection from the application's endpoint to the
     /// daemon's, each named by its node id, which is its Ed25519 key: the
-    /// application's is its application key, the daemon's its broker
-    /// identity. QUIC proves both on the connection, so the daemon can check
-    /// the first against the peer it authenticated and the second against
-    /// its own key, and a proof made on another connection binds nobody.
+    /// application's is its application key (an Ed25519 one: no other kind
+    /// can be a node key), the daemon's its broker identity. QUIC proves
+    /// both on the connection, so the daemon can check the first against the
+    /// peer it authenticated and the second against its own key, and a proof
+    /// made on another connection binds nobody.
     pub fn iroh(application: &ezcap::PublicKey, daemon: &ezcap::PublicKey) -> String {
         format!("iroh:{application}>{daemon}")
     }
@@ -206,6 +251,16 @@ enum Step {
     /// `prove` found no handshake in progress for this connection (the
     /// daemon's table was full, or the hello expired): try again.
     Lost,
+    /// `prove` was `not-authorized`: the daemon is the pinned one (its
+    /// `hello` verified over this channel) and does not take this key under
+    /// the name, which it knows by another.
+    WrongKey,
+}
+
+fn wrong_key(name: &str) -> anyhow::Error {
+    refused(format!(
+        "`prove` refused (not-authorized): the daemon has another key registered as `{name}`"
+    ))
 }
 
 /// Establish a session as `name` on `client`'s connection, `channel` being
@@ -215,20 +270,22 @@ enum Step {
 pub async fn session<C>(
     client: &C,
     name: &str,
-    keypair: &ezcap::Keypair,
+    keypair: impl Into<ApplicationKeypair>,
     pinned_daemon_key: &ezcap::PublicKey,
     channel: &str,
 ) -> anyhow::Result<()>
 where
     C: Dial,
 {
+    let keypair = Arc::new(keypair.into());
     let mut lost = false;
     loop {
-        match handshake(client, name, keypair, pinned_daemon_key, channel)
+        match handshake(client, name, &keypair, pinned_daemon_key, channel)
             .await
             .context("run the handshake")?
         {
             Step::Bound => return Ok(()),
+            Step::WrongKey => return Err(wrong_key(name)),
             Step::NotKnown => {
                 return Err(refused(format!(
                     "`hello` refused: the daemon does not know `{name}`"
@@ -249,7 +306,7 @@ fn lost_twice() -> anyhow::Error {
 async fn handshake<C>(
     client: &C,
     name: &str,
-    keypair: &ezcap::Keypair,
+    keypair: &Arc<ApplicationKeypair>,
     pinned: &ezcap::PublicKey,
     channel: &str,
 ) -> anyhow::Result<Step>
@@ -274,10 +331,20 @@ where
     };
     let nonce_d = verify_hello(name, &nonce_a, &hello, pinned, channel)
         .context("check the daemon's `hello`")?;
-    let signature = keypair.sign_message(
+    // Signed only now, after the daemon's `hello` verified: an SLH-DSA
+    // signature takes some milliseconds, well inside the daemon's 10 s.
+    let signature = sign_off_thread(
+        keypair,
         PROVE_DOMAIN,
-        &[name.as_bytes(), &nonce_d, &nonce_a, channel.as_bytes()],
-    );
+        vec![
+            name.as_bytes().to_vec(),
+            nonce_d.to_vec(),
+            nonce_a.to_vec(),
+            channel.as_bytes().to_vec(),
+        ],
+    )
+    .await
+    .context("sign `prove`")?;
     let proved = tokio::time::timeout(
         HANDSHAKE_DEADLINE,
         stub::prove(client.dial(), &Bytes::copy_from_slice(&signature)),
@@ -290,11 +357,9 @@ where
         Ok(()) => Ok(Step::Bound),
         // The handshake this `prove` answers is gone at the daemon.
         Err(Denied::Revoked) => Ok(Step::Lost),
-        // The daemon is the pinned one (its `hello` verified over this
-        // channel) and does not accept this key under the name: another key
-        // is registered there.
+        Err(Denied::NotAuthorized) => Ok(Step::WrongKey),
         Err(d) => Err(refused(format!(
-            "`prove` refused ({}): the daemon has another key registered as `{name}`",
+            "`prove` refused ({}) as `{name}`",
             denied_text(&d)
         ))),
     }
@@ -342,11 +407,12 @@ pub fn verify_hello(
 /// application sent verifies under it. A [`Refused`] otherwise.
 pub fn verify_registration(
     name: &str,
-    public_key: &ezcap::PublicKey,
+    public_key: impl Into<ApplicationKey>,
     nonce: &[u8; NONCE_LEN],
     reply: &stub::Registration,
     pinned_daemon_key: &ezcap::PublicKey,
 ) -> anyhow::Result<()> {
+    let public_key: ApplicationKey = public_key.into();
     let identity: ezcap::PublicKey = reply
         .identity
         .parse()
@@ -481,7 +547,10 @@ pub fn read_identity_file_owned_by(
 /// its key, the daemon identity it trusts, and whether it may register.
 pub struct Session {
     name: String,
-    keypair: ezcap::Keypair,
+    keypair: Arc<ApplicationKeypair>,
+    /// The key a daemon may still know the application by, which it is
+    /// moving from ([`Session::moving_from`]).
+    previous: Option<Arc<ApplicationKeypair>>,
     pins: Arc<dyn PinStore>,
     /// `Some(reason)`: register at a daemon that does not know the name yet
     /// (its reply checked against the pin). `None` (a child, which is told
@@ -494,6 +563,17 @@ pub struct Session {
     /// The human at the daemon refused the registration: not asked again by
     /// this process (every reconnect would raise the same question).
     registration_refused: AtomicBool,
+    /// The daemon refused `rekey` (one told the application's key in its
+    /// configuration): sockets bind with the previous key first there, and
+    /// it is not asked again.
+    rekey_refused: AtomicBool,
+}
+
+/// Which of a session's keys a socket proves.
+#[derive(Clone, Copy)]
+enum Which {
+    Current,
+    Previous,
 }
 
 impl std::fmt::Debug for Session {
@@ -501,6 +581,10 @@ impl std::fmt::Debug for Session {
         f.debug_struct("Session")
             .field("name", &self.name)
             .field("key", &self.keypair.public().to_string())
+            .field(
+                "moving_from",
+                &self.previous.as_ref().map(|k| k.public().to_string()),
+            )
             .field("registers", &self.register.is_some())
             .finish_non_exhaustive()
     }
@@ -508,15 +592,38 @@ impl std::fmt::Debug for Session {
 
 impl Session {
     /// A session as `name` under `keypair`, trusting what `pins` holds.
-    pub fn new(name: &str, keypair: ezcap::Keypair, pins: impl PinStore + 'static) -> Self {
+    pub fn new(
+        name: &str,
+        keypair: impl Into<ApplicationKeypair>,
+        pins: impl PinStore + 'static,
+    ) -> Self {
         Self {
             name: name.to_string(),
-            keypair,
+            keypair: Arc::new(keypair.into()),
+            previous: None,
             pins: Arc::new(pins),
             register: None,
             repin_hint: None,
             registration_refused: AtomicBool::new(false),
+            rekey_refused: AtomicBool::new(false),
         }
+    }
+
+    /// The application is moving to this session's key from `previous`,
+    /// which a daemon may still know it by. Where the session's key is
+    /// refused, a socket binds with `previous` and then calls
+    /// `applications.rekey`: from then on that daemon knows the application
+    /// by the session's key, with everything its registration held. A daemon
+    /// that will not move it (one told the application's key in its
+    /// configuration) goes on binding it with `previous`, which is logged
+    /// once with the daemon's reason. A daemon that does not know the name
+    /// is registered with the session's key.
+    pub fn moving_from(mut self, previous: impl Into<ApplicationKeypair>) -> Self {
+        let previous = previous.into();
+        if previous.public() != self.keypair.public() {
+            self.previous = Some(Arc::new(previous));
+        }
+        self
     }
 
     /// Register (with `reason`, shown at the daemon's consent) at a daemon
@@ -539,17 +646,25 @@ impl Session {
         &self.name
     }
 
-    /// The application's public key.
-    pub fn public_key(&self) -> ezcap::PublicKey {
+    /// The application's public key (the one it is moving to, if it is).
+    pub fn public_key(&self) -> ApplicationKey {
         self.keypair.public()
+    }
+
+    fn key(&self, which: Which) -> &Arc<ApplicationKeypair> {
+        match (which, &self.previous) {
+            (Which::Previous, Some(previous)) => previous,
+            _ => &self.keypair,
+        }
     }
 
     /// Run the handshake on `client` (one connection, nothing else sent on
     /// it yet; `channel` is that connection, see [`Channel`]): `hello` and
     /// `prove` against the pin, registering first if the daemon does not
-    /// know the name and this policy may. Returns once the connection is
-    /// bound to the application; any error means the connection must not be
-    /// used.
+    /// know the name and this policy may, and moving the daemon to this
+    /// session's key where it knows the previous one
+    /// ([`Session::moving_from`]). Returns once the connection is bound to
+    /// the application; any error means the connection must not be used.
     pub async fn establish<C>(&self, client: &C, channel: &str) -> anyhow::Result<()>
     where
         C: Dial,
@@ -560,8 +675,17 @@ impl Session {
             .context("read the pinned daemon identity")?;
         let mut registered = false;
         let mut lost = false;
+        // The keys to prove, in order: the session's, then the one it moved
+        // from; the other way round at a daemon that would not move it.
+        let mut order = match (&self.previous, self.rekey_refused.load(Ordering::Acquire)) {
+            (None, _) => vec![Which::Current],
+            (Some(_), false) => vec![Which::Current, Which::Previous],
+            (Some(_), true) => vec![Which::Previous, Which::Current],
+        };
+        let mut at = 0;
         loop {
-            let step = handshake(client, &self.name, &self.keypair, &pinned, channel)
+            let which = order[at];
+            let step = handshake(client, &self.name, self.key(which), &pinned, channel)
                 .await
                 .map_err(|e| self.hinted(e))
                 .context("run the handshake against the pinned identity")?;
@@ -570,10 +694,23 @@ impl Session {
                     self.pins
                         .confirm(&pinned)
                         .context("record the proved daemon identity")?;
+                    match which {
+                        Which::Previous if !self.rekey_refused.load(Ordering::Acquire) => {
+                            self.rekey_at(client, &pinned, channel)
+                                .await
+                                .context("move the daemon to the application's new key")?;
+                        }
+                        Which::Previous => {}
+                        // The daemon takes the new key now (its configuration
+                        // was changed): nothing is left to move.
+                        Which::Current => self.rekey_refused.store(false, Ordering::Release),
+                    }
                     return Ok(());
                 }
                 Step::Lost if !lost => lost = true,
                 Step::Lost => return Err(lost_twice()),
+                Step::WrongKey if at + 1 < order.len() => at += 1,
+                Step::WrongKey => return Err(wrong_key(&self.name)),
                 Step::NotKnown if registered => {
                     return Err(refused(format!(
                         "the daemon does not know `{}` after registering it",
@@ -592,13 +729,15 @@ impl Session {
                         .map_err(|e| self.hinted(e))
                         .context("register at the pinned daemon")?;
                     registered = true;
+                    order = vec![Which::Current];
+                    at = 0;
                 }
             }
         }
     }
 
-    /// `applications.register`: consent at the daemon; the reply checked
-    /// against `pinned` before anything is believed of it.
+    /// `applications.register` of the session's key: consent at the daemon;
+    /// the reply checked against `pinned` before anything is believed of it.
     async fn register_at<C>(&self, client: &C, pinned: &ezcap::PublicKey) -> anyhow::Result<()>
     where
         C: Dial,
@@ -630,11 +769,12 @@ impl Session {
         .context("invoke `register`")?;
         match reply {
             Ok(reply) => {
-                verify_registration(&self.name, &public, &nonce, &reply, pinned)
+                verify_registration(&self.name, public, &nonce, &reply, pinned)
                     .context("check the daemon's `register` reply")?;
                 tracing::info!(
                     app = %self.name,
-                    app_fingerprint = %fingerprint(&public),
+                    app_fingerprint = %public.fingerprint(),
+                    algorithm = %public.algorithm(),
                     daemon = %pinned,
                     daemon_fingerprint = %fingerprint(pinned),
                     "registered at the pinned daemon"
@@ -648,11 +788,73 @@ impl Session {
                 Err(refused(format!(
                     "registering `{}` (key {}) was refused: {}",
                     self.name,
-                    fingerprint(&public),
+                    public.fingerprint(),
                     denied_text(&d)
                 )))
             }
         }
+    }
+
+    /// `applications.rekey`, on a socket bound with the previous key: the
+    /// daemon moves the registration to the session's key. Its refusal is
+    /// not an error (the socket is bound, with the previous key), and nor is
+    /// a daemon that does not answer `rekey` at all (one from before keys
+    /// could be moved): either is logged once, and not asked again by this
+    /// session, whose sockets bind with the previous key there from then on.
+    async fn rekey_at<C>(
+        &self,
+        client: &C,
+        pinned: &ezcap::PublicKey,
+        channel: &str,
+    ) -> anyhow::Result<()>
+    where
+        C: Dial,
+    {
+        let Some(previous) = &self.previous else {
+            return Ok(());
+        };
+        let (old, new) = (previous.public(), self.keypair.public());
+        let signature = sign_off_thread(
+            &self.keypair,
+            REKEY_DOMAIN,
+            rekey_parts(&self.name, &old, &new, pinned, channel),
+        )
+        .await
+        .context("sign `rekey`")?;
+        let reply = tokio::time::timeout(
+            HANDSHAKE_DEADLINE,
+            stub::rekey(
+                client.dial(),
+                &new.to_string(),
+                &Bytes::copy_from_slice(&signature),
+            ),
+        )
+        .await;
+        let not_moved = match reply {
+            Ok(Ok(Ok(()))) => {
+                tracing::info!(
+                    app = %self.name,
+                    from = %old.fingerprint(),
+                    to = %new.fingerprint(),
+                    algorithm = %new.algorithm(),
+                    "the daemon knows the application by its new key now"
+                );
+                return Ok(());
+            }
+            Ok(Ok(Err(d))) => denied_text(&d),
+            Ok(Err(err)) => format!("`rekey` failed, as at a daemon that predates it: {err:#}"),
+            Err(_) => format!("no answer to `rekey` within {HANDSHAKE_DEADLINE:?}"),
+        };
+        if !self.rekey_refused.swap(true, Ordering::AcqRel) {
+            tracing::warn!(
+                app = %self.name,
+                key = %old.fingerprint(),
+                new_key = %new,
+                "the daemon did not move the application to its new key ({not_moved}); it binds \
+                 with the previous key there"
+            );
+        }
+        Ok(())
     }
 
     /// A refusal for another identity, with the re-pin hint appended.

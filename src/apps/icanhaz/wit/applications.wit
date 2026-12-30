@@ -1,8 +1,14 @@
 package icanhaz:nocap@0.1.0;
 
 /// Native applications that hold their grants at the daemon (a plugin
-/// host, for its plugins). An application has an Ed25519 key pair; the daemon knows it
-/// by name and public key, and nothing secret crosses the connection.
+/// host, for its plugins). An application has a key pair, Ed25519 or
+/// SLH-DSA-SHA2-128f (post-quantum); the daemon knows it by name and public
+/// key, and nothing secret crosses the connection. A key is text: an Ed25519
+/// key its 32 bytes in unpadded base64url, any other key its algorithm first
+/// (`slh-dsa-sha2-128f:<base64url>`). Every signature an application makes
+/// is over its message as written below, whatever the algorithm (an
+/// SLH-DSA one in FIPS 205's pure form, with an empty context). Over iroh an
+/// application's key is its endpoint's node key, so it is an Ed25519 key.
 ///
 /// A session: after connecting, `hello` (the application checks the
 /// daemon's signature against the key it pinned) then `prove` (the daemon
@@ -45,6 +51,19 @@ interface applications {
   /// is refused without a prompt. `nonce` is 32 random bytes the
   /// application chose, signed back in the reply.
   register: func(name: string, public-key: string, reason: string, nonce: list<u8>) -> result<registration, denied>;
+  /// Move this session's application to `public-key`, keeping its
+  /// registration and everything it holds: its grants, its declarations
+  /// and the sessions bound now. `signature` is the new key's over
+  /// `"icanhaz-app-rekey-v1" ‖ name ‖ 0 ‖ key ‖ 0 ‖ public-key ‖ 0 ‖
+  /// identity ‖ 0 ‖ channel`, with `key` the one registered now, `identity`
+  /// the daemon's and `channel` this connection as `hello` names it; each
+  /// is text, `0` a NUL. Only on a connection a `prove` bound; idempotent
+  /// for the key registered already. `not-authorized`: no bound session, or
+  /// the signature is not the new key's over this; `unsupported`: over
+  /// iroh, for an application given in the daemon's configuration (its key
+  /// is the configuration's, which can name the key it succeeds), or for a
+  /// non-Ed25519 key of an application that may bind over iroh.
+  rekey: func(public-key: string, signature: list<u8>) -> result<_, denied>;
 
   /// `wit` is a binary-encoded WIT package with its dependencies. `kinds`
   /// get admission environments; `opaque` kinds do not; `serve` names

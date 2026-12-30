@@ -49,6 +49,7 @@ use std::net::SocketAddr;
 
 use bytes::Bytes;
 
+pub mod app_key;
 pub mod dial;
 /// The icanhaz home: where the user's daemon is, by one shared rule.
 pub mod home;
@@ -63,6 +64,7 @@ pub mod session;
 mod stream;
 pub mod wire;
 
+pub use app_key::{Algorithm, ApplicationKey, ApplicationKeypair};
 pub use dial::{BoxRx, BoxTx, Dial, Dialled};
 pub use invocation::{Bounds, Invocation, Services, MAX_PARAMS};
 pub use local::{local_pair, LocalClient, LocalListener, LocalProvider, LocalStream};

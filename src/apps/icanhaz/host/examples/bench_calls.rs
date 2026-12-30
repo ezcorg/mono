@@ -239,7 +239,7 @@ async fn main() -> anyhow::Result<()> {
     let kvws_key = ezcap::Keypair::generate().context("generate a key")?;
     config
         .applications
-        .push(("kvws".to_string(), kvws_key.public()));
+        .push(("kvws".to_string(), kvws_key.public().into()));
     config.ready = Some(ready_tx);
     let daemon = tokio::spawn(daemon::run(
         config,

@@ -123,6 +123,7 @@ fn config_from(
         // window rather than crash.
         applications: Vec::new(),
         remote_applications: Vec::new(),
+        succeeding_applications: Vec::new(),
         // The tray is the user's daemon: it says which program serves the
         // socket (`icanhaz_host::install_record`).
         install_record: Some(icanhaz_host::install_record::TRAY),
@@ -148,7 +149,7 @@ fn trust_stores(data_dir: Option<&Path>) -> (Shared<Pairings>, Shared<Hosts>) {
 
 /// `ICANHAZ_APPLICATION`, parsed: the applications configuration names, or
 /// why the variable could not be read (the daemon then starts without them).
-fn configured_applications() -> Result<Vec<(String, ezcap::PublicKey)>, String> {
+fn configured_applications() -> Result<Vec<(String, icanhaz_client::ApplicationKey)>, String> {
     match std::env::var("ICANHAZ_APPLICATION") {
         Ok(spec) => icanhaz_host::daemon::parse_applications(&spec)
             .map_err(|e| format!("ICANHAZ_APPLICATION ignored: {e:#}")),
@@ -161,6 +162,14 @@ fn configured_remote_applications() -> Vec<String> {
     std::env::var("ICANHAZ_APPLICATION")
         .ok()
         .and_then(|spec| icanhaz_host::daemon::parse_remote_applications(&spec).ok())
+        .unwrap_or_default()
+}
+
+/// The keys configured applications' keys succeed (`,succeeds:<key>`).
+fn configured_succeeding_applications() -> Vec<(String, icanhaz_client::ApplicationKey)> {
+    std::env::var("ICANHAZ_APPLICATION")
+        .ok()
+        .and_then(|spec| icanhaz_host::daemon::parse_succeeding_applications(&spec).ok())
         .unwrap_or_default()
 }
 
@@ -272,6 +281,7 @@ pub fn run() {
                 Err(message) => errors.push(message),
             }
             config.remote_applications = configured_remote_applications();
+            config.succeeding_applications = configured_succeeding_applications();
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 // The store + configured capabilities: opened here so the

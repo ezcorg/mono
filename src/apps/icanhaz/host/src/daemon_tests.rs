@@ -357,7 +357,7 @@ async fn every_socket_proves_again_and_a_daemon_that_fails_the_check_gets_nothin
     let sockets = tempfile::tempdir().expect("tempdir");
     let socket = sockets.path().join("d.sock");
     let configure = |config: &mut DaemonConfig| {
-        config.applications = vec![("notes".to_string(), key.public())];
+        config.applications = vec![("notes".to_string(), key.public().into())];
         config.ws_unix = Some(socket.clone());
     };
     let dir = tempfile::tempdir().expect("tempdir");
@@ -510,6 +510,150 @@ async fn a_socket_path_near_the_limit_binds() {
     assert_eq!(left, vec![std::ffi::OsString::from(SOCKET)]);
 }
 
+/// `ICANHAZ_APPLICATION`: keys of either kind, each entry's flags after
+/// it, and nothing it cannot read taken for something else.
+#[test]
+fn the_application_variable_names_keys_their_flags_and_the_keys_they_succeed() {
+    use icanhaz_client::{Algorithm, ApplicationKeypair};
+    let ed = ezcap::Keypair::generate().expect("a key").public();
+    let slh = ApplicationKeypair::generate(Algorithm::SlhDsaSha2_128f)
+        .expect("a key")
+        .public();
+    let spec = format!("proxy={slh},succeeds:{ed},notes={ed},remote");
+    assert_eq!(
+        daemon::parse_applications(&spec).expect("parses"),
+        vec![("proxy".to_string(), slh), ("notes".to_string(), ed.into())]
+    );
+    assert_eq!(
+        daemon::parse_remote_applications(&spec).expect("parses"),
+        vec!["notes".to_string()]
+    );
+    assert_eq!(
+        daemon::parse_succeeding_applications(&spec).expect("parses"),
+        vec![("proxy".to_string(), ed.into())]
+    );
+    for bad in [
+        format!("remote,proxy={ed}"),
+        format!("succeeds:{ed},proxy={slh}"),
+        format!("proxy={ed},sometimes"),
+        format!("proxy={slh},succeeds:{ed},succeeds:{ed}"),
+        format!("proxy={slh},succeeds:nope"),
+        "proxy=slh-dsa-sha2-128f:AAAA".to_string(),
+        format!("proxy=ed448:{ed}"),
+    ] {
+        assert!(daemon::parse_applications(&bad).is_err(), "{bad}");
+    }
+}
+
+/// An application moving to an SLH-DSA key from the Ed25519 one a daemon
+/// knows it by (`Session::moving_from`): at a daemon it registered with, its
+/// first socket binds with the old key and moves the daemon to the new one,
+/// after which only the new key binds. A daemon given the old key in its
+/// configuration does not move it, and the application goes on binding
+/// there with the old key; given the new key with `succeeds:`, it binds the
+/// new key at once.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_application_moves_a_daemon_to_its_new_key_where_the_daemon_may() {
+    use icanhaz_client::{Algorithm, ApplicationKeypair, FixedPin, Session};
+    let old = ezcap::Keypair::generate().expect("a key");
+    let new = ApplicationKeypair::generate(Algorithm::SlhDsaSha2_128f).expect("a key");
+    let held = |client: Client| async move {
+        Client::call(
+            Duration::from_secs(30),
+            icanhaz_client::applications::held(&client),
+        )
+        .await
+    };
+    let sockets = tempfile::tempdir().expect("tempdir");
+
+    // Registered by the application, with its old key.
+    let socket = sockets.path().join("registered.sock");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let daemon = start_with(dir.path(), "none", false, Consent::AutoApprove, |c| {
+        c.ws_bind = None;
+        c.ws_unix = Some(socket.clone());
+    })
+    .await;
+    let url = format!("unix:{}", socket.display());
+    let pin = FixedPin(daemon.ready.identity);
+    let registering = MuxClient::authenticated(
+        &url,
+        Session::new("notes", old.clone(), pin).registering("a test"),
+    )
+    .expect("url");
+    assert!(
+        matches!(held(Client::from(registering)).await, Ok(Ok(_))),
+        "registered"
+    );
+    let moving = MuxClient::authenticated(
+        &url,
+        Session::new("notes", new.clone(), pin).moving_from(old.clone()),
+    )
+    .expect("url");
+    assert!(
+        matches!(held(Client::from(moving)).await, Ok(Ok(_))),
+        "moved"
+    );
+    let moved =
+        MuxClient::authenticated(&url, Session::new("notes", new.clone(), pin)).expect("url");
+    moved.establish().await.expect("the new key alone binds");
+    let stale =
+        MuxClient::authenticated(&url, Session::new("notes", old.clone(), pin)).expect("url");
+    let err = stale.establish().await.expect_err("the old key");
+    assert!(icanhaz_client::session::is_refused(&err), "{err:#}");
+    daemon.stop().await;
+
+    // Given the old key in its configuration: the move is refused, and the
+    // application binds with the old key, on every socket it opens.
+    let socket = sockets.path().join("configured.sock");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let configured = |c: &mut DaemonConfig| {
+        c.ws_bind = None;
+        c.ws_unix = Some(socket.clone());
+        c.applications = vec![("notes".to_string(), old.public().into())];
+    };
+    let daemon = start_with(dir.path(), "none", false, Consent::AutoApprove, configured).await;
+    let url = format!("unix:{}", socket.display());
+    let pin = FixedPin(daemon.ready.identity);
+    let moving = MuxClient::authenticated(
+        &url,
+        Session::new("notes", new.clone(), pin).moving_from(old.clone()),
+    )
+    .expect("url");
+    moving.establish().await.expect("bound with the old key");
+    daemon.stop().await;
+    // Restarted, so the next call opens another socket.
+    let daemon = start_with(dir.path(), "none", false, Consent::AutoApprove, configured).await;
+    assert!(
+        matches!(held(Client::from(moving.clone())).await, Ok(Ok(_))),
+        "bound again"
+    );
+    assert_eq!(moving.sockets_opened(), 2);
+    let moved =
+        MuxClient::authenticated(&url, Session::new("notes", new.clone(), pin)).expect("url");
+    let err = moved.establish().await.expect_err("not moved");
+    assert!(icanhaz_client::session::is_refused(&err), "{err:#}");
+    daemon.stop().await;
+
+    // Given the new key, succeeding the old: it binds at once.
+    let daemon = start_with(dir.path(), "none", false, Consent::AutoApprove, |c| {
+        c.ws_bind = None;
+        c.ws_unix = Some(socket.clone());
+        c.applications = vec![("notes".to_string(), new.public())];
+        c.succeeding_applications = vec![("notes".to_string(), old.public().into())];
+    })
+    .await;
+    let moving = MuxClient::authenticated(
+        &url,
+        Session::new("notes", new.clone(), FixedPin(daemon.ready.identity)).moving_from(old),
+    )
+    .expect("url");
+    moving.establish().await.expect("bound with the new key");
+    assert_eq!(moving.sockets_opened(), 1);
+    daemon.stop().await;
+}
+
 /// Re-review D2: a relay. A process holding another loopback address
 /// passes every frame through to the real daemon unchanged; proxy
 /// dials the relay. The handshake names the connection it runs on, so the
@@ -526,7 +670,7 @@ async fn a_relayed_handshake_binds_nobody() {
         false,
         Consent::AutoApprove,
         |config: &mut DaemonConfig| {
-            config.applications = vec![("notes".to_string(), key.public())];
+            config.applications = vec![("notes".to_string(), key.public().into())];
         },
     )
     .await;
@@ -597,7 +741,7 @@ async fn a_dual_stack_daemon_binds_an_ipv4_client() {
         false,
         Consent::AutoApprove,
         |config: &mut DaemonConfig| {
-            config.applications = vec![("notes".to_string(), key.public())];
+            config.applications = vec![("notes".to_string(), key.public().into())];
         },
     )
     .await;

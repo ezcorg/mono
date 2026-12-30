@@ -92,11 +92,13 @@ browser / editor / agent ──wRPC──▶ router ──▶ [wrapper …] ─�
   redeemed at the issuing broker (locally, or over **iroh** from another
   machine) it becomes a grant of the recipient's own, and calls on it are
   forwarded to the broker that holds the source.
-- **Applications.** A native program (an application) registers a name and an
-  Ed25519 public key over `icanhaz:nocap/applications` (consent shows the
-  key's fingerprint), then on each connection answers a signed challenge and
-  checks the daemon's signature against the key it pinned. That binds the
-  connection: it declares the kinds it provides as WIT (each gets an
+- **Applications.** A native program (an application) registers a name and a
+  public key (Ed25519, or SLH-DSA-SHA2-128f, which is post-quantum) over
+  `icanhaz:nocap/applications` (consent shows the key's fingerprint), then on
+  each connection answers a signed challenge and checks the daemon's
+  signature against the key it pinned. That binds the connection: it can
+  move its registration to a new key (`rekey`, signed by that key) and keep
+  what it holds, it declares the kinds it provides as WIT (each gets an
   admission environment, or is *opaque* and admitted only by the program;
   the daemon keeps one current declaration per WIT world the bytes encode,
   up to 8 worlds, so an application with two worlds moves one without
@@ -179,7 +181,9 @@ the peer endpoint), `ICANHAZ_REGISTRY_BIND` to serve the daemon's own OCI
 registry (off unless set), `ICANHAZ_CERT` and `ICANHAZ_KEY` for WebTransport
 TLS, `ICANHAZ_ECHO=1` for a loopback inference model, and
 `ICANHAZ_APPLICATION=<name>=<public key>` (comma-separated) for applications
-known without registering (not persisted; public keys, so not a secret).
+known without registering (not persisted; public keys, so not a secret), each
+optionally followed by `,succeeds:<old key>` when its key replaces one whose
+registration it goes on with.
 
 Inference backends are reached over HTTPS trusting the bundled Mozilla roots
 and, beside them, the machine's own store, or the PEM file `SSL_CERT_FILE`

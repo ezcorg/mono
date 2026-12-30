@@ -231,7 +231,7 @@ async fn start_with(
     });
     config
         .applications
-        .push(("kvapp".to_string(), key.public()));
+        .push(("kvapp".to_string(), key.public().into()));
     config.ready = Some(ready_tx);
     let source = ezdb::KeySource::File(dir.join("test.key"));
     let services = Services::open_in(dir, Some(&source))

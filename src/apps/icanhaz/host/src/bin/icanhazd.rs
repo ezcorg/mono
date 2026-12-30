@@ -25,8 +25,10 @@
 //! `ICANHAZ_APPROVE_BIND` (the approval page, default `127.0.0.1:7779`), and
 //! `ICANHAZ_APPLICATION` (`<name>=<public key>`, comma-separated, each
 //! optionally followed by `,remote` to let it bind over iroh from another
-//! machine (default local-only): native applications known without registering, such as an application this daemon's
-//! parent started; public keys only, so it is not a secret).
+//! machine (default local-only) and `,succeeds:<old key>` for a key that
+//! replaces another, whose registration it goes on with: native
+//! applications known without registering, such as an application this
+//! daemon's parent started; public keys only, so it is not a secret).
 //!
 //! Started by another program (an application that starts its own daemon), it is told where to
 //! keep its data and how to report back:
@@ -233,6 +235,12 @@ async fn main() -> anyhow::Result<()> {
         // `<name>=<key>,remote`: that one may bind over iroh too.
         remote_applications: match std::env::var("ICANHAZ_APPLICATION") {
             Ok(spec) => icanhaz_host::daemon::parse_remote_applications(&spec)
+                .context("invalid ICANHAZ_APPLICATION")?,
+            Err(_) => Vec::new(),
+        },
+        // `<name>=<key>,succeeds:<old key>`: that registration goes on.
+        succeeding_applications: match std::env::var("ICANHAZ_APPLICATION") {
+            Ok(spec) => icanhaz_host::daemon::parse_succeeding_applications(&spec)
                 .context("invalid ICANHAZ_APPLICATION")?,
             Err(_) => Vec::new(),
         },

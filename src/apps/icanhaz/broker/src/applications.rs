@@ -82,9 +82,10 @@ use bindings::exports::icanhaz::nocap::applications::{
 /// application links without the broker); the handler here signs and checks
 /// the same bytes.
 pub use icanhaz_client::session::{
-    fingerprint, session, verify_hello, verify_registration, HELLO_DOMAIN, NONCE_LEN, PROVE_DOMAIN,
-    REGISTER_DOMAIN,
+    fingerprint, rekey_parts, session, verify_hello, verify_registration, HELLO_DOMAIN, NONCE_LEN,
+    PROVE_DOMAIN, REGISTER_DOMAIN, REKEY_DOMAIN,
 };
+pub use icanhaz_client::ApplicationKey;
 
 /// The most bytes a declaration's WIT package may have.
 pub const MAX_DECLARATION_BYTES: usize = 256 * 1024;
@@ -214,11 +215,16 @@ const HOOK_LOCK: &str = "nothing panics while holding a test hook";
 // ask it, under its own lock, whether a registration still stands.
 
 struct Registered {
-    key: ezcap::PublicKey,
+    key: ApplicationKey,
     /// Given at start from configuration (`ICANHAZ_APPLICATION`): it cannot
     /// be registered over, and comes back at the next start whatever the
     /// tray did.
     configured: bool,
+    /// A configured key's predecessor (`,succeeds:<key>`): a registration
+    /// stored under it is this one's, continued under the new key with
+    /// everything it held, not another key's to revoke at
+    /// [`Applications::restore`].
+    succeeds: Option<ApplicationKey>,
     /// Which registration of the name this is. A session is bound to a
     /// generation, not a name: once the name is removed and registered
     /// again, the old socket is no one.
@@ -246,7 +252,7 @@ impl Registry {
     fn insert(
         &mut self,
         name: &str,
-        key: ezcap::PublicKey,
+        key: ApplicationKey,
         configured: bool,
         remote: bool,
         registered_unix: Option<u64>,
@@ -258,6 +264,7 @@ impl Registry {
             Registered {
                 key,
                 configured,
+                succeeds: None,
                 generation,
                 remote,
                 registered_unix,
@@ -350,7 +357,8 @@ impl Declared {
 /// the old registration held as removed.
 #[derive(Serialize, Deserialize)]
 struct RegisteredRow {
-    key: ezcap::PublicKey,
+    /// Its text: an Ed25519 key's as every row before SLH-DSA wrote it.
+    key: ApplicationKey,
     #[serde(default)]
     configured: bool,
     /// May bind over iroh. A row written before this existed reads `false`:
@@ -774,25 +782,45 @@ impl Applications {
     /// Register `name` under `key` from the daemon's configuration: no
     /// prompt (whoever configures the daemon decides). Its key is recorded
     /// at [`Applications::restore`] so a later start can tell it changed.
-    pub fn configure(&self, name: &str, key: ezcap::PublicKey) -> anyhow::Result<()> {
-        self.configure_with(name, key, false)
+    pub fn configure(&self, name: &str, key: impl Into<ApplicationKey>) -> anyhow::Result<()> {
+        self.configure_application(name, key.into(), false, None)
     }
 
     /// [`Applications::configure`], allowed to bind over iroh too
     /// (`ICANHAZ_APPLICATION=<name>=<key>,remote`).
-    pub fn configure_remote(&self, name: &str, key: ezcap::PublicKey) -> anyhow::Result<()> {
-        self.configure_with(name, key, true)
-    }
-
-    fn configure_with(
+    pub fn configure_remote(
         &self,
         name: &str,
-        key: ezcap::PublicKey,
+        key: impl Into<ApplicationKey>,
+    ) -> anyhow::Result<()> {
+        self.configure_application(name, key.into(), true, None)
+    }
+
+    /// [`Applications::configure`] in full: `remote` as
+    /// [`Applications::configure_remote`], and `succeeds`, the key `key`
+    /// replaces (`ICANHAZ_APPLICATION=<name>=<key>,succeeds:<old key>`). A
+    /// registration stored under `succeeds` is continued under `key` at
+    /// [`Applications::restore`], its declarations and grants kept, where
+    /// another stored key's is revoked: whoever configures the daemon says
+    /// the new key is the same application. An iroh endpoint's key is its
+    /// node key, so `remote` takes an Ed25519 key only.
+    pub fn configure_application(
+        &self,
+        name: &str,
+        key: ApplicationKey,
         remote: bool,
+        succeeds: Option<ApplicationKey>,
     ) -> anyhow::Result<()> {
         valid_name(name)
             .map_err(|e| anyhow::anyhow!(e))
             .context("check the configured application's name")?;
+        if remote && key.as_ed25519().is_none() {
+            bail!(
+                "application `{name}` may bind over iroh, where its key is its node key: an \
+                 Ed25519 key, not {}",
+                key.algorithm()
+            );
+        }
         let mut registry = self.registry();
         if let Some(existing) = registry.by_name.get(name) {
             if existing.key != key {
@@ -801,6 +829,9 @@ impl Applications {
             return Ok(());
         }
         registry.insert(name, key, true, remote, None);
+        if let Some(registered) = registry.by_name.get_mut(name) {
+            registered.succeeds = succeeds.filter(|previous| *previous != key);
+        }
         Ok(())
     }
 
@@ -899,7 +930,7 @@ impl Applications {
                 Vec::new()
             });
         let mut stale = Vec::new();
-        let configured: Vec<(String, ezcap::PublicKey)> = {
+        let configured: Vec<(String, ApplicationKey)> = {
             let mut state = self.state();
             {
                 let mut registry = self.registry();
@@ -914,8 +945,16 @@ impl Applications {
                         continue;
                     }
                     match registry.by_name.get(&name) {
-                        Some(now) if now.configured => {
-                            if now.key != row.key {
+                        Some(now) if now.configured && now.key != row.key => {
+                            if now.succeeds == Some(row.key) {
+                                tracing::info!(
+                                    app = %name,
+                                    from = %row.key.fingerprint(),
+                                    to = %now.key.fingerprint(),
+                                    algorithm = %now.key.algorithm(),
+                                    "configured with a key that succeeds last run's: its registration goes on under the new key"
+                                );
+                            } else {
                                 tracing::warn!(app = %name, "configured with another key than last run: the old registration's grants are revoked");
                                 state.superseded.insert(name);
                             }
@@ -1352,7 +1391,7 @@ impl Applications {
         // The lock order: `state`, then the grant store, then `registry`.
         let bound: Vec<(String, u64)> = self.state().bound.values().cloned().collect();
         let grants = self.store();
-        let names: Vec<(String, ezcap::PublicKey, bool, bool, Option<u64>, u64)> = self
+        let names: Vec<(String, ApplicationKey, bool, bool, Option<u64>, u64)> = self
             .registry()
             .by_name
             .iter()
@@ -1371,7 +1410,7 @@ impl Applications {
             .into_iter()
             .map(
                 |(name, key, configured, remote, registered_unix, generation)| ApplicationView {
-                    fingerprint: fingerprint(&key),
+                    fingerprint: key.fingerprint(),
                     configured,
                     remote,
                     grants: grants.held(&name).len(),
@@ -1898,7 +1937,7 @@ impl bindings::exports::icanhaz::nocap::applications::Handler for Called<Applica
         // for a wrong key. This user's own programs are still told a name
         // is not known: that is how one learns it must register.
         let known = match (self.registry().by_name.get(&name), cx.peer()) {
-            (Some(r), Some(peer)) => r.key == *peer && r.remote,
+            (Some(r), Some(peer)) => r.key.as_ed25519() == Some(peer) && r.remote,
             (Some(_), None) => true,
             (None, None) => cx.remote(),
             (None, Some(_)) => false,
@@ -1990,7 +2029,7 @@ impl bindings::exports::icanhaz::nocap::applications::Handler for Called<Applica
         // node key is the application key (an application's endpoint uses it), so
         // a peer holding some other key cannot be any application, even one
         // whose proof it somehow had.
-        if cx.peer().is_some_and(|peer| *peer != key) {
+        if cx.peer().is_some_and(|peer| key.as_ed25519() != Some(peer)) {
             tracing::info!(app = %pending.name, conn, "application handshake refused: the peer is not the application's key");
             return Ok(Err(Denied::NotAuthorized));
         }
@@ -2041,15 +2080,24 @@ impl bindings::exports::icanhaz::nocap::applications::Handler for Called<Applica
         if let Err(e) = valid_name(&name) {
             return Ok(Err(Denied::Unsupported(e)));
         }
-        let key: ezcap::PublicKey = match public_key.parse() {
+        let key: ApplicationKey = match public_key.parse() {
             Ok(key) => key,
             Err(e) => return Ok(Err(Denied::Unsupported(format!("public key: {e}")))),
         };
         // An iroh peer registers only its own key: the key QUIC proved is
         // the one it would prove with, so it cannot register a name for
-        // anyone else.
-        if cx.peer().is_some_and(|peer| *peer != key) {
-            return Ok(Err(Denied::NotAuthorized));
+        // anyone else. That makes it an Ed25519 key, a node key's kind.
+        if let Some(peer) = cx.peer() {
+            match key.as_ed25519() {
+                Some(own) if own == peer => {}
+                Some(_) => return Ok(Err(Denied::NotAuthorized)),
+                None => {
+                    return Ok(Err(Denied::Unsupported(format!(
+                        "over iroh an application's key is its node key, an Ed25519 key, not {}",
+                        key.algorithm()
+                    ))))
+                }
+            }
         }
         // Signed over the name, the key and the application's nonce: an
         // application that pinned this daemon's identity beforehand knows
@@ -2098,7 +2146,7 @@ impl bindings::exports::icanhaz::nocap::applications::Handler for Called<Applica
         let remote = cx.peer().is_some();
         let want = Want::Application {
             name: name.clone(),
-            fingerprint: fingerprint(&key),
+            fingerprint: key.fingerprint(),
             remote,
         };
         // A peer's registration is labelled by the peer that asked, not by
@@ -2142,8 +2190,118 @@ impl bindings::exports::icanhaz::nocap::applications::Handler for Called<Applica
                 return Ok(Err(crate::broker::not_persisted(&format!("{err:#}"))));
             }
         }
-        tracing::info!(app = %name, fingerprint = %fingerprint(&key), "application registered");
+        tracing::info!(
+            app = %name,
+            fingerprint = %key.fingerprint(),
+            algorithm = %key.algorithm(),
+            "application registered"
+        );
         Ok(Ok(identity))
+    }
+
+    async fn rekey(
+        &self,
+        public_key: String,
+        signature: Bytes,
+    ) -> std::io::Result<Result<(), Denied>> {
+        let cx = &self.cx;
+        // The application a `prove` bound this socket to, at the
+        // registration it proved: the old key's holder, on this connection.
+        let (name, generation) = match self.session(cx) {
+            Ok(session) => session,
+            Err(denied) => return Ok(Err(denied)),
+        };
+        if cx.peer().is_some() {
+            return Ok(Err(Denied::Unsupported(
+                "over iroh an application's key is its endpoint's node key: an endpoint with \
+                 another key is another application, which registers"
+                    .to_string(),
+            )));
+        }
+        // An in-process application proved no key to move from.
+        let identity = self.store().identity();
+        let channel = match handshake_conn(cx, &identity) {
+            Ok((_, channel)) => channel,
+            Err(denied) => return Ok(Err(denied)),
+        };
+        let new: ApplicationKey = match public_key.parse() {
+            Ok(key) => key,
+            Err(e) => return Ok(Err(Denied::Unsupported(format!("public key: {e}")))),
+        };
+        let registered = self
+            .registry()
+            .by_name
+            .get(&name)
+            .filter(|r| r.generation == generation)
+            .map(|r| (r.key, r.configured, r.remote, r.registered_unix));
+        let Some((old, configured, remote, registered_unix)) = registered else {
+            return Ok(Err(Denied::NotAuthorized));
+        };
+        // Its key is what whoever started the daemon gave, as for `register`.
+        if configured {
+            return Ok(Err(Denied::Unsupported(format!(
+                "`{name}` is given in the daemon's configuration, and so is its key: give the new \
+                 key there, `{name}=<new key>,succeeds:<the key now>`"
+            ))));
+        }
+        // A lost reply, retried.
+        if new == old {
+            return Ok(Ok(()));
+        }
+        if remote && new.as_ed25519().is_none() {
+            return Ok(Err(Denied::Unsupported(format!(
+                "`{name}` may bind over iroh, where its key is its node key: an Ed25519 key, \
+                 not {}",
+                new.algorithm()
+            ))));
+        }
+        // Signed by the new key over this registration and this socket: the
+        // move names a key its caller holds, for this daemon only.
+        let parts = rekey_parts(&name, &old, &new, &identity, &channel);
+        let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+        if !new.verify_message(REKEY_DOMAIN, &parts, &signature) {
+            tracing::info!(app = %name, "application key not replaced: the new key's signature does not verify");
+            return Ok(Err(Denied::NotAuthorized));
+        }
+        // The same registration (its generation): its grants, declarations
+        // and bound sessions go on as they were, under the new key.
+        {
+            let mut registry = self.registry();
+            match registry.by_name.get_mut(&name) {
+                Some(r) if r.generation == generation && r.key == old => r.key = new,
+                Some(r) if r.generation == generation && r.key == new => return Ok(Ok(())),
+                // Removed, registered again or moved elsewhere meanwhile.
+                _ => return Ok(Err(Denied::NotAuthorized)),
+            }
+        }
+        if let Some(db) = self.db() {
+            let row = serde_json::to_vec(&RegisteredRow {
+                key: new,
+                configured: false,
+                remote,
+                registered_unix,
+            })
+            .context("encode a registration")
+            .map_err(std::io::Error::other)?;
+            if let Err(err) = db.state_set("broker", &format!("app:{name}"), &row).await {
+                // Not durable: undo, so the key a restart reads is the one
+                // in use.
+                if let Some(r) = self.registry().by_name.get_mut(&name) {
+                    if r.generation == generation && r.key == new {
+                        r.key = old;
+                    }
+                }
+                return Ok(Err(crate::broker::not_persisted(&format!("{err:#}"))));
+            }
+        }
+        tracing::info!(
+            app = %name,
+            from = %old.fingerprint(),
+            to = %new.fingerprint(),
+            algorithm = %new.algorithm(),
+            "application key replaced: its registration goes on under the new key"
+        );
+        Ok(Ok(()))
     }
 
     async fn declare(&self, declaration: Declaration) -> std::io::Result<Result<String, Denied>> {

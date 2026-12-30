@@ -144,7 +144,7 @@ async fn start(dir: &Path, consent: Consent) -> Daemon {
     config.ws_unix = Some(socket.clone());
     config
         .applications
-        .push(("shapes".to_string(), key.public()));
+        .push(("shapes".to_string(), key.public().into()));
     config.ready = Some(ready_tx);
     let source = ezdb::KeySource::File(dir.join("test.key"));
     let services = Services::open_in(dir, Some(&source))

@@ -99,11 +99,16 @@ pub struct DaemonConfig {
     /// Native applications registered from configuration
     /// (`ICANHAZ_APPLICATION=<name>=<public key>,…`): known without a
     /// prompt, and not persisted, so the configuration stays the authority.
-    pub applications: Vec<(String, ezcap::PublicKey)>,
+    pub applications: Vec<(String, icanhaz_client::ApplicationKey)>,
     /// The configured applications allowed to bind over iroh
     /// (`ICANHAZ_APPLICATION=<name>=<key>,remote`); every other one is
     /// local-only.
     pub remote_applications: Vec<String>,
+    /// The key each configured application's key succeeds
+    /// (`ICANHAZ_APPLICATION=<name>=<key>,succeeds:<old key>`): a
+    /// registration stored under the old key goes on under the new one, its
+    /// grants and declarations kept, where another stored key's is revoked.
+    pub succeeding_applications: Vec<(String, icanhaz_client::ApplicationKey)>,
     /// Who this daemon is, when it is the user's daemon (`icanhazd` run by
     /// a person or a unit, the tray: [`crate::install_record::ICANHAZD`],
     /// [`crate::install_record::TRAY`]): it then writes the install record
@@ -162,22 +167,28 @@ impl DaemonConfig {
             app_sessions: AppSessions::new(),
             applications: Vec::new(),
             remote_applications: Vec::new(),
+            succeeding_applications: Vec::new(),
             install_record: None,
         }
     }
 }
 
 /// Parse `ICANHAZ_APPLICATION`: `<name>=<public key>`, comma-separated for
-/// several, each optionally followed by the flag `,remote` (allowed to bind
-/// over iroh, from another machine; default local-only):
-/// `proxy=<key>,remote,notes=<key>`. Only public keys: the variable is
+/// several, each optionally followed by flags: `,remote` (allowed to bind
+/// over iroh, from another machine; default local-only) and
+/// `,succeeds:<old key>` (the key it replaces, whose stored registration it
+/// goes on with): `proxy=<key>,remote,notes=<key>,succeeds:<key>`. A key is
+/// Ed25519 or SLH-DSA (`slh-dsa-sha2-128f:…`; see
+/// [`icanhaz_client::ApplicationKey`]). Only public keys: the variable is
 /// not a secret, so a process the daemon spawns learns nothing by reading
 /// it.
-pub fn parse_applications(spec: &str) -> anyhow::Result<Vec<(String, ezcap::PublicKey)>> {
+pub fn parse_applications(
+    spec: &str,
+) -> anyhow::Result<Vec<(String, icanhaz_client::ApplicationKey)>> {
     Ok(parse_application_spec(spec)
         .context("read the applications")?
         .into_iter()
-        .map(|(name, key, _)| (name, key))
+        .map(|entry| (entry.name, entry.key))
         .collect())
 }
 
@@ -187,23 +198,54 @@ pub fn parse_remote_applications(spec: &str) -> anyhow::Result<Vec<String>> {
     Ok(parse_application_spec(spec)
         .context("read the applications")?
         .into_iter()
-        .filter(|(_, _, remote)| *remote)
-        .map(|(name, _, _)| name)
+        .filter(|entry| entry.remote)
+        .map(|entry| entry.name)
         .collect())
 }
 
-fn parse_application_spec(spec: &str) -> anyhow::Result<Vec<(String, ezcap::PublicKey, bool)>> {
-    let mut entries: Vec<(String, ezcap::PublicKey, bool)> = Vec::new();
+/// The keys `ICANHAZ_APPLICATION` says its applications' keys succeed
+/// (`,succeeds:<key>`; see [`parse_applications`]).
+pub fn parse_succeeding_applications(
+    spec: &str,
+) -> anyhow::Result<Vec<(String, icanhaz_client::ApplicationKey)>> {
+    Ok(parse_application_spec(spec)
+        .context("read the applications")?
+        .into_iter()
+        .filter_map(|entry| entry.succeeds.map(|previous| (entry.name, previous)))
+        .collect())
+}
+
+/// One application `ICANHAZ_APPLICATION` names, with its flags.
+struct ApplicationEntry {
+    name: String,
+    key: icanhaz_client::ApplicationKey,
+    remote: bool,
+    succeeds: Option<icanhaz_client::ApplicationKey>,
+}
+
+fn parse_application_spec(spec: &str) -> anyhow::Result<Vec<ApplicationEntry>> {
+    let mut entries: Vec<ApplicationEntry> = Vec::new();
     for entry in spec.split(',').map(str::trim).filter(|e| !e.is_empty()) {
         if !entry.contains('=') {
-            anyhow::ensure!(
-                entry == "remote",
-                "`{entry}` is neither `<name>=<public key>` nor the flag `remote`"
-            );
             let last = entries
                 .last_mut()
-                .with_context(|| "`remote` follows no application".to_string())?;
-            last.2 = true;
+                .with_context(|| format!("`{entry}` follows no application"))?;
+            if entry == "remote" {
+                last.remote = true;
+            } else if let Some(previous) = entry.strip_prefix("succeeds:") {
+                anyhow::ensure!(last.succeeds.is_none(), "`{}` succeeds two keys", last.name);
+                last.succeeds = Some(
+                    previous
+                        .trim()
+                        .parse()
+                        .with_context(|| format!("the key `{}` succeeds", last.name))?,
+                );
+            } else {
+                anyhow::bail!(
+                    "`{entry}` is neither `<name>=<public key>` nor a flag (`remote`, \
+                     `succeeds:<public key>`)"
+                );
+            }
             continue;
         }
         let (name, key) = entry
@@ -216,7 +258,12 @@ fn parse_application_spec(spec: &str) -> anyhow::Result<Vec<(String, ezcap::Publ
             .trim()
             .parse()
             .with_context(|| format!("the public key for `{name}`"))?;
-        entries.push((name.trim().to_string(), key, false));
+        entries.push(ApplicationEntry {
+            name: name.trim().to_string(),
+            key,
+            remote: false,
+            succeeds: None,
+        });
     }
     Ok(entries)
 }
@@ -578,18 +625,20 @@ fn in_process_key(broker: &ezcap::Keypair, app: &str) -> ezcap::PublicKey {
 async fn build_applications(
     broker: BrokerProvider,
     sessions: icanhaz_broker::AppSessions,
-    configured: &[(String, ezcap::PublicKey)],
+    configured: &[(String, icanhaz_client::ApplicationKey)],
     remote: &[String],
+    succeeding: &[(String, icanhaz_client::ApplicationKey)],
     grants: &Arc<Mutex<GrantStore>>,
     store: Option<&Store>,
 ) -> Applications {
     let applications = Applications::new(broker, sessions);
     for (name, key) in configured {
-        let configured = if remote.contains(name) {
-            applications.configure_remote(name, *key)
-        } else {
-            applications.configure(name, *key)
-        };
+        let succeeds = succeeding
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, previous)| *previous);
+        let configured =
+            applications.configure_application(name, *key, remote.contains(name), succeeds);
         if let Err(e) = configured {
             tracing::warn!(error = %e, %name, "configured application refused");
         }
@@ -858,13 +907,17 @@ pub async fn run(
     // application's, and nobody else can register its name.
     let mut configured = config.applications.clone();
     for local in &config.local {
-        configured.push((local.app.clone(), in_process_key(&broker_key, &local.app)));
+        configured.push((
+            local.app.clone(),
+            in_process_key(&broker_key, &local.app).into(),
+        ));
     }
     let applications = build_applications(
         broker.clone(),
         sessions,
         &configured,
         &config.remote_applications,
+        &config.succeeding_applications,
         &grants,
         store.as_ref(),
     )
