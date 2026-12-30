@@ -768,6 +768,7 @@ async fn management_tenant_policy_flow() {
     let vm = EgressClient {
         tenant: Some("vm".into()),
         ip: None,
+        unix: false,
     };
     let put = |body: serde_json::Value| client.put(&url).bearer_auth(&token).json(&body).send();
 

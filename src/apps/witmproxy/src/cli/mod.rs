@@ -1388,7 +1388,9 @@ impl ResolvedCli {
             // environment: a proxy variable naming them is not passed.
             crate::proxy::own::set_configured(
                 // Unset is the default bind, loopback with a port chosen at
-                // bind time: recorded with port 0, "not known yet".
+                // bind time: recorded with port 0, "not known yet". A Unix
+                // socket (`unix:<path>`) is no address a proxy variable can
+                // name, so it is left out.
                 [
                     self.config.proxy.proxy_bind_addr.as_deref(),
                     self.config.web.web_bind_addr.as_deref(),
@@ -1507,8 +1509,9 @@ impl ResolvedCli {
         proxy.start().await?;
 
         // Capture the bound addresses
+        // `host:port`, or `unix:<path>` for a proxy on a Unix socket.
         let proxy_addr = proxy
-            .proxy_listen_addr()
+            .proxy_listener()
             .ok_or_else(|| anyhow::anyhow!("Failed to get proxy listen address"))?;
         let web_addr = proxy
             .web_listen_addr()
@@ -1516,7 +1519,7 @@ impl ResolvedCli {
 
         // Create services structure
         let services = Services {
-            proxy: proxy_addr.to_string(),
+            proxy: proxy_addr,
             web: web_addr.to_string(),
         };
 

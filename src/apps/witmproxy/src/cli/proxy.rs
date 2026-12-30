@@ -183,6 +183,13 @@ impl ProxyHandler {
 
         let services_content = std::fs::read_to_string(&services_path)?;
         let services: Services = serde_json::from_str(&services_content)?;
+        if services.proxy.starts_with("unix:") {
+            anyhow::bail!(
+                "instance {} listens on a Unix socket ({}), which a system proxy setting cannot name",
+                self.instance,
+                services.proxy
+            );
+        }
 
         // Format as HTTP proxy URL
         let proxy_url = if services.proxy.starts_with("http://") {

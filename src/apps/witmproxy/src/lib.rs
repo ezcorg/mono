@@ -140,9 +140,16 @@ impl WitmProxy {
         self
     }
 
-    /// Get the proxy server listen address (only available after start() is called)
+    /// Get the proxy server listen address (only available after start() is called,
+    /// and only for a proxy on a TCP address)
     pub fn proxy_listen_addr(&self) -> Option<SocketAddr> {
         self.proxy_server.as_ref().and_then(|s| s.listen_addr())
+    }
+
+    /// Where the proxy accepts clients: `host:port`, or `unix:<path>` (only
+    /// available after start() is called)
+    pub fn proxy_listener(&self) -> Option<String> {
+        self.proxy_server.as_ref().and_then(ProxyServer::listener)
     }
 
     /// The proxy's own listeners (after `start()`), for the transparent
@@ -227,10 +234,10 @@ impl WitmProxy {
         // is tunnelled blind, straight to the listener (`proxy::own`).
         proxy_server.set_management_addr(web_addr);
         proxy_server.start().await?;
-        let proxy_addr = proxy_server
-            .listen_addr()
+        let proxy_listener = proxy_server
+            .listener()
             .ok_or_else(|| anyhow::anyhow!("Failed to get proxy server listen address"))?;
-        info!("Proxy listening on {}", proxy_addr);
+        info!("Proxy listening on {}", proxy_listener);
 
         // Store server instances
         self.web_server = Some(web_server);

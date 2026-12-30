@@ -412,6 +412,9 @@ enum Src {
     Any,
     Tenant(String),
     Ip(Net),
+    /// A client of the proxy's Unix socket (`--proxy-bind-addr unix:<path>`),
+    /// which has no address: whoever the socket's permissions let connect.
+    Unix,
 }
 
 impl Src {
@@ -421,8 +424,9 @@ impl Src {
             ("*", Origin::Instance) => Ok(Src::Any),
             ("self", Origin::Tenant(id)) => Ok(Src::Tenant(id.clone())),
             ("self", Origin::Instance) => {
-                err("`self` means nothing at the instance: name a tenant, an ip or `*`")
+                err("`self` means nothing at the instance: name a tenant, an ip, `unix` or `*`")
             }
+            ("unix", Origin::Instance) => Ok(Src::Unix),
             (_, Origin::Tenant(_)) => err(format!(
                 "{text:?}: a tenant's rules are about its own traffic; src is `self` or absent"
             )),
@@ -436,7 +440,7 @@ impl Src {
                     Ok(Src::Ip(Net::parse(cidr)?))
                 } else {
                     err(format!(
-                        "{text:?} is not a source: `*`, `tenant:<id>` or `ip:<address or CIDR>`"
+                        "{text:?} is not a source: `*`, `tenant:<id>`, `ip:<address or CIDR>` or `unix`"
                     ))
                 }
             }
@@ -448,6 +452,7 @@ impl Src {
             Src::Any => true,
             Src::Tenant(id) => dial.tenant == Some(id.as_str()),
             Src::Ip(net) => dial.src_ip.is_some_and(|ip| net.contains(ip)),
+            Src::Unix => dial.src_unix,
         }
     }
 }
@@ -753,6 +758,7 @@ impl Policy {
                     let dial = Dial {
                         tenant,
                         src_ip: check.src_ip,
+                        src_unix: check.src == Src::Unix,
                         name: name.as_deref(),
                         addr: literal,
                         port: *port,
@@ -791,6 +797,9 @@ pub struct Dial<'a> {
     pub tenant: Option<&'a str>,
     /// The client's address.
     pub src_ip: Option<IpAddr>,
+    /// Whether the client came over the proxy's Unix socket, which gives no
+    /// address.
+    pub src_unix: bool,
     /// The name the client asked for, normalized; `None` for a literal.
     pub name: Option<&'a str>,
     /// The address about to be dialed; `None` before resolution.
@@ -885,6 +894,7 @@ mod tests {
         Dial {
             tenant,
             src_ip: None,
+            src_unix: false,
             name,
             addr: addr.map(|a| a.parse().unwrap()),
             port,
@@ -946,6 +956,8 @@ comment = "this host's own networks"
             Src::parse("ip:10.207.0.5", &inst).unwrap(),
             Src::Ip(_)
         ));
+        assert_eq!(Src::parse("unix", &inst).unwrap(), Src::Unix);
+        assert!(Src::parse("unix", &ten).is_err());
         assert!(Src::parse("self", &inst).is_err());
         assert!(Src::parse("bogus", &inst).is_err());
         assert_eq!(Src::parse("self", &ten).unwrap(), Src::Tenant("t1".into()));
@@ -1125,6 +1137,7 @@ dst = ["*:443"]
         let from = |ip: &str, tenant: Option<&'static str>, name: &'static str| Dial {
             tenant,
             src_ip: Some(ip.parse().unwrap()),
+            src_unix: false,
             name: Some(name),
             addr: Some("93.184.216.34".parse().unwrap()),
             port: 443,
@@ -1133,6 +1146,74 @@ dst = ["*:443"]
         assert!(!decide(&stack, &from("10.207.0.6", None, "api.example.com")).is_permit());
         assert!(!decide(&stack, &from("10.207.0.5", None, "www.example.com")).is_permit());
         assert!(decide(&stack, &from("10.207.0.6", Some("lab"), "www.example.com")).is_permit());
+    }
+
+    /// A client of the Unix socket has no address: `unix` names it and no
+    /// `ip:` rule does, loopback's included; `*` still means everyone.
+    #[test]
+    fn the_unix_socket_is_a_source_of_its_own() {
+        let floor = instance(
+            r#"
+default = "forbid"
+[[rules]]
+effect = "permit"
+src = ["unix"]
+dst = ["api.example.com:443"]
+[[rules]]
+effect = "permit"
+src = ["ip:127.0.0.1"]
+dst = ["www.example.com:443"]
+[[rules]]
+effect = "forbid"
+src = ["*"]
+dst = ["blocked.example.com:443"]
+
+[[checks]]
+src = "unix"
+permit = ["api.example.com:443"]
+forbid = ["www.example.com:443", "blocked.example.com:443"]
+
+[[checks]]
+src = "ip:127.0.0.1"
+permit = ["www.example.com:443"]
+forbid = ["api.example.com:443"]
+"#,
+        );
+        floor.validate(None).unwrap();
+        let stack = [&floor];
+        let to = |src_ip: Option<&str>, src_unix: bool, name: &'static str| Dial {
+            tenant: None,
+            src_ip: src_ip.map(|ip| ip.parse().unwrap()),
+            src_unix,
+            name: Some(name),
+            addr: Some("93.184.216.34".parse().unwrap()),
+            port: 443,
+        };
+        assert!(decide(&stack, &to(None, true, "api.example.com")).is_permit());
+        assert!(!decide(&stack, &to(None, true, "www.example.com")).is_permit());
+        assert!(!decide(&stack, &to(None, true, "blocked.example.com")).is_permit());
+        assert!(!decide(&stack, &to(Some("127.0.0.1"), false, "api.example.com")).is_permit());
+        assert!(!decide(&stack, &to(None, false, "api.example.com")).is_permit());
+
+        // A check that does not hold for the socket's clients refuses the
+        // policy: an address rule does not reach them.
+        let wrong = instance(
+            r#"
+default = "forbid"
+[[rules]]
+effect = "permit"
+src = ["ip:127.0.0.1"]
+dst = ["api.example.com:443"]
+[[checks]]
+src = "unix"
+permit = ["api.example.com:443"]
+"#,
+        );
+        let e = wrong.validate(None).unwrap_err().to_string();
+        assert!(
+            e.contains("check 1: expected permit for api.example.com:443"),
+            "{e}"
+        );
     }
 
     #[test]

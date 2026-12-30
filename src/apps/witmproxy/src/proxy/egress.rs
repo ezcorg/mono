@@ -30,11 +30,13 @@ use crate::policy::{self, Decision, Dial, Origin, Policy};
 use crate::proxy::tenant::TenantContext;
 use crate::proxy::utils::{ProxyError, ProxyResult};
 
-/// Who is asking: the two things the rules can say about a source.
+/// Who is asking: what the rules can say about a source.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Client {
     pub tenant: Option<String>,
     pub ip: Option<IpAddr>,
+    /// Came over the proxy's Unix socket (`src = "unix"`), with no address.
+    pub unix: bool,
 }
 
 impl From<&TenantContext> for Client {
@@ -42,6 +44,7 @@ impl From<&TenantContext> for Client {
         Client {
             tenant: ctx.tenant_id.clone(),
             ip: ctx.peer,
+            unix: ctx.unix,
         }
     }
 }
@@ -183,6 +186,7 @@ impl Egress {
         let dial = Dial {
             tenant: client.tenant.as_deref(),
             src_ip: client.ip,
+            src_unix: client.unix,
             name: normalized.as_deref(),
             addr,
             port,
@@ -192,6 +196,7 @@ impl Egress {
             info!(
                 tenant = ?client.tenant,
                 client = ?client.ip,
+                unix = client.unix,
                 name = ?name,
                 addr = ?addr,
                 port,
@@ -490,6 +495,7 @@ comment = "this host's networks"
         let vm = Client {
             tenant: Some("vm".into()),
             ip: None,
+            unix: false,
         };
         // Permitted by name for the tenant, but the floor still forbids the
         // loopback it resolves to.

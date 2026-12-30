@@ -485,7 +485,9 @@ pub fn expand_home_in_path(path: &Path) -> Result<PathBuf> {
 #[derive(Conf, Clone, Deserialize, Serialize, Default, Debug)]
 #[conf(serde)]
 pub struct ProxyConfig {
-    /// The address the proxy server will bind to (default: 127.0.0.1:0)
+    /// The address the proxy server will bind to (default: 127.0.0.1:0), or
+    /// `unix:<absolute path>`: a Unix socket only this user can open, the
+    /// proxy's only listener, whose clients the policy names `unix`
     #[arg(long = "proxy-bind-addr", env = "PROXY_BIND_ADDR")]
     pub proxy_bind_addr: Option<String>,
 

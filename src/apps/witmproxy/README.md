@@ -121,6 +121,17 @@ there. A LaunchAgent lives as long as the login session; macOS has no
 linger. A system-level install there (a LaunchDaemon with `UserName`, for a
 daemon that must outlive logout) is not written yet.
 
+#### On a Unix socket
+
+`--proxy-bind-addr unix:<absolute path>` puts the proxy on a Unix socket
+instead of a port: `0600` from the moment it has its name, so only your
+account (and root) can connect, where a loopback port is open to every
+local user. It is then the proxy's only listener. Its clients have no
+address, so the policy names them `unix` (`src = ["unix"]`) and no `ip:`
+rule reaches them. A proxy variable cannot name a socket, so what uses one
+connects to it directly (a VM's holder relaying its guest, say), and `witm
+proxy enable` refuses such an instance.
+
 ### Certificate Installation
 
 The `witm ca install` command installs the witmproxy root certificate into your system's trust store. This command may prompt for `sudo` on both Linux and macOS.
@@ -683,7 +694,7 @@ private = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
 
 [[rules]]
 effect = "forbid"                       # permit | forbid
-src = ["*"]                             # * | tenant:<id> | ip:<address or CIDR>
+src = ["*"]                             # * | tenant:<id> | ip:<address or CIDR> | unix
 dst = ["@private:*"]                    # host:port; host is a name, *.suffix, an
 comment = "this host's own networks"    # address, a CIDR, @set or *; port is a
                                         # number, lo-hi, a list or *

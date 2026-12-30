@@ -237,6 +237,98 @@ async fn a_connect_the_policy_forbids_is_refused_before_the_tunnel() {
     forbidden.shutdown().await;
 }
 
+/// A proxy on a Unix socket (`--proxy-bind-addr unix:<path>`) listens there
+/// alone, and its clients are `unix` to the policy, whatever relays them: a
+/// tunnel and an intercepted request the rules give `unix` are served, and
+/// one they give only to loopback's address is refused, though the relay in
+/// front of the socket is on loopback (as a VM's holder is for rig).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_unix_socket_client_is_judged_as_unix() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    crate::crypto::install_default();
+    let (ca, mut config) = create_ca_and_config().await;
+    let permitted = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http1).await;
+    let loopback_only = create_hello_server("127.0.0.1", 0, ca.clone(), Protocol::Http1).await;
+    let permitted_port = permitted.listen_addr().port();
+    let loopback_port = loopback_only.listen_addr().port();
+
+    let dir = tempfile::tempdir().unwrap();
+    let policy = dir.path().join("policy.toml");
+    std::fs::write(
+        &policy,
+        format!(
+            "default = \"forbid\"\n\
+             [[rules]]\neffect = \"permit\"\nsrc = [\"unix\"]\ndst = [\"127.0.0.1:{permitted_port}\"]\n\
+             [[rules]]\neffect = \"permit\"\nsrc = [\"ip:127.0.0.1\"]\ndst = [\"127.0.0.1:{loopback_port}\"]\n"
+        ),
+    )
+    .unwrap();
+    config.proxy.policy_file = Some(policy);
+    let socket = dir.path().join("witmproxy.sock");
+    config.proxy.proxy_bind_addr = Some(format!("unix:{}", socket.display()));
+    let (registry, _temp_dir) = create_plugin_registry().await.unwrap();
+    register_noop_plugin(&registry).await.unwrap();
+
+    let mut proxy = ProxyServer::new(ca.clone(), Some(Arc::new(registry)), config).unwrap();
+    proxy.start().await.unwrap();
+    assert_eq!(
+        proxy.listen_addr(),
+        None,
+        "no TCP listener beside the socket"
+    );
+    assert_eq!(proxy.listen_path(), Some(socket.as_path()));
+    assert_eq!(proxy.listener(), Some(format!("unix:{}", socket.display())));
+    let mode = std::fs::metadata(&socket).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    // A relay on loopback in front of the socket, as a VM's holder is.
+    let relay = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay_addr = relay.local_addr().unwrap();
+    let to = socket.clone();
+    tokio::spawn(async move {
+        while let Ok((mut tcp, _)) = relay.accept().await {
+            let to = to.clone();
+            tokio::spawn(async move {
+                if let Ok(mut unix) = tokio::net::UnixStream::connect(&to).await {
+                    let _ = tokio::io::copy_bidirectional(&mut tcp, &mut unix).await;
+                }
+            });
+        }
+    });
+
+    // Permitted to `unix`: intercepted (the noop plugin) and served, the
+    // upstream dial judged as the socket's client's too.
+    let client = create_client(ca, &format!("http://{relay_addr}"), Protocol::Http1).await;
+    let resp = client
+        .get(format!("https://127.0.0.1:{permitted_port}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.text().await.unwrap(), "hello world");
+
+    // Permitted to loopback's address only: refused before any tunnel.
+    let mut raw = tokio::net::UnixStream::connect(&socket).await.unwrap();
+    raw.write_all(
+        format!(
+            "CONNECT 127.0.0.1:{loopback_port} HTTP/1.1\r\nHost: 127.0.0.1:{loopback_port}\r\n\r\n"
+        )
+        .as_bytes(),
+    )
+    .await
+    .unwrap();
+    let mut buf = vec![0u8; 4096];
+    let n = raw.read(&mut buf).await.unwrap();
+    let answer = String::from_utf8_lossy(&buf[..n]).to_string();
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+
+    proxy.shutdown().await;
+    permitted.shutdown().await;
+    loopback_only.shutdown().await;
+}
+
 #[test]
 fn a_request_for_another_host_is_misdirected() {
     use crate::proxy::misdirected;

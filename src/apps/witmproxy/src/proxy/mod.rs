@@ -30,6 +30,7 @@ use wasmtime_wasi_http::WasiHttpView;
 use wasmtime_wasi_http::p3::bindings::http::types::ErrorCode;
 use wasmtime_wasi_http::p3::{Request as WasiRequest, Response as WasiResponse};
 
+use std::path::{Path, PathBuf};
 use std::{net::SocketAddr, sync::Arc};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -126,9 +127,37 @@ pub(crate) fn refuse_self_proxy_once(peer: Option<std::net::IpAddr>) {
     }
 }
 
+/// Where the proxy accepts clients ([`ProxyServer::bind`]).
+enum ProxyListener {
+    Tcp(TcpListener),
+    #[cfg(unix)]
+    Unix(tokio::net::UnixListener),
+}
+
+/// One accepted client, with its address where it has one.
+enum Accepted {
+    Tcp(tokio::net::TcpStream, SocketAddr),
+    #[cfg(unix)]
+    Unix(tokio::net::UnixStream),
+}
+
+impl ProxyListener {
+    /// The next client. Cancel-safe, as each listener's own `accept` is.
+    async fn accept(&self) -> std::io::Result<Accepted> {
+        match self {
+            ProxyListener::Tcp(l) => l.accept().await.map(|(io, peer)| Accepted::Tcp(io, peer)),
+            #[cfg(unix)]
+            ProxyListener::Unix(l) => l.accept().await.map(|(io, _)| Accepted::Unix(io)),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ProxyServer {
     listen_addr: Option<SocketAddr>,
+    /// The Unix socket it listens on instead, with `--proxy-bind-addr
+    /// unix:<path>`.
+    listen_path: Option<PathBuf>,
     ca: Arc<CertificateAuthority>,
     plugin_registry: Option<Arc<PluginRegistry>>,
     /// Who a connection belongs to, from its peer address. Decides which
@@ -163,6 +192,7 @@ impl ProxyServer {
         ));
         Ok(Self {
             listen_addr: None,
+            listen_path: None,
             ca: Arc::new(ca),
             plugin_registry,
             tenant_resolver: Arc::new(AnonymousResolver),
@@ -197,8 +227,25 @@ impl ProxyServer {
     }
 
     /// Returns the actual bound listen address, if the server has been started
+    /// on a TCP address
     pub fn listen_addr(&self) -> Option<SocketAddr> {
         self.listen_addr
+    }
+
+    /// The Unix socket the proxy listens on, with `--proxy-bind-addr
+    /// unix:<path>` (after `start()`).
+    pub fn listen_path(&self) -> Option<&Path> {
+        self.listen_path.as_deref()
+    }
+
+    /// Where the proxy accepts clients, as `--proxy-bind-addr` names it:
+    /// `host:port`, or `unix:<path>` (after `start()`).
+    pub fn listener(&self) -> Option<String> {
+        match (&self.listen_path, self.listen_addr) {
+            (Some(path), _) => Some(format!("unix:{}", path.display())),
+            (None, Some(addr)) => Some(addr.to_string()),
+            (None, None) => None,
+        }
     }
 
     /// Tell the proxy where its own management web server is listening:
@@ -218,21 +265,7 @@ impl ProxyServer {
     /// Starts the server: binds the listener and spawns the accept loop.
     /// Returns immediately once the listener is bound.
     pub async fn start(&mut self) -> ProxyResult<()> {
-        // Determine the bind address: use configured address or default to OS-assigned port
-        let bind_addr: SocketAddr = if let Some(ref addr_str) = self.config.proxy.proxy_bind_addr {
-            addr_str.parse().map_err(|e| {
-                ProxyError::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
-            })?
-        } else {
-            std::net::SocketAddr::from(([127, 0, 0, 1], 0))
-        };
-
-        let listener = TcpListener::bind(bind_addr).await?;
-
-        // Store the actual bound address
-        let bound = listener.local_addr()?;
-        self.listen_addr = Some(bound);
-        self.own.set_proxy(bound);
+        let listener = self.bind().await?;
         let shutdown = self.shutdown_notify.clone();
         let server = self.clone();
 
@@ -266,9 +299,9 @@ impl ProxyServer {
             loop {
                 tokio::select! {
                     _ = shutdown.notified() => break,
-                    accept_result = listener.accept() => {
-                        match accept_result {
-                            Ok((io, peer)) => {
+                    accepted = listener.accept() => {
+                        match accepted {
+                            Ok(Accepted::Tcp(io, peer)) => {
                                 debug!("Accepted connection from {}", peer);
                                 let shared = server.clone();
                                 tokio::spawn(async move {
@@ -283,27 +316,18 @@ impl ProxyServer {
                                     if let Some(id) = &tenant_ctx.tenant_id {
                                         debug!("Connection from {} is tenant {}", peer, id);
                                     }
-                                    let svc = service_fn(move |req: Request<Incoming>| {
-                                        let shared = shared.clone();
-                                        let tenant_ctx = tenant_ctx.clone();
-                                        async move {
-                                            shared.handle_plain_http(req, &tenant_ctx).await.map_err(|e| std::io::Error::other(e.to_string()))
-                                        }
-                                    });
-
-                                    if let Err(e) = http1::Builder::new()
-                                        .preserve_header_case(true)
-                                        .title_case_headers(true)
-                                        .serve_connection(TokioIo::new(io), svc)
-                                        .with_upgrades()
-                                        .await
-                                    {
-                                        if is_closed(&e) {
-                                            debug!("client closed: {}", e);
-                                        } else {
-                                            error!("conn error: {}", e);
-                                        }
-                                    }
+                                    shared.serve_client(io, tenant_ctx).await;
+                                });
+                            }
+                            // No address to resolve a tenant from: anonymous,
+                            // and `unix` to the policy.
+                            #[cfg(unix)]
+                            Ok(Accepted::Unix(io)) => {
+                                debug!("Accepted connection on the Unix socket");
+                                let shared = server.clone();
+                                tokio::spawn(async move {
+                                    let tenant_ctx = TenantContext::anonymous().over_unix();
+                                    shared.serve_client(io, tenant_ctx).await;
                                 });
                             }
                             Err(e) => error!("Accept error: {}", e),
@@ -314,6 +338,74 @@ impl ProxyServer {
         });
 
         Ok(())
+    }
+
+    /// Bind the configured listener: `--proxy-bind-addr` as an address (by
+    /// default loopback, on a port chosen at bind), or `unix:<path>`, a Unix
+    /// socket only this user can open ([`crate::util::unix_listener`]),
+    /// whose clients the policy names `unix`. The socket is then the proxy's
+    /// only listener: nothing reaches it over TCP.
+    async fn bind(&mut self) -> ProxyResult<ProxyListener> {
+        let configured = self.config.proxy.proxy_bind_addr.clone();
+        if let Some(path) = configured.as_deref().and_then(|a| a.strip_prefix("unix:")) {
+            #[cfg(unix)]
+            {
+                let path = PathBuf::from(path);
+                let listener = crate::util::unix_listener::bind_private(&path)
+                    .map_err(|e| ProxyError::Generic(format!("{e:#}")))?;
+                self.listen_path = Some(path);
+                return Ok(ProxyListener::Unix(listener));
+            }
+            #[cfg(not(unix))]
+            {
+                return Err(ProxyError::Generic(format!(
+                    "--proxy-bind-addr unix:{path}: this system has no Unix sockets"
+                )));
+            }
+        }
+        let bind_addr: SocketAddr = match configured.as_deref() {
+            Some(addr_str) => addr_str.parse().map_err(|e| {
+                ProxyError::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
+            })?,
+            None => SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        let listener = TcpListener::bind(bind_addr).await?;
+        let bound = listener.local_addr()?;
+        self.listen_addr = Some(bound);
+        self.own.set_proxy(bound);
+        Ok(ProxyListener::Tcp(listener))
+    }
+
+    /// Serve one client's connection: HTTP/1 with upgrades (CONNECT), every
+    /// request in it on behalf of `tenant_ctx`.
+    async fn serve_client<IO>(self, io: IO, tenant_ctx: TenantContext)
+    where
+        IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let shared = self;
+        let svc = service_fn(move |req: Request<Incoming>| {
+            let shared = shared.clone();
+            let tenant_ctx = tenant_ctx.clone();
+            async move {
+                shared
+                    .handle_plain_http(req, &tenant_ctx)
+                    .await
+                    .map_err(|e| std::io::Error::other(e.to_string()))
+            }
+        });
+        if let Err(e) = http1::Builder::new()
+            .preserve_header_case(true)
+            .title_case_headers(true)
+            .serve_connection(TokioIo::new(io), svc)
+            .with_upgrades()
+            .await
+        {
+            if is_closed(&e) {
+                debug!("client closed: {}", e);
+            } else {
+                error!("conn error: {}", e);
+            }
+        }
     }
 
     /// Returns a future that resolves when the server stops.
