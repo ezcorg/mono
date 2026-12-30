@@ -144,8 +144,9 @@ local-ip-address = "0.6.10"
 wasmparser = "0.254"
 
 # SO_ORIGINAL_DST: where a connection the transparent proxy accepted was
-# really going, which only the kernel's conntrack knows.
-[target.'cfg(target_os = "linux")'.dependencies]
+# really going, which only the kernel's conntrack knows; and on every Unix,
+# the local operator token's checks (`openat`, `geteuid`).
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
