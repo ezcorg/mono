@@ -477,8 +477,6 @@ finished is in the commit history.
 
 ## Builds, tests and CI
 
-- AGENTS.md prefers `expect()` over `unwrap()`, but the workspace lints deny
-  both outside tests. One of the two should change.
 - The editor's Firefox suite does not gate CI. Failures on 2026-12-23, of
   the ten files run: `codeblock.test.ts` "takes what is typed; ArrowDown on
   its last line…" and "copies and cuts from inside CodeMirror";

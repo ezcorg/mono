@@ -30,7 +30,7 @@ if [ "${CHECK_PACKAGED_INSIDE:-}" != 1 ]; then
   for bin in witm icanhazd icanhaz; do
     [ -x "$target/$bin" ] || { echo "check-packaged: $target/$bin is not built" >&2; exit 1; }
   done
-  # The copies are made in the repository's tmp/ (AGENTS.md), which the namespace then hides; inside, they are
+  # The copies are made in the repository's tmp/, which the namespace then hides; inside, they are
   # copied once more onto a tmpfs mounted over the namespace's own /tmp, outside every hidden tree. That tmpfs is
   # private to the namespace: the machine's /tmp is neither read nor written, and the homes on it go with the
   # namespace whichever way it ends.
