@@ -581,10 +581,12 @@ async fn upsert_plugin(
     {
         Ok(p) => p,
         Err(e) => {
-            warn!("Failed to parse plugin: {}", e);
+            // `{:#}`: the cause too, which for a signature is the one
+            // sentence that says what is wrong with it.
+            warn!("Failed to parse plugin: {:#}", e);
             res.status_code(salvo::http::StatusCode::BAD_REQUEST);
             res.render(salvo::writing::Text::Plain(format!(
-                "Failed to parse plugin: {}",
+                "Failed to parse plugin: {:#}",
                 e
             )));
             return;

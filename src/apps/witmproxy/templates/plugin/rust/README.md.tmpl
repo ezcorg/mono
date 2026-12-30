@@ -10,16 +10,17 @@ A [witmproxy](https://witmproxy.rs) plugin, compiled to a signed WASM component.
 make
 ```
 
-This generates a signing keypair on first run (`key.secret` / `key.public`),
-builds for `wasm32-wasip2`, and signs the component. The public key is compiled
-into the component itself, and the host verifies the signature against it before
-loading the plugin -- so rebuild after any key change.
+This generates a signing keypair on first run (`key.secret` / `key.public`;
+SLH-DSA, a post-quantum signature), builds for `wasm32-wasip2`, and signs the
+component. The public key is compiled into the component itself, and the host
+verifies the signature against it before loading the plugin -- so rebuild after
+any key change.
 
 Prerequisites:
 
 ```sh
 rustup target add wasm32-wasip2
-cargo install wasmsign2-cli
+cargo install --locked wasmsign2-cli@0.3.1
 ```
 
 ## Install

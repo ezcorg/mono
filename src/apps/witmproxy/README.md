@@ -145,6 +145,11 @@ witm plugin add @ezco/noop # add a plugin from the witmproxy.rs registry
 witm plugin add ./path/to/component.wasm # add a local plugin
 ```
 
+A plugin is a signed component (wasmsign2), checked against the public key
+it declares; that key is its identity, which its grants and storage belong
+to. Ed25519 and SLH-DSA-SHA2-128s keys are both accepted, the second
+post-quantum: what `witm plugin new` makes.
+
 Either order works on a fresh install: `witm plugin add` before the first
 `witm run` creates the data directory and the database `run` then opens
 (and `run` still creates the admin account and prints its password once);

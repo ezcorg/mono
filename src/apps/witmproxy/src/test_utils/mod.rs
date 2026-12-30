@@ -921,7 +921,10 @@ fn signed_component(package: &str, artifact: &str, key_dir: &str) -> Result<Stri
         let key_dir = workspace_root().join(key_dir);
         let secret_key = key_dir.join("key.secret");
         if !secret_key.exists() {
-            let keypair = wasmsign2::KeyPair::generate();
+            // SLH-DSA, as the plugin Makefiles make: post-quantum, and the
+            // host verifies it as it does Ed25519.
+            let keypair =
+                wasmsign2::KeyPair::generate(wasmsign2::SignatureAlgorithm::SlhDsaSha2_128s);
             keypair.pk.to_file(key_dir.join("key.public"))?;
             keypair.sk.to_file(&secret_key)?;
         }

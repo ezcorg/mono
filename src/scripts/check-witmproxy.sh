@@ -6,7 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 LINT=${LINT:-1}
-command -v wasmsign2 >/dev/null || cargo install wasmsign2-cli
+# 0.3: the plugin Makefiles' keygen names its algorithm (-a slh-dsa-sha2-128s)
+wasmsign2 --version 2>/dev/null | grep -q '^wasmsign2-cli 0\.3\.' || cargo install --locked wasmsign2-cli@0.3.1
 if [ "$LINT" = 1 ]; then
   cargo fmt --all --check
   cargo clippy --package witmproxy --all-targets -- -D warnings

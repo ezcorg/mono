@@ -56,6 +56,9 @@ mod modes_tests;
 #[cfg(test)]
 mod provided_tests;
 
+#[cfg(test)]
+mod signature_tests;
+
 /// [`WitmPlugin::subject`] of the plugin `namespace`/`name` signed by
 /// `publickey`, from its database row alone.
 pub fn subject_of(namespace: &str, name: &str, publickey: &[u8]) -> String {

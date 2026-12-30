@@ -48,7 +48,7 @@ wasmtime-wasi = { features = ["p3"], version = "=51.0.2" }
 wasmtime-wasi-http = { features = ["p3"], version = "=51.0.2" }
 wit-bindgen = { version = "0.61.1", features = ["default"] }
 # WASM signature verification
-wasmsign2 = "0.2.6"
+wasmsign2 = "0.3.1"
 
 # HTTP client: upstream requests, the CLI, the updater
 reqwest = { version = "0.13.2", default-features = false, features = ["json", "rustls", "stream", "http2", "multipart"] }
