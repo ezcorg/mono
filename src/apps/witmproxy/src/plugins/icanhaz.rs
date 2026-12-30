@@ -29,13 +29,16 @@
 //! edit reaches the plugin on its next event. Without one, the values come
 //! from witmproxy's own database as before.
 //!
-//! **Who witmproxy is.** witmproxy has an Ed25519 key pair of its own
-//! ([`application_key`]), kept as a `0600` file in its data directory beside
-//! the CA's private key. A daemon knows witmproxy by that key's public half
+//! **Who witmproxy is.** witmproxy has an SLH-DSA-SHA2-128f key pair of its
+//! own ([`application_keys`]), kept as a `0600` file in its data directory
+//! beside the CA's private key. A daemon knows witmproxy by its public half
 //! (a child is told it at start), and every socket witmproxy opens proves it
 //! (`applications.hello`/`prove`) against the daemon identity witmproxy
 //! pinned, before anything else is sent: a process squatting on the
-//! daemon's address gets nothing and is believed in nothing.
+//! daemon's address gets nothing and is believed in nothing. The Ed25519
+//! key witmproxy had before is kept beside it: a daemon that knew witmproxy
+//! by that key is moved to the new one, keeping what it granted, and over
+//! iroh, where an endpoint's key is Ed25519, witmproxy is still that key.
 //!
 //! **Where the daemon is** does not matter here: [`Icanhaz`] is one
 //! [`Client`], whichever transport it rides ([`start`] picks it from the
@@ -57,7 +60,10 @@ use icanhaz_client::bindings::broker::ezco::ezcap::types::Scope;
 use icanhaz_client::bindings::broker::icanhaz::nocap::types::{
     CapabilityKind as WireKind, ComponentRequest, Denied, InferenceRequest, ProvidedRequest,
 };
-use icanhaz_client::{ANNOTATE_INTERFACE, CONTROL_DEADLINE, Client, configuration};
+use icanhaz_client::{
+    ANNOTATE_INTERFACE, Algorithm, ApplicationKey, ApplicationKeypair, CONTROL_DEADLINE, Client,
+    configuration,
+};
 use tracing::{info, warn};
 
 use crate::config::IcanhazOptions;
@@ -155,6 +161,9 @@ pub(crate) struct StartOverrides {
     /// that daemon's copy from it. Without it (a test that does not save a
     /// copy) a gone daemon is an outage, as for a one-off command.
     pub(crate) db: Option<crate::db::Db>,
+    /// The keys a child is started for, instead of the instance's key files
+    /// (tests: a witmproxy from before SLH-DSA, known by its Ed25519 key).
+    pub(crate) application_keys: Option<ApplicationKeys>,
 }
 
 /// Bring up what `--plugins-icanhaz` names: nothing for `off`, a client for
@@ -183,13 +192,58 @@ pub async fn start(
 /// The file holding witmproxy's application key, in its data directory.
 pub const APPLICATION_KEY_FILE: &str = "icanhaz-application.key";
 
+/// The file holding witmproxy's Ed25519 key, beside [`APPLICATION_KEY_FILE`]:
+/// the key it had before its key was SLH-DSA, if it had one, and its iroh
+/// node key (an iroh endpoint's key is Ed25519).
+pub const ED25519_KEY_FILE: &str = "icanhaz-application.ed25519.key";
+
+/// Held while a key file is moved on ([`application_keys`]), so that one
+/// start at a time moves it. Its own file: the instance lock is `run`'s and
+/// `serve`'s alone, and a `witm plugin add` with the proxy down starts
+/// icanhaz too.
+pub const KEY_MOVE_LOCK_FILE: &str = "icanhaz-application.key.lock";
+
 /// How long start-up waits for the first session with an owned daemon: it
 /// answers at once when it is there.
 const SESSION_DEADLINE: Duration = Duration::from_secs(10);
 
-/// witmproxy's application key pair: read from
-/// `<instance root>/icanhaz-application.key`, generated there (`0600`) on
-/// first use.
+/// witmproxy's application keys ([`application_keys`]).
+#[derive(Clone, Debug)]
+pub struct ApplicationKeys {
+    /// The key witmproxy is known by: SLH-DSA-SHA2-128f, post-quantum.
+    pub current: ApplicationKeypair,
+    /// Its Ed25519 key, if it has one ([`ED25519_KEY_FILE`]): the key it had
+    /// before, which a daemon may still know it by.
+    pub ed25519: Option<ezcap::Keypair>,
+}
+
+impl ApplicationKeys {
+    /// The key [`ApplicationKeys::current`] succeeds, as a daemon's
+    /// configuration names it (`ICANHAZ_APPLICATION=…,succeeds:<key>`).
+    pub fn succeeds(&self) -> Option<ApplicationKey> {
+        self.ed25519
+            .as_ref()
+            .map(|key| ApplicationKey::from(key.public()))
+            .filter(|key| *key != self.current.public())
+    }
+}
+
+/// witmproxy's application key pair, [`ApplicationKeys::current`].
+pub fn application_key(instance_root: &Path) -> Result<ApplicationKeypair> {
+    Ok(application_keys(instance_root)?.current)
+}
+
+/// witmproxy's application keys: read from
+/// `<instance root>/icanhaz-application.key`, generated there (`0600`,
+/// SLH-DSA-SHA2-128f) on first use, and the Ed25519 key beside it if there
+/// is one. A key file holding an Ed25519 key (every witmproxy's, before
+/// SLH-DSA) is moved on: that key goes to [`ED25519_KEY_FILE`], kept, and a
+/// new SLH-DSA key takes its place, which a daemon that knew the old one is
+/// moved to (`applications.rekey`; a child is told it succeeds the old one).
+/// The move survives a crash at any step: the old key is written first, and
+/// the new one is renamed over the key file whole. Starts that find the old
+/// key together move it one at a time ([`KEY_MOVE_LOCK_FILE`]): the first
+/// makes the new key, the rest read it.
 ///
 /// Why a file and not the database: witmproxy's encrypted database has no
 /// place for a secret of its own (its tables are plugins, their settings
@@ -199,36 +253,179 @@ const SESSION_DEADLINE: Duration = Duration::from_secs(10);
 /// directory: this key adds no new kind of exposure. Only the public half
 /// ever leaves the file (to a child's environment, to a tray at
 /// registration).
-pub fn application_key(instance_root: &Path) -> Result<ezcap::Keypair> {
+pub fn application_keys(instance_root: &Path) -> Result<ApplicationKeys> {
     let path = instance_root.join(APPLICATION_KEY_FILE);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
-            // An existing key file is kept to its owner, whoever made it.
-            crate::util::fs_secure::restrict_file(&path)
-                .with_context(|| format!("restrict {}", path.display()))?;
-            let seed = hex::decode(text.trim())
-                .ok()
-                .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-                .with_context(|| format!("{} is not a key (64 hex digits)", path.display()))?;
-            Ok(ezcap::Keypair::from_bytes(&seed))
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+    let current = match read_key_file(&path)? {
+        Some(ApplicationKeypair::Ed25519(_)) => move_to_slh_dsa(instance_root, &path)?,
+        Some(key) => key,
+        None => {
             std::fs::create_dir_all(instance_root)
                 .with_context(|| format!("create {}", instance_root.display()))?;
-            let key = ezcap::Keypair::generate()
-                .map_err(|e| anyhow::anyhow!("{e}"))
+            let key = ApplicationKeypair::generate(Algorithm::SlhDsaSha2_128f)
                 .context("generate witmproxy's application key")?;
-            write_new_secret(&path, hex::encode(key.to_bytes()).as_bytes())
-                .with_context(|| format!("write {}", path.display()))?;
+            match write_new_secret(&path, key.to_secret_text().as_bytes()) {
+                Ok(()) => {
+                    info!(
+                        path = %path.display(),
+                        fingerprint = %key.public().fingerprint(),
+                        algorithm = %key.public().algorithm(),
+                        "generated witmproxy's icanhaz application key"
+                    );
+                    key
+                }
+                // Another start wrote one first: its key is witmproxy's.
+                Err(err) if already_exists(&err) => read_key_file(&path)?
+                    .with_context(|| format!("{} went away", path.display()))?,
+                Err(err) => return Err(err),
+            }
+        }
+    };
+    let ed25519 = match read_key_file(&instance_root.join(ED25519_KEY_FILE))? {
+        Some(ApplicationKeypair::Ed25519(key)) => Some(key),
+        Some(other) => anyhow::bail!(
+            "{} holds an {} key, not an Ed25519 one",
+            instance_root.join(ED25519_KEY_FILE).display(),
+            other.public().algorithm()
+        ),
+        None => None,
+    };
+    Ok(ApplicationKeys { current, ed25519 })
+}
+
+/// witmproxy's Ed25519 key, for iroh (whose endpoint key is Ed25519, and is
+/// the application's key there): the one it had before SLH-DSA, or one
+/// generated into [`ED25519_KEY_FILE`] on first use.
+pub fn ed25519_key(instance_root: &Path) -> Result<ezcap::Keypair> {
+    if let Some(key) = application_keys(instance_root)?.ed25519 {
+        return Ok(key);
+    }
+    let path = instance_root.join(ED25519_KEY_FILE);
+    let key = ezcap::Keypair::generate()
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .context("generate witmproxy's Ed25519 key")?;
+    match write_new_secret(&path, hex::encode(key.to_bytes()).as_bytes()) {
+        Ok(()) => {
             info!(
                 path = %path.display(),
                 fingerprint = %icanhaz_client::session::fingerprint(&key.public()),
-                "generated witmproxy's icanhaz application key"
+                "generated witmproxy's Ed25519 key, for iroh"
             );
             Ok(key)
         }
-        Err(err) => Err(err).with_context(|| format!("read {}", path.display())),
+        Err(err) if already_exists(&err) => match read_key_file(&path)? {
+            Some(ApplicationKeypair::Ed25519(key)) => Ok(key),
+            _ => anyhow::bail!("{} is not an Ed25519 key", path.display()),
+        },
+        Err(err) => Err(err),
     }
+}
+
+/// The key in `path`, or `None` if there is no file. An existing key file
+/// is kept to its owner, whoever made it.
+fn read_key_file(path: &Path) -> Result<Option<ApplicationKeypair>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err).with_context(|| format!("read {}", path.display())),
+    };
+    crate::util::fs_secure::restrict_file(path)
+        .with_context(|| format!("restrict {}", path.display()))?;
+    ApplicationKeypair::from_secret_text(&text)
+        .map(Some)
+        .with_context(|| format!("{} is not a key", path.display()))
+}
+
+/// Move witmproxy from the Ed25519 key in `path` to a new SLH-DSA key: the
+/// old key into [`ED25519_KEY_FILE`] first, then the new key written beside
+/// `path` and renamed over it, all under [`KEY_MOVE_LOCK_FILE`]. A start cut
+/// short anywhere finds either the old key in `path` (and does this again,
+/// keeping the copy and the new key it made) or the new one.
+fn move_to_slh_dsa(instance_root: &Path, path: &Path) -> Result<ApplicationKeypair> {
+    // Two starts that both found the old key would each make a new one, and
+    // one would go on with a key the file no longer holds.
+    let _moving = hold_key_move_lock(instance_root)?;
+    let old = match read_key_file(path)? {
+        Some(ApplicationKeypair::Ed25519(old)) => old,
+        // Moved by the start this one waited for.
+        Some(moved) => return Ok(moved),
+        None => anyhow::bail!("{} went away", path.display()),
+    };
+    let kept = instance_root.join(ED25519_KEY_FILE);
+    let same = |key: &Option<ApplicationKeypair>| match key {
+        Some(ApplicationKeypair::Ed25519(k)) => k.public() == old.public(),
+        _ => false,
+    };
+    let existing = read_key_file(&kept)?;
+    if existing.is_none() {
+        write_new_secret(&kept, hex::encode(old.to_bytes()).as_bytes())?;
+    } else if !same(&existing) {
+        anyhow::bail!(
+            "{} holds an Ed25519 key, and {} another: witmproxy cannot tell which it was; move \
+             one of them aside",
+            path.display(),
+            kept.display()
+        );
+    }
+    let next = path.with_file_name(format!("{APPLICATION_KEY_FILE}.new"));
+    let key = match read_key_file(&next) {
+        // A move cut short after it wrote this: the key it made.
+        Ok(Some(key @ ApplicationKeypair::SlhDsaSha2_128f(_))) => key,
+        // None yet, or a write cut short: made (again).
+        _ => {
+            match std::fs::remove_file(&next) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    return Err(err).with_context(|| format!("remove {}", next.display()));
+                }
+            }
+            let key = ApplicationKeypair::generate(Algorithm::SlhDsaSha2_128f)
+                .context("generate witmproxy's application key")?;
+            write_new_secret(&next, key.to_secret_text().as_bytes())?;
+            key
+        }
+    };
+    std::fs::rename(&next, path)
+        .with_context(|| format!("rename {} to {}", next.display(), path.display()))?;
+    info!(
+        path = %path.display(),
+        from = %icanhaz_client::session::fingerprint(&old.public()),
+        to = %key.public().fingerprint(),
+        algorithm = %key.public().algorithm(),
+        kept = %kept.display(),
+        "moved witmproxy's icanhaz application key to SLH-DSA; the Ed25519 key is kept for the \
+         daemons that know witmproxy by it"
+    );
+    Ok(key)
+}
+
+/// [`KEY_MOVE_LOCK_FILE`], held until the file returned is dropped. A
+/// start holds it for as long as a key takes to write, and the system
+/// releases it with a process that dies holding it.
+fn hold_key_move_lock(instance_root: &Path) -> Result<std::fs::File> {
+    let path = instance_root.join(KEY_MOVE_LOCK_FILE);
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let file = options
+        .open(&path)
+        .with_context(|| format!("open {}", path.display()))?;
+    file.lock()
+        .with_context(|| format!("lock {}", path.display()))?;
+    Ok(file)
+}
+
+/// Whether `err` is [`write_new_secret`] finding its file there already.
+fn already_exists(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists)
+    })
 }
 
 /// Create `path` with `contents`, `0600` from the first byte on Unix, and
@@ -488,14 +685,20 @@ async fn connect_remote(
         from = %source,
         "trusting the icanhaz daemon as this identity"
     );
-    let key = application_key(instance_root).context("load witmproxy's key")?;
-    let session = icanhaz_client::Session::new(daemons::APPLICATION, key, pins.trusting(identity))
-        .registering(REGISTER_REASON)
-        .with_repin_hint(
-            "If that daemon was replaced or reset on purpose, start witmproxy once with \
-             `--plugins-icanhaz-pin {identity}` (after checking it with `icanhaz identity` \
-             there) to trust it",
-        );
+    let keys = application_keys(instance_root).context("load witmproxy's key")?;
+    let mut session =
+        icanhaz_client::Session::new(daemons::APPLICATION, keys.current, pins.trusting(identity))
+            .registering(REGISTER_REASON)
+            .with_repin_hint(
+                "If that daemon was replaced or reset on purpose, start witmproxy once with \
+                 `--plugins-icanhaz-pin {identity}` (after checking it with `icanhaz identity` \
+                 there) to trust it",
+            );
+    // A daemon that knows witmproxy by the key it had is moved to this one
+    // on the first socket (`applications.rekey`).
+    if let Some(previous) = keys.ed25519 {
+        session = session.moving_from(previous);
+    }
     let client = icanhaz_client::MuxClient::authenticated(url, session)
         .with_context(|| format!("icanhaz url `{url}`"))?;
     // Serving: declared (with `serve`) on every socket, right after its
@@ -792,7 +995,8 @@ async fn connect_iroh(
         fingerprint = %icanhaz_client::session::fingerprint(&identity),
         "trusting the icanhaz daemon over iroh as its node id"
     );
-    let key = application_key(instance_root).context("load witmproxy's key")?;
+    // Over iroh the endpoint's key is the application's: an Ed25519 one.
+    let key = ed25519_key(instance_root).context("load witmproxy's Ed25519 key")?;
     let endpoint = icanhaz_client::remote::bind_endpoint(&key, bind)
         .await
         .context("bind witmproxy's iroh endpoint")?;
@@ -1200,7 +1404,10 @@ async fn start_child(
         .context("read --plugins-icanhaz-bind")?;
     let consent =
         ConsentMode::parse(options.consent.as_deref()).context("read --plugins-icanhaz-consent")?;
-    let key = application_key(instance_root).context("load witmproxy's key")?;
+    let keys = match &overrides.application_keys {
+        Some(keys) => keys.clone(),
+        None => application_keys(instance_root).context("load witmproxy's key")?,
+    };
     // Whoever sets witmproxy's environment chooses the binary: said, by
     // its full path.
     info!(bin = %std::path::absolute(bin).unwrap_or_else(|_| bin.to_path_buf()).display(), "starting icanhazd");
@@ -1225,7 +1432,7 @@ async fn start_child(
         dir,
         tcp,
         consent,
-        Some(&key),
+        Some(&keys),
         &extra,
         serving.as_ref().map(|s| (s.server(), declarations(true))),
         overrides.start_deadline.unwrap_or(daemons::START_DEADLINE),
@@ -2401,6 +2608,157 @@ mod tests {
     use icanhaz_broker::applications::{Applications, serve_tcp_session};
     use icanhaz_broker::approve::{Approval, PendingConsent};
     use icanhaz_broker::broker::Want;
+
+    // --------------------------------------------------------------------------
+    // witmproxy's key files
+    // --------------------------------------------------------------------------
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(path).expect("there").permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn a_new_instance_gets_an_slh_dsa_key_and_keeps_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("instance");
+        let keys = application_keys(&root).expect("generated");
+        assert_eq!(
+            keys.current.public().algorithm(),
+            Algorithm::SlhDsaSha2_128f
+        );
+        assert!(keys.ed25519.is_none() && keys.succeeds().is_none());
+        #[cfg(unix)]
+        assert_eq!(mode_of(&root.join(APPLICATION_KEY_FILE)), 0o600);
+        let again = application_keys(&root).expect("read");
+        assert_eq!(again.current.public(), keys.current.public());
+        assert!(!root.join(ED25519_KEY_FILE).exists());
+
+        // iroh wants an Ed25519 key: one is made beside it, once.
+        let ed = ed25519_key(&root).expect("generated");
+        assert_eq!(ed25519_key(&root).expect("read").public(), ed.public());
+        let keys = application_keys(&root).expect("read");
+        assert_eq!(
+            keys.current.public(),
+            again.current.public(),
+            "the key is the same"
+        );
+        assert_eq!(keys.ed25519.map(|k| k.public()), Some(ed.public()));
+        #[cfg(unix)]
+        assert_eq!(mode_of(&root.join(ED25519_KEY_FILE)), 0o600);
+    }
+
+    #[test]
+    fn an_ed25519_key_file_is_moved_on_and_the_old_key_kept() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let old = ezcap::Keypair::generate().expect("a key");
+        // As an older witmproxy wrote it (and as someone may have copied it,
+        // world-readable).
+        std::fs::write(root.join(APPLICATION_KEY_FILE), hex::encode(old.to_bytes()))
+            .expect("written");
+        let keys = application_keys(root).expect("moved");
+        assert_eq!(
+            keys.current.public().algorithm(),
+            Algorithm::SlhDsaSha2_128f
+        );
+        assert_eq!(
+            keys.ed25519.as_ref().map(|k| k.public()),
+            Some(old.public())
+        );
+        assert_eq!(keys.succeeds(), Some(ApplicationKey::from(old.public())));
+        assert!(!root.join(format!("{APPLICATION_KEY_FILE}.new")).exists());
+        #[cfg(unix)]
+        {
+            assert_eq!(mode_of(&root.join(APPLICATION_KEY_FILE)), 0o600);
+            assert_eq!(mode_of(&root.join(ED25519_KEY_FILE)), 0o600);
+        }
+        // Moved once: the next start reads the same keys, and iroh's key is
+        // the old one.
+        let again = application_keys(root).expect("read");
+        assert_eq!(again.current.public(), keys.current.public());
+        assert_eq!(ed25519_key(root).expect("kept").public(), old.public());
+    }
+
+    /// Starts that find the old key together move it once: each ends with
+    /// the key the file holds, the first having made it.
+    #[test]
+    fn starts_that_move_a_key_together_agree_on_the_new_one() {
+        const STARTS: usize = 8;
+        for _ in 0..20 {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let root = dir.path().to_path_buf();
+            let old = ezcap::Keypair::generate().expect("a key");
+            std::fs::write(root.join(APPLICATION_KEY_FILE), hex::encode(old.to_bytes()))
+                .expect("written");
+            let together = std::sync::Arc::new(std::sync::Barrier::new(STARTS));
+            let starts: Vec<_> = (0..STARTS)
+                .map(|_| {
+                    let (root, together) = (root.clone(), std::sync::Arc::clone(&together));
+                    std::thread::spawn(move || {
+                        together.wait();
+                        application_keys(&root).expect("moved")
+                    })
+                })
+                .collect();
+            let ended: Vec<ApplicationKeys> = starts
+                .into_iter()
+                .map(|start| start.join().expect("a start"))
+                .collect();
+            let on_file = application_key(&root).expect("read").public();
+            for keys in ended {
+                assert_eq!(keys.current.public(), on_file);
+                assert_eq!(keys.ed25519.map(|k| k.public()), Some(old.public()));
+            }
+            assert!(!root.join(format!("{APPLICATION_KEY_FILE}.new")).exists());
+        }
+    }
+
+    #[test]
+    fn a_move_cut_short_is_finished_with_what_it_wrote() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let old = ezcap::Keypair::generate().expect("a key");
+        let write_old = || {
+            std::fs::write(root.join(APPLICATION_KEY_FILE), hex::encode(old.to_bytes()))
+                .expect("written")
+        };
+        let next = root.join(format!("{APPLICATION_KEY_FILE}.new"));
+
+        // Cut short after the old key was kept and the new one written:
+        // that new key is the one.
+        write_old();
+        std::fs::write(root.join(ED25519_KEY_FILE), hex::encode(old.to_bytes())).expect("kept");
+        let made = ApplicationKeypair::generate(Algorithm::SlhDsaSha2_128f).expect("a key");
+        std::fs::write(&next, made.to_secret_text()).expect("written");
+        let keys = application_keys(root).expect("moved");
+        assert_eq!(keys.current.public(), made.public());
+        assert!(!next.exists());
+
+        // Cut short in the middle of writing the new key: made again.
+        write_old();
+        std::fs::write(&next, "slh-dsa-sha2-128f:0123").expect("written");
+        let keys = application_keys(root).expect("moved");
+        assert_eq!(
+            keys.current.public().algorithm(),
+            Algorithm::SlhDsaSha2_128f
+        );
+        assert_ne!(keys.current.public(), made.public());
+        assert_eq!(keys.ed25519.map(|k| k.public()), Some(old.public()));
+
+        // Another Ed25519 key kept already: witmproxy cannot tell which is
+        // its own, and says so rather than guess.
+        write_old();
+        let other = ezcap::Keypair::generate().expect("a key");
+        std::fs::write(root.join(ED25519_KEY_FILE), hex::encode(other.to_bytes()))
+            .expect("written");
+        let err = application_keys(root).expect_err("two Ed25519 keys");
+        assert!(
+            format!("{err:#}").contains("move one of them aside"),
+            "{err:#}"
+        );
+    }
 
     /// A daemon in this process, over loopback TCP, where witmproxy is a
     /// configured application with a session bound (the listener stands for

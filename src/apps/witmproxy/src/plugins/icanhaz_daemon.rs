@@ -13,9 +13,11 @@
 //! - `ws://host:port`: somebody else's (the tray app), on loopback; nothing
 //!   to start or stop.
 //!
-//! **Who is who.** witmproxy has a key pair of its own
-//! ([`crate::plugins::icanhaz::application_key`]). A child is started
-//! knowing it (`ICANHAZ_APPLICATION=witmproxy=<public key>`), so the name
+//! **Who is who.** witmproxy has a key pair of its own, SLH-DSA-SHA2-128f
+//! ([`crate::plugins::icanhaz::application_keys`]). A child is started
+//! knowing it (`ICANHAZ_APPLICATION=witmproxy=<public key>`, with
+//! `,succeeds:<key>` naming the Ed25519 key witmproxy had before, so the
+//! child's registration of that key goes on under this one), so the name
 //! `witmproxy` is never registrable at the child over the wire, and every
 //! socket witmproxy opens to it proves the key (`applications.hello` and
 //! `prove`) against the identity the child printed on its ready line,
@@ -41,6 +43,8 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tracing::{debug, info, warn};
+
+use crate::plugins::icanhaz::ApplicationKeys;
 
 /// How long an owned daemon may take to say it is serving. Tests that
 /// start a debug `icanhazd` beside a loaded machine give it longer
@@ -376,14 +380,15 @@ impl ChildDaemon {
     /// Start `bin` with its data in `dir` and wait (at most
     /// [`START_DEADLINE`]) for it to say where it is. It serves a Unix domain
     /// socket in `dir` (on Unix), and a TCP port only on `tcp`. With `owner`,
-    /// it is told witmproxy's public key at start, and the client proves that
-    /// key on every socket against the identity on the ready line.
+    /// it is told witmproxy's public key at start (and the key it succeeds),
+    /// and the client proves that key on every socket against the identity
+    /// on the ready line.
     pub async fn start(
         bin: &Path,
         dir: &Path,
         tcp: Option<SocketAddr>,
         consent: ConsentMode,
-        owner: Option<&ezcap::Keypair>,
+        owner: Option<&ApplicationKeys>,
     ) -> Result<Self> {
         Self::start_with(bin, dir, tcp, consent, owner, &[], START_DEADLINE).await
     }
@@ -396,7 +401,7 @@ impl ChildDaemon {
         dir: &Path,
         tcp: Option<SocketAddr>,
         consent: ConsentMode,
-        owner: Option<&ezcap::Keypair>,
+        owner: Option<&ApplicationKeys>,
         extra: &[(&str, OsString)],
         deadline: Duration,
     ) -> Result<Self> {
@@ -416,7 +421,7 @@ impl ChildDaemon {
         dir: &Path,
         tcp: Option<SocketAddr>,
         consent: ConsentMode,
-        owner: Option<&ezcap::Keypair>,
+        owner: Option<&ApplicationKeys>,
         extra: &[(&str, OsString)],
         serving: Option<(
             Arc<icanhaz_client::ProvidedServer>,
@@ -457,11 +462,16 @@ impl ChildDaemon {
         }
         // The owner by its public key (not a secret: a process the daemon
         // spawns learns nothing by reading it): `witmproxy` is configured,
-        // so no socket can register the name.
+        // so no socket can register the name. The key it had before is
+        // named too, so what the child's store holds under it goes on.
         if let Some(owner) = owner {
+            let succeeds = owner
+                .succeeds()
+                .map(|key| format!(",succeeds:{key}"))
+                .unwrap_or_default();
             cmd.env(
                 "ICANHAZ_APPLICATION",
-                format!("{APPLICATION}={}", owner.public()),
+                format!("{APPLICATION}={}{succeeds}", owner.current.public()),
             );
         }
         for (name, value) in extra {
@@ -534,7 +544,20 @@ impl ChildDaemon {
                 // Let the stderr task read what the child said last.
                 let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
                 tokio::task::yield_now().await;
-                return Err(err.context(format!("start the icanhaz daemon; it said:\n{}", said())));
+                let said = said();
+                // An icanhazd from before SLH-DSA application keys cannot
+                // read witmproxy's in its environment.
+                let older = owner.is_some_and(|o| o.current.public().as_ed25519().is_none())
+                    && said.contains("ICANHAZ_APPLICATION");
+                let hint = if older {
+                    "\nwitmproxy's key is SLH-DSA, which an icanhazd older than this witm cannot \
+                     read: install icanhazd from the same source as witm"
+                } else {
+                    ""
+                };
+                return Err(
+                    err.context(format!("start the icanhaz daemon; it said:\n{said}{hint}"))
+                );
             }
         };
         // Where to connect: the socket it was told to serve (and said it
@@ -566,7 +589,7 @@ impl ChildDaemon {
                 &url,
                 icanhaz_client::Session::new(
                     APPLICATION,
-                    owner.clone(),
+                    owner.current.clone(),
                     icanhaz_client::FixedPin(ready.identity),
                 ),
             )

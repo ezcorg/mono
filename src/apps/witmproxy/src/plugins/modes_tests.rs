@@ -131,6 +131,7 @@ pub(super) fn overrides() -> StartOverrides {
         // 30 s to say it was ready (item 8's run 1).
         start_deadline: Some(EVENT_DEADLINE),
         db: None,
+        application_keys: None,
     }
 }
 
@@ -319,7 +320,8 @@ pub(super) async fn under_iroh() -> Under {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("witmproxy");
     std::fs::create_dir_all(&root).expect("mkdir");
-    let key = icanhaz::application_key(&root).expect("witmproxy's key");
+    // Over iroh witmproxy is its Ed25519 key (its endpoint's).
+    let key = icanhaz::ed25519_key(&root).expect("witmproxy's key");
     let daemon = ChildDaemon::start_with(
         &icanhazd(),
         &dir.path().join("tray"),
@@ -674,6 +676,43 @@ async fn a_child_that_cannot_bind_fails_promptly_with_the_reason() {
     drop(taken);
 }
 
+/// An icanhazd from before SLH-DSA application keys, refusing witmproxy's
+/// key in its environment as one does: the start fails, and says to
+/// install an icanhazd as new as witm.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_icanhazd_older_than_witmproxys_key_is_named_as_such() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let older = dir.path().join("icanhazd");
+    std::fs::write(
+        &older,
+        "#!/bin/sh\necho 'Error: invalid ICANHAZ_APPLICATION' >&2\n\
+         echo 'Caused by: the public key for `witmproxy`: not a key' >&2\nexit 1\n",
+    )
+    .expect("written");
+    std::fs::set_permissions(&older, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let keys = icanhaz::application_keys(&dir.path().join("witmproxy")).expect("keys");
+    let err = ChildDaemon::start_with(
+        &older,
+        &dir.path().join("icanhaz"),
+        None,
+        ConsentMode::Auto,
+        Some(&keys),
+        &[],
+        EVENT_DEADLINE,
+    )
+    .await
+    .err()
+    .expect("it refuses the key");
+    let err = format!("{err:#}");
+    assert!(err.contains("invalid ICANHAZ_APPLICATION"), "{err}");
+    assert!(
+        err.contains("install icanhazd from the same source"),
+        "{err}"
+    );
+}
+
 /// A child that dies is not redialled: whoever takes its address next is
 /// not the daemon witmproxy started. Calls fail at once.
 #[tokio::test]
@@ -698,12 +737,18 @@ async fn a_dead_child_is_not_redialled() {
 }
 
 async fn start_child(dir: &std::path::Path, owner: Option<&ezcap::Keypair>) -> ChildDaemon {
+    // An Ed25519 owner, as every witmproxy's was before SLH-DSA: a daemon
+    // still takes one.
+    let owner = owner.map(|key| icanhaz::ApplicationKeys {
+        current: key.into(),
+        ed25519: None,
+    });
     ChildDaemon::start_with(
         &icanhazd(),
         dir,
         None,
         ConsentMode::Auto,
-        owner,
+        owner.as_ref(),
         &[("ICANHAZ_DB_KEY", DB_KEY.into())],
         EVENT_DEADLINE,
     )
@@ -1913,6 +1958,145 @@ async fn a_restarted_witmproxy_reconciles_and_a_wiped_daemon_grants_nothing() {
     proxy.shutdown().await;
     target.shutdown().await;
     wiped.daemon.expect("owned").stop().await;
+}
+
+/// witmproxy moved from the Ed25519 key it had to an SLH-DSA one: its
+/// child, which knew it by the old key, is told the new one succeeds it, so
+/// the plugin's grant there is witmproxy's still, reconciled with no second
+/// consent.
+#[tokio::test]
+async fn a_witmproxy_moved_to_an_slh_dsa_key_keeps_what_its_child_granted() {
+    crate::crypto::install_default();
+    let root = tempfile::tempdir().expect("tempdir");
+    let child = |consent: &str| IcanhazOptions {
+        mode: Some("child".to_string()),
+        bin: Some(icanhazd()),
+        consent: Some(consent.to_string()),
+        ..Default::default()
+    };
+    let (ca, config) = create_ca_and_config().await;
+    let (db, _db_dir) = create_db().await;
+
+    // A witmproxy from before SLH-DSA: its key file holds an Ed25519 key,
+    // which its child knows it by.
+    let old = ezcap::Keypair::generate().expect("a key");
+    std::fs::write(
+        root.path().join(icanhaz::APPLICATION_KEY_FILE),
+        hex::encode(old.to_bytes()),
+    )
+    .expect("written");
+    let as_before = StartOverrides {
+        application_keys: Some(icanhaz::ApplicationKeys {
+            current: old.clone().into(),
+            ed25519: None,
+        }),
+        ..overrides()
+    };
+    let first = icanhaz::start_with(&child("auto"), root.path(), &as_before)
+        .await
+        .expect("starts")
+        .expect("not off");
+    let (registry, mut proxy, feed) =
+        witmproxy_over(&first.icanhaz, db.clone(), &ca, config.clone()).await;
+    let id = install(&registry, &test_component_path().expect("built"), true).await;
+    let subject = registry.plugins().get(&id).expect("installed").subject();
+    let held_first = registry
+        .mirror()
+        .expect("a mirror")
+        .held_for(&subject, &CapabilityKind::LocalStorage)
+        .expect("held")
+        .0;
+    feed.abort();
+    proxy.shutdown().await;
+    drop(registry);
+    first.daemon.expect("owned").stop().await;
+
+    // This witmproxy: its key file moves to SLH-DSA, and the child (which
+    // now refuses every consent) holds the grant for it still.
+    let again = icanhaz::start_with(&child("deny"), root.path(), &overrides())
+        .await
+        .expect("starts")
+        .expect("not off");
+    let keys = icanhaz::application_keys(root.path()).expect("keys");
+    assert_eq!(
+        keys.current.public().algorithm(),
+        icanhaz_client::Algorithm::SlhDsaSha2_128f
+    );
+    assert_eq!(keys.ed25519.map(|k| k.public()), Some(old.public()));
+    let (registry, mut proxy, feed) = witmproxy_over(&again.icanhaz, db, &ca, config).await;
+    let mirror = Arc::clone(registry.mirror().expect("a mirror"));
+    wait_for(&mirror, "the reconciled grants", || {
+        mirror.enforces(&subject, &CapabilityKind::LocalStorage)
+    })
+    .await;
+    assert_eq!(
+        mirror
+            .held_for(&subject, &CapabilityKind::LocalStorage)
+            .expect("held")
+            .0,
+        held_first,
+        "the same grant, not a second consent"
+    );
+    feed.abort();
+    proxy.shutdown().await;
+    drop(registry);
+    again.daemon.expect("owned").stop().await;
+}
+
+/// witmproxy moved from the Ed25519 key it had to an SLH-DSA one: a user's
+/// daemon it registered at with the old key is moved to the new one on the
+/// first socket (`applications.rekey`), after which only the new key binds
+/// there.
+#[tokio::test]
+async fn a_witmproxy_moved_to_an_slh_dsa_key_moves_the_users_daemon_with_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("witmproxy");
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let tray_dir = dir.path().join("tray");
+    let daemon = tray_daemon(&tray_dir).await;
+    let url = ws_of(daemon.ready());
+    let identity = daemon.ready().identity;
+
+    // Registered there by a witmproxy from before SLH-DSA, with the Ed25519
+    // key in its key file.
+    let old = ezcap::Keypair::generate().expect("a key");
+    std::fs::write(
+        root.join(icanhaz::APPLICATION_KEY_FILE),
+        hex::encode(old.to_bytes()),
+    )
+    .expect("written");
+    let before = MuxClient::authenticated(
+        &url,
+        Session::new(APPLICATION, old.clone(), FixedPin(identity)).registering("a test"),
+    )
+    .expect("url");
+    before
+        .establish()
+        .await
+        .expect("registered with the old key");
+    before.close().await;
+
+    let running = icanhaz::start_with(&remote_at(&url, &tray_dir), &root, &overrides())
+        .await
+        .expect("a url is a mode")
+        .expect("not off");
+    let keys = icanhaz::application_keys(&root).expect("keys");
+    assert_eq!(
+        keys.ed25519.as_ref().map(|k| k.public()),
+        Some(old.public())
+    );
+    let now = MuxClient::authenticated(
+        &url,
+        Session::new(APPLICATION, keys.current.clone(), FixedPin(identity)),
+    )
+    .expect("url");
+    now.establish().await.expect("the daemon knows the new key");
+    let stale = MuxClient::authenticated(&url, Session::new(APPLICATION, old, FixedPin(identity)))
+        .expect("url");
+    let err = stale.establish().await.expect_err("and not the old one");
+    assert!(icanhaz_client::session::is_refused(&err), "{err:#}");
+    drop(running);
+    daemon.stop().await;
 }
 
 /// F6: `witm plugin add` beside a running proxy with a child daemon uses

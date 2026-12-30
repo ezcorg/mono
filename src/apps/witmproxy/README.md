@@ -361,12 +361,19 @@ For a child (`child`, or `auto` resolved to one):
   `icanhazd` (default: beside `witm`, else on `PATH`); one named that is not
   a file fails the start. The child exits by itself if witmproxy dies.
 
-**witmproxy's key, and the daemon's.** witmproxy has an Ed25519 key pair,
-`<instance root>/icanhaz-application.key` (`0600`, beside the CA key,
-generated on first use). A daemon knows witmproxy by its public half, and
-every socket witmproxy opens proves it (`applications.hello`/`prove`)
-against the daemon identity witmproxy pinned, before anything else is sent;
-a daemon that fails gets nothing and is believed in nothing.
+**witmproxy's key, and the daemon's.** witmproxy has an SLH-DSA-SHA2-128f
+(post-quantum) key pair, `<instance root>/icanhaz-application.key` (`0600`,
+beside the CA key, generated on first use). A daemon knows witmproxy by its
+public half, and every socket witmproxy opens proves it
+(`applications.hello`/`prove`) against the daemon identity witmproxy
+pinned, before anything else is sent; a daemon that fails gets nothing and
+is believed in nothing. A key file from before holds an Ed25519 key: the
+first start moves it to `icanhaz-application.ed25519.key` and generates the
+SLH-DSA key in its place, and every daemon that knew witmproxy by the old
+key goes on with what it granted (a child is told the new key succeeds it;
+a daemon somebody else runs is moved with `applications.rekey`, and one
+told witmproxy's key in its configuration keeps binding it by the old one,
+logged, until that configuration names the new key).
 
 - `child`: the child is started with witmproxy's public key
   (`ICANHAZ_APPLICATION`), so nobody can register the name `witmproxy` there,
@@ -535,8 +542,9 @@ nothing, so nothing is granted.
   authenticates the connection; the node id in the locator **is** the pin
   (dialling it succeeds only against the holder of that key), and
   `--plugins-icanhaz-pin` or a recorded pin, if present, must be the same
-  id. witmproxy's iroh node key is its application key, so the session
-  (`hello`/`prove`, signed over both node ids) binds only on that
+  id. witmproxy's iroh node key is its application key there, an Ed25519
+  one (`icanhaz-application.ed25519.key`: a node key is Ed25519), so the
+  session (`hello`/`prove`, signed over both node ids) binds only on that
   connection. The daemon must know witmproxy: give it up front
   (`ICANHAZ_APPLICATION=witmproxy=<public key>,remote`: binding from another
   machine is opt-in per application), or approve witmproxy's node
