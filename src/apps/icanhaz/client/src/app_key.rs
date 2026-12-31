@@ -479,7 +479,7 @@ mod tests {
         assert_eq!(
             ed.to_secret_text().len(),
             64,
-            "the Ed25519 file witmproxy always wrote"
+            "an Ed25519 secret is 64 hex digits, as it always was"
         );
         let mut damaged = slh.to_secret_text();
         let last = damaged.pop().expect("a digit");
